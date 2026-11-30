@@ -1004,6 +1004,22 @@ func _screen_ray(screen: Vector2) -> Array:
 	return [_camera.project_ray_origin(p), _camera.project_ray_normal(p)]
 
 
+## 手术 / 切口手柄用的射线：永远按 DPI 换算后的视口像素，不受 _ptr_mode 影响。
+func camera_ray(screen: Vector2) -> Array:
+	if _camera == null:
+		return [Vector3.ZERO, Vector3.FORWARD]
+	var p := to_camera_pixel(screen)
+	return [_camera.project_ray_origin(p), _camera.project_ray_normal(p)]
+
+
+func debug_pick_handle_at_screen(screen: Vector2) -> String:
+	var surg = get_surgery() if has_method("get_surgery") else null
+	if surg == null or not surg.has_method("debug_pick_handle_ray"):
+		return ""
+	var ray: Array = camera_ray(screen)
+	return str(surg.call("debug_pick_handle_ray", ray[0], ray[1]))
+
+
 func _interact_point(ev_pos: Vector2) -> Vector2:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var vp := get_viewport()
@@ -1054,12 +1070,13 @@ func _try_begin_interact(screen: Vector2) -> bool:
 		if not bool(surg.call("has_tool")):
 			# t96u：手术里没拿工具时，用手抓悬垂在体外的器官（取出的子宫、输卵管 / 卵巢、肠袢、脱垂子宫）。
 			return _try_begin_hang_grab(screen)
-		# 触屏走独立路径（多坐标解释 + 像素容差）；鼠标仍用原来的单射线，避免回归。
+		# 手术切口手柄必须用 to_camera_pixel，不能沿用腹部拖拽锁住的 _ptr_mode，
+		# 也不能在触屏上穷举多种坐标解释并取第一次命中（会把点打到画面别处）。
 		if _touch_surgery:
 			return _try_begin_surgery_touch(screen, surg)
 		if surg.has_method("set_touch_pick"):
 			surg.call("set_touch_pick", false)
-		var ray: Array = _screen_ray(screen)
+		var ray: Array = camera_ray(screen)
 		if bool(surg.call("begin_stroke", ray[0], ray[1])):
 			_interact_held = true
 			_interact_screen = screen
@@ -1191,11 +1208,10 @@ func _try_begin_surgery_touch(screen: Vector2, surg: Node) -> bool:
 		if str(surg.call("current_tool")) in ["retractor", "forceps"] and surg.has_method("hover_tool"):
 			surg.call("hover_tool", origin, dir)
 		return false
-	for p in pointer_variants(screen):
-		if try_px.call(p):
-			return true
+	# 0.4.22：只在正确换算后的像素附近容差，不再穷举多种坐标系。
 	var prim := to_camera_pixel(screen)
-	# 指尖像素容差：绕点击点再试一圈，应对胖手指 / DPI 偏差
+	if try_px.call(prim):
+		return true
 	for off in [Vector2(20, 0), Vector2(-20, 0), Vector2(0, 20), Vector2(0, -20),
 			Vector2(16, 16), Vector2(-16, 16), Vector2(16, -16), Vector2(-16, -16),
 			Vector2(28, 0), Vector2(-28, 0), Vector2(0, 28), Vector2(0, -28)]:
@@ -1261,7 +1277,7 @@ func _try_begin_interact_near(screen: Vector2, variants: Array[Vector2]) -> bool
 
 
 func _drag_active_surgery_from_screen(screen: Vector2) -> bool:
-	var ray: Array = _screen_ray(screen)
+	var ray: Array = camera_ray(screen)
 	return _drag_active_surgery(ray[0], ray[1])
 
 

@@ -412,6 +412,11 @@ func try_catch(ctx: Dictionary) -> bool:
 	else:
 		ok = bool(ctx.get("in_uterus", false)) and float(ctx.get("ball_radius", 0.0)) >= 0.0105 * 1.08 and (float(ctx.get("pull_speed", 0.0)) >= 0.16 or float(ctx.get("pull_force", 0.0)) >= 0.03)
 	if not ok:
+		# 0.4.22：悬挂子宫里够大的球，正在外拉即可卡住，不再要求甩手速度。
+		var r := float(ctx.get("ball_radius", 0.0))
+		var pulling := bool(ctx.get("pulling", false)) or float(ctx.get("pull_speed", 0.0)) > 0.0 or float(ctx.get("pull_force", 0.0)) > 0.0
+		ok = bool(ctx.get("in_uterus", false)) and r >= 0.0105 * 1.08 and pulling
+	if not ok:
 		return false
 	_begin_reel(so)
 	return true

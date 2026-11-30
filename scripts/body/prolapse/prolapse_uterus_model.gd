@@ -9,15 +9,18 @@ extends MeshInstance3D
 ## 面 1 = 宫体 + 细颈（同一色系，交接处没有子宫红 / 阴道粉的硬边）。
 ##
 ## 网格建在腹部局部坐标里，节点变换 = 腹部坐标系：身体移动 / 呼吸时不用重建，只有链形状变了才重建
-## （约 20 边 × ~27 环，平滑法线；仍远轻于原子宫 3839 顶点 + GPU 蒙皮 + 输卵管卵巢）。
+## （约 24 边 × ~26 环 + 6 段圆滑宫口唇；脉搏只变形顶点，不重建整网）。
 class_name ProlapseUterusModel
 
-const SIDES := 32
+const SIDES := 24
 const BODY_RINGS := 14
-const CERVIX_RINGS := 8
+const CERVIX_RINGS := 6
+const LIP_SEGS := 6
 const NECK_RINGS := 5
 const REBUILD_EPS := 0.00008
-const OS_INNER_MIN := 0.0026
+const OS_INNER_MIN := 0.0024
+const OS_SLIT_RX := 0.0015
+const OS_SLIT_RY := 0.0034
 const OS_DIMPLE := 0.0025
 const MESH_STYLE := 2
 
@@ -37,7 +40,11 @@ var _sn := PackedFloat32Array()
 var _os_inner := 0.0
 var _wall := 0.0032
 var _os_pulse := 1.0
-var _sig_pulse := -1.0
+var _applied_pulse := 1.0
+var _rest_vin := PackedVector3Array()
+var _os_c := Vector3.ZERO
+var _os_out := Vector3.UP
+var _os_Rmaj := 0.008
 
 
 func _ready() -> void:
@@ -92,10 +99,13 @@ func os_inner_radius() -> float:
 
 func set_os_pulse(p: float) -> void:
 	_os_pulse = clampf(p, 0.72, 1.28)
+	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * _os_pulse
+	if _am != null and _am.get_surface_count() > 0 and not _rest_vin.is_empty():
+		_morph_os_pulse()
 
 
 func os_is_open() -> bool:
-	return _os_inner > 0.002
+	return _os_inner > 0.0011
 
 
 func os_center_ab() -> Vector3:
@@ -119,10 +129,10 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	for i in maxi(neck_ab.size() - 1, 0):
 		neck_len += neck_ab[i].distance_to(neck_ab[i + 1])
 	if _same_shape(nodes_ab, neck_len):
+		_morph_os_pulse()
 		return false
 	_sig_nodes = nodes_ab.duplicate()
 	_sig_neck = neck_len
-	_sig_pulse = _os_pulse
 	rebuilds += 1
 	if _am == null:
 		_am = ArrayMesh.new()
@@ -132,8 +142,8 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	var r0 := maxf(float(radius_fn.call(0.0)), 0.004)
 	var has_neck := neck_ab.size() >= 2 and neck_len > 1e-4
 	_wall = maxf(wall, 0.0025)
-	# 宫口略小，并做轻微一缩一缩；仍可被钢球撑开。
-	var os_in := OS_INNER_MIN * clampf(_os_pulse, 0.72, 1.28)
+	# 网格按中性宫口建；一缩一缩只改顶点。开口是水平细缝，不是大圆孔。
+	var os_in := 0.5 * (OS_SLIT_RX + OS_SLIT_RY)
 	# ---- 环的弧长采样：宫颈外口（a=0，开口）→ 宫颈段 → 宫体 → （细颈）
 	var ring_a := PackedFloat32Array()
 	ring_a.append(0.0)
@@ -266,7 +276,7 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	if last_inner >= 1:
 		for k5 in last_inner:
 			if k5 == 0:
-				_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, 0, R, true)
+				_ring_os(v_in, n_in, u_in, centers[0], tans[0], bxs[0], bys[0], OS_SLIT_RX, OS_SLIT_RY, true, 0.0)
 			var base_i := v_in.size() - W
 			_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, k5 + 1, R, true)
 			for j3 in SIDES:
@@ -274,14 +284,8 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 				var b1 := base_i + W + j3
 				# 内膜朝轴，绕序与外壁相反。
 				i_in.append_array([a1, a1 + 1, b1, a1 + 1, b1 + 1, b1])
-		# 宫颈外口唇：连接外壁环 0 与内膜环 0，法线朝体外（−切线）。
-		var rim_base := v_in.size()
-		_ring_r(v_in, n_in, u_in, centers, radii, ring_a, tans, bxs, bys, 0, R, false)
-		_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, 0, R, true)
-		for j4 in SIDES:
-			var ao := rim_base + j4
-			var ai := rim_base + W + j4
-			i_in.append_array([ao, ao + 1, ai, ao + 1, ai + 1, ai])
+		# 宫颈口：圆滑的甜甜圈唇，开口是水平细缝，前唇略厚。
+		_append_doughnut_lip(v_in, n_in, u_in, i_in, centers, radii, tans, bxs, bys)
 		# 宫底内膜封口（腔在宫底闭合，只从宫颈口进出）。
 		_cap(v_in, n_in, u_in, i_in, centers[last_inner], -tans[last_inner], bxs[last_inner], bys[last_inner], inner[last_inner], false)
 	# 无细颈时宫底外壁封口。
@@ -315,6 +319,14 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 			_am.surface_set_material(sidx, m)
 		sidx += 1
 		vertex_count += VV.size()
+		if sidx == 1:
+			_rest_vin = VV.duplicate()
+			_os_c = centers[0]
+			_os_out = -tans[0]
+			_os_Rmaj = 0.5 * (radii[0] + os_in)
+			_applied_pulse = 1.0
+	_os_inner = os_in * _os_pulse
+	_morph_os_pulse()
 	return true
 
 
@@ -337,8 +349,6 @@ func _fix_winding(V: PackedVector3Array, N: PackedVector3Array, I: PackedInt32Ar
 
 func _same_shape(nodes_ab: PackedVector3Array, neck_len: float) -> bool:
 	if _sig_nodes.size() != nodes_ab.size() or absf(neck_len - _sig_neck) > REBUILD_EPS:
-		return false
-	if absf(_os_pulse - _sig_pulse) > 0.03:
 		return false
 	for i in nodes_ab.size():
 		if nodes_ab[i].distance_squared_to(_sig_nodes[i]) > REBUILD_EPS * REBUILD_EPS:
@@ -389,6 +399,90 @@ func _cap(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, 
 			I.append_array([base, a + 1, a])
 		else:
 			I.append_array([base, a, a + 1])
+
+
+
+func os_slit_radii() -> Vector2:
+	return Vector2(OS_SLIT_RX * _os_pulse, OS_SLIT_RY * _os_pulse)
+
+
+func _ellipse_r(rx: float, ry: float, j: int) -> float:
+	var den := sqrt((ry * _cs[j]) * (ry * _cs[j]) + (rx * _sn[j]) * (rx * _sn[j]))
+	return (rx * ry) / maxf(den, 1e-6)
+
+
+func _ring_os(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, c: Vector3, tg: Vector3, bx: Vector3, by: Vector3, rx: float, ry: float, invert: bool, v: float) -> void:
+	for j in SIDES + 1:
+		var r := _ellipse_r(rx, ry, j)
+		var dirv := bx * _cs[j] + by * _sn[j]
+		V.append(c + dirv * r)
+		var nm := (-dirv) if invert else dirv
+		N.append((nm - tg * 0.05).normalized())
+		UV.append(Vector2(float(j) / float(SIDES), v))
+
+
+func _append_doughnut_lip(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, I: PackedInt32Array, centers: PackedVector3Array, radii: PackedFloat32Array, tans: PackedVector3Array, bxs: PackedVector3Array, bys: PackedVector3Array) -> void:
+	var c := centers[0]
+	var out := -tans[0]
+	var bx := bxs[0]
+	var by := bys[0]
+	var r_out := radii[0]
+	var W := SIDES + 1
+	var base := V.size()
+	for k in LIP_SEGS + 1:
+		var phi := PI * (1.0 - float(k) / float(LIP_SEGS))
+		for j in W:
+			var r_in := _ellipse_r(OS_SLIT_RX, OS_SLIT_RY, j)
+			var ant := maxf(_cs[j], 0.0)
+			var Rmaj := 0.5 * (r_out + r_in)
+			var rmin := 0.5 * (r_out - r_in) * (1.0 + 0.32 * ant)
+			var dirv := bx * _cs[j] + by * _sn[j]
+			var pos := c + out * (rmin * sin(phi)) + dirv * (Rmaj + rmin * cos(phi))
+			var nm := (out * sin(phi) + dirv * cos(phi)).normalized()
+			V.append(pos)
+			N.append(nm)
+			UV.append(Vector2(float(j) / float(SIDES), 0.03 * float(k)))
+	for k2 in LIP_SEGS:
+		var row := base + k2 * W
+		for j2 in SIDES:
+			var a0 := row + j2
+			var b0 := row + W + j2
+			I.append_array([a0, a0 + 1, b0, a0 + 1, b0 + 1, b0])
+
+
+func _morph_os_pulse() -> void:
+	if _am == null or _am.get_surface_count() < 1 or _rest_vin.is_empty():
+		return
+	if absf(_os_pulse - _applied_pulse) < 0.008:
+		return
+	var p := _os_pulse
+	var V := PackedVector3Array()
+	V.resize(_rest_vin.size())
+	var Rmaj := maxf(_os_Rmaj, 0.002)
+	for i in _rest_vin.size():
+		var v := _rest_vin[i]
+		var rel := v - _os_c
+		var along := rel.dot(_os_out)
+		var inplane := rel - _os_out * along
+		var rad := inplane.length()
+		if along > -0.006 and along < 0.012 and rad < Rmaj + 0.005:
+			var w := clampf(1.0 - rad / (Rmaj + 0.002), 0.0, 1.0)
+			w *= w
+			var s := 1.0 + (p - 1.0) * (0.28 + 0.72 * w)
+			v = _os_c + _os_out * along + inplane * s
+		V[i] = v
+	var mdt := MeshDataTool.new()
+	if mdt.create_from_surface(_am, 0) != OK:
+		return
+	var n := mini(mdt.get_vertex_count(), V.size())
+	for i2 in n:
+		mdt.set_vertex(i2, V[i2])
+	var mat := _am.surface_get_material(0)
+	mdt.commit_to_surface(_am, 0)
+	if mat:
+		_am.surface_set_material(0, mat)
+	_applied_pulse = p
+	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * p
 
 
 func _center_at(a: float, nodes: PackedVector3Array, arcs: PackedFloat32Array, n: int, U: float, neck: PackedVector3Array) -> Vector3:

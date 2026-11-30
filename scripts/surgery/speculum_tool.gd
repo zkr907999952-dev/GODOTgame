@@ -39,13 +39,6 @@ var depth_control: bool = true
 var _drag_depth := false
 var _drag_s0 := 0.0
 var _drag_d0 := 0.0
-const LIGHT_ENERGY := 0.24
-const LIGHT_RANGE := 0.11
-const LIGHT_ATTEN := 2.4
-const LIGHT_SPEC := 0.08
-const LIGHT_ANGLE := 28.0
-
-
 func setup(s: Node, o: Node, sk: Skeleton3D) -> void:
 	host = s
 	organs = o
@@ -357,40 +350,19 @@ func _clear_deform() -> void:
 
 
 func _ensure_canal_light() -> void:
+	# 0.4.22：取消扩张器照明。若旧存档场景里还有灯，关掉并删掉。
 	if node == null or not is_instance_valid(node):
 		return
-	if node.get_node_or_null("CanalLight") != null:
-		return
-	var L := SpotLight3D.new()
-	L.name = "CanalLight"
-	# 灯光沿局部 -Z；扩张器 +Z 指向宫颈，所以绕 Y 转 180° 往里照。
-	L.rotation = Vector3(0.0, PI, 0.0)
-	L.position = Vector3(0.0, 0.0, 0.02)
-	L.spot_range = LIGHT_RANGE
-	L.spot_angle = LIGHT_ANGLE
-	L.spot_attenuation = LIGHT_ATTEN
-	L.light_color = Color(1.0, 0.93, 0.88)
-	L.light_energy = LIGHT_ENERGY
-	L.light_specular = LIGHT_SPEC
-	L.shadow_enabled = false
-	L.visible = false
-	node.add_child(L)
+	var L := node.get_node_or_null("CanalLight")
+	if L:
+		L.visible = false
+		if L is Light3D:
+			(L as Light3D).light_energy = 0.0
+		L.queue_free()
 
 
-func _sync_canal_light(mixv: float) -> void:
-	if node == null or not is_instance_valid(node):
-		return
+func _sync_canal_light(_mixv: float) -> void:
 	_ensure_canal_light()
-	var L := node.get_node_or_null("CanalLight") as SpotLight3D
-	if L == null:
-		return
-	var on := _present and state != "idle" and mixv > 0.05
-	L.visible = on
-	L.light_energy = LIGHT_ENERGY * clampf(mixv, 0.0, 1.0)
-	L.spot_range = LIGHT_RANGE
-	L.spot_attenuation = LIGHT_ATTEN
-	L.light_specular = LIGHT_SPEC
-	L.spot_angle = LIGHT_ANGLE
 
 
 func _full_insert_depth() -> float:

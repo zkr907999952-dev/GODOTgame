@@ -156,7 +156,18 @@ func is_in_uterus() -> bool:
 
 ## 0.4.17：杆正走在通往体外子宫的路径上（插入阶段，不含带回）。
 func _link_on() -> bool:
-	return _link != null and not bool(_link.get("reeling")) and (_link.get("path") as PackedVector3Array).size() >= 2 and _link.call("soft") != null
+	return _ensure_link_ready() and not bool(_link.get("reeling"))
+
+
+## 子宫正悬挂在体外：必要时立刻重建路径，避免第一帧 path 为空时把球当普通体内宫颈弹出。
+func _ensure_link_ready() -> bool:
+	if _link == null:
+		return false
+	if _link.call("soft") == null:
+		return false
+	if (_link.get("path") as PackedVector3Array).size() < 2:
+		_link.call("update", 0.0)
+	return (_link.get("path") as PackedVector3Array).size() >= 2
 
 
 func _link_reeling() -> bool:
@@ -731,6 +742,17 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 			if pushing and desired > gate_start and cervix_pressure >= cervix_threshold():
 				_do_breakthrough(true, cerv, r)
 	else:
+		# 0.4.22：悬挂子宫里，够大的球一开始外拉就卡住带回，不必精确卡在宫颈闸门窗口；
+		# 更不能在 link 还没建好路径时把球从宫口弹出去。
+		if pulling and _link_catchable() and _ensure_link_ready():
+			var blocked_hang := maxf(maxf(gate_end - desired, 0.0), depth - desired)
+			last_pull_force = maxf(last_pull_force, blocked_hang)
+			if bool(_link.call("try_catch", _reel_catch_ctx(blocked_hang))):
+				cervix_pressure = 0.0
+				cervix_pulse = 1.0
+				jolt_time = 0.0
+				_link.call("reel_to", desired, dt)
+				return
 		if pulling and depth <= gate_end + r * 0.35:
 			var blocked_out := maxf(gate_end - desired, 0.0)
 			last_pull_force = blocked_out
@@ -750,6 +772,11 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 					return
 			elif _try_prolapse_trigger(desired):
 				return
+			# 悬挂子宫：够大的球永远不从体外宫颈弹出。
+			if _link_catchable() and _link != null and _link.call("soft") != null:
+				cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
+				depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
+				return
 			cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
 			depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
 			if cervix_pressure >= cervix_threshold() * 0.85:
@@ -762,7 +789,8 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 			if desired >= gate_end or pushing:
 				cervix_pressure = maxf(cervix_pressure - dt * 1.8, 0.0)
 			if pulling and desired < gate_start and cervix_pressure >= cervix_threshold() * 0.85:
-				_do_breakthrough(false, cerv, r)
+				if not (_link_catchable() and _link != null and _link.call("soft") != null):
+					_do_breakthrough(false, cerv, r)
 	depth = clampf(depth, min_out, max_in)
 	_update_fundus_lift(desired, dt)
 	depth = clampf(depth, min_out, minf(max_in, _fundus_contact_depth() + _fundus_lift + 1e-4))
@@ -781,9 +809,12 @@ func _reel_catch_ctx(blocked_out: float) -> Dictionary:
 	var ctx := _trigger_ctx()
 	# 慢速外拉也要能卡住：压力和被挡住的行程都算作拉力，不必再要求 0.16 m/s 的甩手。
 	var boosted := maxf(maxf(float(ctx.get("pull_force", 0.0)), blocked_out), cervix_pressure * 0.2)
-	if _link_catchable() and last_pull_speed > 0.0:
+	if _link_catchable() and (last_pull_speed > 0.0 or blocked_out > 0.0):
 		boosted = maxf(boosted, 0.03)
 	ctx["pull_force"] = boosted
+	ctx["pulling"] = true
+	if through_cervix:
+		ctx["in_uterus"] = true
 	return ctx
 
 
@@ -1333,6 +1364,16 @@ func _link_handoff_to_prolapse() -> void:
 		"target": tip_world(),
 	}
 	var ok := _try_prolapse_trigger_ctx(ctx)
+	if not ok:
+		var pc := _prolapse()
+		if pc and pc.has_method("force_ball_rod_prolapse") and bool(pc.call("force_ball_rod_prolapse", ctx)):
+			caught = true
+			prolapse_trigger_count += 1
+			cervix_pressure = 0.0
+			cervix_pulse = 1.0
+			_caught_target = tip_world()
+			prolapse_caught.emit(true)
+			ok = true
 	if ok:
 		_follow_cervix()
 	_update_bent_shaft()

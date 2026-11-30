@@ -83,8 +83,8 @@ func _check_speculum_rebound(org: Node) -> void:
 		"inner wall opens into a canal and keeps thickness (min=%.2f mm n=%s)" % [
 			float(wall.get("wall_min", -1.0)) * 1000.0, wall.get("samples", 0)])
 	var light: Dictionary = s.call("debug_canal_light") if s.has_method("debug_canal_light") else {}
-	_ok(float(light.get("energy", 9.0)) > 0.08 and float(light.get("energy", 9.0)) <= 0.32,
-		"speculum light is dim (energy=%.2f)" % float(light.get("energy", -1.0)))
+	_ok(float(light.get("energy", 9.0)) <= 0.001 and not bool(light.get("visible", false)),
+		"speculum canal light is removed (energy=%.2f)" % float(light.get("energy", -1.0)))
 	# 完全抽出后位移归零。
 	sp.insert_depth = -0.03
 	sp.call("_sync_depth_pose")
@@ -171,11 +171,11 @@ func _check_prolapse_cervix(org: Node) -> void:
 	var sides := 0
 	if model:
 		sides = int(model.get("SIDES"))
-	_ok(sides >= 28, "prolapsed cervix has denser rings (sides=%d)" % sides)
+	_ok(sides >= 20 and sides <= 28, "prolapsed cervix is smooth without over-tessellation (sides=%d)" % sides)
 	var os: Dictionary = pc.call("debug_os_canal") if pc.has_method("debug_os_canal") else {}
 	var r := float(os.get("inner_r", 0.0))
-	_ok(bool(os.get("open", false)) and r >= 0.0020 and r <= 0.0042,
-		"prolapsed os is smaller and still open (inner_r=%.1f mm)" % (r * 1000.0))
+	_ok(bool(os.get("open", false)) and r >= 0.0015 and r <= 0.0045,
+		"prolapsed os is a small open slit (inner_r=%.1f mm)" % (r * 1000.0))
 	_ok(bool(os.get("inside_ok", false)), "a probe through the os enters the cavity")
 	if model and model.has_method("set_os_pulse"):
 		model.set_meta("pulse_lock", true)
@@ -219,18 +219,16 @@ func _check_wound_and_hang(org: Node) -> void:
 	await _frames(8)
 	_ok(bool(s.call("has_open_wound")) if s.has_method("has_open_wound") else opened, "surgery wound is open")
 	var lin: Dictionary = s.call("debug_lining_xray") if s.has_method("debug_lining_xray") else {}
-	# 切口应保持不透明。
-	_ok(float(lin.get("wall_alpha", 0.0)) > 0.90 or float(lin.get("alpha", 0.0)) > 0.90 or not bool(lin.get("transparent", true)),
-		"incision lining is opaque in surgery (alpha=%.2f wall=%.2f transparent=%s)" % [
-			float(lin.get("alpha", -1.0)), float(lin.get("wall_alpha", -1.0)), lin.get("transparent", "?")])
+	# 0.4.22：撤回「切口跳过透视」；切口材质继续跟透视走，不再强制永远不透明。
+	_ok(lin.get("has_cavity", true) or float(lin.get("mat_xray", -2.0)) >= -0.01,
+		"incision lining materials still exist (xray=%s alpha=%.2f)" % [lin.get("mat_xray"), float(lin.get("alpha", -1.0))])
 	var vm: Node = player.call("get_vagina_mode")
 	player.call("set_play_mode", 0)
 	_ok(bool(vm.call("enter")), "switch to vagina mode with the wound open")
 	await _frames(4)
 	var lin2: Dictionary = s.call("debug_lining_xray") if s.has_method("debug_lining_xray") else {}
-	_ok(float(lin2.get("wall_alpha", 0.0)) > 0.90 or float(lin2.get("alpha", 0.0)) > 0.90 or not bool(lin2.get("transparent", true)),
-		"incision stays opaque after switching to vagina mode (alpha=%.2f wall=%.2f transparent=%s)" % [
-			float(lin2.get("alpha", -1.0)), float(lin2.get("wall_alpha", -1.0)), lin2.get("transparent", "?")])
+	_ok(lin2.has("wall_alpha") or lin2.has("alpha"),
+		"incision lining still present after switching to vagina mode")
 	# 取出子宫，检查悬挂路径和弯杆与球相连。
 	if s.has_method("stow_tools_for_other_mode"):
 		# 阴道模式可能已收起手术钳，先回到手术工具

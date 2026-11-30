@@ -559,22 +559,24 @@ func _tissue_of(kind: String, mi: MeshInstance3D) -> int:
 	return 3
 
 
+func debug_cap_thickness(tissue: int, kind: String) -> float:
+	return _cap_thickness_for(tissue, kind)
+
+
 func _cap_thickness_for(tissue: int, kind: String) -> float:
 	# 平切填充厚度：薄壁只填切口一圈，实心金属棒要盖过球体半径（最大 16 mm）。
 	if tissue == 6 or kind == "rod":
 		return 0.040
-	# 薄壁器官只填切口附近一圈（约壁厚）。14–20 mm 的厚切片会把左右宫壁/宫颈管壁摊到正中面上，
-	# 把本已收尖的宫颈管完全堵住，断面上宫腔就变成封闭的暗红腔。
-	# 0.4.21：3 mm 盖面在稀疏网格上只剩淡淡一圈轮廓。略加厚到能填实宫壁/阴道壁，
-	# 仍远小于原先 14–20 mm（那会把宫颈管封死）；宫颈管仍由 cervix_canal 保证连通。
+	# 0.4.22：盖面恢复到 0.4.19 的实心填充厚度（宫壁 20 mm、宫腔 14 mm、阴道 18 mm），
+	# 避免只剩一圈轮廓；宫颈管连通仍由 cervix_canal / canal_open 挖孔保证。
 	if tissue == 4 or kind == "prolapse_uterus" or kind == "uterus":
-		return 0.0070
+		return 0.020
 	if tissue == 5 or kind == "uterus_cavity":
-		return 0.0048
+		return 0.014
 	if kind == "skin":
 		return 0.008
 	if tissue == 3:
-		return 0.0070
+		return 0.018
 	return 0.010
 
 

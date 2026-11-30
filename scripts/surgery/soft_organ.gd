@@ -441,25 +441,18 @@ func transition_stump_points() -> PackedVector3Array:
 	# 管子穿过切口内部斜向连到阴道方向，不会从体外绕过左髋再进会阴。
 	var tip := cervix_join_world()
 	var hole := hang
-	var c1 := entry.lerp(hole, 0.75)
-	var to_hole := hole - tip
-	if to_hole.length_squared() < 1e-10:
-		to_hole = -cervix_axis_world()
-	# 靠近宫颈的控制点不要比宫颈更向外弓，也不要横向绕开身体。
-	var c2 := hole.lerp(tip, 0.4)
-	var out_extra := (c2 - wound_center).dot(outward) - maxf((tip - wound_center).dot(outward), 0.0)
-	if out_extra > 0.0:
-		c2 -= outward * out_extra
+	# 控制点都压在创口内侧，只在最后一截直线出孔接到体外宫颈，避免侧面绕行卡在体表。
+	var c1 := entry
+	var c2 := hole - outward * TRANSITION_IN
 	out.append(entry)
 	for k in range(1, TRANSITION_STUMP_N):
-		var t := float(k) / float(TRANSITION_STUMP_N)
-		var u := 1.0 - t
-		var q: Vector3 = entry * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + tip * (t * t * t)
-		# 除了最后靠近体外宫颈的点，其余压在创口平面以内，避免绕到体表外侧。
-		if t < 0.72:
+		var tt := float(k) / float(TRANSITION_STUMP_N)
+		var u := 1.0 - tt
+		var q: Vector3 = entry * (u * u * u) + c1 * (3.0 * u * u * tt) + c2 * (3.0 * u * tt * tt) + tip * (tt * tt * tt)
+		if tt < 0.88:
 			var d := (q - wound_center).dot(outward)
-			if d > -TRANSITION_IN * 0.2:
-				q -= outward * (d + TRANSITION_IN * 0.2)
+			if d > -TRANSITION_IN * 0.5:
+				q -= outward * (d + TRANSITION_IN * 0.5)
 		out.append(q)
 	out.append(tip)
 	return out

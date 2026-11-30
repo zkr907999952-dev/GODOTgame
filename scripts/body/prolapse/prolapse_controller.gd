@@ -343,6 +343,23 @@ func try_trigger(tid: String, ctx: Dictionary) -> bool:
 	return true
 
 
+## 钢球带回交接：手术子宫刚放回时强制接上普通脱垂，避免 uterus_extracted / 几何未就绪导致交接收失败。
+func force_ball_rod_prolapse(ctx: Dictionary) -> bool:
+	if organs:
+		organs.set_meta("uterus_extracted", false)
+	_ensure_geometry()
+	if not _geo_ok:
+		_ensure_active()
+	if not _geo_ok:
+		return false
+	var t: RefCounted = _triggers.get("ball_rod", null)
+	var node_i := int(t.call("drive_node")) if t else 0
+	var allow := bool(t.call("allows_reduce")) if t else true
+	begin_drive("ball_rod", node_i, ctx.get("target", cervix_world()), allow)
+	triggered.emit("ball_rod")
+	return true
+
+
 # ------------------------------------------------------------------ 驱动 / 拖拽
 
 ## 开始牵拉某个节点（触发源 / 手 / 钳子）。目标为世界坐标。

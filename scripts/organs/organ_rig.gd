@@ -2665,17 +2665,11 @@ func reset_peristalsis() -> void:
 	peristalsis_on = true
 
 
-var _xray_exempt_mats: Array = []
-
-
-func exempt_xray_material(mat: Material) -> void:
-	if mat == null:
-		return
-	if mat not in _xray_exempt_mats:
-		_xray_exempt_mats.append(mat)
-	if mat is ShaderMaterial:
-		(mat as ShaderMaterial).set_shader_parameter("xray", 0.0)
-		(mat as ShaderMaterial).set_shader_parameter("xray_sphere_r", 0.0)
+func debug_skin_xray() -> float:
+	for m in _skin_mats:
+		if m:
+			return float(m.get_shader_parameter("xray"))
+	return -1.0
 
 
 func set_xray_enabled(on: bool) -> void:
@@ -4011,22 +4005,13 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("fist_lean", fb[1])
 		m.set_shader_parameter("fist_par", fpar)
 	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
-	# 已切开的创缘 / 皮瓣 / 切口壁不走透视，避免切到阴道互动模式后切口变半透明。
 	for m in _all_mats:
 		if m in _skin_mats:
-			continue
-		if m in _xray_exempt_mats:
-			m.set_shader_parameter("xray", 0.0)
-			m.set_shader_parameter("xray_sphere_r", 0.0)
 			continue
 		m.set_shader_parameter("xray", xr)
 		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
 		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
 		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
-	for m2 in _skin_mats:
-		if m2 in _xray_exempt_mats:
-			m2.set_shader_parameter("xray", 0.0)
-			m2.set_shader_parameter("xray_sphere_r", 0.0)
 	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	for m in _organ_mats:
 		m.set_shader_parameter("organ_contain", 1 if fist_on else 0)

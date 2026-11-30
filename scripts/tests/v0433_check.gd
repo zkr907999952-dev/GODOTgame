@@ -73,11 +73,8 @@ func _run() -> void:
 	var lumen := _lumen_cover(rig, canal)
 	_ok(lumen == 0, "dilated canal lumen is clear to the cervix (n=%d)" % lumen)
 	var n: Node3D = s.call("speculum_node")
-	var lit := false
-	if n:
-		var L := n.get_node_or_null("CanalLight") as Light3D
-		lit = L != null and L.visible and L.light_energy > 0.10 and L.light_energy < 0.36
-	_ok(lit, "speculum shines a light down the canal")
+	var L: Light3D = n.get_node_or_null("CanalLight") as Light3D if n else null
+	_ok(L == null or (not L.visible and L.light_energy <= 0.001), "speculum has no canal light")
 	await _maybe_capture(opening, cervix, ax, up)
 	print("v0433 spread %.2f -> %.2f, extents hy %.1f -> %.1f mm, cover=%d lumen=%d, canal %.1f mm" % [spread0, spread1, ext0.y * 1000.0, ext1.y * 1000.0, cover, lumen, opening.distance_to(cervix) * 1000.0])
 	print("v0433_check: fails=", fails)

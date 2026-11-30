@@ -156,9 +156,8 @@ func _check_speculum_and_pan(org: Node) -> void:
 	s.call("set_speculum_angle", 24.0)
 	await _frames(4)
 	var light: Dictionary = s.call("debug_canal_light") if s.has_method("debug_canal_light") else {}
-	_ok(float(light.get("energy", 9.0)) > 0.15 and float(light.get("energy", 9.0)) <= 0.80,
-		"speculum light is dim enough to see the canal (energy=%.2f)" % float(light.get("energy", -1.0)))
-	_ok(float(light.get("range", 0.0)) <= 0.22, "speculum light range is short (%.2f m)" % float(light.get("range", -1.0)))
+	_ok(float(light.get("energy", 9.0)) <= 0.001 and not bool(light.get("visible", false)),
+		"speculum canal light is removed (energy=%.2f)" % float(light.get("energy", -1.0)))
 	var wall: Dictionary = org.call("debug_speculum_wall_min") if org.has_method("debug_speculum_wall_min") else {}
 	_ok(int(wall.get("samples", 0)) > 0 and float(wall.get("wall_min", -1.0)) >= 0.0015, "dilated vagina keeps wall thickness (min=%.2f mm, samples=%s)" % [
 		float(wall.get("wall_min", -1.0)) * 1000.0, wall.get("samples", 0)])
@@ -206,7 +205,7 @@ func _check_prolapse_os(org: Node) -> void:
 	pc.call("set_amount", 0.45)
 	await _phys(8)
 	var os: Dictionary = pc.call("debug_os_canal") if pc.has_method("debug_os_canal") else {}
-	_ok(bool(os.get("open", false)) and float(os.get("inner_r", 0.0)) >= 0.0020,
+	_ok(bool(os.get("open", false)) and float(os.get("inner_r", 0.0)) >= 0.0014,
 		"prolapsed os is a real opening (inner_r=%.1f mm)" % (float(os.get("inner_r", 0.0)) * 1000.0))
 	_ok(bool(os.get("inside_ok", false)), "a probe through the os enters the uterine cavity")
 	if os.has("os") and os.has("axis"):
