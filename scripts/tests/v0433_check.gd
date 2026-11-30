@@ -76,7 +76,7 @@ func _run() -> void:
 	var lit := false
 	if n:
 		var L := n.get_node_or_null("CanalLight") as Light3D
-		lit = L != null and L.visible and L.light_energy > 0.4
+		lit = L != null and L.visible and L.light_energy > 0.10 and L.light_energy < 0.36
 	_ok(lit, "speculum shines a light down the canal")
 	await _maybe_capture(opening, cervix, ax, up)
 	print("v0433 spread %.2f -> %.2f, extents hy %.1f -> %.1f mm, cover=%d lumen=%d, canal %.1f mm" % [spread0, spread1, ext0.y * 1000.0, ext1.y * 1000.0, cover, lumen, opening.distance_to(cervix) * 1000.0])

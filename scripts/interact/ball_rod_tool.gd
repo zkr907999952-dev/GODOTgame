@@ -257,6 +257,8 @@ func project_pointer(origin: Vector3, dir: Vector3) -> Vector3:
 		# 视线与阴道轴线的最近点：屏幕中央是深处，四周是外口，拖向中心即插入。
 		return _closest_on_canal(origin, d, opening, axis, up)
 	# 小腹 / 自由：投到含轴线、尽量侧对相机的平面上。
+	# 0.4.21：投影平面要能落在宫底再往里（顶升行程内）。以前只允许到阴道长度+6 cm，
+	# 并且平面钉在当前深度上，指针再往里拖也增加不了沿轴深度，所以真拖时顶升几乎不发生。
 	var cam_fwd := d
 	if player and player.has_method("get_camera"):
 		var cam: Camera3D = player.call("get_camera")
@@ -266,12 +268,12 @@ func project_pointer(origin: Vector3, dir: Vector3) -> Vector3:
 	if n.length_squared() < 1e-8:
 		n = up
 	n = n.normalized()
-	var plane_p := opening + axis * clampf(depth, -0.05, _canal_length() + 0.06)
+	var plane_p := opening + axis * clampf(depth + 0.06, -0.05, _pointer_max_along())
 	var den := d.dot(n)
 	if absf(den) < 1e-5:
 		return _closest_on_canal(origin, d, opening, axis, up)
 	var t := (plane_p - origin).dot(n) / den
-	t = clampf(t, 0.02, 1.6)
+	t = clampf(t, 0.02, 2.4)
 	return origin + d * t
 
 
@@ -348,6 +350,25 @@ func debug_push_depth(desired: float, dt: float = 0.05) -> void:
 	_debug_dt = maxf(dt, 1e-4)
 	apply_desired_depth(desired, _debug_dt)
 	_debug_dt = 0.0
+
+
+func debug_fundus_lift_m() -> float:
+	return _fundus_lift
+
+
+func debug_visible_uterus_center() -> Vector3:
+	# 透视里能看到的体内静态子宫网格的世界质心（不是隐藏代理）。
+	if organs == null or not organs.has_method("viscera_meshes"):
+		return Vector3.ZERO
+	var acc := Vector3.ZERO
+	var n := 0
+	for mi in organs.call("viscera_meshes", "uterus"):
+		if mi is MeshInstance3D and (mi as MeshInstance3D).mesh and (mi as MeshInstance3D).visible:
+			var xf: Transform3D = (mi as MeshInstance3D).global_transform
+			var ab: AABB = (mi as MeshInstance3D).mesh.get_aabb()
+			acc += xf * ab.get_center()
+			n += 1
+	return acc / float(n) if n > 0 else Vector3.ZERO
 
 
 func _fundus_contact_depth() -> float:
@@ -553,6 +574,11 @@ func _canal_length() -> float:
 	return maxf(o.distance_to(c), 0.03)
 
 
+func _pointer_max_along() -> float:
+	# 指针沿轴最深：宫底触壁 + 整颗子宫可被顶起的行程。
+	return maxf(_canal_length() + 0.06, _fundus_contact_depth() + FUNDUS_LIFT_MAX + 0.04)
+
+
 func _cervix_world() -> Vector3:
 	if mode and mode.has_method("cervix_world"):
 		return mode.call("cervix_world")
@@ -605,9 +631,10 @@ func _closest_on_canal(origin: Vector3, dir: Vector3, opening: Vector3, axis: Ve
 	else:
 		t = (b * e - c * d) / denom
 		s = (a * e - b * d) / denom
-	t = clampf(t, 0.02, 1.6)
+	t = clampf(t, 0.02, 2.4)
 	var p_ray := origin + dir * t
 	var along := (p_ray - opening).dot(axis)
+	along = clampf(along, -0.08, _pointer_max_along())
 	var lat := p_ray - (opening + axis * along)
 	var slack := _lateral_slack(along)
 	if lat.length() > slack:
@@ -1360,7 +1387,10 @@ func _update_bent_shaft() -> void:
 		var length := maxf(SHAFT_LEN, depth + 0.08)
 		for i in 32:
 			var s := s_tip - length * float(31 - i) / 31.0
-			pts.append(_link.call("point_at", s))
+			var p: Vector3 = _link.call("point_at", s)
+			# 杆末端跟球同一侧向偏移，近外口逐渐回到通道中线，避免球在宫内、杆在另一边。
+			var fade := clampf(1.0 - (s_tip - s) / 0.10, 0.0, 1.0)
+			pts.append(p + lateral * fade)
 	_bent_shaft.visible = _root != null and _root.visible
 	_bent_shaft.call("apply_points", pts, pts, pts[pts.size() - 1] - pts[0])
 

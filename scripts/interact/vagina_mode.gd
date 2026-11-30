@@ -190,6 +190,8 @@ func enter() -> bool:
 		if keep:
 			if surgery.has_method("stow_tools_for_other_mode"):
 				surgery.call("stow_tools_for_other_mode")
+			if surgery.has_method("sync_lining_xray"):
+				surgery.call("sync_lining_xray")
 		elif surgery.has_method("exit_surgery"):
 			surgery.call("exit_surgery")
 	_resume_play_mode = -1

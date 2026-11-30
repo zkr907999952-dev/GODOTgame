@@ -12,12 +12,12 @@ extends MeshInstance3D
 ## （约 20 边 × ~27 环，平滑法线；仍远轻于原子宫 3839 顶点 + GPU 蒙皮 + 输卵管卵巢）。
 class_name ProlapseUterusModel
 
-const SIDES := 20
+const SIDES := 32
 const BODY_RINGS := 14
-const CERVIX_RINGS := 5
+const CERVIX_RINGS := 8
 const NECK_RINGS := 5
 const REBUILD_EPS := 0.00008
-const OS_INNER_MIN := 0.0045
+const OS_INNER_MIN := 0.0026
 const OS_DIMPLE := 0.0025
 const MESH_STYLE := 2
 
@@ -36,6 +36,8 @@ var _cs := PackedFloat32Array()
 var _sn := PackedFloat32Array()
 var _os_inner := 0.0
 var _wall := 0.0032
+var _os_pulse := 1.0
+var _sig_pulse := -1.0
 
 
 func _ready() -> void:
@@ -88,6 +90,10 @@ func os_inner_radius() -> float:
 	return _os_inner
 
 
+func set_os_pulse(p: float) -> void:
+	_os_pulse = clampf(p, 0.72, 1.28)
+
+
 func os_is_open() -> bool:
 	return _os_inner > 0.002
 
@@ -116,6 +122,7 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 		return false
 	_sig_nodes = nodes_ab.duplicate()
 	_sig_neck = neck_len
+	_sig_pulse = _os_pulse
 	rebuilds += 1
 	if _am == null:
 		_am = ArrayMesh.new()
@@ -125,7 +132,8 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	var r0 := maxf(float(radius_fn.call(0.0)), 0.004)
 	var has_neck := neck_ab.size() >= 2 and neck_len > 1e-4
 	_wall = maxf(wall, 0.0025)
-	var os_in := OS_INNER_MIN
+	# 宫口略小，并做轻微一缩一缩；仍可被钢球撑开。
+	var os_in := OS_INNER_MIN * clampf(_os_pulse, 0.72, 1.28)
 	# ---- 环的弧长采样：宫颈外口（a=0，开口）→ 宫颈段 → 宫体 → （细颈）
 	var ring_a := PackedFloat32Array()
 	ring_a.append(0.0)
@@ -161,10 +169,26 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 		r = maxf(r, os_in + _wall)
 		radii[ri] = r
 		# 细颈是实心蒂，不挖内腔；宫体 / 宫颈全程有内膜管。
+		# 外口内径是较小的宫口，向外口唇过渡后再扩到宫腔，避免宫口像一个大喇叭。
 		if a > U + 1e-6:
 			inner[ri] = 0.0
 		else:
-			inner[ri] = maxf(r - _wall, os_in)
+			var flare := clampf(a / maxf(cervix_len * 0.35, 0.006), 0.0, 1.0)
+			flare = flare * flare * (3.0 - 2.0 * flare)
+			inner[ri] = lerpf(os_in, maxf(r - _wall, os_in), flare)
+	# 平滑半径，去掉宫颈前方突然的收缩/破面。
+	if R >= 4:
+		var sm := radii.duplicate()
+		for si in range(1, R - 1):
+			sm[si] = radii[si] * 0.5 + radii[si - 1] * 0.25 + radii[si + 1] * 0.25
+		radii = sm
+		for si2 in R:
+			if inner[si2] <= 1e-5:
+				continue
+			var a2 := ring_a[si2]
+			var flare2 := clampf(a2 / maxf(cervix_len * 0.35, 0.006), 0.0, 1.0)
+			flare2 = flare2 * flare2 * (3.0 - 2.0 * flare2)
+			inner[si2] = lerpf(os_in, maxf(radii[si2] - _wall, os_in), flare2)
 	_os_inner = inner[0]
 	_last_centers = centers
 	_last_radii = radii
@@ -314,6 +338,8 @@ func _fix_winding(V: PackedVector3Array, N: PackedVector3Array, I: PackedInt32Ar
 func _same_shape(nodes_ab: PackedVector3Array, neck_len: float) -> bool:
 	if _sig_nodes.size() != nodes_ab.size() or absf(neck_len - _sig_neck) > REBUILD_EPS:
 		return false
+	if absf(_os_pulse - _sig_pulse) > 0.03:
+		return false
 	for i in nodes_ab.size():
 		if nodes_ab[i].distance_squared_to(_sig_nodes[i]) > REBUILD_EPS * REBUILD_EPS:
 			return false
@@ -333,7 +359,8 @@ func _ring_r(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Arra
 	var i_lo := maxi(rr - 1, 0)
 	var i_hi := mini(rr + 1, R - 1)
 	var dr := (radii[i_hi] - radii[i_lo]) / maxf(ring_a[i_hi] - ring_a[i_lo], 1e-5)
-	dr = clampf(dr, -6.0, 6.0)
+	var dr_lim := 2.4 if ring_a[rr] < 0.018 else 4.0
+	dr = clampf(dr, -dr_lim, dr_lim)
 	var v := ring_a[rr] * 12.0
 	for j in SIDES + 1:
 		var dirv := bx * _cs[j] + by * _sn[j]

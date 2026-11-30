@@ -206,7 +206,7 @@ func _check_prolapse_os(org: Node) -> void:
 	pc.call("set_amount", 0.45)
 	await _phys(8)
 	var os: Dictionary = pc.call("debug_os_canal") if pc.has_method("debug_os_canal") else {}
-	_ok(bool(os.get("open", false)) and float(os.get("inner_r", 0.0)) >= 0.004,
+	_ok(bool(os.get("open", false)) and float(os.get("inner_r", 0.0)) >= 0.0020,
 		"prolapsed os is a real opening (inner_r=%.1f mm)" % (float(os.get("inner_r", 0.0)) * 1000.0))
 	_ok(bool(os.get("inside_ok", false)), "a probe through the os enters the uterine cavity")
 	if os.has("os") and os.has("axis"):

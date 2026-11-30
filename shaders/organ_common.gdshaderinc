@@ -252,8 +252,8 @@ vec3 speculum_offset(vec3 p) {
 	if (cr < 1e-5) cr = 0.004;
 	vec3 v = p - o;
 	float s = dot(v, ax);
-	// 体外一侧也要推开阴道口 / 处女膜等挡在视野里的组织；只有落在叶片截面内的点会动，大腿不受影响。
-	float smin = -0.045;
+	// 只推开叶片当前占据的通道和外口附近几毫米；完全拔出时 depth<=0，整段位移为 0。
+	float smin = -0.010;
 	float smax = depth + 0.014;
 	if (s < smin - 0.012 || s > smax + 0.025) return vec3(0.0);
 	float along_w = smoothstep(smin - 0.010, smin, s) * (1.0 - smoothstep(smax, smax + 0.02, s));

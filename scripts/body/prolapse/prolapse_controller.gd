@@ -1410,6 +1410,8 @@ func _update_model() -> void:
 		neck.append(inv * _x[_n - 1])
 		neck.append(inv * _O)
 		neck.append(inv * (_O + _Ain * 0.008))
+	if _model.has_method("set_os_pulse") and not _model.has_meta("pulse_lock"):
+		_model.call("set_os_pulse", 0.88 + 0.12 * sin(float(Time.get_ticks_msec()) * 0.0042))
 	_model.call("rebuild", _frame, nodes_ab, arcs, Callable(self, "mass_radius_at"), _U, float(params.cervix_expose), neck, float(params.neck_r), (inv.basis * _up).normalized(), float(params.wall))
 
 

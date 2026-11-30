@@ -50,7 +50,7 @@ vec3 tissue_color(int id) {
 	if (id == 1) return vec3(0.95, 0.86, 0.62);       // 脂肪
 	if (id == 2) return vec3(0.72, 0.28, 0.32);       // 肌壁
 	if (id == 3) return vec3(0.91, 0.55, 0.60);       // 黏膜粉
-	if (id == 4) return vec3(0.80, 0.48, 0.46);       // 子宫壁（与脱垂黏膜同色）
+	if (id == 4) return vec3(0.84, 0.44, 0.41);       // 子宫壁（与脱垂黏膜同色）
 	if (id == 5) return vec3(0.45, 0.16, 0.22);       // 宫腔
 	if (id == 6) return vec3(0.78, 0.82, 0.86);       // 镀铬
 	return cap_color.rgb;

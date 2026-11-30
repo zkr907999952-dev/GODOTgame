@@ -437,19 +437,30 @@ func transition_stump_points() -> PackedVector3Array:
 	# 入口固定在创口中心正下方 TRANSITION_IN 处：断端从创口里伸出来。
 	var hang := hang_point()
 	var entry := hang - outward * TRANSITION_IN
-	# t105u：入口 → 宫颈的平滑三次曲线：从创口垂直出来，沿宫颈轴线（宫颈 → 宫底）插进宫颈，
-	# 末端在宫颈尖往宫体里 TRANSITION_CERV_EMBED 处（管径 ≈ 那里的宫颈外径），宫颈口的开口边被管口包住，
-	# 不再从侧面斜着碰到宫颈、旁边露出一个圆帽和撕裂的宫颈断面。纯视觉，物理点不变。
+	# 0.4.21：断端从创口里走最短路径接到悬挂宫颈，不再沿腹壁法线向外弓一截再绕到体侧。
+	# 管子穿过切口内部斜向连到阴道方向，不会从体外绕过左髋再进会阴。
 	var tip := cervix_join_world()
-	var ax := cervix_axis_world()
-	var span := entry.distance_to(tip)
-	var c1 := entry + outward * (span * 0.4)
-	var c2 := tip - ax * (span * 0.45)
+	var hole := hang
+	var c1 := entry.lerp(hole, 0.75)
+	var to_hole := hole - tip
+	if to_hole.length_squared() < 1e-10:
+		to_hole = -cervix_axis_world()
+	# 靠近宫颈的控制点不要比宫颈更向外弓，也不要横向绕开身体。
+	var c2 := hole.lerp(tip, 0.4)
+	var out_extra := (c2 - wound_center).dot(outward) - maxf((tip - wound_center).dot(outward), 0.0)
+	if out_extra > 0.0:
+		c2 -= outward * out_extra
 	out.append(entry)
 	for k in range(1, TRANSITION_STUMP_N):
 		var t := float(k) / float(TRANSITION_STUMP_N)
 		var u := 1.0 - t
-		out.append(entry * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + tip * (t * t * t))
+		var q: Vector3 = entry * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + tip * (t * t * t)
+		# 除了最后靠近体外宫颈的点，其余压在创口平面以内，避免绕到体表外侧。
+		if t < 0.72:
+			var d := (q - wound_center).dot(outward)
+			if d > -TRANSITION_IN * 0.2:
+				q -= outward * (d + TRANSITION_IN * 0.2)
+		out.append(q)
 	out.append(tip)
 	return out
 
@@ -525,7 +536,14 @@ func transition_inner_points() -> PackedVector3Array:
 	# 起点埋进阴道顶端一点，管口藏在阴道网格里。
 	var p0 := apex - vdir * TRANSITION_EMBED
 	var c1 := apex + vdir * (span * 0.4)
-	var c2 := entry - sdir * (span * 0.35)
+	# 体内段控制点不得穿出腹壁（沿创口外法线）。
+	var d1 := (c1 - wound_center).dot(outward)
+	if d1 > -TRANSITION_IN:
+		c1 -= outward * (d1 + TRANSITION_IN)
+	var c2 := entry - sdir * (span * 0.25)
+	var d2 := (c2 - wound_center).dot(outward)
+	if d2 > -TRANSITION_IN * 0.5:
+		c2 -= outward * (d2 + TRANSITION_IN * 0.5)
 	out.append(p0)
 	for k in TRANSITION_INNER_N:
 		var t := float(k) / float(TRANSITION_INNER_N)
@@ -568,6 +586,56 @@ var vagina_axis_ab := Vector3.ZERO
 
 func hang_point() -> Vector3:
 	return wound_center + hang_offset
+
+
+func debug_hang_path_stats() -> Dictionary:
+	# 过渡管是否从创口内侧走最短路径接到宫颈，而不是绕到体表外侧。
+	var stump := transition_stump_points()
+	var inner := transition_inner_points()
+	var out := {
+		"stump_n": stump.size(),
+		"max_outward": 0.0,
+		"tip_outward": 0.0,
+		"mid_outward": 0.0,
+		"chord_dev": 0.0,
+		"outside_mids": 0,
+	}
+	if stump.size() < 3:
+		return out
+	var tip: Vector3 = stump[stump.size() - 1]
+	var entry: Vector3 = stump[0]
+	out["tip_outward"] = (tip - wound_center).dot(outward)
+	var max_out := -1e6
+	var mid_out := 0.0
+	var mid_n := 0
+	var chord := tip - entry
+	var clen2 := chord.length_squared()
+	var dev := 0.0
+	var outside := 0
+	for i in stump.size():
+		var q: Vector3 = stump[i]
+		var d := (q - wound_center).dot(outward)
+		max_out = maxf(max_out, d)
+		var t := float(i) / float(stump.size() - 1)
+		if t > 0.08 and t < 0.72:
+			mid_out += d
+			mid_n += 1
+			if d > 0.004:
+				outside += 1
+		if clen2 > 1e-10:
+			var u := clampf((q - entry).dot(chord) / clen2, 0.0, 1.0)
+			dev = maxf(dev, q.distance_to(entry + chord * u))
+	# 体内段同样不得绕出腹壁。
+	for q2 in inner:
+		var d2 := (q2 - wound_center).dot(outward)
+		max_out = maxf(max_out, d2)
+		if d2 > 0.004:
+			outside += 1
+	out["max_outward"] = max_out
+	out["mid_outward"] = mid_out / float(maxi(mid_n, 1))
+	out["chord_dev"] = dev
+	out["outside_mids"] = outside
+	return out
 
 
 func tether_max_length() -> float:
@@ -635,7 +703,7 @@ func setup(p_kind: String, frame: Transform3D, navel: Vector3, main_meshes: Arra
 	if _mat:
 		# 0.4.20：手术扯出的子宫 / 膀胱跟体内静态模型同一套颜色。
 		if kind == "uterus":
-			_mat.set_shader_parameter("base_color", Color(0.80, 0.48, 0.46, 1.0))
+			_mat.set_shader_parameter("base_color", Color(0.84, 0.44, 0.41, 1.0))
 		elif kind == "bladder":
 			_mat.set_shader_parameter("base_color", Color(0.90, 0.82, 0.80, 1.0))
 			_mat.set_shader_parameter("wet", 0.58)

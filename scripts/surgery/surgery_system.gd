@@ -2827,6 +2827,8 @@ func _bake_if_needed() -> bool:
 		_surgical_mi.material_override = wm
 		if _organs and _organs.has_method("register_deform_material"):
 			_organs.call("register_deform_material", wm, true)
+		if _organs and _organs.has_method("exempt_xray_material"):
+			_organs.call("exempt_xray_material", wm)
 	_surgical_mi.mesh = _navel_patch_mesh(_with_wound_color(_surgical_mi.mesh as ArrayMesh, _outer))
 	_cavity_mi = _make_skinned_mi("SurgicalCavity", _cavity_display_mesh(), false)
 	_cavity_mi.material_override = _cavity_material()
@@ -3208,6 +3210,8 @@ func _register_deform_mat(mat: ShaderMaterial) -> void:
 		return
 	if _organs.has_method("register_deform_material"):
 		_organs.call("register_deform_material", mat, false)
+	if _organs.has_method("exempt_xray_material"):
+		_organs.call("exempt_xray_material", mat)
 
 
 func _apply_xray_shell(mat: Material, base: Color, xray: bool) -> void:
@@ -3240,11 +3244,12 @@ func _update_cavity_visibility() -> void:
 	_cavity_mi.visible = true
 	if _wall_mi:
 		_wall_mi.visible = cut_open and lofted_tris > 0
-	var xray := _xray_on()
+	# 已切开时创缘 / 切口壁保持不透明；透视只作用在未切开的腹腔袋挖孔上。
+	var xray := _xray_on() and not cut_open
 	_cavity_xraying = xray
 	_apply_xray_shell(_cavity_mi.material_override, Color(0.55, 0.18, 0.16), xray)
 	if _wall_mi:
-		_apply_xray_shell(_wall_mi.material_override, Color(0.72, 0.28, 0.26), xray)
+		_apply_xray_shell(_wall_mi.material_override, Color(0.72, 0.28, 0.26), false)
 
 
 func _xray_on() -> bool:

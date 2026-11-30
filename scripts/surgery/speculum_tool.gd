@@ -39,10 +39,10 @@ var depth_control: bool = true
 var _drag_depth := false
 var _drag_s0 := 0.0
 var _drag_d0 := 0.0
-const LIGHT_ENERGY := 0.50
-const LIGHT_RANGE := 0.15
-const LIGHT_ATTEN := 1.8
-const LIGHT_SPEC := 0.15
+const LIGHT_ENERGY := 0.24
+const LIGHT_RANGE := 0.11
+const LIGHT_ATTEN := 2.4
+const LIGHT_SPEC := 0.08
 const LIGHT_ANGLE := 28.0
 
 
@@ -291,46 +291,49 @@ func _apply_jaws() -> void:
 		MeshFactory.set_open_angle(node, angle)
 
 
+func _blade_half_at(station: float) -> float:
+	# 距铰链 station 处的叶片半开距（闭合半高 + 力臂 * tan(半角)）。
+	var half := deg_to_rad(angle * 0.5)
+	return MeshFactory.CLOSED_HALF + clampf(station, 0.0, MeshFactory.BLADE_LEN) * tan(half)
+
+
 func _push_deform() -> void:
 	if organs == null or not organs.has_method("set_speculum_deform"):
 		return
-	if not _present or state == "withdrawing" and _anim_t > 0.65:
+	# 尖端还在体外、或器械已不在：阴道壁和阴唇都要回到原状，不能按整段叶片去撑。
+	if not _present or insert_depth <= 0.0005:
 		_clear_deform()
 		return
-	# 开合角驱动阴道壁半开距。两瓣共享同一 stadium 体积：半高 = 闭合半高 + 距铰链 * tan(半角)。
-	var half := deg_to_rad(angle * 0.5)
-	var half_gap := MeshFactory.CLOSED_HALF + MeshFactory.BLADE_LEN * tan(half)
 	var mixv := 1.0
 	if state == "inserting":
 		mixv = _smooth(_anim_t)
 	elif state == "withdrawing":
 		mixv = 1.0 - _smooth(_anim_t)
+	# 只按当前实际插入深度计算：外口截面 = 叶片与外口相交处的横截面；
+	# 通道深处的半开距 = 已插入这一段叶片在尖端的开度，不再用整根 114 mm 叶片。
+	var in_len := clampf(insert_depth, 0.0, MeshFactory.BLADE_LEN)
+	var half_gap := _blade_half_at(in_len)
+	var station_intro := maxf(MeshFactory.BLADE_LEN - in_len, 0.0)
+	var half_intro := _blade_half_at(station_intro)
 	var origin := _open_ab
 	if organs.has_method("soft_offset_ab"):
 		origin += organs.call("soft_offset_ab", _open_ab)
 	var half_width := MeshFactory.BLADE_WIDTH * 0.5 + MeshFactory.BLADE_THICK
-	var overhang := maxf(MeshFactory.BLADE_LEN - _depth, 0.0)
-	var half_intro := MeshFactory.CLOSED_HALF + overhang * tan(half)
 	const CORNER := 0.004
-	organs.call("set_speculum_deform", origin, _axis_ab, _up_ab, _depth, half_gap, mixv, half_intro, half_width, CORNER)
-	# 外口截面贴合叶片外壳（一个体积，不是上下两团更大的椭圆）。
-	var z_intro := maxf(overhang, 0.006)
-	var t_along := clampf(z_intro / MeshFactory.BLADE_LEN, 0.0, 1.0)
+	organs.call("set_speculum_deform", origin, _axis_ab, _up_ab, in_len, half_gap, mixv, MeshFactory.CLOSED_HALF, half_width, CORNER)
+	var t_along := clampf(station_intro / MeshFactory.BLADE_LEN, 0.0, 1.0)
 	var taper := lerpf(1.0, 0.85, t_along)
 	var hx := MeshFactory.BLADE_WIDTH * 0.5 * taper + MeshFactory.BLADE_THICK
 	var hy := half_intro + 0.0008
 	var blade_sep := maxf(hy - CORNER, 0.0)
-	# 插入一开始（甚至还在体外接近外口时）阴唇和外口就要张开，容纳闭合叶片。
-	var labia_mix := mixv
-	if state == "inserting":
-		labia_mix = maxf(mixv, 0.75)
-	elif state == "inserted" or state == "closing":
-		labia_mix = 1.0
-	# 阴唇按叶片截面撑开，并用铰链拨开外阴皮肤，避免体表挡住扩张口。「掰开小穴」仍可叠加更高开合。
-	_spread_drive = labia_mix * lerpf(0.48, LABIA_SPREAD, clampf(angle / MAX_ANGLE, 0.0, 1.0))
+	# 拨开程度跟插入深度走：刚碰到外口几乎为 0，完全拔出后归零。闭合插入只撑到叶片闭合截面，不再保底 48%。
+	var occ := smoothstep(0.0, 0.010, in_len)
+	var labia_mix := mixv * occ
+	var closed_spread := clampf(hy / 0.028, 0.0, 0.55)
+	_spread_drive = labia_mix * lerpf(closed_spread, LABIA_SPREAD, clampf(angle / MAX_ANGLE, 0.0, 1.0))
 	if organs.has_method("set_speculum_labia"):
 		organs.call("set_speculum_labia", labia_mix, hx, hy, _axis_ab, _up_ab, angle, blade_sep)
-	_sync_canal_light(mixv)
+	_sync_canal_light(mixv * occ)
 
 
 func _clear_deform() -> void:

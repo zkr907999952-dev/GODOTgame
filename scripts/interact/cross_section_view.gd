@@ -565,14 +565,16 @@ func _cap_thickness_for(tissue: int, kind: String) -> float:
 		return 0.040
 	# 薄壁器官只填切口附近一圈（约壁厚）。14–20 mm 的厚切片会把左右宫壁/宫颈管壁摊到正中面上，
 	# 把本已收尖的宫颈管完全堵住，断面上宫腔就变成封闭的暗红腔。
+	# 0.4.21：3 mm 盖面在稀疏网格上只剩淡淡一圈轮廓。略加厚到能填实宫壁/阴道壁，
+	# 仍远小于原先 14–20 mm（那会把宫颈管封死）；宫颈管仍由 cervix_canal 保证连通。
 	if tissue == 4 or kind == "prolapse_uterus" or kind == "uterus":
-		return 0.0035
+		return 0.0070
 	if tissue == 5 or kind == "uterus_cavity":
-		return 0.0030
+		return 0.0048
 	if kind == "skin":
 		return 0.008
 	if tissue == 3:
-		return 0.0035
+		return 0.0070
 	return 0.010
 
 
@@ -1476,7 +1478,7 @@ func debug_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.80, 0.48, 0.46),
+		"uter_wall": Color(0.84, 0.44, 0.41),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1689,7 +1691,7 @@ func debug_gpu_ball_pink(which: String, ball_world: Vector3, radius: float) -> D
 		out["reason"] = "rod disk too small"
 		return out
 	var rod_col := Color(0.78, 0.82, 0.86)
-	var pinks := [Color(0.80, 0.48, 0.46), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
+	var pinks := [Color(0.84, 0.44, 0.41), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
 	var n := 0
 	var rod := 0
 	var pink := 0
@@ -1765,7 +1767,7 @@ func debug_gpu_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.80, 0.48, 0.46),
+		"uter_wall": Color(0.84, 0.44, 0.41),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1978,7 +1980,7 @@ func _fill_color_at(l: Vector3, open_ab: Vector3, ax: Vector3, cerv: Vector3, ca
 	var lin := maxf(ulen * 0.52 - uwall, 0.012)
 	var q_in := (ua * ua) / (lin * lin) + urad.length_squared() / (rin * rin)
 	if q_out <= 1.0 and q_in >= 1.0:
-		return Color(0.80, 0.48, 0.46)
+		return Color(0.84, 0.44, 0.41)
 	if q_in < 1.0:
 		return Color(0.45, 0.16, 0.22)
 	var along_vag := along >= -0.012 and along <= canal_len + 0.006

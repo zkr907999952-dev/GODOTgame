@@ -369,8 +369,13 @@ func set_speculum_labia(mixv: float, half_x: float, half_y: float, axis_ab: Vect
 		vulva.call("set_inserter", _spec_labia_ins if mixv > 1e-4 or bool(_spec_labia_ins.call("is_active")) else null)
 	elif vulva.has_method("set_introitus_open"):
 		vulva.call("set_introitus_open", half_x, half_y, clampf(mixv, 0.0, 1.0), axis_ab, up_ab, angle_deg, blade_sep)
+	# 抽出 / 深度变浅 / 开合变小时必须能回弹；只有「掰开小穴」等其它动作明显更高时才保留。
 	var cur := float(vulva.spread())
-	if cur <= prev_spec + 0.03:
+	if mixv <= 1e-4:
+		if vulva.has_method("set_inserter"):
+			vulva.call("set_inserter", null)
+		_spec_labia_ins = null
+	if cur <= prev_spec + 0.04 or cur <= _spec_spread + 0.04:
 		vulva.set_spread(_spec_spread)
 	else:
 		vulva.set_spread(maxf(_spec_spread, cur))
@@ -952,6 +957,17 @@ func clear_fundus_lift() -> void:
 
 func fundus_lift() -> float:
 	return _fundus_lift
+
+
+func debug_fundus_shift_world() -> Vector3:
+	# 宫底处着色器位移（世界），用于确认可见子宫真的被顶起来，而不只看内部数值。
+	if _fundus_lift <= 1e-6:
+		return Vector3.ZERO
+	var p := _fundus_cerv_ab + _fundus_axis_ab.normalized() * 0.04 if _fundus_axis_ab.length_squared() > 1e-8 else _fundus_cerv_ab
+	var off := fundus_lift_offset_at(p)
+	if has_method("abdomen_frame"):
+		return (call("abdomen_frame") as Transform3D).basis * off
+	return off
 
 
 ## 将休息网格点变到当前插入变形后的腹部坐标（拉直 + 球撑开 + 宫底顶起）。
@@ -2649,6 +2665,19 @@ func reset_peristalsis() -> void:
 	peristalsis_on = true
 
 
+var _xray_exempt_mats: Array = []
+
+
+func exempt_xray_material(mat: Material) -> void:
+	if mat == null:
+		return
+	if mat not in _xray_exempt_mats:
+		_xray_exempt_mats.append(mat)
+	if mat is ShaderMaterial:
+		(mat as ShaderMaterial).set_shader_parameter("xray", 0.0)
+		(mat as ShaderMaterial).set_shader_parameter("xray_sphere_r", 0.0)
+
+
 func set_xray_enabled(on: bool) -> void:
 	xray_enabled = on
 	_notify_xray_changed()
@@ -3982,13 +4011,22 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("fist_lean", fb[1])
 		m.set_shader_parameter("fist_par", fpar)
 	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
+	# 已切开的创缘 / 皮瓣 / 切口壁不走透视，避免切到阴道互动模式后切口变半透明。
 	for m in _all_mats:
 		if m in _skin_mats:
+			continue
+		if m in _xray_exempt_mats:
+			m.set_shader_parameter("xray", 0.0)
+			m.set_shader_parameter("xray_sphere_r", 0.0)
 			continue
 		m.set_shader_parameter("xray", xr)
 		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
 		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
 		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
+	for m2 in _skin_mats:
+		if m2 in _xray_exempt_mats:
+			m2.set_shader_parameter("xray", 0.0)
+			m2.set_shader_parameter("xray_sphere_r", 0.0)
 	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	for m in _organ_mats:
 		m.set_shader_parameter("organ_contain", 1 if fist_on else 0)
@@ -4471,8 +4509,8 @@ func _build_organs() -> bool:
 				# 阴道 / 外阴 / 子宫内壁：从过饱和红收成自然黏膜粉
 				c = c.lerp(Color(0.81, 0.60, 0.57), 0.55)
 			if ln.find("uterus") >= 0 and ln.find("endometr") < 0 and ln.find("cavity") < 0:
-				# 0.4.20：体内静态子宫改成和脱垂子宫接近的肉粉色（不再是包装里的深红）。
-				c = Color(0.80, 0.48, 0.46, 1.0)
+				# 0.4.21：比 0.4.20 再红一点，输卵管 / 卵巢同色。
+				c = Color(0.84, 0.44, 0.41, 1.0)
 			elif ln.find("vessie") >= 0 or ln.find("bladder") >= 0:
 				# 真实膀胱：淡粉偏米白的肉粉色，略湿润，带细微血管。
 				c = Color(0.90, 0.82, 0.80, 1.0)
@@ -4513,6 +4551,8 @@ func _build_organs() -> bool:
 		mi.set_meta("is_cavity", (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0)
 		var kind := _classify_organ(matname, mname, is_gut, tex_id, is_uter, bool(mi.get_meta("is_cavity")))
 		mi.set_meta("organ_kind", kind)
+		if kind == "uterus" or kind == "tube" or kind == "ovary":
+			mat.set_shader_parameter("base_color", Color(0.84, 0.44, 0.41, 1.0))
 		if kind == "tube" or kind == "ovary":
 			var va_s: PackedVector3Array = e["mesh"].surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 			var cx := 0.0
