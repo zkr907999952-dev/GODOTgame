@@ -119,6 +119,8 @@ func deactivate() -> void:
 			organs.call("clear_uterus_ball")
 		if organs.has_method("clear_canal_stir"):
 			organs.call("clear_canal_stir")
+		if organs.has_method("clear_canal_follow"):
+			organs.call("clear_canal_follow")
 		if organs.has_method("clear_uterus_straighten"):
 			organs.call("clear_uterus_straighten")
 		if organs.has_method("clear_fundus_lift"):
@@ -306,7 +308,11 @@ func debug_step_lateral(offset_world: Vector3, dt: float = 0.016) -> void:
 	_prev_tip = tip_world()
 	_have_prev_tip = true
 	var axis := _axis_world()
-	lateral = offset_world - axis * offset_world.dot(axis)
+	var lat := offset_world - axis * offset_world.dot(axis)
+	var slack := _lateral_slack(depth)
+	if lat.length() > slack:
+		lat = lat.limit_length(slack)
+	lateral = lat
 	_sync_pose(0.0)
 	_apply_deform()
 	_debug_dt = 0.0
@@ -359,21 +365,35 @@ func _fundus_contact_depth() -> float:
 	var uter_len := _cervix_world().distance_to(fund)
 	if uter_len < 0.02:
 		uter_len = maxf(_uterus_rest_len(), 0.04)
-	# 前倾未拉直时，沿通道能走到的宫底更近；拉直后取满长。
-	# 触壁再提前 3 mm，并在未拉直时更早开始顶起，避免球穿出宫底。
-	var along := cerv + uter_len * lerpf(0.62, 0.92, _straighten)
+	# 0.4.20：按宫底在通道轴上的真实投影触壁（前倾时更早），拉直后取满长。再提前 3 mm。
+	var opening := _opening_world()
+	var axis := _axis_world()
+	var fund_s := cerv + uter_len
+	if axis.length_squared() > 1e-8:
+		fund_s = (fund - opening).dot(axis.normalized())
+	if fund_s < cerv + 0.015:
+		fund_s = cerv + uter_len
+	var full := cerv + uter_len
+	var along := lerpf(minf(fund_s, full), full, _straighten)
 	return along - wall - r - 0.003
 
 
 func _update_fundus_lift(desired: float, dt: float) -> void:
 	var contact0 := _fundus_contact_depth()
 	if _link_on():
-		# 体外子宫：宫底挡住球，不做体内的整颗顶起。
+		# 体外子宫：沿插入方向把整颗宫底顶进去，不穿模。
 		_fundus_lift = 0.0
-		if through_cervix and depth > contact0:
-			depth = contact0
 		if organs and organs.has_method("clear_fundus_lift"):
 			organs.call("clear_fundus_lift")
+		var push := 0.0
+		if through_cervix and not caught and desired > contact0:
+			push = clampf(desired - contact0, 0.0, FUNDUS_LIFT_MAX)
+		if _link.has_method("set_fundus_push"):
+			_link.call("set_fundus_push", push)
+		if through_cervix and not caught:
+			var wall_d := _fundus_contact_depth()
+			if depth > wall_d:
+				depth = wall_d
 		return
 	var want := 0.0
 	if through_cervix and not caught and desired > contact0:
@@ -600,13 +620,15 @@ func _closest_on_canal(origin: Vector3, dir: Vector3, opening: Vector3, axis: Ve
 
 
 func _lateral_slack(along: float) -> float:
-	if along < -0.01:
+	# 0.4.20：侧向余量按球的实际深度算，不能用指针沿轴坐标（穿过宫颈后再平移时 along 会变成负的，余量一下子放到 45 mm，球就穿出宫壁）。
+	var s := depth if (through_cervix or depth > radius()) else along
+	if s < -0.01:
 		return 0.045
-	if along < radius():
-		return 0.018
+	if s < radius() + 0.004:
+		return 0.008
 	if through_cervix:
-		return 0.012
-	return 0.0035
+		return 0.020
+	return 0.010
 
 
 func _move_from_ray(origin: Vector3, dir: Vector3, _k: float) -> void:
@@ -614,8 +636,16 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float) -> void:
 		var dtl := 0.016
 		if Engine.get_main_loop() and Engine.get_main_loop().root:
 			dtl = clampf(float(Engine.get_main_loop().root.get_process_delta_time()), 0.004, 0.05)
-		lateral = Vector3.ZERO
-		_apply_depth_gate(float(_link.call("project", origin, dir)), dtl)
+		var opening_l := _opening_world()
+		var axis_l := _axis_world()
+		var p_l := project_pointer(origin, dir)
+		var desired_l := float(_link.call("project", origin, dir))
+		var lat_l := p_l - (opening_l + axis_l * (p_l - opening_l).dot(axis_l)) if axis_l.length_squared() > 1e-8 else Vector3.ZERO
+		var slack_l := _lateral_slack(depth)
+		if lat_l.length() > slack_l:
+			lat_l = lat_l.limit_length(slack_l)
+		lateral = lat_l
+		_apply_depth_gate(desired_l, dtl)
 		_sync_pose(dtl)
 		_apply_deform()
 		return
@@ -624,7 +654,7 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float) -> void:
 	var axis := _axis_world()
 	var desired := (p - opening).dot(axis)
 	var lat := p - (opening + axis * desired)
-	var slack := _lateral_slack(desired)
+	var slack := _lateral_slack(desired if not through_cervix else depth)
 	if lat.length() > slack:
 		lat = lat.limit_length(slack)
 	lateral = lat
@@ -680,11 +710,16 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 			# 0.4.12 触发 #1：球够大 + 扯得够狠 → 宫颈卡住球，子宫被拖出来（不再弹出宫颈）。
 			# 0.4.17：子宫在体外时同一判据 → 卡住体外宫颈，把子宫沿杆带回体内（之后接脱垂）。
 			if _link_on():
-				if bool(_link.call("try_catch", _trigger_ctx())):
+				if bool(_link.call("try_catch", _reel_catch_ctx(blocked_out))):
 					cervix_pressure = 0.0
 					cervix_pulse = 1.0
 					jolt_time = 0.0
 					_link.call("reel_to", desired, dt)
+					return
+				# 球够大时不要从体外宫颈弹出，继续卡住等下一次往外拉。
+				if _link_catchable():
+					cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
+					depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
 					return
 			elif _try_prolapse_trigger(desired):
 				return
@@ -709,6 +744,33 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 	residual = lerpf(residual, target_res, clampf(dt * 2.2, 0.0, 1.0))
 	if cervix_pulse > 0.0:
 		cervix_pulse = maxf(cervix_pulse - dt * 3.5, 0.0)
+
+
+func _link_catchable() -> bool:
+	return through_cervix and radius() >= 0.0105 * 1.08
+
+
+func _reel_catch_ctx(blocked_out: float) -> Dictionary:
+	var ctx := _trigger_ctx()
+	# 慢速外拉也要能卡住：压力和被挡住的行程都算作拉力，不必再要求 0.16 m/s 的甩手。
+	var boosted := maxf(maxf(float(ctx.get("pull_force", 0.0)), blocked_out), cervix_pressure * 0.2)
+	if _link_catchable() and last_pull_speed > 0.0:
+		boosted = maxf(boosted, 0.03)
+	ctx["pull_force"] = boosted
+	return ctx
+
+
+func debug_reel_policy(ball_r: float, pull_speed: float, pull_force: float, pressure: float, on_link: bool) -> Dictionary:
+	var catchable := ball_r >= 0.0105 * 1.08
+	var force := maxf(pull_force, pressure * 0.2)
+	if on_link and catchable and pull_speed > 0.0:
+		force = maxf(force, 0.03)
+	var would_catch := catchable and (pull_speed >= 0.16 or force >= 0.03)
+	return {
+		"catchable": catchable,
+		"would_catch": would_catch,
+		"would_pop": (not would_catch) if not (on_link and catchable) else false,
+	}
 
 
 func _do_breakthrough(entering: bool, cerv: float, r: float) -> void:
@@ -748,7 +810,7 @@ func _sync_pose(dt: float) -> void:
 	var pos := opening + axis * depth + lateral
 	var z := axis
 	if _link_on():
-		pos = _link.call("point_at", depth)
+		pos = _link.call("point_at", depth) + lateral
 		z = _link.call("tangent_at", depth)
 	if jolt_time > 0.0 and dt > 0.0:
 		jolt_time = maxf(jolt_time - dt, 0.0)
@@ -784,6 +846,8 @@ func _apply_deform() -> void:
 			organs.call("clear_uterus_ball")
 		if organs.has_method("clear_canal_stir"):
 			organs.call("clear_canal_stir")
+		if organs.has_method("clear_canal_follow"):
+			organs.call("clear_canal_follow")
 		if organs.has_method("clear_uterus_straighten"):
 			organs.call("clear_uterus_straighten")
 		if organs.has_method("clear_fundus_lift"):
@@ -841,6 +905,7 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv if through_cervix else 0.0
 		_straighten = 0.0
 		_fundus_lift = 0.0
+		_push_canal_follow(opening_ab, axis_ab, lat_ab, mixv)
 		return
 	# 进入宫腔后撑开子宫和 UterusCavity。
 	uterus_distend = 0.0
@@ -861,6 +926,16 @@ func _apply_deform() -> void:
 	_apply_stir_and_straighten(opening_ab, axis_ab, cerv_s, r, mixv, lat_ab)
 
 
+func _push_canal_follow(opening_ab: Vector3, axis_ab: Vector3, lat_ab: Vector3, mixv: float) -> void:
+	if organs == null or not organs.has_method("set_canal_follow"):
+		return
+	# 持久跟随场：杆平移时阴道 / 子宫跟着走，停下也保持，直到杆回到中线。
+	if mixv > 0.05 and lat_ab.length() > 1e-6 and depth > 1e-4:
+		organs.call("set_canal_follow", lat_ab, opening_ab, axis_ab, maxf(depth, 0.001))
+	elif organs.has_method("clear_canal_follow"):
+		organs.call("clear_canal_follow")
+
+
 func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: float, r: float, mixv: float, lat_ab: Vector3) -> void:
 	if organs == null:
 		return
@@ -872,6 +947,8 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 				organs.call("clear_uterus_straighten")
 			if organs.has_method("clear_canal_stir"):
 				organs.call("clear_canal_stir")
+			if organs.has_method("clear_canal_follow"):
+				organs.call("clear_canal_follow")
 			_straighten = 0.0
 			_stir_world = Vector3.ZERO
 			return
@@ -899,6 +976,7 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 			organs.call("set_canal_stir", stir_ab, tip_ab, influence)
 		elif organs.has_method("clear_canal_stir"):
 			organs.call("clear_canal_stir")
+	_push_canal_follow(opening_ab, axis_ab, lat_ab, mixv)
 	# 进入宫腔后按深入程度把前倾子宫顶直，抽出时放松。宫颈闸门仍由 _apply_depth_gate 管。
 	var want := 0.0
 	if through_cervix and depth > cerv_s - r * 0.2:

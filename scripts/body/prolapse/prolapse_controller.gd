@@ -264,11 +264,33 @@ func point_in_prolapse_cavity(p: Vector3) -> Dictionary:
 			best_a = acc + L * tt
 		acc += L
 	var r := mass_radius_at(best_a)
+	var wall := float(params.wall) if params else 0.0032
+	var inner := maxf(r - wall, 0.0045)
 	out["along"] = best_a
 	out["radial"] = best_d
-	out["radius"] = r
+	out["radius"] = inner
 	out["toward_fundus"] = best_a > 0.001
-	out["inside"] = best_a > 0.001 and best_a < maxf(_U, 0.002) and best_d < r + 0.0015
+	# 宫颈口（a≈0）是开的：沿中线、半径小于内膜管就可以进入宫腔。
+	out["inside"] = best_a >= -0.002 and best_a < maxf(_U, 0.002) and best_d < inner + 0.0015
+	return out
+
+
+func debug_os_canal() -> Dictionary:
+	var out := {"open": false, "inner_r": 0.0, "os": Vector3.ZERO, "axis": Vector3.ZERO, "inside_ok": false}
+	if _model == null or not is_instance_valid(_model):
+		return out
+	if _model.has_method("os_inner_radius"):
+		out["inner_r"] = float(_model.call("os_inner_radius"))
+		out["open"] = bool(_model.call("os_is_open"))
+	if _model.has_method("os_center_ab") and _frame:
+		out["os"] = _frame * (_model.call("os_center_ab") as Vector3)
+	if not _x.is_empty() and _x.size() >= 2:
+		out["axis"] = (_x[1] - _x[0]).normalized()
+		# 从宫口外沿轴走进一段，应落在宫腔内。
+		var ax: Vector3 = out["axis"]
+		var probe: Vector3 = (out["os"] as Vector3) + ax * maxf(float(params.cervix_expose) * 0.55, 0.008)
+		var hit := point_in_prolapse_cavity(probe)
+		out["inside_ok"] = bool(hit.get("inside", false))
 	return out
 
 
@@ -1388,7 +1410,7 @@ func _update_model() -> void:
 		neck.append(inv * _x[_n - 1])
 		neck.append(inv * _O)
 		neck.append(inv * (_O + _Ain * 0.008))
-	_model.call("rebuild", _frame, nodes_ab, arcs, Callable(self, "mass_radius_at"), _U, float(params.cervix_expose), neck, float(params.neck_r), (inv.basis * _up).normalized())
+	_model.call("rebuild", _frame, nodes_ab, arcs, Callable(self, "mass_radius_at"), _U, float(params.cervix_expose), neck, float(params.neck_r), (inv.basis * _up).normalized(), float(params.wall))
 
 
 ## 外口：脱出物截面从里往外撑开（VulvaInserter）。

@@ -633,6 +633,14 @@ func setup(p_kind: String, frame: Transform3D, navel: Vector3, main_meshes: Arra
 			_mat.set_shader_parameter("is_gut", false)
 		_append_surface(m.mesh, navel, _raw_vis, _vis_nrm, _vis_uv, _vis_idx)
 	if _mat:
+		# 0.4.20：手术扯出的子宫 / 膀胱跟体内静态模型同一套颜色。
+		if kind == "uterus":
+			_mat.set_shader_parameter("base_color", Color(0.80, 0.48, 0.46, 1.0))
+		elif kind == "bladder":
+			_mat.set_shader_parameter("base_color", Color(0.90, 0.82, 0.80, 1.0))
+			_mat.set_shader_parameter("wet", 0.58)
+			_mat.set_shader_parameter("vessel_amp", 0.28)
+			_mat.set_shader_parameter("roughness", 0.38)
 		material_override = _mat
 		_mat.set_meta("soft_organ", kind)
 	_prepare_tube_mat()

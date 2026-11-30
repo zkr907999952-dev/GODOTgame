@@ -30,9 +30,20 @@ var _axis_ab: Vector3 = Vector3(0, 1, 0)
 var _up_ab: Vector3 = Vector3(0, 0, 1)
 var _open_ab: Vector3 = Vector3.ZERO
 var _canal_len: float = 0.055
-var _depth: float = 0.055
+var _depth: float = 0.0
 var _present: bool = false
 var _spread_drive: float = 0.0
+## 0.4.20 手动控制：初始在体外，拖插入深度，「放置」锁定，「插入/拔出」切换深度控制。
+var insert_depth: float = -0.02
+var depth_control: bool = true
+var _drag_depth := false
+var _drag_s0 := 0.0
+var _drag_d0 := 0.0
+const LIGHT_ENERGY := 0.50
+const LIGHT_RANGE := 0.15
+const LIGHT_ATTEN := 1.8
+const LIGHT_SPEC := 0.15
+const LIGHT_ANGLE := 28.0
 
 
 func setup(s: Node, o: Node, sk: Skeleton3D) -> void:
@@ -46,7 +57,7 @@ func is_present() -> bool:
 
 
 func is_inserted() -> bool:
-	return is_present() and (state == "inserted" or state == "closing" or state == "withdrawing")
+	return is_present() and (state == "inserted" or state == "held" or state == "closing" or state == "withdrawing")
 
 
 func is_ready() -> bool:
@@ -67,7 +78,7 @@ func max_angle() -> float:
 
 func set_opening_angle(deg: float) -> void:
 	target_angle = clampf(deg, 0.0, MAX_ANGLE)
-	if state == "inserted":
+	if state == "inserted" or state == "held":
 		angle = target_angle
 		_apply_jaws()
 		_push_deform()
@@ -79,13 +90,15 @@ func begin_insert() -> bool:
 	if not _refresh_canal():
 		return false
 	_ensure_node()
-	state = "inserting"
+	state = "held"
+	depth_control = true
+	insert_depth = -0.02
 	_anim_t = 0.0
 	angle = 0.0
 	target_angle = 0.0
 	_present = true
 	node.visible = true
-	_place_at(_start_ab)
+	_sync_depth_pose()
 	_apply_jaws()
 	_push_deform()
 	return true
@@ -96,9 +109,9 @@ func request_remove() -> bool:
 		return false
 	if state == "closing" or state == "withdrawing":
 		return true
-	if state == "inserting":
-		# 插入中途取出：先坐稳再收。直接改走撤回更干净。
-		state = "closing"
+	if state == "inserting" or state == "held":
+		# 未放置或插入中途取出：直接撤回。
+		state = "withdrawing"
 		_anim_t = 0.0
 		_hold_angle = angle
 		return true
@@ -115,6 +128,9 @@ func force_clear() -> void:
 	angle = 0.0
 	target_angle = 0.0
 	_spread_drive = 0.0
+	insert_depth = -0.02
+	depth_control = true
+	_drag_depth = false
 	if node and is_instance_valid(node):
 		node.visible = false
 		node.queue_free()
@@ -139,20 +155,25 @@ func step(dt: float) -> void:
 	if not _refresh_canal() and state != "withdrawing":
 		return
 	if state == "inserting":
+		# 保留旧动画路径，给仍走自动插入的调试调用用。
 		_anim_t = minf(1.0, _anim_t + dt / INSERT_SEC)
 		var u := _smooth(_anim_t)
-		_place_at(_start_ab.lerp(_seat_ab, u))
+		insert_depth = lerpf(-0.02, _full_insert_depth(), u)
+		_sync_depth_pose()
 		angle = 0.0
 		_apply_jaws()
 		_push_deform()
 		if _anim_t >= 1.0:
 			state = "inserted"
+			depth_control = false
+			insert_depth = _full_insert_depth()
 			angle = target_angle
+			_sync_depth_pose()
 			_apply_jaws()
 			_push_deform()
-	elif state == "inserted":
+	elif state == "held" or state == "inserted":
 		angle = target_angle
-		_place_at(_seat_ab)
+		_sync_depth_pose()
 		_apply_jaws()
 		_push_deform()
 	elif state == "closing":
@@ -160,17 +181,19 @@ func step(dt: float) -> void:
 		var u2 := _smooth(_anim_t)
 		angle = lerpf(_hold_angle, 0.0, u2)
 		target_angle = 0.0
-		_place_at(_seat_ab)
+		_sync_depth_pose()
 		_apply_jaws()
 		_push_deform()
 		if _anim_t >= 1.0:
 			state = "withdrawing"
 			_anim_t = 0.0
+			_drag_d0 = insert_depth
 	elif state == "withdrawing":
 		_anim_t = minf(1.0, _anim_t + dt / WITHDRAW_SEC)
 		var u3 := _smooth(_anim_t)
 		angle = 0.0
-		_place_at(_seat_ab.lerp(_start_ab, u3))
+		insert_depth = lerpf(_drag_d0, -0.04, u3)
+		_sync_depth_pose()
 		_apply_jaws()
 		_push_deform()
 		if _anim_t >= 1.0:
@@ -178,10 +201,21 @@ func step(dt: float) -> void:
 
 
 func debug_finish_anim() -> void:
-	if state == "inserting":
+	if not _present:
+		return
+	if state == "held" or state == "inserting" or state == "idle":
+		if not _refresh_canal() and _canal_len <= 0.01:
+			return
+		insert_depth = _full_insert_depth()
+		depth_control = false
+		state = "inserted"
 		_anim_t = 1.0
-		step(0.0)
-	elif state == "closing":
+		angle = target_angle
+		_sync_depth_pose()
+		_apply_jaws()
+		_push_deform()
+		return
+	if state == "closing":
 		_anim_t = 1.0
 		step(0.0)
 		if state == "withdrawing":
@@ -220,9 +254,8 @@ func _refresh_canal() -> bool:
 	_axis_ab = (d["axis_ab"] as Vector3).normalized()
 	_up_ab = (d["up_ab"] as Vector3).normalized()
 	_canal_len = float(d["length"])
-	# 变形深度 = 进入阴道的长度；叶片尖端停在宫颈稍前方，铰链留在体外。
-	var in_len := maxf(_canal_len - TIP_CLEARANCE, 0.03)
-	_depth = in_len
+	# 座位参考（完全插入时的铰链位置）；不要覆盖用户正在调的 insert_depth。
+	var in_len := _full_insert_depth()
 	_seat_ab = _open_ab - _axis_ab * (MeshFactory.BLADE_LEN - in_len)
 	_start_ab = _seat_ab - _axis_ab * START_EXTRA
 	# 拖拽 / 软位移：铰链跟着开口走，避免阴部被拖走时器械留在原地。
@@ -230,7 +263,7 @@ func _refresh_canal() -> bool:
 		var off: Vector3 = organs.call("soft_offset_ab", _open_ab)
 		_seat_ab += off
 		_start_ab += off
-	return _axis_ab.length() > 0.5 and _depth > 0.01
+	return _axis_ab.length() > 0.5
 
 
 func _place_at(hinge_ab: Vector3) -> void:
@@ -330,10 +363,12 @@ func _ensure_canal_light() -> void:
 	# 灯光沿局部 -Z；扩张器 +Z 指向宫颈，所以绕 Y 转 180° 往里照。
 	L.rotation = Vector3(0.0, PI, 0.0)
 	L.position = Vector3(0.0, 0.0, 0.02)
-	L.spot_range = 0.32
-	L.spot_angle = 32.0
+	L.spot_range = LIGHT_RANGE
+	L.spot_angle = LIGHT_ANGLE
+	L.spot_attenuation = LIGHT_ATTEN
 	L.light_color = Color(1.0, 0.93, 0.88)
-	L.light_energy = 2.4
+	L.light_energy = LIGHT_ENERGY
+	L.light_specular = LIGHT_SPEC
 	L.shadow_enabled = false
 	L.visible = false
 	node.add_child(L)
@@ -348,7 +383,111 @@ func _sync_canal_light(mixv: float) -> void:
 		return
 	var on := _present and state != "idle" and mixv > 0.05
 	L.visible = on
-	L.light_energy = 2.4 * clampf(mixv, 0.0, 1.0)
+	L.light_energy = LIGHT_ENERGY * clampf(mixv, 0.0, 1.0)
+	L.spot_range = LIGHT_RANGE
+	L.spot_attenuation = LIGHT_ATTEN
+	L.light_specular = LIGHT_SPEC
+	L.spot_angle = LIGHT_ANGLE
+
+
+func _full_insert_depth() -> float:
+	return maxf(_canal_len - TIP_CLEARANCE, 0.03)
+
+
+func _sync_depth_pose() -> void:
+	var full := _full_insert_depth()
+	insert_depth = clampf(insert_depth, -0.05, full)
+	# 还在体外时变形深度为 0，浅插入只撑开外口。
+	_depth = maxf(insert_depth, 0.0)
+	var hinge := _open_ab + _axis_ab * (insert_depth - MeshFactory.BLADE_LEN)
+	if organs and organs.has_method("soft_offset_ab"):
+		hinge += organs.call("soft_offset_ab", _open_ab)
+	_place_at(hinge)
+
+
+func place() -> void:
+	if not is_present():
+		return
+	depth_control = false
+	state = "inserted"
+	_sync_depth_pose()
+	_apply_jaws()
+	_push_deform()
+
+
+func toggle_depth_control() -> void:
+	if not is_present():
+		return
+	depth_control = not depth_control
+	if depth_control:
+		state = "held"
+	else:
+		state = "inserted"
+	_sync_depth_pose()
+	_apply_jaws()
+	_push_deform()
+
+
+func is_depth_control() -> bool:
+	return depth_control and is_present()
+
+
+func _project_along(origin: Vector3, dir: Vector3) -> float:
+	if organs == null or not organs.has_method("abdomen_frame"):
+		return insert_depth
+	var fr: Transform3D = organs.call("abdomen_frame")
+	var o: Vector3 = fr * _open_ab
+	var ax := (fr.basis * _axis_ab).normalized()
+	var d := dir.normalized()
+	var w0 := origin - o
+	var c := d.dot(ax)
+	var den := 1.0 - c * c
+	var t := 0.0
+	if absf(den) >= 1e-6:
+		t = (c * w0.dot(ax) - w0.dot(d)) / den
+	t = maxf(t, 0.0)
+	var p := origin + d * t
+	return (p - o).dot(ax)
+
+
+func begin_depth_drag(origin: Vector3, dir: Vector3) -> bool:
+	if not is_present() or not depth_control:
+		return false
+	_drag_depth = true
+	_drag_d0 = insert_depth
+	_drag_s0 = _project_along(origin, dir)
+	return true
+
+
+func update_depth_drag(origin: Vector3, dir: Vector3) -> void:
+	if not _drag_depth:
+		return
+	var s := _project_along(origin, dir)
+	insert_depth = _drag_d0 + (s - _drag_s0)
+	_sync_depth_pose()
+	_apply_jaws()
+	_push_deform()
+
+
+func end_depth_drag() -> void:
+	_drag_depth = false
+
+
+func debug_canal_light() -> Dictionary:
+	_ensure_canal_light()
+	var out := {"energy": 0.0, "range": 0.0, "attenuation": 0.0, "specular": 0.0, "angle": 0.0, "visible": false}
+	if node == null:
+		return out
+	var L := node.get_node_or_null("CanalLight") as SpotLight3D
+	if L == null:
+		return out
+	out["energy"] = L.light_energy
+	out["range"] = L.spot_range
+	out["attenuation"] = L.spot_attenuation
+	out["specular"] = L.light_specular
+	out["angle"] = L.spot_angle
+	out["visible"] = L.visible
+	return out
 
 
 func _smooth(t: float) -> float:

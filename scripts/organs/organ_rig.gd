@@ -104,6 +104,12 @@ var _dilate_s0: float = 0.0
 var _dilate_s1: float = 0.0
 var _stir_off: Vector3 = Vector3.ZERO
 var _stir_p: Vector4 = Vector4.ZERO
+var _follow_o: Vector4 = Vector4.ZERO
+var _follow_ax: Vector3 = Vector3.ZERO
+var _follow_off: Vector3 = Vector3.ZERO
+var _cervix_os: Vector4 = Vector4.ZERO
+var _cervix_ax: Vector3 = Vector3.ZERO
+var _cervix_p: Vector4 = Vector4.ZERO
 var _uter_str: float = 0.0
 var _uter_str_pivot: Vector3 = Vector3.ZERO
 var _uter_str_from: Vector3 = Vector3.ZERO
@@ -516,6 +522,28 @@ func uterus_shell_wall() -> float:
 	return maxf(wall, 0.0035)
 
 
+func vagina_shell_wall() -> float:
+	var wall := 0.0035
+	if meta.get("vagina") is Dictionary:
+		var vg: Dictionary = meta["vagina"]
+		if vg.has("wall_m"):
+			wall = maxf(float(vg.get("wall_m", wall)), 0.003)
+	return maxf(wall, 0.0035)
+
+
+func vertex_shell_at(p_ab: Vector3, origin_ab: Vector3, axis_ab: Vector3, n_ab: Vector3, classify: bool, wall: float) -> float:
+	var w := maxf(wall, 0.0)
+	if not classify:
+		return w
+	if axis_ab.length_squared() < 1e-10 or n_ab.length_squared() < 1e-10:
+		return 0.0
+	var ax := axis_ab.normalized()
+	var radial := (p_ab - origin_ab) - ax * (p_ab - origin_ab).dot(ax)
+	if radial.length_squared() < 1e-10:
+		return 0.0
+	return maxf(w, 0.0035) if n_ab.dot(radial) > 0.0 else 0.0
+
+
 func dilate_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
 	# 与 shader dilate_offset 同一公式，给穿模检测用。
 	var mixv := maxf(_dilate_p.x, 0.0)
@@ -546,7 +574,7 @@ func dilate_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
 	if target <= 1e-6:
 		return Vector3.ZERO
 	target += shell_wall
-	var push := smooth_push(pr, target, 0.004)
+	var push := smooth_push(pr, target, 0.012)
 	if push <= 0.0:
 		return Vector3.ZERO
 	var mix_eff := mixv if mixv > 0.001 else 1.0
@@ -594,7 +622,7 @@ func uterus_ball_offset_at(p: Vector3, wall_override: float = -1.0) -> Vector3:
 		var tt := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-8), 0.0, 1.0)
 		var q := a + ab * tt
 		d = p - q
-		var kball := 1.0 - smoothstep(0.0, maxf(R, 0.004), tt * slen)
+		var kball := 1.0 - smoothstep(0.0, maxf(R, 0.010), tt * slen)
 		need = lerpf(shaft, R, kball)
 	else:
 		d = p - c
@@ -607,7 +635,7 @@ func uterus_ball_offset_at(p: Vector3, wall_override: float = -1.0) -> Vector3:
 	if dist < 1e-6:
 		var fb := ax * need * 0.25 if ax.length_squared() > 1e-10 else Vector3(0, need * 0.25, 0)
 		return fb * mixv
-	var push := smooth_push(dist, need, 0.008)
+	var push := smooth_push(dist, need, 0.014)
 	if push <= 0.0:
 		return Vector3.ZERO
 	return (d / dist) * push * mixv
@@ -640,13 +668,167 @@ func canal_stir_offset() -> Vector3:
 	return _stir_off
 
 
-func canal_stir_offset_at(p_ab: Vector3) -> Vector3:
-	var R := _stir_p.w
-	if R <= 1e-5 or _stir_off.length_squared() < 1e-12:
+func set_canal_follow(offset_ab: Vector3, opening_ab: Vector3, axis_ab: Vector3, tip_depth: float) -> void:
+	if offset_ab.length_squared() < 1e-12 or tip_depth <= 1e-5:
+		clear_canal_follow()
+		return
+	_follow_off = offset_ab
+	_follow_ax = axis_ab.normalized() if axis_ab.length_squared() > 1e-8 else Vector3(0, 1, 0)
+	_follow_o = Vector4(opening_ab.x, opening_ab.y, opening_ab.z, maxf(tip_depth, 0.0))
+	_push_dilate_uniforms()
+
+
+func clear_canal_follow() -> void:
+	_follow_off = Vector3.ZERO
+	_follow_ax = Vector3.ZERO
+	_follow_o = Vector4.ZERO
+	_push_dilate_uniforms()
+
+
+func canal_follow_offset() -> Vector3:
+	return _follow_off
+
+
+func canal_follow_offset_at(p_ab: Vector3) -> Vector3:
+	var tip := _follow_o.w
+	if tip <= 1e-5 or _follow_off.length_squared() < 1e-12:
 		return Vector3.ZERO
-	var d := p_ab - Vector3(_stir_p.x, _stir_p.y, _stir_p.z)
-	var k := exp(-d.length_squared() / (R * R))
-	return _stir_off * k
+	var ax := _follow_ax
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var origin := Vector3(_follow_o.x, _follow_o.y, _follow_o.z)
+	var s := (p_ab - origin).dot(ax)
+	var w := 0.0
+	if s <= 0.0:
+		w = 0.0
+	elif s >= tip:
+		w = 1.0
+	else:
+		var u := s / tip
+		w = u * u * (3.0 - 2.0 * u)
+	var mid := origin + ax * clampf(s, 0.0, tip)
+	var rad := (p_ab - mid).length()
+	var rw := 1.0 - smoothstep(0.070, 0.130, rad)
+	return _follow_off * w * rw
+
+
+func canal_stir_offset_at(p_ab: Vector3) -> Vector3:
+	var off := canal_follow_offset_at(p_ab)
+	var R := _stir_p.w
+	if R > 1e-5 and _stir_off.length_squared() >= 1e-12:
+		var d := p_ab - Vector3(_stir_p.x, _stir_p.y, _stir_p.z)
+		var k := exp(-d.length_squared() / (R * R))
+		off += _stir_off * k
+	return off
+
+
+func sync_cervix_canal() -> void:
+	# 休息网格在宫颈口收成尖点；撑开一条最短宫颈管，让宫腔在断面上连到阴道。
+	var canal: Dictionary = vagina_canal() if has_method("vagina_canal") else {}
+	var cerv: Vector3 = canal.get("cervix_ab", Vector3.ZERO)
+	var ax: Vector3 = canal.get("axis_ab", Vector3(0, 1, 0))
+	if cerv.length_squared() < 1e-12 or ax.length_squared() < 1e-10:
+		_cervix_os = Vector4.ZERO
+		_cervix_ax = Vector3.ZERO
+		_cervix_p = Vector4.ZERO
+		return
+	var r := 0.0035
+	if meta.get("uterus_cavity") is Dictionary:
+		var osr := float((meta["uterus_cavity"] as Dictionary).get("os_radius_m", 0.0))
+		if osr > 1e-4:
+			r = clampf(osr * 0.65, 0.0028, 0.0045)
+	_cervix_os = Vector4(cerv.x, cerv.y, cerv.z, r)
+	_cervix_ax = ax.normalized()
+	_cervix_p = Vector4(0.012, 0.016, 1.0, 0.0)
+	_push_dilate_uniforms()
+
+
+func cervix_canal_offset_at(p_ab: Vector3, n_ab: Vector3 = Vector3.ZERO, classify: bool = false) -> Vector3:
+	var R := _cervix_os.w
+	var mixv := _cervix_p.z
+	if R <= 1e-6 or mixv <= 0.001:
+		return Vector3.ZERO
+	var ax := _cervix_ax
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var o := Vector3(_cervix_os.x, _cervix_os.y, _cervix_os.z)
+	var v := p_ab - o
+	var s := v.dot(ax)
+	var smin := -maxf(_cervix_p.x, 0.006)
+	var smax := maxf(_cervix_p.y, 0.008)
+	if s < smin - 0.008 or s > smax + 0.010:
+		return Vector3.ZERO
+	var along_w := smoothstep(smin - 0.006, smin + 0.002, s) * (1.0 - smoothstep(smax - 0.002, smax + 0.008, s))
+	if along_w < 0.01:
+		return Vector3.ZERO
+	var radial := v - ax * s
+	var pr := radial.length()
+	var rdir := radial / pr if pr > 1e-6 else ax.cross(Vector3.RIGHT if absf(ax.x) < 0.9 else Vector3.UP).normalized()
+	var wall := vertex_shell_at(p_ab, o, ax, n_ab, classify, vagina_shell_wall() if classify else 0.0)
+	var target := R + wall
+	var push := smooth_push(pr, target, 0.010)
+	if push <= 0.0:
+		return Vector3.ZERO
+	return rdir * push * mixv * along_w
+
+
+func debug_cervix_canal_open() -> Dictionary:
+	# 沿通道轴从宫腔穿过宫颈口到阴道，看休息+宫颈管变形后中线附近是否留着通路。
+	var out := {"ok": false, "min_r": 0.0, "n": 0, "blocked": 0, "r_os": 0.0}
+	var canal: Dictionary = vagina_canal() if has_method("vagina_canal") else {}
+	if canal.is_empty() or _cervix_os.w <= 1e-6:
+		return out
+	sync_cervix_canal()
+	var o := Vector3(_cervix_os.x, _cervix_os.y, _cervix_os.z)
+	var ax := _cervix_ax.normalized()
+	var samples := PackedFloat32Array()
+	for i in 11:
+		var s := lerpf(-0.010, 0.014, float(i) / 10.0)
+		# 在轴上取一点，看变形后该截面最小内半径（内膜/阴道顶点）
+		var rmin := 99.0
+		var n := 0
+		for kind in ["uterus_cavity", "vagina"]:
+			var arr: Array = viscera_meshes(kind) if has_method("viscera_meshes") else []
+			for mi in arr:
+				if not (mi is MeshInstance3D) or (mi as MeshInstance3D).mesh == null:
+					continue
+				var mesh: Mesh = (mi as MeshInstance3D).mesh
+				for si in mesh.get_surface_count():
+					var a2 = mesh.surface_get_arrays(si)
+					if a2.is_empty() or a2[Mesh.ARRAY_VERTEX] == null:
+						continue
+					var P: PackedVector3Array = a2[Mesh.ARRAY_VERTEX]
+					var l2w: Transform3D = (mi as MeshInstance3D).global_transform
+					var xf: Transform3D = _frame if _frame != null else Transform3D.IDENTITY
+					for j in P.size():
+						var pab: Vector3 = xf.affine_inverse() * (l2w * P[j])
+						pab += cervix_canal_offset_at(pab)
+						pab += speculum_offset_ab(pab) if has_method("speculum_offset_ab") else Vector3.ZERO
+						var along := (pab - o).dot(ax)
+						if absf(along - s) > 0.003:
+							continue
+						var pr := ((pab - o) - ax * along).length()
+						rmin = minf(rmin, pr)
+						n += 1
+		if n >= 4:
+			samples.append(rmin)
+			if absf(s) < 0.003:
+				out["r_os"] = rmin
+	if samples.is_empty():
+		return out
+	var mn := 99.0
+	var blocked := 0
+	for r in samples:
+		mn = minf(mn, r)
+		if r < 0.0015:
+			blocked += 1
+	out["min_r"] = mn
+	out["n"] = samples.size()
+	out["blocked"] = blocked
+	out["ok"] = blocked == 0 and mn >= 0.0020 and float(out["r_os"]) >= 0.0020
+	return out
 
 
 func set_uterus_straighten(amount: float, pivot_ab: Vector3, from_ab: Vector3, to_ab: Vector3, length_m: float = 0.06) -> void:
@@ -776,6 +958,8 @@ func fundus_lift() -> float:
 func _deformed_uterus_ab(p_ab: Vector3, cavity: bool) -> Vector3:
 	var q := p_ab
 	q += uterus_straighten_offset_at(q) if has_method("uterus_straighten_offset_at") else Vector3.ZERO
+	q += canal_stir_offset_at(q)
+	q += cervix_canal_offset_at(q)
 	q += uterus_ball_offset_at(q, 0.0 if cavity else -1.0)
 	q += fundus_lift_offset_at(q)
 	return q
@@ -1033,10 +1217,170 @@ func speculum_offset_ab(p_ab: Vector3) -> Vector3:
 	var yu := v.dot(up)
 	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
 	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
-	if e >= 0.0:
+	var wall := vertex_shell_at(p_ab, o, ax, Vector3.ZERO, false, 0.0)
+	# 调用方可先设 _spec_shell / 用法线；默认 0 表示按当前网格 shell。见 speculum_offset_ab_n。
+	if e >= wall:
 		return Vector3.ZERO
 	var hit: Vector2 = Envelope.stadium_project(xu, yu, rx, ry, cr, 1.0)
-	return (side * (hit.x - xu) + up * (hit.y - yu)) * mixv * along_w
+	var g := hit - Vector2(xu, yu)
+	if g.length_squared() < 1e-12:
+		return Vector3.ZERO
+	g = g.normalized()
+	var push := wall - e
+	return (side * g.x + up * g.y) * push * mixv * along_w
+
+
+
+func speculum_offset_ab_n(p_ab: Vector3, n_ab: Vector3, classify: bool = true, wall: float = -1.0) -> Vector3:
+	# 与着色器同一套：内膜推到叶片截面，外膜再向外加壁厚。
+	var base := speculum_offset_ab(p_ab)
+	# Recompute with wall: call internal by temporarily using vertex_shell.
+	var depth := _spec_o.w
+	if depth <= 0.0:
+		return Vector3.ZERO
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var w := vagina_shell_wall() if wall < 0.0 else wall
+	var use := vertex_shell_at(p_ab, o, ax, n_ab, classify, w)
+	# Fall back to re-evaluating SDF with target_e = use. Duplicate of speculum_offset_ab with wall.
+	return _speculum_offset_ab_wall(p_ab, use)
+
+
+func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
+	var depth := _spec_o.w
+	if depth <= 0.0:
+		return Vector3.ZERO
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
+	up = up - ax * up.dot(ax)
+	if up.length_squared() < 1e-10:
+		return Vector3.ZERO
+	up = up.normalized()
+	var side := ax.cross(up)
+	if side.length_squared() < 1e-10:
+		return Vector3.ZERO
+	side = side.normalized()
+	var half_tip := maxf(_spec_d.w, 0.002)
+	var half_side := maxf(_spec_u.w, 0.008)
+	var mixv := clampf(_spec_m.x, 0.0, 1.0)
+	var half_closed := maxf(_spec_m.y, 0.002)
+	var cr := _spec_m.z
+	if cr < 1e-5:
+		cr = 0.004
+	var v := p_ab - o
+	var ss := v.dot(ax)
+	var smin := -0.045
+	var smax := depth + 0.014
+	if ss < smin - 0.012 or ss > smax + 0.025:
+		return Vector3.ZERO
+	var along_w := smoothstep(smin - 0.008, smin, ss) * (1.0 - smoothstep(smax, smax + 0.02, ss))
+	if along_w < 0.01:
+		return Vector3.ZERO
+	var along := clampf(ss / maxf(depth, 1e-4), 0.0, 1.0)
+	var ry := lerpf(half_closed, half_tip, along)
+	var rx := half_side * lerpf(1.0, 0.85, along)
+	cr = minf(cr, minf(rx, ry) - 0.0004)
+	var xu := v.dot(side)
+	var yu := v.dot(up)
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
+	if e >= wall:
+		return Vector3.ZERO
+	var hit: Vector2 = Envelope.stadium_project(xu, yu, rx, ry, cr, 1.0)
+	var g := hit - Vector2(xu, yu)
+	if g.length_squared() < 1e-12:
+		return Vector3.ZERO
+	g = g.normalized()
+	return (side * g.x + up * g.y) * (wall - e) * mixv * along_w
+
+
+func debug_speculum_wall_min() -> Dictionary:
+	# 扩张后阴道内外壁沿径向的最小间距（休息网格 + 扩张器位移）。
+	var out := {"ok": false, "wall_min": 99.0, "n_in": 0, "n_out": 0, "samples": 0}
+	var meshes: Array = viscera_meshes("vagina") if has_method("viscera_meshes") else []
+	if meshes.is_empty() or _spec_o.w <= 0.0:
+		return out
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return out
+	ax = ax.normalized()
+	var wall := vagina_shell_wall()
+	var bins := 8
+	var inn: PackedFloat32Array = PackedFloat32Array()
+	var outt: PackedFloat32Array = PackedFloat32Array()
+	inn.resize(bins)
+	outt.resize(bins)
+	var ic: PackedInt32Array = PackedInt32Array()
+	var oc: PackedInt32Array = PackedInt32Array()
+	ic.resize(bins)
+	oc.resize(bins)
+	for b in bins:
+		inn[b] = 0.0
+		outt[b] = 0.0
+		ic[b] = 0
+		oc[b] = 0
+	if _frame == null:
+		return out
+	var xf: Transform3D = _frame
+	for mi in meshes:
+		if not (mi is MeshInstance3D) or (mi as MeshInstance3D).mesh == null:
+			continue
+		var mesh: Mesh = (mi as MeshInstance3D).mesh
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr.size() > Mesh.ARRAY_NORMAL and arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			var l2w: Transform3D = (mi as MeshInstance3D).global_transform
+			for i in P.size():
+				var pw: Vector3 = l2w * P[i]
+				var pab: Vector3 = xf.affine_inverse() * pw
+				var n_ab := Vector3.ZERO
+				if N.size() == P.size():
+					n_ab = (xf.basis.inverse() * (l2w.basis * N[i])).normalized()
+				var off := speculum_offset_ab_n(pab, n_ab, true, wall)
+				var q := pab + off
+				var s := (q - o).dot(ax)
+				if s < -0.02 or s > _spec_o.w + 0.01:
+					continue
+				var radial := (q - o) - ax * s
+				var r := radial.length()
+				var bi := int(clampf(s / maxf(_spec_o.w, 0.01) * float(bins), 0.0, float(bins - 1)))
+				var is_out := n_ab.length_squared() > 1e-8 and n_ab.dot(radial) > 0.0
+				if is_out:
+					outt[bi] += r
+					oc[bi] += 1
+				else:
+					inn[bi] += r
+					ic[bi] += 1
+	var wmin := 99.0
+	var samp := 0
+	var nin := 0
+	var nout := 0
+	for b2 in bins:
+		nin += int(ic[b2])
+		nout += int(oc[b2])
+		if int(ic[b2]) < 3 or int(oc[b2]) < 3:
+			continue
+		var ri := inn[b2] / float(ic[b2])
+		var ro := outt[b2] / float(oc[b2])
+		wmin = minf(wmin, ro - ri)
+		samp += 1
+	out["n_in"] = nin
+	out["n_out"] = nout
+	out["samples"] = samp
+	out["wall_min"] = wmin
+	out["ok"] = samp > 0 and wmin >= 0.002
+	return out
 
 
 func _dilate_shown_vec4s() -> PackedVector4Array:
@@ -1060,6 +1404,12 @@ func _push_dilate_uniforms() -> void:
 		m.set_shader_parameter("dilate_lat", _dilate_lat)
 		m.set_shader_parameter("stir_off", _stir_off)
 		m.set_shader_parameter("stir_p", _stir_p)
+		m.set_shader_parameter("follow_o", _follow_o)
+		m.set_shader_parameter("follow_ax", _follow_ax)
+		m.set_shader_parameter("follow_off", _follow_off)
+		m.set_shader_parameter("cervix_os", _cervix_os)
+		m.set_shader_parameter("cervix_ax", _cervix_ax)
+		m.set_shader_parameter("cervix_p", _cervix_p)
 		m.set_shader_parameter("uter_str", _uter_str)
 		m.set_shader_parameter("uter_str_pivot", _uter_str_pivot)
 		m.set_shader_parameter("uter_str_from", _uter_str_from)
@@ -1086,8 +1436,16 @@ func _push_dilate_uniforms() -> void:
 		var kind := str(mi.get_meta("organ_kind", ""))
 		var is_cavity := kind == "uterus_cavity" or bool(mi.get_meta("is_cavity", false))
 		var is_ut := kind == "uterus" or is_cavity or bool(mi.get_meta("is_uterus", false))
-		# 通道扩张（dilate）也要分内外壁：外膜 = 内膜半径 + 壁厚，内壁不会膨胀超过外壁。
-		mat.set_shader_parameter("shell_wall", uterus_shell_wall() if (kind == "uterus" and not is_cavity) else 0.0)
+		# 通道扩张 / 扩张器：外膜 = 内膜半径 + 壁厚。阴道是一张含内外表面的网格，按法线分类。
+		var wall_u := 0.0
+		var classify := 0.0
+		if kind == "uterus" and not is_cavity:
+			wall_u = uterus_shell_wall()
+		elif kind == "vagina":
+			wall_u = vagina_shell_wall()
+			classify = 1.0
+		mat.set_shader_parameter("shell_wall", wall_u)
+		mat.set_shader_parameter("shell_classify", classify)
 		if not is_ut or _uter_ball.w <= 1e-6:
 			mat.set_shader_parameter("uter_ball", Vector4.ZERO)
 			mat.set_shader_parameter("uter_ball_p", Vector4.ZERO)
@@ -1380,7 +1738,15 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 		return Vector3.ZERO
 	# 与 organ.gdshader 顺序接近：搅动 → 扩张 → 宫体胶囊 → 宫底顶起 → 脱垂撑开。
 	off += canal_stir_offset_at(l)
-	off += dilate_offset_at(l + off, uterus_shell_wall() if kind == "uterus" else 0.0)
+	if has_method("speculum_offset_ab"):
+		off += speculum_offset_ab(l + off)
+	off += cervix_canal_offset_at(l + off)
+	var wall := 0.0
+	if kind == "uterus":
+		wall = uterus_shell_wall()
+	elif kind == "vagina":
+		wall = vagina_shell_wall()
+	off += dilate_offset_at(l + off, wall)
 	if kind == "uterus" or kind == "uterus_cavity":
 		off += uterus_ball_offset_at(l + off)
 	off += fundus_lift_offset_at(l + off)
@@ -3177,6 +3543,7 @@ func step(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_tick_dilate_recoil(dt)
+	sync_cervix_canal()
 	if frozen:
 		_apply_organ_visibility()
 		_update_frame()
@@ -4103,9 +4470,19 @@ func _build_organs() -> bool:
 			if ln.find("vagin") >= 0 or ln.find("vulva") >= 0 or ln.find("labia") >= 0 or ln.find("endometr") >= 0:
 				# 阴道 / 外阴 / 子宫内壁：从过饱和红收成自然黏膜粉
 				c = c.lerp(Color(0.81, 0.60, 0.57), 0.55)
+			if ln.find("uterus") >= 0 and ln.find("endometr") < 0 and ln.find("cavity") < 0:
+				# 0.4.20：体内静态子宫改成和脱垂子宫接近的肉粉色（不再是包装里的深红）。
+				c = Color(0.80, 0.48, 0.46, 1.0)
+			elif ln.find("vessie") >= 0 or ln.find("bladder") >= 0:
+				# 真实膀胱：淡粉偏米白的肉粉色，略湿润，带细微血管。
+				c = Color(0.90, 0.82, 0.80, 1.0)
+				mat.set_shader_parameter("wet", 0.58)
+				mat.set_shader_parameter("vessel_amp", 0.28)
+				mat.set_shader_parameter("roughness", 0.38)
 			mat.set_shader_parameter("use_tex", false)
 			mat.set_shader_parameter("base_color", c)
-			mat.set_shader_parameter("roughness", 0.42)
+			if not (ln.find("vessie") >= 0 or ln.find("bladder") >= 0):
+				mat.set_shader_parameter("roughness", 0.42)
 		mat.set_shader_parameter("strike_k", 1.0 if is_gut else 0.4)
 		var is_uter := (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0
 		if not is_uter and not is_gut and _uterus_aabb.size.length() > 1e-4:

@@ -40,6 +40,8 @@ var _btn_spec_remove: Button
 var _speculum_box: VBoxContainer
 var _speculum_slider: HSlider
 var _speculum_value: Label
+var _btn_spec_place: Button
+var _btn_spec_depth: Button
 var _organ_target_label: Label
 var _surgery_hint_label: Label
 var _surgery_hint_t: float = 0.0
@@ -4328,6 +4330,18 @@ func _build_surgery_ui(root: Control) -> void:
 	_speculum_slider.custom_minimum_size = Vector2(240, 22)
 	_speculum_slider.value_changed.connect(_on_speculum_angle)
 	_speculum_box.add_child(_speculum_slider)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	_btn_spec_place = _make_chrome_button("放置")
+	_btn_spec_place.name = "SpeculumPlaceButton"
+	_btn_spec_place.pressed.connect(_on_speculum_place)
+	btn_row.add_child(_btn_spec_place)
+	_btn_spec_depth = _make_chrome_button("插入/拔出")
+	_btn_spec_depth.name = "SpeculumDepthButton"
+	_btn_spec_depth.toggle_mode = true
+	_btn_spec_depth.pressed.connect(_on_speculum_depth_toggle)
+	btn_row.add_child(_btn_spec_depth)
+	_speculum_box.add_child(btn_row)
 	root.add_child(_speculum_box)
 
 	_organ_target_label = Label.new()
@@ -4634,6 +4648,18 @@ func _on_speculum_angle(v: float) -> void:
 		_speculum_value.text = "%.0f°" % v
 
 
+func _on_speculum_place() -> void:
+	var s := _surgery()
+	if s and s.has_method("place_speculum"):
+		s.call("place_speculum")
+
+
+func _on_speculum_depth_toggle() -> void:
+	var s := _surgery()
+	if s and s.has_method("toggle_speculum_depth_control"):
+		s.call("toggle_speculum_depth_control")
+
+
 func _on_forceps_mode(m: String) -> void:
 	var s := _surgery()
 	if s and s.has_method("set_forceps_mode"):
@@ -4882,23 +4908,33 @@ func _refresh_vagina_ui() -> void:
 	if _btn_spec_remove:
 		_btn_spec_remove.visible = tool == "speculum" and spec_in
 	if _speculum_box:
-		_speculum_box.visible = tool == "speculum" and spec_ready
+		_speculum_box.visible = tool == "speculum" and spec_in
 		var bar_y := st + (104.0 if touch_ui else 92.0)
 		_speculum_box.position = Vector2(sl, bar_y)
 		if touch_ui and _speculum_slider:
 			_speculum_slider.custom_minimum_size = Vector2(280, 32)
-		if spec_ready and _speculum_slider and s.has_method("speculum_angle"):
+		if spec_in and _speculum_slider and s.has_method("speculum_angle"):
 			var ang := float(s.call("speculum_angle"))
 			if absf(_speculum_slider.value - ang) > 0.25:
 				_speculum_slider.set_value_no_signal(ang)
 			if _speculum_value:
 				_speculum_value.text = "%.0f°" % ang
+		var depth_on := s != null and s.has_method("is_speculum_depth_control") and bool(s.call("is_speculum_depth_control"))
+		if _btn_spec_place:
+			_btn_spec_place.visible = true
+			_btn_spec_place.disabled = not spec_in
+		if _btn_spec_depth:
+			_btn_spec_depth.visible = true
+			_btn_spec_depth.disabled = not spec_in
+			if _btn_spec_depth.toggle_mode:
+				_btn_spec_depth.set_pressed_no_signal(depth_on)
+			_style_button(_btn_spec_depth, depth_on)
 
 	if _ball_box:
 		_ball_box.visible = tool == "ball_rod"
 		var bar_yb := st + (104.0 if touch_ui else 92.0)
 		if _speculum_box and _speculum_box.visible:
-			bar_yb += 48.0
+			bar_yb += 96.0
 		_ball_box.position = Vector2(sl, bar_yb)
 		if touch_ui and _ball_slider:
 			_ball_slider.custom_minimum_size = Vector2(280, 32)
@@ -4909,7 +4945,7 @@ func _refresh_vagina_ui() -> void:
 				_ball_slider.set_value_no_signal(mm)
 			if _ball_value:
 				_ball_value.text = "%.0f mm" % mm
-	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (48.0 if _speculum_box and _speculum_box.visible else 0.0))
+	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))
 
 
 const PROLAPSE_GRADE_TEXT := ["", "I 度 · 宫颈下移", "II 度 · 宫颈到达阴道口", "III 度 · 宫颈脱出", "IV 度 · 子宫完全脱出"]

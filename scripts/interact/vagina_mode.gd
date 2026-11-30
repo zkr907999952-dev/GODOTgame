@@ -344,6 +344,12 @@ func begin_tool_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 	if not active:
 		return false
 	_prol_drag = false
+	_spec_drag = false
+	# 0.4.20：扩张器在「插入深度控制」时优先拖深度。
+	if surgery and surgery.has_method("is_speculum_depth_control") and bool(surgery.call("is_speculum_depth_control")):
+		if surgery.has_method("begin_speculum_depth_drag") and bool(surgery.call("begin_speculum_depth_drag", origin, dir)):
+			_spec_drag = true
+			return true
 	# 0.4.12：球卡在宫颈里时先交给球杆（拖球 = 拖子宫）；否则点中体外脱出物 = 用手拖子宫。
 	var caught := _controller != null and is_instance_valid(_controller) and _controller.has_method("is_caught") and bool(_controller.call("is_caught"))
 	if not caught and begin_prolapse_drag(origin, dir):
@@ -356,6 +362,10 @@ func begin_tool_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 
 
 func update_tool_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> void:
+	if _spec_drag:
+		if surgery and surgery.has_method("update_speculum_depth_drag"):
+			surgery.call("update_speculum_depth_drag", origin, dir)
+		return
 	if _prol_drag:
 		update_prolapse_drag(origin, dir)
 		return
@@ -364,6 +374,11 @@ func update_tool_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> void:
 
 
 func end_tool_drag() -> void:
+	if _spec_drag:
+		if surgery and surgery.has_method("end_speculum_depth_drag"):
+			surgery.call("end_speculum_depth_drag")
+		_spec_drag = false
+		return
 	if _prol_drag:
 		end_prolapse_drag()
 		return
@@ -373,6 +388,7 @@ func end_tool_drag() -> void:
 
 # ------------------------------------------------------------------ 0.4.12 用手拖脱出的子宫
 var _prol_drag := false
+var _spec_drag := false
 var _prol_plane_p := Vector3.ZERO
 var _prol_grab_off := Vector3.ZERO
 

@@ -28,7 +28,12 @@ varying float v_s;
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
+
+	{
+		vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
+		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
+	}
+	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
 	off += prolapse_offset4(l + off).xyz;
 	off += canal_stretch(l + off);
 	off += fundus_lift_offset(l + off);
@@ -61,7 +66,7 @@ vec3 tissue_color(int id) {
 	if (id == 1) return vec3(0.95, 0.86, 0.62);
 	if (id == 2) return vec3(0.72, 0.28, 0.32);
 	if (id == 3) return vec3(0.91, 0.55, 0.60);
-	if (id == 4) return vec3(0.70, 0.30, 0.40);
+	if (id == 4) return vec3(0.80, 0.48, 0.46);
 	if (id == 5) return vec3(0.45, 0.16, 0.22);
 	if (id == 6) return vec3(0.78, 0.82, 0.86);
 	return cap_color.rgb;

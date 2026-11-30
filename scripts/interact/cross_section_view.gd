@@ -354,6 +354,12 @@ func _rebuild_copies() -> void:
 			for m in [rec["cut"], rec["cap"]]:
 				(m as ShaderMaterial).set_shader_parameter("stylize_layers", 0.0)
 	_prol_built = pc != null
+	# 手术取出的柔体子宫：原子宫已隐藏，断面要拷贝悬挂的柔体，否则宫腔区域填充会空缺或错乱。
+	var so_ex := _extracted_uterus_mi()
+	if so_ex:
+		_add_copy(so_ex, 4, "extracted_uterus")
+		(_copies[_copies.size() - 1] as Dictionary)["no_deform"] = true
+	_extracted_built = so_ex != null
 	# 金属棒（刚体，不套器官变形；随源节点每帧变换，剖切面不跟着棒走）。
 	var rod := organs.get_node_or_null("BallRod")
 	if rod:
@@ -369,6 +375,24 @@ func _rebuild_copies() -> void:
 
 
 var _prol_built := false
+var _extracted_built := false
+
+
+func _surgery_of() -> Node:
+	if organs and organs.has_method("_surgery"):
+		return organs.call("_surgery")
+	return null
+
+
+func _extracted_uterus_mi() -> MeshInstance3D:
+	var surg := _surgery_of()
+	if surg == null or not surg.has_method("soft_organ"):
+		return null
+	var so = surg.call("soft_organ", "uterus")
+	if so is MeshInstance3D and is_instance_valid(so) and so.has_method("is_extracted") and bool(so.call("is_extracted")):
+		return so
+	return null
+
 
 
 func _prolapse_ctl() -> Node:
@@ -539,14 +563,16 @@ func _cap_thickness_for(tissue: int, kind: String) -> float:
 	# 平切填充厚度：薄壁只填切口一圈，实心金属棒要盖过球体半径（最大 16 mm）。
 	if tissue == 6 or kind == "rod":
 		return 0.040
+	# 薄壁器官只填切口附近一圈（约壁厚）。14–20 mm 的厚切片会把左右宫壁/宫颈管壁摊到正中面上，
+	# 把本已收尖的宫颈管完全堵住，断面上宫腔就变成封闭的暗红腔。
 	if tissue == 4 or kind == "prolapse_uterus" or kind == "uterus":
-		return 0.020
+		return 0.0035
 	if tissue == 5 or kind == "uterus_cavity":
-		return 0.014
+		return 0.0030
 	if kind == "skin":
 		return 0.008
 	if tissue == 3:
-		return 0.018
+		return 0.0035
 	return 0.010
 
 
@@ -778,7 +804,7 @@ func _process(_delta: float) -> void:
 	_bind_worlds()
 	_isolate_main_cameras()
 	# 工具刚生成时补拷贝；脱垂开始 / 结束时也重建（加上 / 去掉脱垂柔体和套筒）。
-	if _copies.is_empty() or not _copies_alive() or _prol_built != (_prolapse_ctl() != null) or _copies_stale():
+	if _copies.is_empty() or not _copies_alive() or _prol_built != (_prolapse_ctl() != null) or _extracted_built != (_extracted_uterus_mi() != null) or _copies_stale():
 		_rebuild_copies()
 	var pl := _planes()
 	_sync_materials(pl)
@@ -868,9 +894,11 @@ func _deform_keys(rec: Dictionary) -> Array:
 	return [
 		"spec_o", "spec_d", "spec_u", "spec_m",
 		"dilate_o", "dilate_d", "dilate_p", "dilate_lat",
-		"uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall",
+		"uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall", "shell_classify",
 		"dilate_s01", "dilate_sh",
 		"stir_off", "stir_p",
+		"follow_o", "follow_ax", "follow_off",
+		"cervix_os", "cervix_ax", "cervix_p",
 		"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len",
 		"fundus_lift", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
 		"canal_stretch_on", "canal_os_rest", "canal_os_now", "canal_open_rest",
@@ -1448,7 +1476,7 @@ func debug_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.70, 0.30, 0.40),
+		"uter_wall": Color(0.80, 0.48, 0.46),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1661,7 +1689,7 @@ func debug_gpu_ball_pink(which: String, ball_world: Vector3, radius: float) -> D
 		out["reason"] = "rod disk too small"
 		return out
 	var rod_col := Color(0.78, 0.82, 0.86)
-	var pinks := [Color(0.70, 0.30, 0.40), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
+	var pinks := [Color(0.80, 0.48, 0.46), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
 	var n := 0
 	var rod := 0
 	var pink := 0
@@ -1737,7 +1765,7 @@ func debug_gpu_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.70, 0.30, 0.40),
+		"uter_wall": Color(0.80, 0.48, 0.46),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1950,7 +1978,7 @@ func _fill_color_at(l: Vector3, open_ab: Vector3, ax: Vector3, cerv: Vector3, ca
 	var lin := maxf(ulen * 0.52 - uwall, 0.012)
 	var q_in := (ua * ua) / (lin * lin) + urad.length_squared() / (rin * rin)
 	if q_out <= 1.0 and q_in >= 1.0:
-		return Color(0.70, 0.30, 0.40)
+		return Color(0.80, 0.48, 0.46)
 	if q_in < 1.0:
 		return Color(0.45, 0.16, 0.22)
 	var along_vag := along >= -0.012 and along <= canal_len + 0.006

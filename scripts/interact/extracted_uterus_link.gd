@@ -36,6 +36,7 @@ var s_vault := 0.0
 var s_entry := 0.0
 var s_cervix := 0.0
 var s_fundus := 0.0
+var fundus_push := 0.0            # 球顶宫底时沿插入方向把整颗子宫顶进去
 var exit_dir := Vector3.ZERO
 var _was_active := false
 # 带回阶段（冻结的路径 / 位姿）
@@ -219,7 +220,7 @@ func _rebuild_path(so: Node) -> void:
 		a = Vector3(0, 1, 0)
 	else:
 		a = a.normalized()
-	var V := O + a * L
+	var V := O + a * (L + fundus_push)
 	exit_dir = a
 	var out: Vector3 = (so.get("outward") as Vector3).normalized()
 	var hang: Vector3 = so.call("hang_point")
@@ -290,6 +291,7 @@ func update(dt: float) -> bool:
 				so2.call("rod_clear")
 			k = 0.0
 			ku = 0.0
+			fundus_push = 0.0
 			path = PackedVector3Array()
 		return false
 	_was_active = true
@@ -320,7 +322,7 @@ func update(dt: float) -> bool:
 	so.set("rod_guide_k", ku)
 	so.set("rod_straight_k", ku)
 	so.set("rod_guide_dir", a_in)
-	so.set("rod_guide_base", O_in + a_in * L_in)
+	so.set("rod_guide_base", O_in + a_in * (L_in + fundus_push))
 	_rebuild_path(so)
 	_write_wrap(so, depth, r)
 	return true
@@ -383,6 +385,10 @@ static func _soft_max(a: float, b: float) -> float:
 	if d >= w:
 		return maxf(a, b)
 	return maxf(a, b) + (w - d) * (w - d) / (4.0 * w)
+
+
+func set_fundus_push(p: float) -> void:
+	fundus_push = clampf(p, 0.0, 0.200)
 
 
 func fundus_contact_depth(r: float) -> float:
@@ -543,6 +549,7 @@ func _handoff(so: Node) -> void:
 	_was_active = false
 	k = 0.0
 	ku = 0.0
+	fundus_push = 0.0
 	path = PackedVector3Array()
 	so.call("rod_clear")
 	var s := surgery()
@@ -569,6 +576,7 @@ func cancel_reel() -> void:
 		so.call("start_putback")
 	k = 0.0
 	ku = 0.0
+	fundus_push = 0.0
 
 
 func clear() -> void:
@@ -579,4 +587,5 @@ func clear() -> void:
 	_was_active = false
 	k = 0.0
 	ku = 0.0
+	fundus_push = 0.0
 	path = PackedVector3Array()

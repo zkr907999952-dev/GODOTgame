@@ -1,9 +1,10 @@
 extends MeshInstance3D
 ## 脱垂专用的简化子宫 + 宫颈模型（t68u）：脱垂期间替换原子宫 / 宫颈网格。
 ##
-## 沿脱垂链（宫颈尖 → 宫底）的中线生成一根低面数的管：截面 = 原子宫网格测得的 8 段剖面
-## （与外口撑开、阴道着色器同一公式 mass_radius_at），宫颈尖是带宫口小凹的圆顶，宫底收口；
-## IV 度宫底出了外口后，宫底到外口之间接一段细颈（阴道穹窿的蒂）。
+## 沿脱垂链（宫颈外口 → 宫底）的中线生成一根低面数的管：截面 = 原子宫网格测得的 8 段剖面
+## （与外口撑开、阴道着色器同一公式 mass_radius_at）。
+## 宫颈外口是真正的开口（不是封口小凹），内膜宫颈管通向宫腔，钢球可以从宫口进入；
+## 宫底收口；IV 度宫底出了外口后，宫底到外口之间接一段细颈（阴道穹窿的蒂）。
 ## 两个面都用阴道黏膜材质再统一染成更红润、湿润的肉色：面 0 = 宫颈（宫口周围略深），
 ## 面 1 = 宫体 + 细颈（同一色系，交接处没有子宫红 / 阴道粉的硬边）。
 ##
@@ -15,9 +16,10 @@ const SIDES := 20
 const BODY_RINGS := 14
 const CERVIX_RINGS := 5
 const NECK_RINGS := 5
-const DOME_FRACS := [0.95, 0.78, 0.52, 0.0]
-const OS_DIMPLE := 0.0025
 const REBUILD_EPS := 0.00008
+const OS_INNER_MIN := 0.0045
+const OS_DIMPLE := 0.0025
+const MESH_STYLE := 2
 
 var vertex_count := 0
 var rebuilds := 0
@@ -32,6 +34,8 @@ var _sig_nodes := PackedVector3Array()
 var _sig_neck := -1.0
 var _cs := PackedFloat32Array()
 var _sn := PackedFloat32Array()
+var _os_inner := 0.0
+var _wall := 0.0032
 
 
 func _ready() -> void:
@@ -80,6 +84,18 @@ func ring_arcs() -> PackedFloat32Array:
 	return _last_arcs
 
 
+func os_inner_radius() -> float:
+	return _os_inner
+
+
+func os_is_open() -> bool:
+	return _os_inner > 0.002
+
+
+func os_center_ab() -> Vector3:
+	return _last_centers[0] if _last_centers.size() > 0 else Vector3.ZERO
+
+
 func invalidate() -> void:
 	_sig_nodes = PackedVector3Array()
 
@@ -87,7 +103,7 @@ func invalidate() -> void:
 ## frame：腹部坐标系（节点变换）；nodes_ab：宫颈 → 宫底的链节点（腹部局部）；arcs：各节点弧长；
 ## radius_fn(a)：截面半径；cervix_len：宫颈段长；neck_ab：宫底之后接到外口的细颈中线（可为空）。
 ## 返回是否真的重建了网格（形状没变只更新变换）。
-func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat32Array, radius_fn: Callable, U: float, cervix_len: float, neck_ab: PackedVector3Array, neck_r: float, up_ab: Vector3) -> bool:
+func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat32Array, radius_fn: Callable, U: float, cervix_len: float, neck_ab: PackedVector3Array, neck_r: float, up_ab: Vector3, wall: float = 0.0032) -> bool:
 	global_transform = frame
 	visible = true
 	var n := mini(nodes_ab.size(), arcs.size())
@@ -108,13 +124,14 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 		_ready()
 	var r0 := maxf(float(radius_fn.call(0.0)), 0.004)
 	var has_neck := neck_ab.size() >= 2 and neck_len > 1e-4
-	# ---- 环的弧长采样：宫颈尖圆顶 → 宫颈段 → 宫体 → （细颈）
+	_wall = maxf(wall, 0.0025)
+	var os_in := OS_INNER_MIN
+	# ---- 环的弧长采样：宫颈外口（a=0，开口）→ 宫颈段 → 宫体 → （细颈）
 	var ring_a := PackedFloat32Array()
-	for f in DOME_FRACS:
-		ring_a.append(-r0 * float(f))
-	for k in range(1, CERVIX_RINGS):
+	ring_a.append(0.0)
+	for k in range(1, CERVIX_RINGS + 1):
 		ring_a.append(cervix_len * float(k) / float(CERVIX_RINGS))
-	for k2 in BODY_RINGS + 1:
+	for k2 in range(1, BODY_RINGS + 1):
 		ring_a.append(lerpf(cervix_len, U, float(k2) / float(BODY_RINGS)))
 	if has_neck:
 		for k3 in range(1, NECK_RINGS + 1):
@@ -122,26 +139,33 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	var R := ring_a.size()
 	var centers := PackedVector3Array()
 	var radii := PackedFloat32Array()
+	var inner := PackedFloat32Array()
 	centers.resize(R)
 	radii.resize(R)
+	inner.resize(R)
 	for ri in R:
 		var a := ring_a[ri]
 		centers[ri] = _center_at(a, nodes_ab, arcs, n, U, neck_ab)
 		var r: float
 		if a > U:
 			r = neck_r
-		elif a < 0.0:
-			# 宫颈尖圆顶：半球形收口。
-			r = r0 * sqrt(maxf(1.0 - (a / r0) * (a / r0), 0.0))
 		else:
-			r = float(radius_fn.call(minf(a, U * 0.999)))
+			r = float(radius_fn.call(minf(maxf(a, 0.0), U * 0.999)))
 			if a > U * 0.86:
 				var t2 := clampf((a - U * 0.86) / (U * 0.14), 0.0, 1.0)
 				if has_neck:
 					r = lerpf(r, neck_r, t2)
 				else:
 					r *= sqrt(maxf(1.0 - t2 * t2, 0.0))
-		radii[ri] = maxf(r, 0.0)
+		# 外口至少能让宫颈管张开（内膜半径 ≥ OS_INNER_MIN），外壁再加壁厚。
+		r = maxf(r, os_in + _wall)
+		radii[ri] = r
+		# 细颈是实心蒂，不挖内腔；宫体 / 宫颈全程有内膜管。
+		if a > U + 1e-6:
+			inner[ri] = 0.0
+		else:
+			inner[ri] = maxf(r - _wall, os_in)
+	_os_inner = inner[0]
 	_last_centers = centers
 	_last_radii = radii
 	neck_radius = neck_r if has_neck else 0.0
@@ -167,7 +191,12 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 				nx = q.normalized()
 		bxs[i3] = nx
 		bys[i3] = tans[i3].cross(nx).normalized()
-	# ---- 两个面：0 = 宫颈（略深），1 = 宫体 + 细颈（统一红润黏膜）
+	# 面 0 = 内膜 + 宫口唇（宫颈材质）；面 1 = 宫颈外壁；面 2 = 宫体 / 细颈外壁。
+	# 最后一面保持为宫体外壁，兼容自检对最后一厘外法线的检查。
+	var v_in := PackedVector3Array()
+	var n_in := PackedVector3Array()
+	var u_in := PackedVector2Array()
+	var i_in := PackedInt32Array()
 	var v0 := PackedVector3Array()
 	var n0 := PackedVector3Array()
 	var u0 := PackedVector2Array()
@@ -177,24 +206,22 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	var u1 := PackedVector2Array()
 	var i1 := PackedInt32Array()
 	var W := SIDES + 1
+	# 外壁：宫颈 / 宫体分段
 	var prev_surf := -1
 	for k4 in R - 1:
 		var amid := 0.5 * (ring_a[k4] + ring_a[k4 + 1])
-		# 宫颈略深；宫体和细颈同一黏膜色，避免子宫红 / 阴道粉的硬边。
 		var surf := 0 if amid < cervix_len else 1
 		var V: PackedVector3Array = v0 if surf == 0 else v1
 		var N: PackedVector3Array = n0 if surf == 0 else n1
 		var UV: PackedVector2Array = u0 if surf == 0 else u1
 		var I: PackedInt32Array = i0 if surf == 0 else i1
-		# 同一面连续的段共享上一环（只在换面处重复一环）。
 		if surf != prev_surf:
-			_ring(V, N, UV, centers, radii, ring_a, tans, bxs, bys, k4, R)
+			_ring(V, N, UV, centers, radii, ring_a, tans, bxs, bys, k4, R, false)
 		var base := V.size() - W
-		_ring(V, N, UV, centers, radii, ring_a, tans, bxs, bys, k4 + 1, R)
+		_ring(V, N, UV, centers, radii, ring_a, tans, bxs, bys, k4 + 1, R, false)
 		for j2 in SIDES:
 			var a0 := base + j2
 			var b0 := base + W + j2
-			# Godot 正面 = 顺时针（从外面看）。
 			I.append_array([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1])
 		if surf == 0:
 			v0 = V
@@ -207,31 +234,81 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 			u1 = UV
 			i1 = I
 		prev_surf = surf
-	# 宫颈尖：带宫口小凹的顶盖；无细颈时宫底也封口。
-	_cap(v0, n0, u0, i0, centers[0], -tans[0], bxs[0], bys[0], radii[0], true)
+	# 内膜管：从外口走到宫底（细颈不挖空）。
+	var last_inner := 0
+	for ri2 in R:
+		if inner[ri2] > 1e-5:
+			last_inner = ri2
+	if last_inner >= 1:
+		for k5 in last_inner:
+			if k5 == 0:
+				_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, 0, R, true)
+			var base_i := v_in.size() - W
+			_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, k5 + 1, R, true)
+			for j3 in SIDES:
+				var a1 := base_i + j3
+				var b1 := base_i + W + j3
+				# 内膜朝轴，绕序与外壁相反。
+				i_in.append_array([a1, a1 + 1, b1, a1 + 1, b1 + 1, b1])
+		# 宫颈外口唇：连接外壁环 0 与内膜环 0，法线朝体外（−切线）。
+		var rim_base := v_in.size()
+		_ring_r(v_in, n_in, u_in, centers, radii, ring_a, tans, bxs, bys, 0, R, false)
+		_ring_r(v_in, n_in, u_in, centers, inner, ring_a, tans, bxs, bys, 0, R, true)
+		for j4 in SIDES:
+			var ao := rim_base + j4
+			var ai := rim_base + W + j4
+			i_in.append_array([ao, ao + 1, ai, ao + 1, ai + 1, ai])
+		# 宫底内膜封口（腔在宫底闭合，只从宫颈口进出）。
+		_cap(v_in, n_in, u_in, i_in, centers[last_inner], -tans[last_inner], bxs[last_inner], bys[last_inner], inner[last_inner], false)
+	# 无细颈时宫底外壁封口。
 	if not has_neck:
 		_cap(v1, n1, u1, i1, centers[R - 1], tans[R - 1], bxs[R - 1], bys[R - 1], radii[R - 1], false)
 	_am.clear_surfaces()
 	vertex_count = 0
 	var sidx := 0
-	for s in 2:
-		var VV: PackedVector3Array = v0 if s == 0 else v1
-		var II: PackedInt32Array = i0 if s == 0 else i1
+	var bags := [
+		[v_in, n_in, u_in, i_in, _mat_cervix],
+		[v0, n0, u0, i0, _mat_cervix],
+		[v1, n1, u1, i1, _mat_body],
+	]
+	_fix_winding(v_in, n_in, i_in)
+	_fix_winding(v0, n0, i0)
+	_fix_winding(v1, n1, i1)
+	for bag in bags:
+		var VV: PackedVector3Array = bag[0]
+		var II: PackedInt32Array = bag[3]
 		if II.is_empty():
 			continue
 		var arr: Array = []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = VV
-		arr[Mesh.ARRAY_NORMAL] = n0 if s == 0 else n1
-		arr[Mesh.ARRAY_TEX_UV] = u0 if s == 0 else u1
+		arr[Mesh.ARRAY_NORMAL] = bag[1]
+		arr[Mesh.ARRAY_TEX_UV] = bag[2]
 		arr[Mesh.ARRAY_INDEX] = II
 		_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var m := _mat_cervix if s == 0 else _mat_body
+		var m: Material = bag[4]
 		if m:
 			_am.surface_set_material(sidx, m)
 		sidx += 1
 		vertex_count += VV.size()
 	return true
+
+
+func _fix_winding(V: PackedVector3Array, N: PackedVector3Array, I: PackedInt32Array) -> void:
+	# Godot 正面为顺时针：右手几何法线应与顶点法线相反。
+	for t in range(0, I.size(), 3):
+		var a := I[t]
+		var b := I[t + 1]
+		var c := I[t + 2]
+		if a >= V.size() or b >= V.size() or c >= V.size():
+			continue
+		var gn := (V[b] - V[a]).cross(V[c] - V[a])
+		if gn.length_squared() < 1e-16:
+			continue
+		var vn := N[a] + N[b] + N[c]
+		if gn.dot(vn) > 0.0:
+			I[t + 1] = c
+			I[t + 2] = b
 
 
 func _same_shape(nodes_ab: PackedVector3Array, neck_len: float) -> bool:
@@ -243,7 +320,11 @@ func _same_shape(nodes_ab: PackedVector3Array, neck_len: float) -> bool:
 	return true
 
 
-func _ring(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, centers: PackedVector3Array, radii: PackedFloat32Array, ring_a: PackedFloat32Array, tans: PackedVector3Array, bxs: PackedVector3Array, bys: PackedVector3Array, rr: int, R: int) -> void:
+func _ring(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, centers: PackedVector3Array, radii: PackedFloat32Array, ring_a: PackedFloat32Array, tans: PackedVector3Array, bxs: PackedVector3Array, bys: PackedVector3Array, rr: int, R: int, invert: bool = false) -> void:
+	_ring_r(V, N, UV, centers, radii, ring_a, tans, bxs, bys, rr, R, invert)
+
+
+func _ring_r(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array, centers: PackedVector3Array, radii: PackedFloat32Array, ring_a: PackedFloat32Array, tans: PackedVector3Array, bxs: PackedVector3Array, bys: PackedVector3Array, rr: int, R: int, invert: bool) -> void:
 	var c := centers[rr]
 	var r := radii[rr]
 	var bx := bxs[rr]
@@ -257,7 +338,8 @@ func _ring(V: PackedVector3Array, N: PackedVector3Array, UV: PackedVector2Array,
 	for j in SIDES + 1:
 		var dirv := bx * _cs[j] + by * _sn[j]
 		V.append(c + dirv * r)
-		N.append((dirv - tg * dr).normalized())
+		var nm := (-dirv - tg * dr) if invert else (dirv - tg * dr)
+		N.append(nm.normalized())
 		UV.append(Vector2(float(j) / float(SIDES), v))
 
 

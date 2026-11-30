@@ -1435,7 +1435,8 @@ func set_orbit_anchor_world(p: Vector3) -> void:
 	_orbit_anchor_on = p.is_finite()
 	if _orbit_anchor_on:
 		_tp_focus = ""
-		_tp_target_goal = p - _base_origin()
+		# 0.4.20：自由视角跟锚点走时保留平移（阴道互动模式每帧会重设锚点，不能把 _bed_pan 冲掉）。
+		_tp_target_goal = p + _bed_pan - _base_origin()
 
 
 func clear_orbit_anchor() -> void:
@@ -1504,10 +1505,12 @@ func _tp_pan_pixels(rel: Vector2) -> void:
 	var per_px := h / vh
 	var b := _camera.global_transform.basis
 	var d := (-b.x * rel.x + b.y * rel.y) * per_px
-	if occupancy == "exam_bed" and play_mode == GameMode.DISPLAY:
+	if _orbit_anchor_on or (occupancy == "exam_bed" and play_mode == GameMode.DISPLAY):
 		_bed_pan += d
 		if _bed_pan.length() > 0.6:
 			_bed_pan = _bed_pan.normalized() * 0.6
+		if _orbit_anchor_on and _orbit_anchor_world.is_finite():
+			_tp_target_goal = _orbit_anchor_world + _bed_pan - _base_origin()
 		return
 	_tp_target_goal += d
 	_tp_clamp_target()
@@ -1628,13 +1631,12 @@ func _update_tp_camera(delta: float, snap: bool = false) -> void:
 	# On the exam bed the orbit center is the posed body (belly / current
 	# focus). Following it every frame keeps dolly and orbit usable, instead
 	# of leaving the target inside the table collision from a standing offset.
-	if occupancy == "exam_bed" and play_mode == GameMode.DISPLAY:
-		if _orbit_anchor_on and _orbit_anchor_world.is_finite():
-			_tp_target_goal = _orbit_anchor_world + _bed_pan - _base_origin()
-		else:
-			var focus := _tp_focus if _tp_focus != "" else "belly"
-			if TP_FOCUS.has(focus):
-				_tp_target_goal = focus_point(focus) + _bed_pan - _base_origin()
+	if _orbit_anchor_on and _orbit_anchor_world.is_finite():
+		_tp_target_goal = _orbit_anchor_world + _bed_pan - _base_origin()
+	elif occupancy == "exam_bed" and play_mode == GameMode.DISPLAY:
+		var focus := _tp_focus if _tp_focus != "" else "belly"
+		if TP_FOCUS.has(focus):
+			_tp_target_goal = focus_point(focus) + _bed_pan - _base_origin()
 	if tp_auto_rotate and not _rmb_down:
 		_tp_yaw_goal += tp_auto_rotate_speed * TAU / 60.0 * delta
 	var k := 1.0 if snap else 1.0 - exp(-TP_DAMP_RATE * delta)
@@ -1664,6 +1666,7 @@ func debug_tp_state() -> Dictionary:
 		"yaw": _tp_yaw, "elev": _tp_elev, "dist": _tp_dist, "dist_eff": _tp_dist_eff,
 		"target": global_position + _tp_target, "cam": _camera.global_position,
 		"goal_dist": _tp_dist_goal, "focus": _tp_focus,
+		"pan": _bed_pan, "orbit_anchor_on": _orbit_anchor_on,
 	}
 
 

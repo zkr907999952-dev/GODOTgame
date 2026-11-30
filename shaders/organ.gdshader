@@ -80,6 +80,7 @@ uniform vec4 base_color : source_color = vec4(0.77, 0.47, 0.42, 1.0);
 uniform float roughness = 0.48;
 uniform float normal_scale = 0.9;
 uniform float wet = 0.45;
+uniform float vessel_amp = 0.0;
 uniform bool is_gut = false;
 uniform bool is_uterus = false;
 uniform float organ_soft = 0.82;
@@ -163,6 +164,11 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
 	v_l0 = l;
+
+	{
+		vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
+		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
+	}
 	if (uterus_phys_on > 0.5) {
 		float al = dot(l - uterus_phys_origin, uterus_phys_axis);
 		float bl = max(uterus_phys_blend, 1e-4);
@@ -183,12 +189,14 @@ void vertex() {
 		off += rod_offset(l + off) * 0.55;
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);
+		off += cervix_canal_offset(l + off);
 		off += uterus_ball_offset(l + off);
 	} else {
 		off += belly * 0.62;
 		off += canal_stir_offset(l + off);
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);
+		off += cervix_canal_offset(l + off);
 		// 0.4.12：子宫脱垂时阴道内翻 / 撑开（只对阴道网格开）。
 		vec4 po = prolapse_offset4(l + off);
 		off += po.xyz;
@@ -251,6 +259,15 @@ void fragment() {
 	}
 	hurt = max(hurt, ball_hurt(v_l0) * 0.9);
 	c *= vec3(1.0, 1.0 - hurt * 0.88, 1.0 - hurt * 0.9);
+	if (vessel_amp > 0.001) {
+		// 细微血管：沿腹部坐标的浅红色细纹，只在膀胱等开启 vessel_amp 的器官上出现。
+		vec3 p = v_ab * 78.0;
+		float v1 = abs(sin(p.x * 1.65 + p.y * 0.45 + p.z * 0.85));
+		float v2 = abs(sin(p.y * 2.15 - p.x * 0.55 + p.z * 0.35));
+		float v3 = abs(sin(p.z * 1.9 + p.x * 0.7));
+		float veins = smoothstep(0.90, 0.995, 1.0 - min(v1, min(v2, v3)));
+		c = mix(c, c * vec3(0.78, 0.48, 0.50), veins * clamp(vessel_amp, 0.0, 1.0));
+	}
 	if (!FRONT_FACING) c *= 0.55;
 	ALBEDO = c;
 	METALLIC = 0.0;

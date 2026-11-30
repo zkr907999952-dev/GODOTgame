@@ -261,6 +261,42 @@ func debug_finish_speculum_anim() -> void:
 		speculum.debug_finish_anim()
 
 
+func place_speculum() -> void:
+	if speculum:
+		speculum.place()
+
+
+func toggle_speculum_depth_control() -> void:
+	if speculum:
+		speculum.toggle_depth_control()
+
+
+func is_speculum_depth_control() -> bool:
+	return bool(speculum.is_depth_control()) if speculum else false
+
+
+func speculum_insert_depth() -> float:
+	return float(speculum.insert_depth) if speculum else 0.0
+
+
+func begin_speculum_depth_drag(origin: Vector3, dir: Vector3) -> bool:
+	return bool(speculum.begin_depth_drag(origin, dir)) if speculum else false
+
+
+func update_speculum_depth_drag(origin: Vector3, dir: Vector3) -> void:
+	if speculum:
+		speculum.update_depth_drag(origin, dir)
+
+
+func end_speculum_depth_drag() -> void:
+	if speculum:
+		speculum.end_depth_drag()
+
+
+func debug_canal_light() -> Dictionary:
+	return speculum.debug_canal_light() if speculum and speculum.has_method("debug_canal_light") else {}
+
+
 func speculum_node() -> Node3D:
 	return speculum.node if speculum else null
 

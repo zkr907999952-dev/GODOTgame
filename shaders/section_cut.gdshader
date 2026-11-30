@@ -28,7 +28,12 @@ varying vec3 v_ab;
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
+
+	{
+		vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
+		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
+	}
+	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
 	// 0.4.12：脱垂时阴道内翻 / 撑开（只有阴道拷贝的 prol_o.w = 1）。
 	off += prolapse_offset4(l + off).xyz;
 	off += canal_stretch(l + off);
@@ -45,7 +50,7 @@ vec3 tissue_color(int id) {
 	if (id == 1) return vec3(0.95, 0.86, 0.62);       // 脂肪
 	if (id == 2) return vec3(0.72, 0.28, 0.32);       // 肌壁
 	if (id == 3) return vec3(0.91, 0.55, 0.60);       // 黏膜粉
-	if (id == 4) return vec3(0.70, 0.30, 0.40);       // 子宫壁
+	if (id == 4) return vec3(0.80, 0.48, 0.46);       // 子宫壁（与脱垂黏膜同色）
 	if (id == 5) return vec3(0.45, 0.16, 0.22);       // 宫腔
 	if (id == 6) return vec3(0.78, 0.82, 0.86);       // 镀铬
 	return cap_color.rgb;

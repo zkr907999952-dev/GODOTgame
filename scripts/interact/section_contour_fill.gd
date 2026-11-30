@@ -7,7 +7,7 @@ const COL_PERITONEUM := Color(0.48, 0.20, 0.26)
 const COL_SKIN := Color(0.91, 0.75, 0.66)
 const COL_VAG_WALL := Color(0.91, 0.55, 0.60)
 const COL_VAG_LUMEN := Color(0.58, 0.24, 0.30)
-const COL_UTER_WALL := Color(0.70, 0.30, 0.40)
+const COL_UTER_WALL := Color(0.80, 0.48, 0.46)
 const COL_UTER_LUMEN := Color(0.45, 0.16, 0.22)
 const COL_ROD := Color(0.78, 0.82, 0.86)
 

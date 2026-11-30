@@ -210,6 +210,23 @@ vec2 stadium_ray(vec2 p, vec2 he, float cr) {
 	return d * t;
 }
 
+// 外膜相对内膜的壁厚（只有子宫外膜 > 0，其它网格 0）。撑开时内外壁用同一场、外壁多加这一层。
+uniform float shell_wall = 0.0;
+// 1：按顶点法线区分内外壁（阴道是一张含内外表面的网格）。内膜目标 e=0，外膜目标 e=wall。
+uniform float shell_classify = 0.0;
+varying vec3 _shell_n;
+
+float vertex_shell(vec3 p, vec3 origin, vec3 ax) {
+	float w = max(shell_wall, 0.0);
+	if (shell_classify < 0.5) return w;
+	float al = length(ax);
+	if (al < 1e-5) return 0.0;
+	ax /= al;
+	vec3 radial = (p - origin) - ax * dot(p - origin, ax);
+	if (dot(radial, radial) < 1e-10 || dot(_shell_n, _shell_n) < 1e-10) return 0.0;
+	return dot(_shell_n, radial) > 0.0 ? max(w, 0.0035) : 0.0;
+}
+
 vec3 speculum_offset(vec3 p) {
 	float depth = spec_o.w;
 	if (depth <= 0.0) return vec3(0.0);
@@ -248,10 +265,20 @@ vec3 speculum_offset(vec3 p) {
 	float xu = dot(v, side);
 	float yu = dot(v, up);
 	float e = stadium_sdf(vec2(xu, yu), vec2(rx, ry), cr);
-	if (e >= 0.0) return vec3(0.0);
-	// 沿径向推到外壳，避免近轴点被推到左右侧壁。
-	vec2 hit = stadium_ray(vec2(xu, yu), vec2(rx, ry), cr);
-	return (side * (hit.x - xu) + up * (hit.y - yu)) * mixv * along_w;
+	// 内膜推到 stadium 表面，外膜再向外加壁厚，避免内外壁被压到同一层而穿模撕裂。
+	float wall = vertex_shell(p, o, ax);
+	if (e >= wall) return vec3(0.0);
+	vec2 g = stadium_grad(vec2(xu, yu), vec2(rx, ry), cr);
+	float gl = length(g);
+	if (gl < 1e-8) {
+		vec2 hit = stadium_ray(vec2(xu, yu), vec2(rx, ry), cr);
+		g = hit - vec2(xu, yu);
+		gl = length(g);
+		if (gl < 1e-8) return vec3(0.0);
+	}
+	g /= gl;
+	float push = wall - e;
+	return (side * g.x + up * g.y) * push * mixv * along_w;
 }
 
 // 阴道扩张环：跟着金属球沿轴线走，弹性，球过后回缩到杆径。
@@ -335,7 +362,7 @@ float soft_push_amount(float d, float R) {
 	float a = soft_ball_alpha;
 	float W = max(soft_ball_wall, 1e-4);
 	float n = R + a * d + (1.0 - a) * W * (1.0 - exp(-d / W));
-	return smooth_push(d, n, 0.004);
+	return smooth_push(d, n, 0.012);
 }
 
 // 杆 + 球合成一根胶囊：离线段最近点 t 处的半径 = max(杆, 球截面)（球心处 = 球半径），
@@ -354,9 +381,6 @@ vec3 soft_ball_push(vec3 p) {
 	if (d > 1e-6) p += dv / d * soft_push_amount(d, R);
 	return p;
 }
-
-// 外膜相对内膜的壁厚（只有子宫外膜 > 0，其它网格 0）。撑开时内外壁用同一场、外壁多加这一层。
-uniform float shell_wall = 0.0;
 
 vec3 dilate_offset(vec3 p) {
 	float mixv = max(dilate_p.x, 0.0);
@@ -387,8 +411,8 @@ vec3 dilate_offset(vec3 p) {
 	}
 	float target = dilate_target_radius(s);
 	if (target <= 1e-6) return vec3(0.0);
-	target += shell_wall;
-	float push = smooth_push(pr, target, 0.004);
+	target += vertex_shell(p, o, ax);
+	float push = smooth_push(pr, target, 0.012);
 	if (push <= 0.0) return vec3(0.0);
 	float mix_eff = mixv > 0.001 ? mixv : 1.0;
 	return rdir * push * mix_eff * along_w;
@@ -424,7 +448,7 @@ vec3 uterus_ball_offset(vec3 p) {
 		vec3 q = a + ab * t;
 		d = p - q;
 		// 近球端用球半径，杆段用杆半径，交接处平滑。
-		float kball = 1.0 - smoothstep(0.0, max(R, 0.004), t * slen);
+		float kball = 1.0 - smoothstep(0.0, max(R, 0.010), t * slen);
 		need = mix(shaft, R, kball);
 	} else {
 		d = p - c;
@@ -438,7 +462,7 @@ vec3 uterus_ball_offset(vec3 p) {
 		vec3 fb = al > 1e-5 ? ax * need * 0.25 : vec3(0.0, need * 0.25, 0.0);
 		return fb * mixv;
 	}
-	float push = smooth_push(dist, need, 0.008);
+	float push = smooth_push(dist, need, 0.014);
 	if (push <= 0.0) return vec3(0.0);
 	return (d / dist) * push * mixv;
 }
@@ -465,7 +489,7 @@ bool inside_uter_insert(vec3 p, float slop) {
 		float tt = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
 		vec3 q = a + ab * tt;
 		d = p - q;
-		float kball = 1.0 - smoothstep(0.0, max(R, 0.004), tt * slen);
+		float kball = 1.0 - smoothstep(0.0, max(R, 0.010), tt * slen);
 		need = mix(shaft, R, kball);
 	} else {
 		d = p - c;
@@ -667,12 +691,78 @@ vec4 prolapse_offset4(vec3 p) {
 uniform vec3 stir_off = vec3(0.0);
 uniform vec4 stir_p = vec4(0.0);
 
+// 杆平移时组织沿杆持续跟随（不是速度搅拌）。follow_o.xyz = 外口，w = 球心沿轴深度。
+uniform vec4 follow_o = vec4(0.0);
+uniform vec3 follow_ax = vec3(0.0);
+uniform vec3 follow_off = vec3(0.0);
+
+vec3 canal_follow_offset(vec3 p) {
+	float tip = follow_o.w;
+	if (tip <= 1e-5 || dot(follow_off, follow_off) < 1e-12) return vec3(0.0);
+	vec3 ax = follow_ax;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	float s = dot(p - follow_o.xyz, ax);
+	float w = 0.0;
+	if (s <= 0.0) w = 0.0;
+	else if (s >= tip) w = 1.0;
+	else {
+		float u = s / tip;
+		w = u * u * (3.0 - 2.0 * u);
+	}
+	vec3 mid = follow_o.xyz + ax * clamp(s, 0.0, tip);
+	float rad = length(p - mid);
+	float rw = 1.0 - smoothstep(0.070, 0.130, rad);
+	return follow_off * w * rw;
+}
+
 vec3 canal_stir_offset(vec3 p) {
+	vec3 off = canal_follow_offset(p);
 	float R = stir_p.w;
-	if (R <= 1e-5 || dot(stir_off, stir_off) < 1e-12) return vec3(0.0);
-	vec3 d = p - stir_p.xyz;
-	float k = exp(-dot(d, d) / (R * R));
-	return stir_off * k;
+	if (R > 1e-5 && dot(stir_off, stir_off) >= 1e-12) {
+		vec3 d = p - stir_p.xyz;
+		float k = exp(-dot(d, d) / (R * R));
+		off += stir_off * k;
+	}
+	return off;
+}
+
+// 宫颈管通道：休息网格在外口处收成尖点，断面上宫腔会变成封闭腔。
+// 在宫颈口附近把内外壁撑到最小管径，让宫腔经宫颈管连到阴道（扩张/外翻时同样生效）。
+uniform vec4 cervix_os = vec4(0.0);   // xyz = 宫颈口(ab)，w = 内膜最小半径（<=0 关）
+uniform vec3 cervix_ax = vec3(0.0);   // 指向宫底的轴
+uniform vec4 cervix_p = vec4(0.0);    // x=朝外口半长，y=朝宫底半长，z=混合
+
+vec3 cervix_canal_offset(vec3 p) {
+	float R = cervix_os.w;
+	float mixv = cervix_p.z;
+	if (R <= 1e-6 || mixv <= 0.001) return vec3(0.0);
+	vec3 ax = cervix_ax;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	vec3 o = cervix_os.xyz;
+	vec3 v = p - o;
+	float s = dot(v, ax);
+	float smin = -max(cervix_p.x, 0.006);
+	float smax = max(cervix_p.y, 0.008);
+	if (s < smin - 0.008 || s > smax + 0.010) return vec3(0.0);
+	float along_w = smoothstep(smin - 0.006, smin + 0.002, s) * (1.0 - smoothstep(smax - 0.002, smax + 0.008, s));
+	if (along_w < 0.01) return vec3(0.0);
+	vec3 radial = v - ax * s;
+	float pr = length(radial);
+	vec3 rdir;
+	if (pr < 1e-6) {
+		rdir = normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+		pr = 0.0;
+	} else {
+		rdir = radial / pr;
+	}
+	float target = R + vertex_shell(p, o, ax);
+	float push = smooth_push(pr, target, 0.010);
+	if (push <= 0.0) return vec3(0.0);
+	return rdir * push * mixv * along_w;
 }
 
 // 子宫被球顶直：原先前倾弯折，球在宫腔内推进时绕宫颈把宫体转向杆轴。
