@@ -1081,7 +1081,7 @@ func exit_surgery() -> void:
 	stroke_active = false
 	path_points = PackedVector3Array()
 	_clear_cut_preview()
-	_show_scalpel(false)
+	stow_tools_for_other_mode()
 	if not cut_open:
 		_clear_trail()
 	elif _trail_bind.size() >= 2:
@@ -1245,6 +1245,36 @@ func ensure_tool(t: String) -> void:
 	# 测试 / 程序切工具：已选中则保持，避免再点一次被取消。
 	if tool != t:
 		set_tool(t)
+
+
+## 切到阴道互动等其它模式时收起手里的手术钳 / 手术刀，但不关创口、不放回已取出的器官。
+func stow_tools_for_other_mode() -> void:
+	if stroke_active:
+		cancel_stroke()
+	tool = ""
+	_show_scalpel(false)
+	_drop_preview_on_tool_leave()
+	_hide_retractor_ghost()
+	if _retr_selected >= 0:
+		select_retractor(-1)
+	_clear_forceps_preview()
+	if _fc_active:
+		_end_forceps()
+	elif _forceps_node and is_instance_valid(_forceps_node):
+		_forceps_node.visible = false
+		_hide_forceps_marker()
+	tool_changed.emit(tool)
+
+
+func has_open_wound() -> bool:
+	return cut_open or flap_peeled
+
+
+func _vagina_mode_on() -> bool:
+	if player and player.has_method("get_vagina_mode"):
+		var vm = player.call("get_vagina_mode")
+		return vm != null and bool(vm.call("is_active"))
+	return false
 
 
 func _drop_preview_on_tool_leave() -> void:
@@ -5250,6 +5280,11 @@ func _place_forceps(tip: Vector3, dir: Vector3) -> void:
 
 
 func _update_forceps_anim(dt: float) -> void:
+	if _vagina_mode_on():
+		if _forceps_node and is_instance_valid(_forceps_node) and _forceps_node.visible:
+			_forceps_node.visible = false
+			_hide_forceps_marker()
+		return
 	# 手机长按计时不依赖钳子模型是否已创建。
 	if _fc_pressing and not _fc_active and touch_pick:
 		_fc_press_t += dt
@@ -6269,6 +6304,32 @@ func _wound_and_hang(fr: Transform3D) -> Array:
 			for q2 in rim:
 				low = minf(low, (q2 - wc).dot(yt))
 			hang = wc - yt * minf(-low * HANG_FRAC, HANG_MAX)
+		# 0.4.18：悬挂点改到阴道轴与创口平面的交点（夹在洞口内），子宫颈和阴道在同一条链上。
+		if _organs and _organs.has_method("vagina_canal"):
+			var vc: Dictionary = _organs.call("vagina_canal")
+			if vc.has("opening_world") and vc.has("cervix_world"):
+				var op: Vector3 = vc["opening_world"]
+				var cxw: Vector3 = vc["cervix_world"]
+				var axv := cxw - op
+				if axv.length_squared() > 1e-8:
+					axv = axv.normalized()
+					var denv := axv.dot(outv)
+					var hit: Vector3 = op + axv * (wc - op).dot(axv)
+					if absf(denv) > 0.08:
+						hit = op + axv * ((wc - op).dot(outv) / denv)
+					var tangv := hit - wc
+					tangv -= outv * tangv.dot(outv)
+					var hole_r := HANG_MAX
+					if not rim.is_empty():
+						var rr := 0.0
+						for q3 in rim:
+							var t2 := q3 - wc
+							t2 -= outv * t2.dot(outv)
+							rr = maxf(rr, t2.length())
+						hole_r = maxf(rr * 0.85, 0.006)
+					if tangv.length() > hole_r:
+						tangv = tangv.normalized() * hole_r
+					hang = wc + tangv
 		var inv := fr.affine_inverse()
 		_wc_ab = inv * wc
 		_hang_ab = inv * hang

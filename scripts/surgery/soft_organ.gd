@@ -463,9 +463,37 @@ func cervix_axis_world() -> Vector3:
 	return (_frame.basis * _axis_ab).normalized()
 
 
-## t105u：阴道过渡管接到宫颈的位置（世界）：宫颈尖沿轴往里 TRANSITION_CERV_EMBED，按蒙皮网格同一变换。
+## t105u / 0.4.18：阴道过渡管接到宫颈的位置（世界）。优先用悬挂宫体网格上真实的宫颈口中心，
+## 再沿宫颈轴往里埋进 TRANSITION_CERV_EMBED，避免管子停在节点附近却对不上看得见的宫颈口。
 func cervix_join_world() -> Vector3:
-	return _xform_rest(_cervix_ab + _axis_ab * TRANSITION_CERV_EMBED)
+	var os := visual_cervix_os_world()
+	return os + cervix_axis_world() * TRANSITION_CERV_EMBED
+
+
+## 悬挂子宫网格上宫颈口（朝阴道的那一端）的顶点中心。
+func visual_cervix_os_world() -> Vector3:
+	if _vis_rest.is_empty():
+		return cervix_world()
+	var acc := Vector3.ZERO
+	var n := 0
+	var stp := maxi(1, _vis_rest.size() / 800)
+	for vi in range(0, _vis_rest.size(), stp):
+		var u := (_vis_rest[vi] - _cervix_ab).dot(_axis_ab)
+		if u <= 0.002:
+			acc += _skin_vertex(vi)
+			n += 1
+	if n < 3:
+		return cervix_world()
+	return acc / float(n)
+
+
+## 自检：过渡管末端到可见宫颈口的距离（米）。
+func vagina_cervix_gap() -> float:
+	var st := transition_stump_points()
+	var os := visual_cervix_os_world()
+	if st.is_empty():
+		return os.distance_to(hang_point())
+	return st[st.size() - 1].distance_to(os)
 
 
 ## t99u：体内段（纯视觉）——从体内阴道（canal 着色器拉到的顶端 canal_os_world）沿阴道方向

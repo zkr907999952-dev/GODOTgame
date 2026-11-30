@@ -1,13 +1,12 @@
 extends RefCounted
 ## 0.4.17（t5u）：手术把子宫从腹部创口扯出体外后，阴道互动模式插入长柄钢球。
 ##
-## 物理解释（可视为一根「管道」：阴道 → 被拉长的阴道上段过渡管 → 创口 → 宫颈 → 宫腔）：
-## - 插入：球沿阴道走，阴道顶端不再被系带拉歪（阴道被杆捋直）；过渡管从下垂的弧被拉成
-##   「阴道顶端 → 创口 → 宫颈」的直线；球接近宫颈时，悬挂在体外的子宫被转到同一条线上
-##   （宫颈朝创口、宫底沿杆向外），球可以穿过宫颈进到体外子宫的宫腔里（宫体按球径向撑开包住球）。
+## 物理解释（管道 = 阴道口沿体内插入轴 → 宫腔）：
+## - 插入：捋直方向是钢球杆在体内的实际插入方向（阴道轴），不是创口向外的体外方向。
+##   球沿阴道往里走时，体外悬着的部分一边被拉进体内、一边被捋到杆线上；阴道顶端回到静止轴。
+##   球穿过宫颈进宫腔后，宫体按球径向撑开包住球（内外壁同步，不穿模）。
 ## - 带回：球在宫腔里且大到宫颈卡得住（与脱垂触发 #1 同一阈值）时往外拉，宫颈卡住球，
-##   子宫跟着球沿原路退回：先整颗经创口回到腹腔（沿杆线），再平滑回到盆腔静止位；
-##   到达静止位的那一帧结束手术柔体、显示原子宫，并以同一颗卡在宫颈里的球直接接上普通子宫脱垂
+##   子宫跟着球沿杆退回静止位；到达后结束手术柔体，并以同一颗卡在宫颈里的球直接接上普通子宫脱垂
 ##   （descent 从 0 开始，继续往外拉就是正常的脱垂）。
 ## 球中途缩小到卡不住：子宫还有部分在体外 → 交还给悬挂物理；已全部回到体内 → 就地放回（不脱垂）。
 
@@ -216,37 +215,49 @@ func _rebuild_path(so: Node) -> void:
 	var O: Vector3 = tool.call("_opening_world")
 	var a: Vector3 = tool.call("_axis_world_canal")
 	var L: float = tool.call("_canal_length")
+	if a.length_squared() < 1e-8:
+		a = Vector3(0, 1, 0)
+	else:
+		a = a.normalized()
 	var V := O + a * L
+	exit_dir = a
 	var out: Vector3 = (so.get("outward") as Vector3).normalized()
 	var hang: Vector3 = so.call("hang_point")
 	var E := hang - out * TRANSITION_IN
-	exit_dir = _exit_direction(V, E, out)
 	var cj: Vector3 = so.call("cervix_join_world")
-	var straight := PackedVector3Array([V, E, cj])
+	# 下垂的原管道（阴道顶端 → 创口 → 当前宫颈）
 	var orig: PackedVector3Array = so.call("transition_points")
 	if orig.size() < 2:
-		orig = straight
+		orig = PackedVector3Array([V, E, cj])
 	else:
 		orig = orig.duplicate()
 		orig[0] = V
+	# 体内杆线：阴道顶端沿插入方向接到宫颈目标（宫颈被拉回体内，落在杆上）。
+	var cerv_tgt := V + a * 0.004
+	var straight := PackedVector3Array([V, cerv_tgt])
 	var rs := _resample(straight, CONDUIT_N)
 	var ro := _resample(orig, CONDUIT_N)
 	path = PackedVector3Array([O])
 	for i in CONDUIT_N:
 		path.append(ro[i].lerp(rs[i], k))
 	var n_conduit_end := path.size() - 1
+	var na: PackedFloat32Array = so.call("node_arcs") if so.has_method("node_arcs") else PackedFloat32Array()
 	var nodes: Array = []
 	for b in range(1, 6):
-		nodes.append(so.call("node_world", b))
+		var cur: Vector3 = so.call("node_world", b)
+		var tgt := V + a * (float(na[b]) if b < na.size() else 0.012 * float(b))
+		nodes.append(cur.lerp(tgt, ku))
 	for p in nodes:
 		path.append(p)
 	var last: Vector3 = nodes[nodes.size() - 1]
 	var prev: Vector3 = nodes[nodes.size() - 2]
-	path.append(last + (last - prev).normalized() * 0.04)
+	var ext := (last - prev)
+	if ext.length_squared() < 1e-10:
+		ext = a
+	path.append(last + ext.normalized() * 0.04)
 	arcs = _arcs_of(path)
 	s_vault = arcs[1]
-	# 入口 E 在直线段上的弧长（近似：直路径时 = V→E）
-	s_entry = s_vault + lerpf(_arc_len(ro, E), V.distance_to(E), k)
+	s_entry = s_vault + lerpf(_arc_len(ro, E), V.distance_to(cerv_tgt) * 0.35, k)
 	s_cervix = arcs[n_conduit_end]
 	s_fundus = arcs[n_conduit_end + nodes.size()]
 
@@ -297,11 +308,19 @@ func update(dt: float) -> bool:
 		kt = 1.0
 	k = move_toward(k, kt, dt * K_RATE) if dt > 0.0 else kt
 	ku = move_toward(ku, kut, dt * KU_RATE) if dt > 0.0 else kut
+	var a_in: Vector3 = tool.call("_axis_world_canal")
+	var O_in: Vector3 = tool.call("_opening_world")
+	var L_in: float = tool.call("_canal_length")
+	if a_in.length_squared() < 1e-8:
+		a_in = Vector3(0, 1, 0)
+	else:
+		a_in = a_in.normalized()
+	# 对齐目标在体内杆线上：宫颈回到阴道顶端（静止宫颈），宫底沿插入方向更深。
 	so.set("rod_vault_k", k)
 	so.set("rod_guide_k", ku)
 	so.set("rod_straight_k", ku)
-	so.set("rod_guide_dir", exit_dir if exit_dir.length_squared() > 0.5 else (so.get("outward") as Vector3))
-	so.set("rod_guide_base", (so.call("hang_point") as Vector3) + (exit_dir if exit_dir.length_squared() > 0.5 else (so.get("outward") as Vector3)) * BASE_OFF)
+	so.set("rod_guide_dir", a_in)
+	so.set("rod_guide_base", O_in + a_in * L_in)
 	_rebuild_path(so)
 	_write_wrap(so, depth, r)
 	return true

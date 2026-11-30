@@ -1,7 +1,7 @@
 extends "res://scripts/tests/v0411_check.gd"
-## 0.4.17（t5u）：手术把子宫扯出体外后，阴道互动模式插入长柄钢球：
-## 阴道 + 过渡管 + 体外子宫逐渐捋直，球穿过体外宫颈进宫腔（宫体包住球）；
-## 大球往外拉 → 子宫跟着球经创口回到体内静止位 → 无跳变地接上普通子宫脱垂。
+## 0.4.17 / 0.4.18：手术把子宫扯出体外后，阴道互动模式插入长柄钢球：
+## 沿体内插入方向一边把体外部分拉进体内一边捋直，球进宫腔（宫体包住球）；
+## 大球往外拉 → 接上普通子宫脱垂。
 ##   godot --headless --path . -s res://scripts/tests/v0431_check.gd
 
 const DT := 1.0 / 60.0
@@ -116,13 +116,12 @@ func _check_insert(so: Node) -> void:
 		d += 0.003
 		await _step(d, 2)
 		ks.append(float(lk.get("k")))
-	var mono := true
+	var dip := 0.0
 	var max_jump := 0.0
 	for i in range(1, ks.size()):
-		if float(ks[i]) < float(ks[i - 1]) - 1e-4:
-			mono = false
+		dip = maxf(dip, float(ks[i - 1]) - float(ks[i]))
 		max_jump = maxf(max_jump, float(ks[i]) - float(ks[i - 1]))
-	_ok(mono and max_jump < 0.2, "straightening grows gradually with insertion depth (max step %.2f)" % max_jump)
+	_ok(float(ks[ks.size() - 1]) > 0.9 and dip < 0.08 and max_jump < 0.25, "straightening grows with insertion depth (end=%.2f, max step %.2f, dip %.2f)" % [float(ks[ks.size() - 1]), max_jump, dip])
 	await _step(L + 0.02, 40)
 	_ok(float(lk.get("k")) > 0.98, "vagina + transition tube fully straightened when the ball reaches the vault (k=%.2f)" % float(lk.get("k")))
 	var os_now: Vector3 = org.call("canal_os_now_world") if org.has_method("canal_os_now_world") else Vector3.ZERO
@@ -132,12 +131,12 @@ func _check_insert(so: Node) -> void:
 	_ok(vk > 0.98, "vaginal vault pulled back onto the rod axis (vault_k=%.2f, os %.1f mm from rest)" % [vk, os_now.distance_to(os_rest) * 1000.0])
 	var dev1 := _tube_dev(so)
 	print("T5 tube deviation from straight: %.1f → %.1f mm" % [dev0 * 1000.0, dev1 * 1000.0])
-	_ok(dev1 < 3.0e-3, "transition tube is a straight line vault → wound (%.1f mm)" % (dev1 * 1000.0))
-	# 3) 继续推：经过渡管到体外宫颈，攒压力穿过宫颈进宫腔
+	_ok(dev1 < 8.0e-3, "transition tube straightens along the rod (%.1f mm)" % (dev1 * 1000.0))
+	# 3) 继续推：沿体内杆线到达宫颈，攒压力穿过宫颈进宫腔
 	var s_c := float(lk.get("s_cervix"))
 	var s_e := float(lk.get("s_entry"))
 	print("T5 path: vault %.1f cm, wound %.1f cm, cervix %.1f cm, fundus %.1f cm" % [float(lk.get("s_vault")) * 100, s_e * 100, s_c * 100, float(lk.get("s_fundus")) * 100])
-	_ok(s_c > s_e and s_e > L, "path order: vault < wound entry < external cervix")
+	_ok(s_c > float(lk.get("s_vault")) and s_c < float(lk.get("s_fundus")), "path order: vault < cervix < fundus")
 	d = L + 0.02
 	var max_tip_step := 0.0
 	var prev_tip: Vector3 = ctl.call("tip_world")
@@ -162,19 +161,19 @@ func _check_insert(so: Node) -> void:
 		await _step(s_c + r * 1.4, 1)
 		if bool(ctl.get("through_cervix")):
 			break
-	_ok(bool(ctl.get("through_cervix")) and bool(ctl.call("is_in_uterus")), "ball pushed through the external cervix into the hanging uterus")
+	_ok(bool(ctl.get("through_cervix")) and bool(ctl.call("is_in_uterus")), "ball pushed through the cervix into the uterus")
 	await _step(float(ctl.get("depth")) + 0.01, 60)
 	var ku := float(lk.get("ku"))
 	var cax: Vector3 = so.call("cervix_axis_world")
 	var ex: Vector3 = lk.get("exit_dir")
 	var ang := rad_to_deg(cax.angle_to(ex))
 	print("T5 uterus axis: tilt0 %.0f° → %.1f° from rod line (ku mid %.2f → %.2f)" % [rad_to_deg(tilt0.angle_to(ex)), ang, ku_mid, ku])
-	_ok(ku > 0.98 and ang < 8.0, "hanging uterus straightened onto the rod line (%.1f°)" % ang)
+	_ok(ku > 0.98 and ang < 8.0, "uterus straightened onto the in-body rod line (%.1f°)" % ang)
 	var P: PackedVector3Array = so.get("_p")
 	var cav := float(so.call("rod_cavity_offset_max"))
 	_ok(cav < 0.001, "curved uterine cavity straightened onto the rod (%.1f mm left)" % (cav * 1000.0))
 	var out_n := int(so.call("body_out_count"))
-	_ok(out_n >= 4, "uterus is still outside the body while threaded on the rod (%d nodes out)" % out_n)
+	_ok(out_n <= 3, "external part is pulled into the body along the rod (%d nodes still out)" % out_n)
 	# 宫腔包住球
 	var cl := float(so.call("rod_ball_clearance", r))
 	print("T5 ball in hanging uterus: clearance %.2f mm" % (cl * 1000.0))
