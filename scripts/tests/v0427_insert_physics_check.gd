@@ -124,7 +124,7 @@ func _check_labia_speculum(vm: Node, org: Node) -> void:
 		surg.call("debug_finish_speculum_anim")
 	await _frames(3)
 	_ok(bool(surg.call("is_speculum_inserted")) if surg.has_method("is_speculum_inserted") else true, "speculum is inserted")
-	_ok(float(org.call("vulva_spread")) < 0.15, "inserted speculum does not mechanically hinge the labia (spread=%.2f)" % float(org.call("vulva_spread")))
+	_ok(float(org.call("vulva_spread")) >= 0.40, "inserted speculum spreads the labia (spread=%.2f)" % float(org.call("vulva_spread")))
 	if org.get("vulva") and org.vulva.has_method("introitus_half_extents"):
 		var ext: Vector2 = org.vulva.call("introitus_half_extents")
 		print("SPECULUM labia extents hx=%.1f hy=%.1f mm spread=%.2f" % [ext.x * 1000.0, ext.y * 1000.0, float(org.call("vulva_spread"))])
@@ -137,7 +137,7 @@ func _check_labia_speculum(vm: Node, org: Node) -> void:
 	if org.get("vulva") and org.vulva.has_method("introitus_half_extents"):
 		var ext2: Vector2 = org.vulva.call("introitus_half_extents")
 		_ok(ext2.y >= 0.016, "labia height follows the opened blades (hy=%.1f mm)" % (ext2.y * 1000.0))
-	_ok(float(org.call("vulva_spread")) < 0.15, "opening the speculum still does not use a hinge spread (%.2f)" % float(org.call("vulva_spread")))
+	_ok(float(org.call("vulva_spread")) >= 0.70, "opened speculum keeps the labia spread (%.2f)" % float(org.call("vulva_spread")))
 	if surg.has_method("request_remove_speculum"):
 		surg.call("request_remove_speculum")
 		if surg.has_method("debug_finish_speculum_anim"):

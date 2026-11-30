@@ -23,8 +23,8 @@ const PBD_ITERS := 3
 const LAPLACE_ITERS := 4
 const MAX_EDGE_STRETCH := 1.85
 const ALONG_RANGE := 0.028
-const ALONG_OUT := 0.008
-const SKIN_FALLOFF := 0.038
+const ALONG_OUT := 0.050  # 开口前方的阴唇 / 外阴皮肤也要被推出截面，不能挡在视野里
+const SKIN_FALLOFF := 0.050
 
 var flaps_mi: MeshInstance3D
 var ok := false
@@ -515,6 +515,142 @@ func gap_width() -> float:
 	return best
 
 
+## 把其它体表网格（第二层皮肤 / 衣服）上同一块外阴面也剪掉，避免原网格挡住已撑开的开口。
+func punch_other_skin(dress: MeshInstance3D) -> int:
+	if dress == null or dress.mesh == null or dress.mesh.get_surface_count() < 1:
+		return 0
+	if _dress_mi != null and dress == _dress_mi:
+		return 0
+	var src := dress.mesh as ArrayMesh
+	if src == null:
+		return 0
+	var arr := src.surface_get_arrays(0)
+	if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null or arr[Mesh.ARRAY_INDEX] == null:
+		return 0
+	var pos: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var hx := REGION_HALF_X * 1.8
+	var y0 := vulva.y - 0.020
+	var y1 := vulva.y + REGION_DY * 2.2
+	var z0 := Z0 - 0.014
+	var z1 := Z1 + 0.014
+	var keep := PackedInt32Array()
+	var removed := 0
+	for f in idx.size() / 3:
+		var a := idx[f * 3]
+		var b := idx[f * 3 + 1]
+		var c := idx[f * 3 + 2]
+		if a >= pos.size() or b >= pos.size() or c >= pos.size():
+			continue
+		var mid := (pos[a] + pos[b] + pos[c]) / 3.0
+		if absf(mid.x) <= hx and mid.z >= z0 and mid.z <= z1 and mid.y <= y1 and mid.y >= y0:
+			removed += 1
+			continue
+		keep.append_array([a, b, c])
+	if removed == 0:
+		return 0
+	var body := ArrayMesh.new()
+	for sidx in src.get_surface_count():
+		var a2 := src.surface_get_arrays(sidx)
+		if sidx == 0:
+			a2 = arr.duplicate()
+			a2[Mesh.ARRAY_INDEX] = keep
+		var fl := _fmt_flags(src, sidx)
+		body.add_surface_from_arrays(src.surface_get_primitive_type(sidx), a2, [], {}, fl)
+		body.surface_set_material(sidx, src.surface_get_material(sidx))
+	body.resource_name = src.resource_name
+	var ovr: Array = []
+	for sidx2 in dress.get_surface_override_material_count():
+		ovr.append(dress.get_surface_override_material(sidx2))
+	dress.mesh = body
+	for sidx3 in ovr.size():
+		dress.set_surface_override_material(sidx3, ovr[sidx3])
+	return removed
+
+
+## 开口前方、落在扩张截面内侧的外阴皮瓣 / 周围体表顶点数。扩张后应为 0，否则会挡住阴道内壁。
+func cover_verts_in_opening(clear_k: float = 0.55) -> int:
+	if _intro_mix < 1e-4 or _intro_hx < 1e-5 or _intro_hy < 1e-5:
+		return 0
+	var c := _mouth_center() + _intro_lat
+	var ax := _intro_axis.normalized() if _intro_axis.length_squared() > 1e-8 else (opening - vulva).normalized()
+	var r_clear := minf(_intro_hx, _intro_hy) * clear_k * _intro_mix
+	var n := 0
+	for si in 2:
+		var P: PackedVector3Array = _soft_P[si]
+		if P.is_empty() and not (_arrays[si] as Array).is_empty() and (_arrays[si] as Array)[Mesh.ARRAY_VERTEX] != null:
+			P = (_arrays[si] as Array)[Mesh.ARRAY_VERTEX]
+		for p in P:
+			var r := p - c
+			var along := r.dot(ax)
+			if along > 0.006 or along < -0.055:
+				continue
+			if (r - ax * along).length() < r_clear:
+				n += 1
+	if not _dress_active.is_empty():
+		var D: PackedVector3Array = _dress_P if _dress_P.size() == _dress_rest.size() and not _dress_P.is_empty() else _dress_rest
+		for ai in _dress_active.size():
+			var i: int = _dress_active[ai]
+			if i < 0 or i >= D.size():
+				continue
+			var r2 := D[i] - c
+			var along2 := r2.dot(ax)
+			if along2 > 0.006 or along2 < -0.055:
+				continue
+			if (r2 - ax * along2).length() < r_clear:
+				n += 1
+	return n
+
+
+
+func _pushed_out_of_opening(p: Vector3, side_sign: float, clear_k: float = 0.72) -> Vector3:
+	if _intro_mix < 1e-4 or _intro_hx < 1e-5 or _intro_hy < 1e-5:
+		return p
+	if not _cf_ready:
+		_cache_intro_frame()
+	var c := _cf_c
+	var ax := _cf_ax
+	var r := p - c
+	var along := r.dot(ax)
+	if along > 0.010 or along < -0.070:
+		return p
+	var x := _side_bias_x(r.dot(_cf_side), side_sign)
+	var y := r.dot(_cf_up)
+	var rad := Vector2(x, y).length()
+	var r_clear := minf(_intro_hx, _intro_hy) * clear_k * _intro_mix
+	if rad >= r_clear:
+		return p
+	var on := _hull_2d(x, y)
+	if on.length_squared() < 1e-8:
+		on = Vector2(side_sign * _intro_hx if absf(side_sign) > 0.5 else 0.0, _intro_hy)
+	var scale := (r_clear + 0.0015) / maxf(on.length(), 1e-5)
+	if scale < 1.0:
+		scale = 1.016
+	on *= maxf(scale, 1.016)
+	return c + _cf_side * on.x + _cf_up * on.y + ax * along
+
+
+func _clear_opening_cover_flaps() -> void:
+	if _intro_mix < 1e-4:
+		return
+	for si in 2:
+		var P: PackedVector3Array = _soft_P[si]
+		var sgx := 1.0 if si == 0 else -1.0
+		for i in P.size():
+			P[i] = _pushed_out_of_opening(P[i], sgx)
+		_soft_P[si] = P
+
+
+func _clear_opening_cover_dress(P: PackedVector3Array) -> void:
+	if _intro_mix < 1e-4 or _dress_active.is_empty():
+		return
+	for ai in _dress_active.size():
+		var i: int = _dress_active[ai]
+		if i >= 0 and i < P.size():
+			P[i] = _pushed_out_of_opening(P[i], 0.0)
+
+
+
 func side_positions(si: int) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	if not ok:
@@ -902,6 +1038,7 @@ func vestibule_positions() -> PackedVector3Array:
 			p += rad * 0.12 * sin(PI * t)
 			if _intro_mix > 1e-4:
 				p = _project_out_of_insert(p, t > 0.72)
+				p = _pushed_out_of_opening(p, 0.0)
 			out.append(p)
 	return out
 
@@ -1685,6 +1822,7 @@ func _commit_dress_soft() -> void:
 		var disp := D[nj] if nj >= 0 and nj < D.size() else Vector3.ZERO
 		P[i] = _dress_rest[i] + disp * w
 	_repair_dress_flips(P)
+	_clear_opening_cover_dress(P)
 	_write_dress_verts(P)
 	_dress_dirty = true
 
@@ -2101,6 +2239,7 @@ func _step_soft() -> void:
 				if not P[i5].is_finite():
 					P[i5] = rest[i5]
 		_soft_P[si] = P
+	_clear_opening_cover_flaps()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 

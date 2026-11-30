@@ -87,10 +87,13 @@ func _check_speculum_and_seam() -> void:
 	var rx := half_side * lerpf(1.0, 0.85, along)
 	var sdf_out: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
 	_ok(absf(sdf_out) < 0.0015, "displaced vertex lands on the envelope (sdf=%.4f mm)" % (sdf_out * 1000.0))
-	# 体外沿轴负向推得不远。
+	# 开口前方落在截面内的组织要被推开，避免挡住看向宫颈的视线；更远处（大腿）不动。
 	var p_out: Vector3 = o - ax * 0.018
 	var off_out: Vector3 = rig.call("speculum_offset_ab", p_out)
-	_ok(off_out.length() < 0.002, "tissue 18 mm outside the introitus is not pushed out (%.2f mm)" % (off_out.length() * 1000.0))
+	_ok(off_out.length() > 0.001, "tissue 18 mm outside the introitus is pushed off the view (%.2f mm)" % (off_out.length() * 1000.0))
+	var p_far: Vector3 = o - ax * 0.060
+	var off_far: Vector3 = rig.call("speculum_offset_ab", p_far)
+	_ok(off_far.length() < 0.002, "tissue 60 mm outside the introitus is not pushed (%.2f mm)" % (off_far.length() * 1000.0))
 	if rig.vulva and rig.vulva.has_method("introitus_half_extents"):
 		var ext: Vector2 = rig.vulva.call("introitus_half_extents")
 		var want_hy: float = float(rig.vulva.get("_intro_hy"))

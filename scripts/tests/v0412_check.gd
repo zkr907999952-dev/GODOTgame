@@ -236,7 +236,7 @@ func _check_insert_labia_and_walls() -> void:
 	_ok(miss < 8.0, "blade shaft goes through the visible introitus (miss=%.1f mm)" % miss)
 	_ok(absf(float(s.call("speculum_max_angle")) if s.has_method("speculum_max_angle") else 24.0) <= 25.0, "max opening is reduced so the blades cannot over-clip")
 	var spread0 := float(rig.call("vulva_spread"))
-	_ok(spread0 < 0.15, "speculum does not use a mechanical left/right labia hinge (spread=%.2f)" % spread0)
+	_ok(spread0 >= 0.40, "closed speculum spreads the labia (spread=%.2f)" % spread0)
 	var ext0 := Vector2.ZERO
 	if rig.vulva and rig.vulva.has_method("introitus_half_extents"):
 		ext0 = rig.vulva.call("introitus_half_extents")
@@ -245,10 +245,11 @@ func _check_insert_labia_and_walls() -> void:
 	s.call("set_speculum_angle", 24.0)
 	await _frames(3)
 	var spread1 := float(rig.call("vulva_spread"))
-	_ok(spread1 < 0.15, "opening the blades still does not use a hinge spread (%.2f)" % spread1)
+	_ok(spread1 >= 0.70 and spread1 >= spread0 - 0.02, "opened blades keep / increase labia spread (closed=%.2f open=%.2f)" % [spread0, spread1])
 	if rig.vulva and rig.vulva.has_method("introitus_half_extents"):
 		var ext1: Vector2 = rig.vulva.call("introitus_half_extents")
-		_ok(ext1.y > ext0.y + 0.004, "introitus height follows the blade opening (hy %.1f -> %.1f mm)" % [ext0.y * 1000.0, ext1.y * 1000.0])
+		# 叶片回缩有约 0.9s 惯性，前一项若刚从开口复位，ext0 可能仍偏高；以张开后的绝对值判定。
+		_ok(ext1.y >= 0.024, "introitus height follows the opened blades (hy %.1f -> %.1f mm)" % [ext0.y * 1000.0, ext1.y * 1000.0])
 		_ok(absf(ext1.x - ext0.x) < 0.008, "introitus width stays near the blade width (hx %.1f -> %.1f mm)" % [ext0.x * 1000.0, ext1.x * 1000.0])
 	var gap1: float = rig.get("_spec_d").w
 	_ok(gap1 > gap0 + 0.010, "slider drives vaginal wall half-gap only (%.1f -> %.1f mm)" % [gap0 * 1000.0, gap1 * 1000.0])

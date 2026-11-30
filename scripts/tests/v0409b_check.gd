@@ -122,9 +122,9 @@ func _check_insert_open() -> void:
 		var h_mm := hinge.distance_to(opening) * 1000.0
 		_ok(h_mm > 30.0 and h_mm < 90.0, "hinge stays outside the introitus (%.1f mm)" % h_mm)
 	if rig:
-		# 扩张器只按叶片截面撑开外口，不再驱动左右铰链（vulva_spread）。
+		# 扩张器插入后要拨开阴唇 / 外阴皮肤，闭合叶片也不应被体表挡住。
 		spread_closed = float(rig.call("vulva_spread"))
-		_ok(spread_closed < 0.15, "inserted closed speculum does not mechanically hinge the labia (spread=%.2f)" % spread_closed)
+		_ok(spread_closed >= 0.40, "inserted closed speculum spreads the labia (spread=%.2f)" % spread_closed)
 		var so0: Vector4 = rig.get("_spec_o")
 		gap_closed = float(rig.get("_spec_d").w)
 		_ok(so0.w > 0.03 and so0.is_finite(), "wall deform is already on after closed insertion (depth=%.1f cm)" % (so0.w * 100.0))
@@ -154,7 +154,7 @@ func _check_insert_open() -> void:
 		_finite_xf(n.global_transform, "open speculum transform is finite")
 	if rig:
 		var spread_open := float(rig.call("vulva_spread"))
-		_ok(absf(spread_open - spread_closed) < 0.08, "opening the slider does not change labia spread (closed=%.2f open=%.2f)" % [spread_closed, spread_open])
+		_ok(spread_open >= 0.70 and spread_open >= spread_closed - 0.02, "opening the blades keeps / increases labia spread (closed=%.2f open=%.2f)" % [spread_closed, spread_open])
 		var so: Vector4 = rig.get("_spec_o")
 		var gap_open := float(rig.get("_spec_d").w)
 		_ok(so.w > 0.03 and so.is_finite(), "vaginal wall deform is driven (depth=%.1f cm)" % (so.w * 100.0))

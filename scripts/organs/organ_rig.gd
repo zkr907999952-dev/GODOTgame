@@ -285,7 +285,11 @@ func _build_vulva_flaps() -> void:
 		vf.flaps_mi.add_to_group("vulva_flaps")
 		if vf.soft_mat and vf.soft_mat not in _all_mats:
 			_all_mats.append(vf.soft_mat)
-		print("organs: vulva flaps faces=", vf.removed_faces, " slit verts=", vf.slit_verts, " rim=", vf.rim_size(), " vestibule tris=", vf.vest_tris, " holes filled=", vf.holes_filled)
+		var extra := 0
+		for mi in skin_meshes:
+			if mi != best and vf.has_method("punch_other_skin"):
+				extra += int(vf.call("punch_other_skin", mi))
+		print("organs: vulva flaps faces=", vf.removed_faces, " slit verts=", vf.slit_verts, " rim=", vf.rim_size(), " vestibule tris=", vf.vest_tris, " holes filled=", vf.holes_filled, " extra punched=", extra)
 	else:
 		push_warning("organs: vulva flap split failed")
 
@@ -338,8 +342,13 @@ func set_speculum_deform(origin_ab: Vector3, axis_ab: Vector3, up_ab: Vector3, d
 
 
 func set_speculum_labia(mixv: float, half_x: float, half_y: float, axis_ab: Vector3, up_ab: Vector3, angle_deg: float = 0.0, blade_sep: float = 0.0) -> void:
-	# 阴唇只按叶片真实截面做动态撑开（与球/杆同一套插入物变形），不再叠加左右铰链拨开。
-	_spec_spread = 0.0
+	# 阴唇按叶片截面撑开，同时用铰链把外阴皮肤拨开，避免体表挡住扩张口。
+	var prev_spec := _spec_spread
+	if mixv <= 1e-4:
+		_spec_spread = 0.0
+	else:
+		# 闭合插入也要拨开到能看见叶片；开到最大时接近完全拨开。
+		_spec_spread = clampf(mixv, 0.0, 1.0) * lerpf(0.48, 0.92, clampf(angle_deg / 24.0, 0.0, 1.0))
 	if vulva == null:
 		return
 	if vulva.has_method("set_inserter"):
@@ -352,9 +361,13 @@ func set_speculum_labia(mixv: float, half_x: float, half_y: float, axis_ab: Vect
 				dt = get_process_delta_time() if Engine.get_main_loop() else 0.016
 			_spec_labia_ins.call("tick", dt)
 		vulva.call("set_inserter", _spec_labia_ins if mixv > 1e-4 or bool(_spec_labia_ins.call("is_active")) else null)
-		return
-	if vulva.has_method("set_introitus_open"):
+	elif vulva.has_method("set_introitus_open"):
 		vulva.call("set_introitus_open", half_x, half_y, clampf(mixv, 0.0, 1.0), axis_ab, up_ab, angle_deg, blade_sep)
+	var cur := float(vulva.spread())
+	if cur <= prev_spec + 0.03:
+		vulva.set_spread(_spec_spread)
+	else:
+		vulva.set_spread(maxf(_spec_spread, cur))
 
 
 func clear_speculum_deform() -> void:
@@ -1005,7 +1018,7 @@ func speculum_offset_ab(p_ab: Vector3) -> Vector3:
 		cr = 0.004
 	var v := p_ab - o
 	var s := v.dot(ax)
-	var smin := -0.007
+	var smin := -0.045
 	var smax := depth + 0.014
 	if s < smin - 0.012 or s > smax + 0.025:
 		return Vector3.ZERO

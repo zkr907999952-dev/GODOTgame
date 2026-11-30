@@ -207,6 +207,7 @@ func _ensure_node() -> void:
 	node.visible = false
 	if host:
 		host.add_child(node)
+	_ensure_canal_light()
 
 
 func _refresh_canal() -> bool:
@@ -292,13 +293,15 @@ func _push_deform() -> void:
 		labia_mix = maxf(mixv, 0.75)
 	elif state == "inserted" or state == "closing":
 		labia_mix = 1.0
-	# 阴唇只走叶片截面的动态撑开；「掰开小穴」仍由动作系统驱动铰链，扩张器不再左右机械拨开。
-	_spread_drive = 0.0
+	# 阴唇按叶片截面撑开，并用铰链拨开外阴皮肤，避免体表挡住扩张口。「掰开小穴」仍可叠加更高开合。
+	_spread_drive = labia_mix * lerpf(0.48, LABIA_SPREAD, clampf(angle / MAX_ANGLE, 0.0, 1.0))
 	if organs.has_method("set_speculum_labia"):
 		organs.call("set_speculum_labia", labia_mix, hx, hy, _axis_ab, _up_ab, angle, blade_sep)
+	_sync_canal_light(mixv)
 
 
 func _clear_deform() -> void:
+	_sync_canal_light(0.0)
 	if organs and organs.has_method("clear_speculum_deform"):
 		organs.call("clear_speculum_deform")
 	if organs and organs.has_method("set_vulva_spread") and _spread_drive > 0.0:
@@ -315,6 +318,37 @@ func _clear_deform() -> void:
 			if float(organs.call("vulva_spread")) <= _spread_drive + 0.02:
 				organs.call("set_vulva_spread", 0.0)
 	_spread_drive = 0.0
+
+
+func _ensure_canal_light() -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node.get_node_or_null("CanalLight") != null:
+		return
+	var L := SpotLight3D.new()
+	L.name = "CanalLight"
+	# 灯光沿局部 -Z；扩张器 +Z 指向宫颈，所以绕 Y 转 180° 往里照。
+	L.rotation = Vector3(0.0, PI, 0.0)
+	L.position = Vector3(0.0, 0.0, 0.02)
+	L.spot_range = 0.32
+	L.spot_angle = 32.0
+	L.light_color = Color(1.0, 0.93, 0.88)
+	L.light_energy = 2.4
+	L.shadow_enabled = false
+	L.visible = false
+	node.add_child(L)
+
+
+func _sync_canal_light(mixv: float) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	_ensure_canal_light()
+	var L := node.get_node_or_null("CanalLight") as SpotLight3D
+	if L == null:
+		return
+	var on := _present and state != "idle" and mixv > 0.05
+	L.visible = on
+	L.light_energy = 2.4 * clampf(mixv, 0.0, 1.0)
 
 
 func _smooth(t: float) -> float:
