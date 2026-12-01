@@ -382,6 +382,18 @@ func debug_visible_uterus_center() -> Vector3:
 	return acc / float(n) if n > 0 else Vector3.ZERO
 
 
+func _inward_axis_world() -> Vector3:
+	# 插入正向：休息通道外口→宫颈（朝体内），不跟悬挂路径或反转的蒙皮轴。
+	if organs and organs.has_method("canal_inward_axis_world"):
+		var ax: Vector3 = organs.call("canal_inward_axis_world")
+		if ax.length_squared() > 1e-8:
+			return ax.normalized()
+	var a := _axis_world()
+	if a.length_squared() > 1e-8:
+		return a.normalized()
+	return Vector3(0, 1, 0)
+
+
 func _fundus_contact_depth() -> float:
 	# 休息网格上的宫底内侧（沿通道轴），球心触壁深度。不含当前顶起。
 	var r := radius()
@@ -397,23 +409,24 @@ func _fundus_contact_depth() -> float:
 	var uter_len := _cervix_world().distance_to(fund)
 	if uter_len < 0.02:
 		uter_len = maxf(_uterus_rest_len(), 0.04)
-	# 0.4.20：按宫底在通道轴上的真实投影触壁（前倾时更早），拉直后取满长。再提前 3 mm。
+	# 0.4.24：触壁用休息插入轴上的宫底投影（前倾时更早）。不要随拉直把触壁点往后推，
+	# 否则正常插入时球已顶到可见宫底，顶升却一直等不到 desired > contact。
 	var opening := _opening_world()
-	var axis := _axis_world()
+	var axis := _inward_axis_world()
 	var fund_s := cerv + uter_len
 	if axis.length_squared() > 1e-8:
-		fund_s = (fund - opening).dot(axis.normalized())
+		fund_s = (fund - opening).dot(axis)
 	if fund_s < cerv + 0.015:
 		fund_s = cerv + uter_len
 	var full := cerv + uter_len
-	var along := lerpf(minf(fund_s, full), full, _straighten)
+	var along := minf(fund_s, full)
 	return along - wall - r - 0.003
 
 
 func _update_fundus_lift(desired: float, dt: float) -> void:
 	var contact0 := _fundus_contact_depth()
 	if _link_on():
-		# 体外子宫：沿插入方向把整颗宫底顶进去。顶回进行中不再把深度钳回宫底壁。
+		# 体外悬挂阶段：柔体沿杆顶回，体内静态顶升先清掉，避免两套位移叠在一起。
 		_fundus_lift = 0.0
 		if organs and organs.has_method("clear_fundus_lift"):
 			organs.call("clear_fundus_lift")
@@ -423,6 +436,7 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 		if _link.has_method("set_fundus_push"):
 			_link.call("set_fundus_push", push)
 		return
+	# 0.4.24：正常体内、悬挂顶回交接后，都走同一套宫底顶升（沿休息插入轴朝体内）。
 	var want := 0.0
 	if through_cervix and not caught and desired > contact0:
 		want = clampf(desired - contact0, 0.0, FUNDUS_LIFT_MAX)
@@ -442,11 +456,13 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 		var opening_ab := Vector3.ZERO
 		var cerv_ab := Vector3.ZERO
 		var axis_ab := Vector3(0, 1, 0)
-		if organs.has_method("vagina_canal"):
-			var canal: Dictionary = organs.call("vagina_canal")
-			opening_ab = canal.get("opening_ab", opening_ab)
-			cerv_ab = canal.get("cervix_ab", cerv_ab)
-			axis_ab = canal.get("axis_ab", axis_ab)
+		# 只用休息通道，避免 vagina_canal() 再走蒙皮拟合，也避免悬挂残留轴。
+		var canal: Dictionary = organs.call("canal_rest") if organs.has_method("canal_rest") else {}
+		if canal.is_empty() and organs.has_method("vagina_canal"):
+			canal = organs.call("vagina_canal")
+		opening_ab = canal.get("opening_ab", opening_ab)
+		cerv_ab = canal.get("cervix_ab", cerv_ab)
+		axis_ab = canal.get("axis_ab", axis_ab)
 		organs.call("set_fundus_lift", _fundus_lift, opening_ab, cerv_ab, axis_ab)
 	elif organs.has_method("clear_fundus_lift"):
 		organs.call("clear_fundus_lift")
@@ -1340,10 +1356,16 @@ func _link_handoff_to_body() -> void:
 	# 悬挂子宫已被顶回：接正常体内子宫，球仍在宫腔内，此刻不触发脱垂。
 	through_cervix = true
 	caught = false
+	if organs and organs.has_method("invalidate_posed_canal"):
+		organs.call("invalidate_posed_canal")
+	if organs and organs.has_method("clear_fundus_lift"):
+		organs.call("clear_fundus_lift")
+	_fundus_lift = 0.0
 	var cerv := _cervix_depth()
 	var contact := _fundus_contact_depth()
 	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
-	_update_bent_shaft()
+	# 杆改回休息插入轴，丢掉悬挂路径的 dir01 / 弯杆残留。
+	_sync_pose(0.0)
 	_apply_deform()
 
 

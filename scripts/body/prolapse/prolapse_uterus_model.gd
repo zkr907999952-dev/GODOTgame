@@ -9,7 +9,7 @@ extends MeshInstance3D
 ## 面 1 = 宫体 + 细颈（同一色系，交接处没有子宫红 / 阴道粉的硬边）。
 ##
 ## 网格建在腹部局部坐标里，节点变换 = 腹部坐标系：身体移动 / 呼吸时不用重建，只有链形状变了才重建
-## （约 24 边 × ~26 环 + 6 段圆滑宫口唇；脉搏只变形顶点，不重建整网）。
+## （约 24 边 × ~26 环 + 6 段圆滑宫口唇；脉搏只变形宫口顶点，外壁等面一起保留，不重建拓扑）。
 class_name ProlapseUterusModel
 
 const SIDES := 24
@@ -46,6 +46,7 @@ var _rest_vin := PackedVector3Array()
 var _os_c := Vector3.ZERO
 var _os_out := Vector3.UP
 var _os_Rmaj := 0.008
+var _surf_bags: Array = []  # 全表面缓存；脉搏只改宫口顶点，不得清掉外壁
 
 
 func _ready() -> void:
@@ -291,9 +292,8 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	# 无细颈时宫底外壁封口。
 	if not has_neck:
 		_cap(v1, n1, u1, i1, centers[R - 1], tans[R - 1], bxs[R - 1], bys[R - 1], radii[R - 1], false)
-	_am.clear_surfaces()
 	vertex_count = 0
-	var sidx := 0
+	_surf_bags = []
 	var bags := [
 		[v_in, n_in, u_in, i_in, _mat_cervix],
 		[v0, n0, u0, i0, _mat_cervix],
@@ -302,6 +302,7 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	_fix_winding(v_in, n_in, i_in)
 	_fix_winding(v0, n0, i0)
 	_fix_winding(v1, n1, i1)
+	var first := true
 	for bag in bags:
 		var VV: PackedVector3Array = bag[0]
 		var II: PackedInt32Array = bag[3]
@@ -313,18 +314,16 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 		arr[Mesh.ARRAY_NORMAL] = bag[1]
 		arr[Mesh.ARRAY_TEX_UV] = bag[2]
 		arr[Mesh.ARRAY_INDEX] = II
-		_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var m: Material = bag[4]
-		if m:
-			_am.surface_set_material(sidx, m)
-		sidx += 1
+		_surf_bags.append({"arr": arr, "mat": bag[4]})
 		vertex_count += VV.size()
-		if sidx == 1:
+		if first:
+			first = false
 			_rest_vin = VV.duplicate()
 			_os_c = centers[0]
 			_os_out = -tans[0]
 			_os_Rmaj = 0.5 * (radii[0] + os_in)
 			_applied_pulse = 1.0
+	_commit_surfaces(_surf_bags)
 	_os_inner = os_in * _os_pulse
 	_morph_os_pulse()
 	return true
@@ -450,12 +449,67 @@ func _append_doughnut_lip(V: PackedVector3Array, N: PackedVector3Array, UV: Pack
 			I.append_array([a0, a0 + 1, b0, a0 + 1, b0 + 1, b0])
 
 
+func _commit_surfaces(bags: Array) -> void:
+	# 整网原子替换，避免 clear_surfaces 清空后只加回面 0，把子宫外壁丢掉并闪一帧空网格。
+	var next := ArrayMesh.new()
+	var aabb := AABB()
+	var have := false
+	var sidx := 0
+	for bag in bags:
+		var arr: Array = bag["arr"]
+		if arr.is_empty() or arr[Mesh.ARRAY_INDEX] == null:
+			continue
+		var II: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		if II.is_empty():
+			continue
+		next.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var m: Material = bag["mat"]
+		if m:
+			next.surface_set_material(sidx, m)
+		sidx += 1
+		var VV: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for v in VV:
+			if not have:
+				aabb = AABB(v, Vector3.ZERO)
+				have = true
+			else:
+				aabb = aabb.expand(v)
+	if have:
+		aabb = aabb.grow(0.08)
+		next.custom_aabb = aabb
+		custom_aabb = aabb
+	_am = next
+	mesh = _am
+
+
+func debug_wall_surfaces() -> Dictionary:
+	var sc := _am.get_surface_count() if _am else 0
+	var aabb := custom_aabb
+	if aabb.size.length_squared() < 1e-10 and _am:
+		aabb = _am.get_aabb()
+	return {
+		"surface_count": sc,
+		"bag_count": _surf_bags.size(),
+		"vertex_count": vertex_count,
+		"aabb_ok": aabb.size.length() > 0.01,
+		"visible": visible,
+	}
+
+
+func debug_force_os_pulse(p: float) -> Dictionary:
+	_os_pulse = clampf(p, 0.72, 1.28)
+	_applied_pulse = -1.0
+	_pulse_ms = 0
+	_morph_os_pulse()
+	return debug_wall_surfaces()
+
+
 func _morph_os_pulse() -> void:
-	if _am == null or _am.get_surface_count() < 1 or _rest_vin.is_empty():
+	if _rest_vin.is_empty() or _surf_bags.is_empty():
 		return
 	if absf(_os_pulse - _applied_pulse) < 0.012:
 		return
-	# 0.4.23：最多约 20 Hz，且不用 MeshDataTool 整面提交。
+	# 最多约 20 Hz；只改宫口附近顶点，整网其它面原样提交。
 	var now := Time.get_ticks_msec()
 	if now - _pulse_ms < 50 and absf(_os_pulse - _applied_pulse) < 0.05:
 		return
@@ -476,15 +530,14 @@ func _morph_os_pulse() -> void:
 			var s := 1.0 + (p - 1.0) * (0.28 + 0.72 * w)
 			v = _os_c + _os_out * along + inplane * s
 		V[i] = v
-	var arr: Array = _am.surface_get_arrays(0)
+	var bag0: Dictionary = _surf_bags[0]
+	var arr: Array = bag0["arr"]
 	if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
 		return
+	if (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() != V.size():
+		return
 	arr[Mesh.ARRAY_VERTEX] = V
-	var mat := _am.surface_get_material(0)
-	_am.clear_surfaces()
-	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	if mat:
-		_am.surface_set_material(0, mat)
+	_commit_surfaces(_surf_bags)
 	_applied_pulse = p
 	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * p
 

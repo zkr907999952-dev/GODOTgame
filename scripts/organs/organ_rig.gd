@@ -950,12 +950,22 @@ func uterus_straighten_offset_at(p_ab: Vector3) -> Vector3:
 
 func set_fundus_lift(lift_m: float, open_ab: Vector3, cerv_ab: Vector3, axis_ab: Vector3) -> void:
 	_fundus_lift = maxf(lift_m, 0.0)
-	_fundus_open_ab = open_ab
-	_fundus_cerv_ab = cerv_ab
-	if axis_ab.length_squared() < 1e-10:
-		_fundus_axis_ab = Vector3(0, 1, 0)
+	# 0.4.24：顶升一律用休息通道（外口→宫颈，朝体内），不沿用悬挂/蒙皮拟合可能反转的轴。
+	var rest := canal_rest()
+	if not rest.is_empty():
+		_fundus_open_ab = rest.get("opening_ab", open_ab)
+		_fundus_cerv_ab = rest.get("cervix_ab", cerv_ab)
+		var rax: Vector3 = rest.get("axis_ab", Vector3(0, 1, 0))
+		if rax.length_squared() < 1e-10:
+			rax = Vector3(0, 1, 0)
+		_fundus_axis_ab = rax.normalized()
 	else:
-		_fundus_axis_ab = axis_ab.normalized()
+		_fundus_open_ab = open_ab
+		_fundus_cerv_ab = cerv_ab
+		if axis_ab.length_squared() < 1e-10:
+			_fundus_axis_ab = Vector3(0, 1, 0)
+		else:
+			_fundus_axis_ab = axis_ab.normalized()
 	_push_dilate_uniforms()
 
 
@@ -1659,13 +1669,46 @@ func prolapse_offset_ab(p: Vector3) -> Vector4:
 
 ## 阴道开口 / 宫颈 / 轴（朝宫颈），同时给腹部局部和世界坐标。
 ## 外口优先用 mouth_loop 中心，宫颈端对齐 UterusCavity 的 os_center，与内腔拉链和阴道拉伸兼容。
+func canal_rest() -> Dictionary:
+	if _canal_rest.is_empty():
+		_canal_rest = _fit_vagina_canal_rest()
+	return _canal_rest
+
+
+func canal_inward_axis_ab() -> Vector3:
+	var d := canal_rest()
+	var ax: Vector3 = d.get("axis_ab", Vector3(0, 1, 0)) if not d.is_empty() else Vector3(0, 1, 0)
+	if ax.length_squared() < 1e-10:
+		return Vector3(0, 1, 0)
+	return ax.normalized()
+
+
+func canal_inward_axis_world() -> Vector3:
+	_update_frame()
+	var w: Vector3 = _frame.basis * canal_inward_axis_ab()
+	if w.length_squared() < 1e-10:
+		return Vector3(0, 1, 0)
+	return w.normalized()
+
+
+func invalidate_posed_canal() -> void:
+	_canal_posed_stamp = -1
+	_canal_posed = {}
+
+
 func vagina_canal() -> Dictionary:
 	_update_frame()
 	var posed := _fit_vagina_canal_posed()
-	if not posed.is_empty():
-		return posed
 	if _canal_rest.is_empty():
 		_canal_rest = _fit_vagina_canal_rest()
+	# 0.4.24：蒙皮通道若与休息轴反向（悬挂顶回后常见），改用休息通道，避免插入/顶升朝外口走。
+	if not posed.is_empty() and not _canal_rest.is_empty():
+		var pax: Vector3 = posed.get("axis_ab", Vector3.ZERO)
+		var rax: Vector3 = _canal_rest.get("axis_ab", Vector3.ZERO)
+		if pax.length_squared() > 1e-8 and rax.length_squared() > 1e-8 and pax.dot(rax) < 0.0:
+			posed = {}
+	if not posed.is_empty():
+		return posed
 	if _canal_rest.is_empty():
 		return {}
 	var out: Dictionary = _canal_rest.duplicate()
