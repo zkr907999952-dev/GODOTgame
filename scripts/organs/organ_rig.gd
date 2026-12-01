@@ -131,6 +131,7 @@ var _uterus_phys_blend: float = 0.007
 
 # 钢球顶到宫底后的轴向顶起（米）；默认 0，与手术取出用的 canal_stretch 分开。
 var _fundus_lift: float = 0.0
+var _lift_rest_xf := {}  # MeshInstance -> rest local Transform3D
 var _fundus_open_ab: Vector3 = Vector3.ZERO
 var _fundus_cerv_ab: Vector3 = Vector3.ZERO
 var _fundus_axis_ab: Vector3 = Vector3(0, 1, 0)
@@ -1033,6 +1034,164 @@ func fundus_lift() -> float:
 	return _fundus_lift
 
 
+func _fundus_lift_kinds(kind: String, mi: MeshInstance3D) -> bool:
+	if kind == "uterus" or kind == "uterus_cavity" or kind == "tube" or kind == "ovary":
+		return true
+	return bool(mi.get_meta("is_uterus", false)) if mi else false
+
+
+## 把顶升写到真正画出来的宫体网格实例上（骨骼蒙皮之后的节点变换）。
+## 断面拷贝是这些节点的子节点，会一起走。
+func _apply_visible_fundus_lift() -> void:
+	_update_frame()
+	var off_world := Vector3.ZERO
+	if _fundus_lift > 1e-6 and _fundus_axis_ab.length_squared() > 1e-10:
+		off_world = _frame.basis * _fundus_axis_ab.normalized() * _fundus_lift
+	for mi in organ_meshes:
+		if mi == null or not is_instance_valid(mi):
+			continue
+		if not _fundus_lift_kinds(str(mi.get_meta("organ_kind", "")), mi):
+			continue
+		var id := mi.get_instance_id()
+		if not _lift_rest_xf.has(id):
+			_lift_rest_xf[id] = mi.transform
+		var rest: Transform3D = _lift_rest_xf[id]
+		var parent := mi.get_parent() as Node3D
+		var off_local := off_world
+		if parent:
+			off_local = parent.global_transform.basis.inverse() * off_world
+		mi.transform = Transform3D(rest.basis, rest.origin + off_local)
+
+
+## 主场景里所有可能画出子宫的网格：名称、可见性、层、着色器、顶升参数、包围盒。
+func debug_enumerate_uterus_renderers() -> Array:
+	_update_frame()
+	var out: Array = []
+	# --script 自检里 current_scene 常为 null，从 OrganRig 走会漏掉挂在角色骨骼上的宫体。
+	var start: Node = self
+	if get_tree() and get_tree().root:
+		start = get_tree().root
+	var all_mi: Array = []
+	var seen := {}
+	for om in organ_meshes:
+		if om is MeshInstance3D and is_instance_valid(om):
+			seen[om.get_instance_id()] = true
+			all_mi.append(om)
+	var stack: Array = [start]
+	while not stack.is_empty():
+		var n = stack.pop_back()
+		if n == null or not is_instance_valid(n):
+			continue
+		for c in n.get_children():
+			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
+		var mi0 := n as MeshInstance3D
+		if seen.has(mi0.get_instance_id()):
+			continue
+		seen[mi0.get_instance_id()] = true
+		all_mi.append(mi0)
+	var uter_aabb := AABB()
+	var have_uter := false
+	for mi in organ_meshes:
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		if str(mi.get_meta("organ_kind", "")) != "uterus":
+			continue
+		var a: AABB = mi.global_transform * mi.mesh.get_aabb()
+		if not have_uter:
+			uter_aabb = a
+			have_uter = true
+		else:
+			uter_aabb = uter_aabb.merge(a)
+	for mi in all_mi:
+		var nm := str(mi.name).to_lower()
+		var kind := str(mi.get_meta("organ_kind", ""))
+		var matn := str(mi.get_meta("organ_material", "")).to_lower()
+		var is_ut := kind == "uterus" or kind == "uterus_cavity" or kind == "tube" or kind == "ovary" or bool(mi.get_meta("is_uterus", false))
+		var looks := is_ut or nm.find("uter") >= 0 or nm.find("endometr") >= 0 or matn.find("uter") >= 0 or nm.find("prolapse") >= 0 or nm.find("hang") >= 0 or nm.find("section") >= 0 or kind == "skinfill"
+		var aabb := AABB()
+		if mi.mesh:
+			aabb = mi.global_transform * mi.mesh.get_aabb()
+		var overlap := 0.0
+		if have_uter and mi.mesh:
+			var inter := uter_aabb.intersection(aabb)
+			if inter.size.x > 0.0 and inter.size.y > 0.0 and inter.size.z > 0.0:
+				var uv := uter_aabb.get_volume()
+				overlap = inter.get_volume() / uv if uv > 1e-9 else 0.0
+		if not looks and overlap < 0.08:
+			continue
+		var mat := mi.material_override as ShaderMaterial
+		var surf: Material = null
+		if mi.mesh and mi.mesh.get_surface_count() > 0:
+			surf = mi.get_active_material(0)
+		var sh := ""
+		var lift_u := -1.0
+		var rigid_u := -1.0
+		var is_ut_u := false
+		var use_mat: ShaderMaterial = mat
+		if use_mat == null and surf is ShaderMaterial:
+			use_mat = surf as ShaderMaterial
+		if use_mat:
+			if use_mat.shader:
+				sh = str(use_mat.shader.resource_path)
+			var lv = use_mat.get_shader_parameter("fundus_lift")
+			if lv != null:
+				lift_u = float(lv)
+			var rv = use_mat.get_shader_parameter("fundus_lift_rigid")
+			if rv != null:
+				rigid_u = float(rv)
+			var iu = use_mat.get_shader_parameter("is_uterus")
+			if iu != null:
+				is_ut_u = bool(iu)
+		var nextp := false
+		if use_mat and use_mat.next_pass != null:
+			nextp = true
+		var vis: bool = bool(mi.visible)
+		if mi.is_inside_tree():
+			vis = bool(mi.is_visible_in_tree())
+		out.append({
+			"path": str(mi.get_path()) if mi.is_inside_tree() else str(mi.name),
+			"name": str(mi.name),
+			"kind": kind,
+			"visible": vis,
+			"layers": int(mi.layers),
+			"in_organ_meshes": organ_meshes.has(mi) if organ_meshes is Array else false,
+			"shader": sh,
+			"has_override": mat != null,
+			"next_pass": nextp,
+			"fundus_lift": lift_u,
+			"fundus_lift_rigid": rigid_u,
+			"is_uterus_uniform": is_ut_u,
+			"is_uterus_meta": bool(mi.get_meta("is_uterus", false)),
+			"center": aabb.get_center() if mi.mesh else mi.global_position,
+			"size": aabb.size if mi.mesh else Vector3.ZERO,
+			"local_origin": mi.position,
+			"node_lift": _lift_rest_xf.has(mi.get_instance_id()),
+			"aabb_overlap": overlap,
+			"skeleton": str(mi.skeleton) if str(mi.skeleton) != "" else "",
+			"blend_count": mi.mesh.get_blend_shape_count() if mi.mesh and mi.mesh is ArrayMesh else 0,
+		})
+	return out
+
+
+func debug_visible_uterus_centroid_world() -> Vector3:
+	# 真正画出来的宫体：蒙皮 + 实例变换后的世界质心（不含已关掉的宫体着色器顶升）。
+	var acc := Vector3.ZERO
+	var n := 0
+	for mi in viscera_meshes("uterus"):
+		if mi == null or not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
+			continue
+		if (mi as MeshInstance3D).mesh == null:
+			continue
+		var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D)
+		var step := maxi(1, pts.size() / 80)
+		for i in range(0, pts.size(), step):
+			acc += pts[i]
+			n += 1
+	return acc / float(n) if n > 0 else Vector3.ZERO
+
+
 func debug_vagina_lift_offsets() -> Dictionary:
 	# 外口应几乎不动，宫颈端应跟上顶升，用于确认阴道被拉长。
 	var rest := canal_rest()
@@ -1052,9 +1211,11 @@ func debug_fundus_shift_world() -> Vector3:
 
 
 func debug_visible_uterus_lift() -> Dictionary:
+	# 量的是画出来的网格：蒙皮 + 实例变换后的质心位移，不再用 CPU 着色器公式顶替。
 	_update_frame()
 	var out := {
 		"shift_world": Vector3.ZERO,
+		"node_shift_world": Vector3.ZERO,
 		"uniform": 0.0,
 		"rigid": 0.0,
 		"n": 0,
@@ -1063,27 +1224,38 @@ func debug_visible_uterus_lift() -> Dictionary:
 	}
 	var acc := Vector3.ZERO
 	var n := 0
+	var node_acc := Vector3.ZERO
+	var node_n := 0
 	for mi in viscera_meshes("uterus"):
 		if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
 			continue
-		if (mi as MeshInstance3D).visible:
+		var m := mi as MeshInstance3D
+		if m.visible:
 			out["visible"] = true
-		var mat := (mi as MeshInstance3D).material_override as ShaderMaterial
+		var mat := m.material_override as ShaderMaterial
 		if mat:
+			# 宫体着色器顶升已关掉（改走节点变换）；若仍非 0 说明被覆盖。
 			out["uniform"] = float(mat.get_shader_parameter("fundus_lift"))
 			out["rigid"] = float(mat.get_shader_parameter("fundus_lift_rigid"))
-		var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D) if has_method("_posed_organ_world") else PackedVector3Array()
-		if pts.is_empty():
+		var lifted: PackedVector3Array = _posed_organ_world(m, true)
+		var rest: PackedVector3Array = _posed_organ_world(m, false)
+		if lifted.is_empty() or rest.size() != lifted.size():
 			continue
-		var step := maxi(1, pts.size() / 80)
-		for i in range(0, pts.size(), step):
-			var p_ab: Vector3 = _frame.affine_inverse() * pts[i]
-			acc += fundus_lift_offset_at(p_ab, true)
+		var step := maxi(1, lifted.size() / 80)
+		for i in range(0, lifted.size(), step):
+			acc += lifted[i] - rest[i]
 			n += 1
+		var id := m.get_instance_id()
+		if _lift_rest_xf.has(id):
+			var parent := m.get_parent() as Node3D
+			var dlocal: Vector3 = m.transform.origin - _lift_rest_xf[id].origin
+			node_acc += parent.global_transform.basis * dlocal if parent else dlocal
+			node_n += 1
 	out["n"] = n
 	if n > 0:
-		var off_ab := acc / float(n)
-		out["shift_world"] = _frame.basis * off_ab
+		out["shift_world"] = acc / float(n)
+	if node_n > 0:
+		out["node_shift_world"] = node_acc / float(node_n)
 	return out
 
 
@@ -1100,7 +1272,7 @@ func cavity_fundus_along_world(opening_world: Vector3, axis_world: Vector3) -> f
 		for mi in viscera_meshes(kind):
 			if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
 				continue
-			var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D) if has_method("_posed_organ_world") else PackedVector3Array()
+			var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D, false) if has_method("_posed_organ_world") else PackedVector3Array()
 			if pts.is_empty():
 				continue
 			var step := maxi(1, pts.size() / 100)
@@ -1691,6 +1863,18 @@ func _push_dilate_uniforms() -> void:
 		mat.set_shader_parameter("uter_ball", _uter_ball)
 		mat.set_shader_parameter("uter_ball_p", p)
 		mat.set_shader_parameter("uterus_ball_axis", _uter_ball_axis)
+	# 宫体/宫腔/附件的顶升改走网格实例变换（着色器位移无法被「看起来不动」证伪）。
+	# 阴道仍用着色器按深度拉长。这些宫体材质上的 fundus_lift 清零，避免和实例变换叠两次。
+	for mi2 in organ_meshes:
+		if mi2 == null or not is_instance_valid(mi2):
+			continue
+		var kind2 := str(mi2.get_meta("organ_kind", ""))
+		if kind2 == "uterus" or kind2 == "uterus_cavity" or kind2 == "tube" or kind2 == "ovary" or bool(mi2.get_meta("is_uterus", false)):
+			var mat2 := mi2.material_override as ShaderMaterial
+			if mat2:
+				mat2.set_shader_parameter("fundus_lift", 0.0)
+				mat2.set_shader_parameter("fundus_lift_rigid", 0.0)
+	_apply_visible_fundus_lift()
 
 
 # ------------------------------------------------------------------ 0.4.12 子宫脱垂
@@ -1891,7 +2075,7 @@ func _fit_vagina_canal_rest() -> Dictionary:
 	return out
 
 
-func _posed_organ_world(mi: MeshInstance3D) -> PackedVector3Array:
+func _posed_organ_world(mi: MeshInstance3D, include_instance := true) -> PackedVector3Array:
 	var empty := PackedVector3Array()
 	if mi == null or mi.mesh == null:
 		return empty
@@ -1933,6 +2117,12 @@ func _posed_organ_world(mi: MeshInstance3D) -> PackedVector3Array:
 			out[i] = acc / wsum
 		else:
 			out[i] = _frame * (P[i] - _navel_rest)
+	# 蒙皮在骨骼世界里计算；宫体可见顶升写在 MeshInstance 局部变换上，这里补上。
+	if include_instance and _skel != null and mi.get_parent() == _skel:
+		var extra := mi.global_transform * skel_xf.affine_inverse()
+		if extra.origin.length_squared() > 1e-16 or not extra.basis.is_equal_approx(Basis.IDENTITY):
+			for j in out.size():
+				out[j] = extra * out[j]
 	return out
 
 

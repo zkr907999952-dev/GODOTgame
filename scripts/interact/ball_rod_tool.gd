@@ -13,7 +13,8 @@ const DIAMETER_MAX := 0.032
 const DIAMETER_DEFAULT := 0.020
 const SHAFT_RADIUS := 0.004
 const SHAFT_CLEARANCE := 0.0065  # 杆半径 + 2.5 mm，管壁始终包住杆
-const MAX_TILT := 0.5235987755982988  # 30°，杠杆绕阴道口的最大摆角
+const MAX_TILT := 0.2617993877991494  # 15°，杠杆绕支点的最大摆角
+const MAX_SLIDE := 0.009  # 9 mm，支点/外口允许的侧向平移
 const SHAFT_LEN := 0.18
 const OS_REST_R := 0.0049
 
@@ -635,7 +636,9 @@ func _axis_world() -> Vector3:
 
 ## 刚性直杆当前朝向：以阴道口为支点，相对休息插入轴偏转，幅度不超过 MAX_TILT。
 func rod_axis_world() -> Vector3:
-	return _clamped_rod_axis(_inward_axis_world(), lateral, depth)
+	var rest := _inward_axis_world()
+	var slide := _clamped_slide(rest, lateral)
+	return _clamped_rod_axis(rest, lateral - slide, depth)
 
 
 func rod_tilt_angle() -> float:
@@ -644,6 +647,21 @@ func rod_tilt_angle() -> float:
 	if rest.length_squared() < 1e-10 or rod.length_squared() < 1e-10:
 		return 0.0
 	return acos(clampf(rest.normalized().dot(rod.normalized()), -1.0, 1.0))
+
+
+## 支点相对休息外口的侧向平移（世界，垂直于休息插入轴），长度 ≤ MAX_SLIDE。
+func pivot_slide_world() -> Vector3:
+	return _clamped_slide(_inward_axis_world(), lateral)
+
+
+func _clamped_slide(rest: Vector3, lat: Vector3) -> Vector3:
+	if rest.length_squared() < 1e-10:
+		return Vector3.ZERO
+	rest = rest.normalized()
+	var lat_p := lat - rest * lat.dot(rest)
+	if lat_p.length_squared() < 1e-16:
+		return Vector3.ZERO
+	return lat_p.limit_length(MAX_SLIDE)
 
 
 func _clamped_rod_axis(rest: Vector3, lat: Vector3, dep: float) -> Vector3:
@@ -949,9 +967,10 @@ func _sync_pose(dt: float) -> void:
 	if _link_reeling():
 		_update_bent_shaft()
 		return
-	# 0.4.28：刚性直杆绕阴道口支点摆动，球在 opening + rod_axis * depth，体外手柄向反方向。
+	# 0.4.30：支点可小幅平移（MAX_SLIDE），再绕新支点按 MAX_TILT 摆。杆始终是刚直杆。
+	var slide := pivot_slide_world()
 	var z := rod_axis_world()
-	var pos := opening + z * depth
+	var pos := opening + slide + z * depth
 	if jolt_time > 0.0 and dt > 0.0:
 		jolt_time = maxf(jolt_time - dt, 0.0)
 		var w := jolt_time / 0.14
@@ -1013,7 +1032,7 @@ func _apply_deform() -> void:
 		rod_ab = rod_ab.normalized()
 	if organs.has_method("set_insert_axis_ab"):
 		organs.call("set_insert_axis_ab", rod_ab)
-	# 扩张 / 宫腔沿当前杆轴（过阴道口支点）；外口中心不侧移。
+	# 扩张 / 宫腔沿当前杆轴（过已平移的阴道口支点）。
 	var axis_ab := rod_ab
 	var up_ab: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
 	var cerv_s := _cervix_depth()
@@ -1021,13 +1040,16 @@ func _apply_deform() -> void:
 	var mixv := 1.0
 	if depth < -r:
 		mixv = clampf((depth + r + 0.008) / 0.016, 0.0, 1.0)
-	var lat_ab := Vector3.ZERO
-	# 跟随场：从支点沿杆线性偏到杆轴（外口位移为 0）。
+	var slide_w := pivot_slide_world()
+	var lat_ab: Vector3 = xf0.basis.inverse() * slide_w
+	lat_ab = lat_ab - rest_ab * lat_ab.dot(rest_ab)
+	# 跟随场：外口跟着支点平移，再从新支点沿杆偏到杆轴。
 	var tip_s := maxf(depth, 0.01)
 	var follow_off := (rod_ab - rest_ab) * tip_s
+	var follow_open := opening_ab + lat_ab
 	if organs.has_method("set_canal_dilate"):
 		var res := residual + cervix_pulse * 0.45
-		organs.call("set_canal_dilate", opening_ab, axis_ab, depth, r, mixv, SHAFT_CLEARANCE, res, cerv_s, lat_ab)
+		organs.call("set_canal_dilate", follow_open, axis_ab, depth, r, mixv, SHAFT_CLEARANCE, res, cerv_s, lat_ab)
 	# 阴唇 / 外口：VulvaInserter。扩张器在位时由叶片包络占用外口，避免每帧和扩张器抢写（否则会反复重建皮瓣）。
 	if organs.get("vulva") and organs.vulva.has_method("set_inserter"):
 		if _inserter == null:
@@ -1055,7 +1077,7 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv if through_cervix else 0.0
 		_straighten = 0.0
 		_fundus_lift = 0.0
-		_push_canal_follow(opening_ab, rest_ab, follow_off, mixv)
+		_push_canal_follow(follow_open, rest_ab, follow_off, mixv)
 		return
 	# 进入宫腔后撑开子宫和 UterusCavity。
 	uterus_distend = 0.0
@@ -1073,7 +1095,7 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv
 	elif organs.has_method("clear_uterus_ball"):
 		organs.call("clear_uterus_ball")
-	_push_canal_follow(opening_ab, rest_ab, follow_off, mixv)
+	_push_canal_follow(follow_open, rest_ab, follow_off, mixv)
 	_apply_stir_and_straighten(opening_ab, axis_ab, cerv_s, r, mixv, lat_ab)
 
 

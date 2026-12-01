@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0409b_check.gd"
-## 0.4.29：可见子宫刚体顶升、真实宫底触壁、杠杆支点、回收后只向上顶、脱垂同轴与缩短。
+## 0.4.30：可见子宫实例顶升、真实宫底触壁、15°杠杆+小平移、回收后只向上顶、脱垂同轴与缩短。
 ##   godot --headless --path . -s res://scripts/tests/v0443_check.gd
 
 func _run() -> void:
@@ -125,11 +125,13 @@ func _check_visible_lift_and_contact() -> void:
 		float(vis.get("uniform", 0.0)) * 1000.0, lift * 1000.0, float(vis.get("rigid", 0.0)),
 		along * 1000.0, tip_s * 1000.0, (apex + lift) * 1000.0, vis.get("n")])
 	_ok(lift > 0.025, "lift value grows when the ball goes past the real fundus (%.1f mm)" % (lift * 1000.0))
-	_ok(absf(float(vis.get("uniform", 0.0)) - lift) < 0.004, "visible uterus material receives fundus_lift (uniform=%.1f tool=%.1f)" % [
-		float(vis.get("uniform", 0.0)) * 1000.0, lift * 1000.0])
-	_ok(float(vis.get("rigid", 0.0)) > 0.5, "visible uterus uses rigid lift (no axial/radial falloff)")
-	_ok(along > 0.020 and absf(along - lift) < 0.008, "visible uterus world displacement ≈ lift along the insertion axis (%.1f vs %.1f mm)" % [
+	# 0.4.30：宫体顶升走节点变换，着色器 fundus_lift 在宫体材质上应为 0。
+	var node_along := Vector3(vis.get("node_shift_world", Vector3.ZERO)).dot(axis)
+	_ok(absf(float(vis.get("uniform", 0.0))) < 0.001, "visible uterus shader fundus_lift is zero (lift is on the instance, uniform=%.1f)" % (float(vis.get("uniform", 0.0)) * 1000.0))
+	_ok(along > 0.020 and absf(along - lift) < 0.008, "visible uterus posed verts move ≈ lift (%.1f vs %.1f mm)" % [
 		along * 1000.0, lift * 1000.0])
+	_ok(absf(node_along - lift) < 0.008, "visible uterus instance transform moves ≈ lift (%.1f vs %.1f mm)" % [
+		node_along * 1000.0, lift * 1000.0])
 	_ok(tip_s + r < apex + lift + 0.004, "ball does not pass the lifted inner fundus (tip+r=%.1f, wall=%.1f mm)" % [
 		(tip_s + r) * 1000.0, (apex + lift) * 1000.0])
 	ctl.call("debug_set_depth", -0.03)
@@ -163,21 +165,26 @@ func _check_lever_and_wrap() -> void:
 	var tip: Vector3 = ctl.call("tip_world")
 	var rod: Vector3 = ctl.call("rod_axis_world")
 	var ang := float(ctl.call("rod_tilt_angle"))
-	var perp := (tip - opening).cross(rod).length()
-	var handle := opening - rod * 0.05
-	var tip_side := (tip - opening).dot(side)
-	var handle_side := (handle - opening).dot(side)
-	print("v0443 lever ang=%.1f deg perp=%.2f tip_side=%.1f handle_side=%.1f mm" % [
-		rad_to_deg(ang), perp * 1000.0, tip_side * 1000.0, handle_side * 1000.0])
-	_ok(perp < 0.003, "rigid rod still passes through the introitus pivot (perp=%.2f mm)" % (perp * 1000.0))
-	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(30.5), "tilt is within the 30° lever limit (%.1f°)" % rad_to_deg(ang))
-	_ok(tip_side * handle_side < 0.0, "handle and in-body tip swing to opposite sides of the rest axis")
-	# 再加大偏移，角度仍不超过上限。
+	var slide: Vector3 = ctl.call("pivot_slide_world")
+	var pivot: Vector3 = opening + slide
+	var perp := (tip - pivot).cross(rod).length()
+	var handle := pivot - rod * 0.05
+	var tip_side := (tip - pivot).dot(side)
+	var handle_side := (handle - pivot).dot(side)
+	print("v0443 lever ang=%.1f deg slide=%.1f perp=%.2f tip_side=%.1f handle_side=%.1f mm" % [
+		rad_to_deg(ang), slide.length() * 1000.0, perp * 1000.0, tip_side * 1000.0, handle_side * 1000.0])
+	_ok(perp < 0.003, "rigid rod still passes through the slid introitus pivot (perp=%.2f mm)" % (perp * 1000.0))
+	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(15.5), "tilt is within the 15° lever limit (%.1f°)" % rad_to_deg(ang))
+	_ok(slide.length() > 0.003 and slide.length() <= 0.009 + 0.0005, "pivot slides a little, within 9 mm (%.1f mm)" % (slide.length() * 1000.0))
+	_ok(tip_side * handle_side < 0.0, "handle and in-body tip swing to opposite sides of the pivot")
+	# 再加大偏移，角度仍不超过上限，平移仍钳在 9 mm。
 	ctl.set("lateral", side * 0.12)
 	ctl.call("_sync_pose", 0.0)
-	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(30.5) + 0.002, "huge pointer offset is clamped to 30°")
+	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(15.5) + 0.002, "huge pointer offset is clamped to 15°")
+	_ok(Vector3(ctl.call("pivot_slide_world")).length() <= 0.009 + 0.0005, "huge pointer offset keeps slide at 9 mm")
 	var depth := float(ctl.get("depth"))
-	var w: Dictionary = org.call("debug_canal_wraps_rod", opening, rest, ctl.call("rod_axis_world"), depth, 0.0065, float(ctl.call("radius")), 10)
+	var opening2: Vector3 = opening + Vector3(ctl.call("pivot_slide_world"))
+	var w: Dictionary = org.call("debug_canal_wraps_rod", opening2, rest, ctl.call("rod_axis_world"), depth, 0.0065, float(ctl.call("radius")), 10)
 	_ok(float(w.get("worst", 99.0)) < 0.008, "canal follows the tilted rod from the introitus (worst=%.2f mm open=%.2f)" % [
 		float(w.get("worst", 0.0)) * 1000.0, float(w.get("open_err", 0.0)) * 1000.0])
 	_ok(float(w.get("open_err", 1.0)) < 0.005, "introitus stays at the pivot (err=%.2f mm)" % (float(w.get("open_err", 0.0)) * 1000.0))
