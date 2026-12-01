@@ -13,6 +13,7 @@ const DIAMETER_MAX := 0.032
 const DIAMETER_DEFAULT := 0.020
 const SHAFT_RADIUS := 0.004
 const SHAFT_CLEARANCE := 0.0065  # 杆半径 + 2.5 mm，管壁始终包住杆
+const MAX_TILT := 0.5235987755982988  # 30°，杠杆绕阴道口的最大摆角
 const SHAFT_LEN := 0.18
 const OS_REST_R := 0.0049
 
@@ -339,11 +340,8 @@ func debug_step_lateral(offset_world: Vector3, dt: float = 0.016) -> void:
 	_debug_dt = maxf(dt, 1e-4)
 	_prev_tip = tip_world()
 	_have_prev_tip = true
-	var axis := _axis_world()
+	var axis := _inward_axis_world()
 	var lat := offset_world - axis * offset_world.dot(axis)
-	var slack := _lateral_slack(depth)
-	if lat.length() > slack:
-		lat = lat.limit_length(slack)
 	lateral = lat
 	_sync_pose(0.0)
 	_apply_deform()
@@ -431,7 +429,7 @@ func _inward_axis_world() -> Vector3:
 
 
 func _fundus_contact_depth() -> float:
-	# 休息网格上的宫底内侧（沿通道轴），球心触壁深度。不含当前顶起。
+	# 球心碰到可见宫腔内壁最深处时的插入深度，不含当前顶起。
 	var r := radius()
 	if _link_on():
 		return float(_link.call("fundus_contact_depth", r))
@@ -440,23 +438,20 @@ func _fundus_contact_depth() -> float:
 		var uc = organs.meta["uterus_cavity"]
 		if uc is Dictionary:
 			wall = maxf(float(uc.get("wall_m", wall)), 0.0025) + 0.0006
+	var opening := _opening_world()
+	var axis := _inward_axis_world()
+	# 0.4.29：用宫腔网格沿插入轴的实际最深点。0.4.24 把前倾宫底投影到休息通道轴上，
+	# 触壁比可见宫底浅了约 30 mm，顶升数值先涨、杆却已穿出未移动的子宫。
+	if organs and organs.has_method("cavity_fundus_along_world") and axis.length_squared() > 1e-8:
+		var apex := float(organs.call("cavity_fundus_along_world", opening, axis))
+		if apex > _cervix_depth() + 0.02:
+			return apex - wall - r - 0.003
 	var cerv := _cervix_depth()
 	var fund := _fundus_world()
 	var uter_len := _cervix_world().distance_to(fund)
 	if uter_len < 0.02:
 		uter_len = maxf(_uterus_rest_len(), 0.04)
-	# 0.4.24：触壁用休息插入轴上的宫底投影（前倾时更早）。不要随拉直把触壁点往后推，
-	# 否则正常插入时球已顶到可见宫底，顶升却一直等不到 desired > contact。
-	var opening := _opening_world()
-	var axis := _inward_axis_world()
-	var fund_s := cerv + uter_len
-	if axis.length_squared() > 1e-8:
-		fund_s = (fund - opening).dot(axis)
-	if fund_s < cerv + 0.015:
-		fund_s = cerv + uter_len
-	var full := cerv + uter_len
-	var along := minf(fund_s, full)
-	return along - wall - r - 0.003
+	return cerv + uter_len - wall - r - 0.003
 
 
 func _update_fundus_lift(desired: float, dt: float) -> void:
@@ -638,6 +633,44 @@ func _axis_world() -> Vector3:
 	return _inward_axis_world()
 
 
+## 刚性直杆当前朝向：以阴道口为支点，相对休息插入轴偏转，幅度不超过 MAX_TILT。
+func rod_axis_world() -> Vector3:
+	return _clamped_rod_axis(_inward_axis_world(), lateral, depth)
+
+
+func rod_tilt_angle() -> float:
+	var rest := _inward_axis_world()
+	var rod := rod_axis_world()
+	if rest.length_squared() < 1e-10 or rod.length_squared() < 1e-10:
+		return 0.0
+	return acos(clampf(rest.normalized().dot(rod.normalized()), -1.0, 1.0))
+
+
+func _clamped_rod_axis(rest: Vector3, lat: Vector3, dep: float) -> Vector3:
+	if rest.length_squared() < 1e-10:
+		rest = Vector3(0, 1, 0)
+	rest = rest.normalized()
+	var lat_p := lat - rest * lat.dot(rest)
+	if lat_p.length_squared() < 1e-12:
+		return rest
+	var ref_s := dep
+	if absf(ref_s) < 0.02:
+		ref_s = 0.02 if dep >= -1e-6 else -0.02
+	var offset := rest * ref_s + lat_p
+	if offset.length_squared() < 1e-12:
+		return rest
+	var axis := offset.normalized() if dep >= -1e-6 else -offset.normalized()
+	if axis.dot(rest) < 0.0:
+		return rest
+	var ang := acos(clampf(axis.dot(rest), -1.0, 1.0))
+	if ang > MAX_TILT:
+		var n := rest.cross(axis)
+		if n.length_squared() < 1e-12:
+			return rest
+		axis = rest.rotated(n.normalized(), MAX_TILT)
+	return axis.normalized()
+
+
 func _up_world() -> Vector3:
 	if mode and mode.has_method("canal_up_world"):
 		return mode.call("canal_up_world")
@@ -749,9 +782,6 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float, _move_screen: Vect
 		var p_l := project_pointer(origin, dir)
 		var desired_l := float(_link.call("project", origin, dir))
 		var lat_l := p_l - (opening_l + axis_l * (p_l - opening_l).dot(axis_l)) if axis_l.length_squared() > 1e-8 else Vector3.ZERO
-		var slack_l := _lateral_slack(depth)
-		if lat_l.length() > slack_l:
-			lat_l = lat_l.limit_length(slack_l)
 		lateral = lat_l
 		_apply_depth_gate(desired_l, dtl)
 		_sync_pose(dtl)
@@ -762,9 +792,6 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float, _move_screen: Vect
 	var axis := _axis_world()
 	var desired := _desired_for_drag(_move_screen, origin, dir)
 	var lat := p - (opening + axis * (p - opening).dot(axis))
-	var slack := _lateral_slack(desired if not through_cervix else depth)
-	if lat.length() > slack:
-		lat = lat.limit_length(slack)
 	lateral = lat
 	var dt := 0.016
 	if Engine.get_main_loop():
@@ -915,18 +942,16 @@ func _sync_pose(dt: float) -> void:
 	if _root == null:
 		return
 	var opening := _opening_world()
-	var axis := _axis_world()
+	var rest := _inward_axis_world()
 	var up := _up_world()
-	if opening.length_squared() < 1e-12 or axis.length_squared() < 1e-12:
+	if opening.length_squared() < 1e-12 or rest.length_squared() < 1e-12:
 		return
 	if _link_reeling():
 		_update_bent_shaft()
 		return
-	var pos := opening + axis * depth + lateral
-	var z := axis
-	if _link_on():
-		pos = _link.call("point_at", depth) + lateral
-		z = _link.call("tangent_at", depth)
+	# 0.4.28：刚性直杆绕阴道口支点摆动，球在 opening + rod_axis * depth，体外手柄向反方向。
+	var z := rod_axis_world()
+	var pos := opening + z * depth
 	if jolt_time > 0.0 and dt > 0.0:
 		jolt_time = maxf(jolt_time - dt, 0.0)
 		var w := jolt_time / 0.14
@@ -976,10 +1001,20 @@ func _apply_deform() -> void:
 	if canal.is_empty():
 		return
 	var opening_ab: Vector3 = canal.get("opening_ab", Vector3.ZERO)
-	var axis_ab: Vector3 = canal.get("axis_ab", Vector3(0, 1, 0))
-	if axis_ab.length_squared() < 1e-8:
+	var rest_ab: Vector3 = canal.get("axis_ab", Vector3(0, 1, 0))
+	if rest_ab.length_squared() < 1e-8:
 		return
-	axis_ab = axis_ab.normalized()
+	rest_ab = rest_ab.normalized()
+	var xf0: Transform3D = organs.get("_frame") if organs.get("_frame") != null else Transform3D.IDENTITY
+	var rod_ab: Vector3 = (xf0.basis.inverse() * rod_axis_world())
+	if rod_ab.length_squared() < 1e-10:
+		rod_ab = rest_ab
+	else:
+		rod_ab = rod_ab.normalized()
+	if organs.has_method("set_insert_axis_ab"):
+		organs.call("set_insert_axis_ab", rod_ab)
+	# 扩张 / 宫腔沿当前杆轴（过阴道口支点）；外口中心不侧移。
+	var axis_ab := rod_ab
 	var up_ab: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
 	var cerv_s := _cervix_depth()
 	var r := radius()
@@ -987,9 +1022,9 @@ func _apply_deform() -> void:
 	if depth < -r:
 		mixv = clampf((depth + r + 0.008) / 0.016, 0.0, 1.0)
 	var lat_ab := Vector3.ZERO
-	if organs.get("_frame") != null and lateral.length_squared() > 1e-10:
-		var xf0: Transform3D = organs.get("_frame")
-		lat_ab = xf0.basis.inverse() * lateral
+	# 跟随场：从支点沿杆线性偏到杆轴（外口位移为 0）。
+	var tip_s := maxf(depth, 0.01)
+	var follow_off := (rod_ab - rest_ab) * tip_s
 	if organs.has_method("set_canal_dilate"):
 		var res := residual + cervix_pulse * 0.45
 		organs.call("set_canal_dilate", opening_ab, axis_ab, depth, r, mixv, SHAFT_CLEARANCE, res, cerv_s, lat_ab)
@@ -1020,7 +1055,7 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv if through_cervix else 0.0
 		_straighten = 0.0
 		_fundus_lift = 0.0
-		_push_canal_follow(opening_ab, axis_ab, lat_ab, mixv)
+		_push_canal_follow(opening_ab, rest_ab, follow_off, mixv)
 		return
 	# 进入宫腔后撑开子宫和 UterusCavity。
 	uterus_distend = 0.0
@@ -1038,15 +1073,17 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv
 	elif organs.has_method("clear_uterus_ball"):
 		organs.call("clear_uterus_ball")
+	_push_canal_follow(opening_ab, rest_ab, follow_off, mixv)
 	_apply_stir_and_straighten(opening_ab, axis_ab, cerv_s, r, mixv, lat_ab)
 
 
-func _push_canal_follow(opening_ab: Vector3, axis_ab: Vector3, lat_ab: Vector3, mixv: float) -> void:
+func _push_canal_follow(opening_ab: Vector3, rest_ab: Vector3, follow_off: Vector3, mixv: float) -> void:
 	if organs == null or not organs.has_method("set_canal_follow"):
 		return
-	# 持久跟随场：整段中心线（含外口）吸附到杆的实际位置，停下也保持。
-	if mixv > 0.05 and lat_ab.length() > 1e-6 and depth > -radius() * 0.4:
-		organs.call("set_canal_follow", lat_ab, opening_ab, axis_ab, maxf(depth, radius() + 0.01))
+	# follow_off 已按 tip_s = max(depth, 0.01) 计算：(rod-rest)*tip_s。这里必须用同一个 tip_s。
+	var tip_s := maxf(depth, 0.01)
+	if mixv > 0.05 and follow_off.length_squared() > 1e-12 and depth > -radius() * 0.4:
+		organs.call("set_canal_follow", follow_off, opening_ab, rest_ab, tip_s)
 	elif organs.has_method("clear_canal_follow"):
 		organs.call("clear_canal_follow")
 
@@ -1091,7 +1128,6 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 			organs.call("set_canal_stir", stir_ab, tip_ab, influence)
 		elif organs.has_method("clear_canal_stir"):
 			organs.call("clear_canal_stir")
-	_push_canal_follow(opening_ab, axis_ab, lat_ab, mixv)
 	# 进入宫腔后按深入程度把前倾子宫顶直，抽出时放松。宫颈闸门仍由 _apply_depth_gate 管。
 	var want := 0.0
 	if through_cervix and depth > cerv_s - r * 0.2:
@@ -1465,22 +1501,34 @@ func _finish_prolapse_to_body() -> void:
 
 ## 悬挂或脱垂顶回后：彻底离开悬挂/卡住分支，按休息插入轴重算深度并摆直杆。
 func _leave_hanging_to_body() -> void:
-	# 与初始化正常钢球模式同一套清理，只保留当前球位。
+	# 回收完成的这一帧完整切到正常钢球模式，只保留当前球位。
+	# 清掉悬挂路径、脱垂 descent、外翻/拉长着色器、柔体顶升，避免和正常顶升叠在一起把子宫往下带。
 	through_cervix = true
 	caught = false
 	_prolapse_latch = false
 	_drag_screen_on = false
+	lateral = Vector3.ZERO
+	_fundus_lift = 0.0
+	_straighten = 0.0
+	_stir_world = Vector3.ZERO
+	var pc := _prolapse()
+	if pc and pc.has_method("reset"):
+		pc.call("reset")
 	if _link and _link.has_method("clear"):
 		_link.call("clear")
-	if organs and organs.has_method("invalidate_posed_canal"):
-		organs.call("invalidate_posed_canal")
-	if organs and organs.has_method("clear_fundus_lift"):
-		organs.call("clear_fundus_lift")
-	_fundus_lift = 0.0
+	if organs:
+		organs.set_meta("uterus_extracted", false)
+		for m in [
+			"clear_canal_stretch", "clear_prolapse_deform", "clear_uterus_phys_cut",
+			"clear_fundus_lift", "clear_uterus_straighten", "clear_canal_stir",
+			"clear_canal_follow", "invalidate_posed_canal",
+		]:
+			if organs.has_method(m):
+				organs.call(m)
+		if organs.has_method("set_kind_visible"):
+			for k in ["uterus", "uterus_cavity", "tube", "ovary"]:
+				organs.call("set_kind_visible", k, true)
 	_hide_bent_shaft()
-	if organs and organs.has_method("set_kind_visible"):
-		for k in ["uterus", "uterus_cavity", "tube", "ovary"]:
-			organs.call("set_kind_visible", k, true)
 	var tip := tip_world()
 	var opening := _opening_world()
 	var axis := _inward_axis_world()
@@ -1489,7 +1537,6 @@ func _leave_hanging_to_body() -> void:
 	if axis.length_squared() > 1e-8:
 		depth = (tip - opening).dot(axis)
 	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
-	lateral = Vector3.ZERO
 	_sync_pose(0.0)
 	_apply_deform()
 
@@ -1571,7 +1618,7 @@ func _begin_screen_drag(screen: Vector2) -> void:
 	if cam == null or not screen.is_finite():
 		return
 	var opening := _opening_world()
-	var axis := _inward_axis_world()
+	var axis := rod_axis_world()
 	if axis.length_squared() < 1e-8:
 		return
 	var a := tip_world()

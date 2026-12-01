@@ -54,6 +54,11 @@ var _btn_toggle: Button
 var _btn_long: Button
 var _btn_trans: Button
 var _btn_coronal: Button
+
+# 纵向切面跟随杆轴 / 子宫中心，平滑插值；自检可立刻贴合。
+var _plane_axis := Vector3.ZERO
+var _plane_up := Vector3.ZERO
+var _plane_snap := false
 var _btn_both: Button
 var _copies: Array = []
 var _env: Environment
@@ -747,6 +752,47 @@ func _canal() -> Dictionary:
 	return {}
 
 
+func debug_snap_section_planes() -> void:
+	_plane_snap = true
+	_plane_axis = Vector3.ZERO
+	_plane_up = Vector3.ZERO
+
+
+## 杆、阴道中段、子宫中心到纵/冠状面的距离，供自检确认切面没有切空。
+func debug_long_clearance() -> Dictionary:
+	var pl := _planes()
+	var opening: Vector3 = pl["opening"]
+	var axis: Vector3 = pl["axis"]
+	var cervix: Vector3 = pl.get("cervix", opening + axis * 0.08)
+	var tip := _ball_world()
+	var vag := opening + axis * maxf((cervix - opening).dot(axis) * 0.45, 0.03)
+	var uter := cervix
+	if mode and mode.has_method("tool_controller"):
+		var ctl = mode.call("tool_controller")
+		if ctl and ctl.has_method("debug_fundus_lift"):
+			uter = cervix + axis * float(ctl.call("debug_fundus_lift"))
+	var pc := _prolapse_ctl()
+	if pc and pc.has_method("is_active") and bool(pc.call("is_active")) and pc.has_method("node_positions"):
+		var ns: PackedVector3Array = pc.call("node_positions")
+		if ns.size() > 0:
+			uter = ns[int(ns.size() / 2)]
+	var long_pl: Plane = pl["long"]
+	var cor_pl: Plane = pl["coronal"]
+	var d_rod := absf(long_pl.distance_to(tip)) if tip.length_squared() > 1e-12 else 0.0
+	var d_rod_c := absf(cor_pl.distance_to(tip)) if tip.length_squared() > 1e-12 else 0.0
+	return {
+		"rod_long": d_rod,
+		"rod_coronal": d_rod_c,
+		"vagina_long": absf(long_pl.distance_to(vag)),
+		"vagina_coronal": absf(cor_pl.distance_to(vag)),
+		"uterus_long": absf(long_pl.distance_to(uter)),
+		"uterus_coronal": absf(cor_pl.distance_to(uter)),
+		"opening_long": absf(long_pl.distance_to(opening)),
+		"half_uterus": 0.010,
+		"half_vagina": 0.009,
+	}
+
+
 func _planes() -> Dictionary:
 	var opening := Vector3.ZERO
 	var axis := Vector3(0, 1, 0)
@@ -776,26 +822,70 @@ func _planes() -> Dictionary:
 		side = Vector3.RIGHT
 	else:
 		side = side.normalized()
-	# 纵向：身体正中矢状面。过通道/子宫轴线，法线为体侧（axis × 腹侧）。
-	# 锚在解剖轴线上（外口在轴上），不跟金属棒、不跟相机。棒离面时平面不动。
+	# 0.4.29：纵向切面跟着外口支点、杆轴和子宫中心走，避免杠杆/顶升/脱垂时切空。
+	var tip := _ball_world()
+	var lift := 0.0
+	var ctl = null
+	if mode and mode.has_method("tool_controller"):
+		ctl = mode.call("tool_controller")
+	if ctl:
+		if ctl.has_method("_opening_world"):
+			var topen: Vector3 = ctl.call("_opening_world")
+			if topen.length_squared() > 1e-12:
+				opening = topen
+		if ctl.has_method("rod_axis_world"):
+			var rod: Vector3 = ctl.call("rod_axis_world")
+			if rod.length_squared() > 1e-8:
+				axis = rod.normalized()
+		if ctl.has_method("tip_world"):
+			var tt: Vector3 = ctl.call("tip_world")
+			if tt.length_squared() > 1e-12:
+				tip = tt
+		if ctl.has_method("debug_fundus_lift"):
+			lift = float(ctl.call("debug_fundus_lift"))
+	up = up - axis * up.dot(axis)
+	if up.length_squared() < 1e-8:
+		up = Vector3.UP - axis * Vector3.UP.dot(axis)
+	if up.length_squared() < 1e-8:
+		up = Vector3(0, 0, 1)
+	up = up.normalized()
+	var uter_c := cervix + axis * lift if cervix.length_squared() > 1e-12 else (opening + axis * (0.08 + lift))
+	var pc_ax := _prolapse_ctl()
+	if pc_ax and pc_ax.has_method("is_active") and bool(pc_ax.call("is_active")) and pc_ax.has_method("node_positions"):
+		var ns: PackedVector3Array = pc_ax.call("node_positions")
+		if ns.size() > 0:
+			uter_c = ns[int(ns.size() / 2)]
+	# 平滑跟随，避免每帧跳面；自检可立刻贴合。
+	var a_k := 1.0 if _plane_snap or _plane_axis.length_squared() < 1e-8 else 0.35
+	_plane_axis = (_plane_axis.lerp(axis, a_k)).normalized() if _plane_axis.length_squared() > 1e-8 else axis
+	_plane_up = (_plane_up.lerp(up, a_k))
+	_plane_up = _plane_up - _plane_axis * _plane_up.dot(_plane_axis)
+	if _plane_up.length_squared() < 1e-8:
+		_plane_up = up
+	_plane_up = _plane_up.normalized()
+	_plane_snap = false
+	axis = _plane_axis
+	up = _plane_up
+	side = axis.cross(up)
+	if side.length_squared() < 1e-8:
+		side = Vector3.RIGHT
+	else:
+		side = side.normalized()
+	# 矢状面：过外口并含当前杆轴（保证切到杆和阴道）；子宫中心作为看向点。
 	var long_n := side
 	var long_p := opening
-	var long_look := opening
-	if cervix.length_squared() > 1e-12:
-		long_look = opening.lerp(cervix, 0.55)
-	else:
-		long_look = opening + axis * 0.08
-	# 投影回正中面（宫颈本应在轴上；即使稍偏也不把平面带走）。
+	var long_look := opening.lerp(uter_c, 0.55)
+	if tip.length_squared() > 1e-12:
+		long_look = (long_look + tip) * 0.5
 	long_look = long_look - long_n * long_n.dot(long_look - opening)
 	# 横向：垂直于通道。有球且跟随球时过球心（v0419）；否则过宫颈。
 	var depth := trans_depth
-	var tip := _ball_world()
 	var trans_p := tip
 	var pc := _prolapse_ctl()
 	var caught := false
-	if mode and mode.has_method("tool_controller"):
-		var ctl = mode.call("tool_controller")
-		caught = ctl != null and ctl.has_method("is_caught") and bool(ctl.call("is_caught"))
+	if ctl == null and mode and mode.has_method("tool_controller"):
+		ctl = mode.call("tool_controller")
+	caught = ctl != null and ctl.has_method("is_caught") and bool(ctl.call("is_caught"))
 	if not follow_ball:
 		trans_p = opening + axis * depth
 	elif pc and not caught:
@@ -810,15 +900,12 @@ func _planes() -> Dictionary:
 		trans_p = tip
 	var long_pl := Plane(long_n, long_n.dot(long_p))
 	var trans_pl := Plane(axis, axis.dot(trans_p))
-	# 平扫 / 冠状：面内含通道轴与左右轴，平行于下腹皮肤，过宫颈（从而同时切开阴道与子宫）。
+	# 平扫 / 冠状：面内含当前杆轴与左右轴，过阴道与（顶升/脱垂后的）子宫中心。
 	var cor_n := up
-	var cor_p := cervix if cervix.length_squared() > 1e-12 else (opening + axis * 0.06)
-	# 投影到轴线上，避免轻微侧偏带走平面。
+	var cor_p := uter_c
 	var axis_origin := opening
 	cor_p = axis_origin + axis * (cor_p - axis_origin).dot(axis)
 	var cor_look := opening.lerp(cor_p, 0.55)
-	if cervix.length_squared() > 1e-12:
-		cor_look = opening.lerp(cervix, 0.62)
 	var cor_pl := Plane(cor_n, cor_n.dot(cor_p))
 	return {
 		"long": long_pl,
@@ -1015,7 +1102,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"follow_o", "follow_ax", "follow_off",
 		"cervix_os", "cervix_ax", "cervix_p",
 		"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len",
-		"fundus_lift", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
+		"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
 		"canal_stretch_on", "canal_os_rest", "canal_os_now", "canal_open_rest",
 		"drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 		"ab_navel", "ab_right", "ab_up", "ab_fwd",
@@ -1036,7 +1123,8 @@ func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderM
 	var srcn = rec.get("src")
 	if is_instance_valid(srcn) and srcn is MeshInstance3D and (srcn as MeshInstance3D).material_override is ShaderMaterial:
 		var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
-		for key2 in ["uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall"]:
+		for key2 in ["uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall",
+				"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab"]:
 			var v2 = own.get_shader_parameter(key2)
 			if v2 != null:
 				cut.set_shader_parameter(key2, v2)

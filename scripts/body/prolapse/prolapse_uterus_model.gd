@@ -214,18 +214,34 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 	bys.resize(R)
 	for i2 in R:
 		var tg := centers[mini(i2 + 1, R - 1)] - centers[maxi(i2 - 1, 0)]
-		tans[i2] = tg.normalized() if tg.length_squared() > 1e-14 else Vector3.UP
+		if tg.length_squared() > 1e-12:
+			tans[i2] = tg.normalized()
+		elif i2 > 0:
+			tans[i2] = tans[i2 - 1]
+		else:
+			tans[i2] = Vector3.UP
 	var nx := up_ab - tans[0] * up_ab.dot(tans[0])
 	if nx.length_squared() < 1e-8:
 		nx = tans[0].cross(Vector3.RIGHT if absf(tans[0].x) < 0.9 else Vector3.UP)
+	if nx.length_squared() < 1e-8:
+		nx = tans[0].cross(Vector3.FORWARD)
 	nx = nx.normalized()
 	for i3 in R:
 		if i3 > 0:
 			var q := nx - tans[i3] * nx.dot(tans[i3])
-			if q.length_squared() > 1e-12:
+			if q.length_squared() > 1e-10:
 				nx = q.normalized()
+			else:
+				nx = tans[i3].cross(Vector3.RIGHT if absf(tans[i3].x) < 0.9 else Vector3.UP)
+				if nx.length_squared() < 1e-10:
+					nx = tans[i3].cross(Vector3.FORWARD)
+				if nx.length_squared() > 1e-10:
+					nx = nx.normalized()
 		bxs[i3] = nx
-		bys[i3] = tans[i3].cross(nx).normalized()
+		var by := tans[i3].cross(nx)
+		if by.length_squared() < 1e-10:
+			by = tans[i3].cross(Vector3.RIGHT if absf(tans[i3].x) < 0.9 else Vector3.UP)
+		bys[i3] = by.normalized() if by.length_squared() > 1e-12 else Vector3.RIGHT
 	# 面 0 = 内膜 + 宫口唇（宫颈材质）；面 1 = 宫颈外壁；面 2 = 宫体 / 细颈外壁。
 	# 最后一面保持为宫体外壁，兼容自检对最后一厘外法线的检查。
 	var v_in := PackedVector3Array()
@@ -542,6 +558,53 @@ func _morph_os_pulse() -> void:
 	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * p
 
 
+## 悬挂网格是否把一圈顶点挤到几乎同一个点。min_ring = 最细环半径；min_edge = 相邻顶点最短边。
+func debug_collapse(min_ring: float = 0.003, min_edge: float = 0.0008) -> Dictionary:
+	var out := {"ok": true, "min_ring": 99.0, "min_edge": 99.0, "worst_ring": -1, "clustered": 0, "n_rings": _last_radii.size()}
+	if _last_radii.is_empty() or _last_centers.is_empty():
+		out["ok"] = false
+		return out
+	for i in _last_radii.size():
+		var r := float(_last_radii[i])
+		if r < out["min_ring"]:
+			out["min_ring"] = r
+			out["worst_ring"] = i
+		if r < min_ring:
+			out["ok"] = false
+	if _am == null:
+		return out
+	var short := 0
+	for s in _am.get_surface_count():
+		var arr := _am.surface_get_arrays(s)
+		if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var V: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var I: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if I.is_empty():
+			for a in range(1, V.size()):
+				var e := V[a].distance_to(V[a - 1])
+				if e < out["min_edge"] and e > 1e-8:
+					out["min_edge"] = e
+				if e < min_edge:
+					short += 1
+			continue
+		for t in range(0, I.size(), 3):
+			if t + 2 >= I.size():
+				break
+			for pair in [[I[t], I[t + 1]], [I[t + 1], I[t + 2]], [I[t + 2], I[t]]]:
+				var e2 := V[pair[0]].distance_to(V[pair[1]])
+				if e2 < 1e-8:
+					continue
+				if e2 < out["min_edge"]:
+					out["min_edge"] = e2
+				if e2 < min_edge:
+					short += 1
+	out["clustered"] = short
+	# 真正挤点：某一环半径收掉。宫口细缝本身有短边，不算挤点。
+	out["ok"] = float(out["min_ring"]) >= min_ring
+	return out
+
+
 func _center_at(a: float, nodes: PackedVector3Array, arcs: PackedFloat32Array, n: int, U: float, neck: PackedVector3Array) -> Vector3:
 	if a <= 0.0:
 		var d := nodes[0] - nodes[1]
@@ -550,19 +613,31 @@ func _center_at(a: float, nodes: PackedVector3Array, arcs: PackedFloat32Array, n
 		return nodes[0] + d.normalized() * (-a)
 	if a > U and neck.size() >= 2:
 		var s := a - U
+		# 跳过长度为 0 的细颈段，避免整段环叠到同一个点。
 		for i in neck.size() - 1:
 			var l := neck[i].distance_to(neck[i + 1])
+			if l < 1e-6:
+				continue
 			if s <= l or i == neck.size() - 2:
-				return neck[i].lerp(neck[i + 1], clampf(s / maxf(l, 1e-6), 0.0, 1.0))
+				return neck[i].lerp(neck[i + 1], clampf(s / l, 0.0, 1.0))
 			s -= l
+		return neck[neck.size() - 1]
 	for i2 in range(1, n):
 		if a <= arcs[i2] or i2 == n - 1:
-			var t := clampf((a - arcs[i2 - 1]) / maxf(arcs[i2] - arcs[i2 - 1], 1e-6), 0.0, 1.0)
-			# Catmull-Rom：节点之间平滑弯曲（端点外推一节）
+			var span := maxf(arcs[i2] - arcs[i2 - 1], 1e-6)
+			var t := clampf((a - arcs[i2 - 1]) / span, 0.0, 1.0)
 			var p1 := nodes[i2 - 1]
 			var p2 := nodes[i2]
+			# 节点几乎重合或拐角过锐时改用线性插值，避免 Catmull-Rom 打出尖点/打圈。
+			if p1.distance_squared_to(p2) < 1e-10:
+				return p1
 			var p0 := nodes[i2 - 2] if i2 >= 2 else p1 * 2.0 - p2
 			var p3 := nodes[i2 + 1] if i2 + 1 < n else p2 * 2.0 - p1
+			var d1 := p2 - p1
+			var d0 := p1 - p0
+			var d2 := p3 - p2
+			if d1.dot(d0) < 0.0 or d1.dot(d2) < 0.0 or d1.length_squared() < 1e-10:
+				return p1.lerp(p2, t)
 			var t2 := t * t
 			var t3 := t2 * t
 			return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)

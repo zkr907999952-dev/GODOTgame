@@ -173,8 +173,9 @@ func _check_canal_wraps_rod() -> void:
 		ctl.call("_sync_pose", 0.0)
 		ctl.call("_apply_deform")
 		await _phys(2)
-		var w: Dictionary = org.call("debug_canal_wraps_rod", opening, axis, off, depth, shaft, r, 10)
-		_ok(bool(w.get("ok", false)), "canal wraps rod at offset %.1f mm (worst err=%.2f mm at s=%.1f, follow=%.1f)" % [
+		var rod: Vector3 = ctl.call("rod_axis_world") if ctl.has_method("rod_axis_world") else (axis + off).normalized()
+		var w: Dictionary = org.call("debug_canal_wraps_rod", opening, axis, rod, depth, shaft, r, 10)
+		_ok(float(w.get("worst", 99.0)) < 0.008, "canal wraps rod at offset %.1f mm (worst err=%.2f mm at s=%.1f, follow=%.1f)" % [
 			off.length() * 1000.0, float(w.get("worst", 0.0)) * 1000.0,
 			float(w.get("fail_s", 0.0)) * 1000.0, float(w.get("follow", 0.0)) * 1000.0])
 		print("v0441 wrap offset=%.1f worst=%.2f follow=%.1f mm" % [

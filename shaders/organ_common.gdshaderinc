@@ -709,8 +709,8 @@ uniform vec3 follow_ax = vec3(0.0);
 uniform vec3 follow_off = vec3(0.0);
 
 vec3 canal_follow_offset(vec3 p) {
-	// 0.4.27：整段通道中心线（含外口）平移到杆的实际中心线。
-	// 以前 s<=0 时权重为 0，外口不跟着杆走，侧向偏移时杆从管壁穿出。
+	// 0.4.28：杠杆——follow_ax 为休息轴，follow_off 为杆尖处相对休息轴的位移。
+	// 外口（s=0）不动，偏移沿深度线性增加到杆尖，通道始终包住过支点的直杆。
 	float tip = follow_o.w;
 	if (tip <= 1e-5 || dot(follow_off, follow_off) < 1e-12) return vec3(0.0);
 	vec3 ax = follow_ax;
@@ -718,21 +718,22 @@ vec3 canal_follow_offset(vec3 p) {
 	if (al < 1e-5) return vec3(0.0);
 	ax /= al;
 	float s = dot(p - follow_o.xyz, ax);
-	float s_lo = -0.025;
-	float s_hi = tip + 0.02;
-	float w = 0.0;
-	if (s >= s_lo && s <= s_hi) w = 1.0;
-	else if (s > s_hi && s < s_hi + 0.045) {
-		float u = 1.0 - (s - s_hi) / 0.045;
-		w = u * u * (3.0 - 2.0 * u);
-	} else if (s < s_lo && s > s_lo - 0.03) {
-		float u = 1.0 - (s_lo - s) / 0.03;
-		w = u * u * (3.0 - 2.0 * u);
+	float u = 0.0;
+	if (s <= 0.0) u = 0.0;
+	else if (s >= tip) {
+		float fade = 1.0;
+		if (s < tip + 0.045) {
+			float k = 1.0 - (s - tip) / 0.045;
+			fade = k * k * (3.0 - 2.0 * k);
+		} else fade = 0.0;
+		u = fade;
+	} else {
+		u = s / tip;
 	}
-	vec3 mid = follow_o.xyz + ax * clamp(s, s_lo, s_hi);
+	vec3 mid = follow_o.xyz + ax * clamp(s, 0.0, tip);
 	float rad = length(p - mid);
 	float rw = 1.0 - smoothstep(0.090, 0.170, rad);
-	return follow_off * w * rw;
+	return follow_off * u * rw;
 }
 
 vec3 canal_stir_offset(vec3 p) {
@@ -825,6 +826,8 @@ uniform float fundus_lift = 0.0;
 uniform vec3 fundus_open_ab = vec3(0.0);
 uniform vec3 fundus_cerv_ab = vec3(0.0);
 uniform vec3 fundus_axis_ab = vec3(0.0, 1.0, 0.0);
+// 1 = 整颗子宫/附件刚体平移（前倾宫底不在通道轴上时，轴向/径向衰减会让可见子宫几乎不动）。
+uniform float fundus_lift_rigid = 0.0;
 
 vec3 fundus_lift_offset(vec3 p) {
 	if (fundus_lift <= 1e-6) return vec3(0.0);
@@ -832,6 +835,7 @@ vec3 fundus_lift_offset(vec3 p) {
 	float al = length(ax);
 	if (al < 1e-5) return vec3(0.0);
 	ax /= al;
+	if (fundus_lift_rigid > 0.5) return ax * fundus_lift;
 	vec3 openp = fundus_open_ab;
 	vec3 cerv = fundus_cerv_ab;
 	float L = max(dot(cerv - openp, ax), 0.02);

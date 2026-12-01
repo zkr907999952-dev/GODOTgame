@@ -83,6 +83,28 @@ uniform float wet = 0.45;
 uniform float vessel_amp = 0.0;
 uniform bool is_gut = false;
 uniform bool is_uterus = false;
+uniform float uterus_live = 0.0;
+uniform vec3 uterus_live_c = vec3(0.0);
+
+vec3 uterus_live_offset(vec3 p) {
+	if (uterus_live < 0.5 && !is_uterus) return vec3(0.0);
+	float on = max(uterus_live, is_uterus ? 1.0 : 0.0);
+	vec3 c = uterus_live_c;
+	vec3 d = p - c;
+	float r = length(d);
+	// 缓慢周期性收缩约 0.22 Hz，幅度约 1.1 mm；细微不规则颤动约 0.3 mm。
+	float wave = 0.5 + 0.5 * sin(TIME * 1.38 + r * 28.0);
+	float wave2 = 0.5 + 0.5 * sin(TIME * 0.97 + p.x * 40.0);
+	float contract = (wave * 0.65 + wave2 * 0.35) * 0.00115;
+	vec3 off = r > 1e-5 ? (-d / r * contract) : vec3(0.0);
+	float tt = TIME;
+	vec3 trem = vec3(
+		sin(tt * 17.3 + p.y * 60.0) * 0.31 + sin(tt * 23.1 + p.z * 45.0) * 0.18,
+		sin(tt * 19.7 + p.x * 52.0) * 0.28 + sin(tt * 13.9 + p.z * 38.0) * 0.16,
+		sin(tt * 21.5 + p.y * 48.0) * 0.22 + sin(tt * 15.6 + p.x * 55.0) * 0.14
+	) * 0.00032;
+	return (off + trem) * on;
+}
 uniform float organ_soft = 0.82;
 uniform float strike_k = 1.0;
 uniform float peri_amp = 0.3;
@@ -207,6 +229,7 @@ void vertex() {
 	// 0.4.11：阴道宫颈端跟随脱出的柔体子宫颈（未脱出时 canal_stretch_on=0）。
 	off += canal_stretch(l + off);
 	off += fundus_lift_offset(l + off);
+	off += uterus_live_offset(l + off);
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;

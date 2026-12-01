@@ -104,7 +104,18 @@ func amount() -> float:
 	return clampf(descent / dm, 0.0, 1.0) if dm > 1e-5 else 0.0
 
 
+## 0.4.28：最大脱垂长度约为原先的 88%（缩短 12%）。
+const DESCENT_MAX_SCALE := 0.88
+
+
 func descent_max() -> float:
+	_ensure_geometry()
+	if _sigma.is_empty():
+		return 0.15 * DESCENT_MAX_SCALE
+	return (float(_sigma[_n - 1]) + float(params.fundus_out_max)) * DESCENT_MAX_SCALE
+
+
+func descent_max_unscaled() -> float:
 	_ensure_geometry()
 	if _sigma.is_empty():
 		return 0.15
@@ -630,10 +641,34 @@ func _dup_mat(m: Material) -> Material:
 		var sm := d as ShaderMaterial
 		sm.set_shader_parameter("is_uterus", false)
 		sm.set_shader_parameter("is_gut", false)
-		sm.set_shader_parameter("prol_o", Vector4.ZERO)
 		sm.set_shader_parameter("uterus_phys_on", 0.0)
 		sm.set_meta("prolapse_model", true)
+		_strip_deform_uniforms(sm)
 	return d
+
+
+## 脱垂模型顶点已经在腹部坐标里摆好。若再套用阴道材质上的扩张/跟随/拉长/顶升，
+## 体外管会和体内阴道被拉向同一个目标点，形成漏斗状挤点。只保留着色，关掉位移。
+func _strip_deform_uniforms(sm: ShaderMaterial) -> void:
+	if sm == null:
+		return
+	for k in [
+		"prol_o", "dilate_p", "dilate_o", "dilate_d", "dilate_lat", "dilate_s01",
+		"follow_off", "follow_ax", "follow_o", "stir_off", "stir_p",
+		"canal_stretch_on", "fundus_lift", "fundus_lift_rigid", "uterus_live",
+		"cervix_os", "uter_ball", "organ_contain",
+	]:
+		var cur = sm.get_shader_parameter(k)
+		if cur is Vector4:
+			sm.set_shader_parameter(k, Vector4.ZERO)
+		elif cur is Vector3:
+			sm.set_shader_parameter(k, Vector3.ZERO)
+		elif cur is Vector2:
+			sm.set_shader_parameter(k, Vector2.ZERO)
+		elif cur is int:
+			sm.set_shader_parameter(k, 0)
+		else:
+			sm.set_shader_parameter(k, 0.0)
 
 
 func _tint_mucosa(m: Material, cervix: bool) -> Material:
@@ -728,22 +763,27 @@ func _refresh_path(force: bool = false) -> void:
 		var cw: Vector3 = _frame * (_canal_ab["c"] as Vector3)
 		_canal_L = maxf(_O.distance_to(cw), 0.02)
 		_up = (_frame.basis * (_canal_ab["up"] as Vector3)).normalized()
+	# 0.4.28：优先用当前插入杆轴（过阴道口支点），与体内杠杆同轴。
+	if organs and organs.has_method("insert_axis_world"):
+		var ins: Vector3 = organs.call("insert_axis_world")
+		if ins.length_squared() > 1e-8:
+			_Ain = ins.normalized()
 	if not _geo_ok:
 		return
 	var r0 := _frame * _rest_ab[0]
-	_Ain = (r0 - _O)
 	if _Ain.length_squared() < 1e-8:
-		_Ain = Vector3.UP
-	_Ain = _Ain.normalized()
+		_Ain = (r0 - _O)
+		if _Ain.length_squared() < 1e-8:
+			_Ain = Vector3.UP
+		_Ain = _Ain.normalized()
 	_sigma.resize(_n)
 	_sigma[0] = _O.distance_to(r0)
 	for i in range(1, _n):
 		_sigma[i] = float(_sigma[i - 1]) + float(_seg[i - 1])
 
 
-## 路径坐标 → 世界点。σ < 0（体外）沿通道方向直线外延，只用于新出外口节点的初值。
-func _path(sp: float) -> Vector3:
-	if sp <= float(_sigma[0]):
+func _rest_path(sp: float) -> Vector3:
+	if _sigma.is_empty() or sp <= float(_sigma[0]):
 		return _O + _Ain * sp
 	for i in range(1, _n):
 		if sp <= float(_sigma[i]):
@@ -754,6 +794,18 @@ func _path(sp: float) -> Vector3:
 	var last := _frame * _rest_ab[_n - 1]
 	var prev := _frame * _rest_ab[_n - 2]
 	return last + (last - prev).normalized() * (sp - float(_sigma[_n - 1]))
+
+
+## 路径坐标 → 世界点。脱垂开始时从休息位连续过渡到过支点的杆/通道轴，避免跳变和左右错轴。
+func _path(sp: float) -> Vector3:
+	var along := _O + _Ain * sp
+	if descent <= 1e-4:
+		return _rest_path(sp)
+	var align := clampf(descent / 0.025, 0.0, 1.0)
+	align = align * align * (3.0 - 2.0 * align)
+	if align >= 0.999:
+		return along
+	return _rest_path(sp).lerp(along, align)
 
 
 func _arc_of(i: int) -> float:
@@ -848,6 +900,7 @@ func step(dt: float) -> void:
 	_prev_frame = _frame
 	_has_prev = true
 	_refresh_path()
+	rehide_sources()
 	var dmax := descent_max()
 	# 1) 牵拉 → 下移 / 往回推 → 手法复位
 	if _drive_active and dt > 0.0:
@@ -1429,6 +1482,10 @@ func _update_model() -> void:
 		neck.append(inv * (_O + _Ain * 0.008))
 	if _model.has_method("set_os_pulse") and not _model.has_meta("pulse_lock"):
 		_model.call("set_os_pulse", 0.88 + 0.12 * sin(float(Time.get_ticks_msec()) * 0.0042))
+	if _src_body_mat is ShaderMaterial:
+		_strip_deform_uniforms(_src_body_mat as ShaderMaterial)
+	if _src_cervix_mat is ShaderMaterial:
+		_strip_deform_uniforms(_src_cervix_mat as ShaderMaterial)
 	_model.call("rebuild", _frame, nodes_ab, arcs, Callable(self, "mass_radius_at"), _U, float(params.cervix_expose), neck, float(params.neck_r), (inv.basis * _up).normalized(), float(params.wall))
 
 
@@ -1519,6 +1576,12 @@ func _fundus_anterior() -> float:
 			return 0.0
 	var mid: Vector3 = (_thigh_caps[0]["a"] + _thigh_caps[1]["a"]) * 0.5
 	return (fundus_world() - mid).dot(_ventral_dir())
+
+
+func debug_mesh_collapse(min_ring: float = 0.003, min_edge: float = 0.0008) -> Dictionary:
+	if _model and _model.has_method("debug_collapse"):
+		return _model.call("debug_collapse", min_ring, min_edge)
+	return {"ok": false, "min_ring": 0.0, "min_edge": 0.0, "clustered": 0}
 
 
 func debug_state() -> Dictionary:
