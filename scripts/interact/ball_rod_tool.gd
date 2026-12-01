@@ -367,6 +367,25 @@ func debug_fundus_lift_m() -> float:
 	return _fundus_lift
 
 
+func debug_last_desired() -> float:
+	return _last_desired
+
+
+func debug_shaft_is_straight() -> bool:
+	if _bent_shaft and is_instance_valid(_bent_shaft) and _bent_shaft.visible:
+		return false
+	if _shaft_mi and not _shaft_mi.visible:
+		return false
+	return true
+
+
+func debug_shaft_axis() -> Vector3:
+	if _root and is_instance_valid(_root):
+		return _root.global_transform.basis.z.normalized()
+	return _axis_world()
+
+
+
 func debug_visible_uterus_center() -> Vector3:
 	# 透视里能看到的体内静态子宫网格的世界质心（不是隐藏代理）。
 	if organs == null or not organs.has_method("viscera_meshes"):
@@ -1338,7 +1357,19 @@ func _release_catch(slipped: bool) -> void:
 func _link_place_ball(ball: Vector3, dir_in: Vector3) -> void:
 	if _root == null:
 		return
-	var z := dir_in.normalized() if dir_in.length_squared() > 1e-10 else _axis_world()
+	# 0.4.25：杆永远沿一条直线（外口通向球），不用悬挂路径切线 dir01，避免弯折和乱飞。
+	var opening := _opening_world()
+	var inward := _inward_axis_world()
+	var to_ball := ball - opening
+	var z: Vector3
+	if to_ball.length_squared() > 1e-10 and to_ball.normalized().dot(inward) > 0.15:
+		z = to_ball.normalized()
+	elif dir_in.length_squared() > 1e-10 and dir_in.normalized().dot(inward) > 0.0:
+		z = dir_in.normalized()
+	elif inward.length_squared() > 1e-10:
+		z = inward
+	else:
+		z = Vector3(0, 1, 0)
 	var up := _up_world()
 	var x := up.cross(z)
 	if x.length_squared() < 1e-8:
@@ -1347,8 +1378,8 @@ func _link_place_ball(ball: Vector3, dir_in: Vector3) -> void:
 	_root.global_transform = Transform3D(Basis(x, z.cross(x).normalized(), z), ball)
 	through_cervix = true
 	lateral = Vector3.ZERO
-	depth = (ball - _opening_world()).dot(_axis_world())
-	_update_bent_shaft()
+	depth = (ball - opening).dot(z)
+	_hide_bent_shaft()
 
 
 ## 子宫已回到静止位：球此刻就卡在原子宫的宫颈里 → 直接以「已触发」状态接普通脱垂。
@@ -1356,15 +1387,22 @@ func _link_handoff_to_body() -> void:
 	# 悬挂子宫已被顶回：接正常体内子宫，球仍在宫腔内，此刻不触发脱垂。
 	through_cervix = true
 	caught = false
+	var tip := tip_world()
 	if organs and organs.has_method("invalidate_posed_canal"):
 		organs.call("invalidate_posed_canal")
 	if organs and organs.has_method("clear_fundus_lift"):
 		organs.call("clear_fundus_lift")
 	_fundus_lift = 0.0
+	_hide_bent_shaft()
+	var opening := _opening_world()
+	var axis := _inward_axis_world()
 	var cerv := _cervix_depth()
 	var contact := _fundus_contact_depth()
+	# 用当前球位在休息插入轴上重算深度，避免沿旧悬挂轴留下的 depth 在换轴后把球弹飞。
+	if axis.length_squared() > 1e-8:
+		depth = (tip - opening).dot(axis)
 	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
-	# 杆改回休息插入轴，丢掉悬挂路径的 dir01 / 弯杆残留。
+	lateral = Vector3.ZERO
 	_sync_pose(0.0)
 	_apply_deform()
 
@@ -1411,45 +1449,16 @@ func _ensure_bent_shaft() -> void:
 	t.visible = false
 
 
-## 杆沿路径弯（阴道 → 过渡管 → 宫颈），直杆隐藏；不在体外子宫路径上时恢复直杆。
-func _update_bent_shaft() -> void:
-	var on := _link_on() or _link_reeling()
-	if not on:
-		if _bent_shaft and _bent_shaft.visible:
-			_bent_shaft.visible = false
-		if _shaft_mi:
-			_shaft_mi.visible = true
-		return
-	_ensure_bent_shaft()
+func _hide_bent_shaft() -> void:
+	if _bent_shaft and is_instance_valid(_bent_shaft):
+		_bent_shaft.visible = false
 	if _shaft_mi:
-		_shaft_mi.visible = false
-	var r := radius()
-	var pts := PackedVector3Array()
-	if _link_reeling():
-		var o := _opening_world()
-		var a := _axis_world()
-		var V := o + a * _canal_length()
-		var tip := tip_world()
-		var zt: Vector3 = _root.global_transform.basis.z.normalized() if _root else a
-		var t_end := tip - zt * (r * 0.12)
-		var tail := o - a * 0.08
-		pts.append(tail)
-		pts.append(o)
-		if (t_end - V).dot(a) > -0.01 or t_end.distance_to(V) > 0.004:
-			pts.append(V)
-		pts.append(t_end)
-		pts = _resample_pts(pts, 28)
-	else:
-		var s_tip := depth - r * 0.12
-		var length := maxf(SHAFT_LEN, depth + 0.08)
-		for i in 32:
-			var s := s_tip - length * float(31 - i) / 31.0
-			var p: Vector3 = _link.call("point_at", s)
-			# 杆末端跟球同一侧向偏移，近外口逐渐回到通道中线，避免球在宫内、杆在另一边。
-			var fade := clampf(1.0 - (s_tip - s) / 0.10, 0.0, 1.0)
-			pts.append(p + lateral * fade)
-	_bent_shaft.visible = _root != null and _root.visible
-	_bent_shaft.call("apply_points", pts, pts, pts[pts.size() - 1] - pts[0])
+		_shaft_mi.visible = true
+
+
+## 0.4.25：金属杆永远是刚性直杆。软组织可以跟着走，杆本身不再沿悬挂路径折弯。
+func _update_bent_shaft() -> void:
+	_hide_bent_shaft()
 
 
 static func _resample_pts(pts: PackedVector3Array, n: int) -> PackedVector3Array:

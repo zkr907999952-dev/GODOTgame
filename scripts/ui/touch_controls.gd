@@ -111,49 +111,26 @@ func vp() -> Vector2:
 	return get_viewport_rect().size
 
 
-## 把 ScreenTouch / 模拟鼠标坐标统一到本控件所在的逻辑像素（content_scale 空间）。
-## 真机事件有时是窗口物理像素，按钮命中和点身体会整体错位。
-## 划屏增量必须和位置用同一套换算：不能只因为 backing 更大就把 relative 一律缩小，
-## 否则事件已经是逻辑像素时灵敏度会再被压低一截。
-func _pos_is_backing(p: Vector2) -> bool:
-	var vis := get_viewport_rect()
+## 与 player.to_camera_pixel 同一套：事件经 Viewport 本地化后已是逻辑坐标。
+## 仅当点明显落在物理后备缓冲时才用 final_transform 逆变换；不再猜测缩放。
+func _logical_pos(p: Vector2) -> Vector2:
+	if player and player.has_method("to_camera_pixel"):
+		return player.to_camera_pixel(p)
 	var vp := get_viewport()
 	if vp == null:
-		return false
-	var backing := Vector2(vp.size)
-	if backing.x <= vis.size.x * 1.08 or vis.size.x <= 1.0:
-		return false
-	# 超出逻辑矩形，一定是物理像素
-	if p.x > vis.size.x + 24.0 or p.y > vis.size.y + 24.0:
-		return true
-	# 落在逻辑矩形内时不能单靠位置判断（左上角的物理坐标也会落在里面）。
-	# 只有明显更接近 backing 尺度时才当物理像素。
-	return false
-
-
-func _to_logical(p: Vector2) -> Vector2:
-	var vis := get_viewport_rect()
-	var vp := get_viewport()
-	if vp == null or not _pos_is_backing(p):
 		return p
-	var backing := Vector2(vp.size)
-	return Vector2(p.x * vis.size.x / backing.x, p.y * vis.size.y / backing.y)
-
-
-func _logical_pos(p: Vector2) -> Vector2:
-	return _to_logical(p)
+	var vr := vp.get_visible_rect()
+	if vr.size.x < 2.0 or vr.size.y < 2.0:
+		return p
+	if p.x > vr.end.x + 2.0 or p.y > vr.end.y + 2.0 or p.x < vr.position.x - 2.0 or p.y < vr.position.y - 2.0:
+		var xf := vp.get_final_transform()
+		if absf(xf.get_scale().x) > 1e-6 and absf(xf.get_scale().y) > 1e-6:
+			p = xf.affine_inverse() * p
+	return p - vr.position
 
 
 func _logical_rel(rel: Vector2, pos: Vector2 = Vector2.ZERO) -> Vector2:
-	# 只有位置本身是物理像素、被换算过时，才按同样比例缩放增量。
-	if pos != Vector2.ZERO and _pos_is_backing(pos):
-		var vis := get_viewport_rect().size
-		var vp := get_viewport()
-		if vp:
-			var backing := Vector2(vp.size)
-			if backing.x > 1.0 and vis.x > 1.0:
-				return Vector2(rel.x * vis.x / backing.x, rel.y * vis.y / backing.y)
-	return rel
+	return _logical_pos(pos + rel) - _logical_pos(pos)
 
 
 func _in_drive() -> bool:
@@ -196,6 +173,15 @@ func _in_surgery() -> bool:
 	if s:
 		return bool(s.call("is_active"))
 	return hud != null and hud.has_method("is_surgery_active") and bool(hud.call("is_surgery_active"))
+
+
+func _in_vagina() -> bool:
+	if hud and hud.has_method("is_vagina_mode") and bool(hud.call("is_vagina_mode")):
+		return true
+	if player and player.has_method("get_vagina_mode"):
+		var vm = player.call("get_vagina_mode")
+		return vm != null and bool(vm.call("is_active"))
+	return false
 
 
 func _surgery_tool() -> String:
@@ -718,20 +704,22 @@ func _on_down(idx: int, p: Vector2) -> void:
 		get_viewport().set_input_as_handled()
 		queue_redraw()
 		return
+	# 0.4.25：手术和阴道互动里，第二根场景手指取消当前单指工具/拾取，进入捏合缩放（可平移）。
+	# 原先只在未选工具时晋升双指，选了刀/球杆时第二指会再开一次工具；
+	# 而且创面保留时手术系统仍 is_active，阴道模式也会走进手术分支，双指缩放被关掉。
+	if (_in_surgery() or _in_vagina()) and _scene_fingers().size() >= 2:
+		if player and player.has_method("touch_tool_end"):
+			player.call("touch_tool_end")
+		f["role"] = "two"
+		for k in _scene_fingers():
+			fingers[k]["role"] = "two"
+		_two_reset()
+		get_viewport().set_input_as_handled()
+		queue_redraw()
+		return
 	if _in_surgery():
 		# 未选工具：划屏控制检查床视角。选了工具：落在身上则走手术刀/拿取，视角锁定。
-		# 观察视角下双指拖拽只平移摄像机，不环绕。
 		var stool := _surgery_tool()
-		var scene_fingers := _scene_fingers()
-		if (stool == "" or stool == "none") and scene_fingers.size() >= 2:
-			player.call("touch_tool_end")
-			f["role"] = "two"
-			for k in scene_fingers:
-				fingers[k]["role"] = "two"
-			_two_reset()
-			get_viewport().set_input_as_handled()
-			queue_redraw()
-			return
 		if stool == "" or stool == "none":
 			f["role"] = "look" if _fp() else "orbit"
 		elif bool(player.call("touch_tool_begin", p)):
@@ -974,7 +962,8 @@ func _two_move() -> void:
 	# 手术和地图捏合不走这里（地图由 map_view 自己处理）。不要恢复双指载具环绕。
 	if player and player.has_method("touch_pan"):
 		player.call("touch_pan", m - _two_mid)
-	var allow_pinch := not _in_surgery() and not _map_open()
+	# 地图捏合由 map_view 自己处理；手术/阴道互动的双指缩放走这里。
+	var allow_pinch := not _map_open()
 	if allow_pinch and _in_drive():
 		allow_pinch = _vehicle_tp_observe()
 	if allow_pinch and absf(d - _two_dist) > 10.0 and _two_dist > 8.0 and d > 8.0:

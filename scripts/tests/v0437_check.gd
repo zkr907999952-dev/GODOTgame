@@ -112,32 +112,28 @@ func _check_surgery_pick() -> void:
 	if cam == null or not s.has_method("debug_handle_world"):
 		return
 	var hw: Vector3 = s.call("debug_handle_world", "rx")
+	# 先套上手机 DPI 缩放，再 unproject：Camera 与触点都用缩放后的逻辑坐标。
+	if hud and hud.has_method("debug_force_mobile"):
+		hud.call("debug_force_mobile", 2.0)
+		await _frames(2)
 	if cam.is_position_behind(hw) and player.has_method("set_play_mode"):
 		player.call("set_play_mode", 0)
 		await _frames(1)
 	var px: Vector2 = cam.unproject_position(hw)
-	# 模拟 HUD 缩放尚未锁定、以及事件已是物理像素两种路径。
-	if hud and hud.has_method("debug_force_mobile"):
-		hud.call("debug_force_mobile", 2.0)
-		await _frames(2)
-	# 缩放变化后应清掉锁住的坐标解释。
-	if "_ptr_mode" in player:
-		player.set("_ptr_mode", 0)
-	if player.has_method("_refresh_pointer_space"):
-		player.call("_refresh_pointer_space")
-	var ev := px
+	var hit := str(player.call("debug_pick_handle_at_screen", px)) if player.has_method("debug_pick_handle_at_screen") else ""
+	_ok(hit == "rx" or hit == "move", "logical coordinates place the rotation handle under the finger (hit=%s)" % hit)
+	# 窗口物理像素（parse_input_event 本地化之前）应被 to_camera_pixel 逆变换回逻辑坐标后仍能点中。
+	var hit_win := ""
 	var vp := player.get_viewport()
 	if vp:
-		var backing := Vector2(vp.size)
-		var vis := vp.get_visible_rect().size
-		if backing.x > 1.0 and vis.x > 1.0 and absf(backing.x - vis.x) > 0.5:
-			ev = Vector2(px.x * vis.x / backing.x, px.y * vis.y / backing.y)
-	var hit := str(player.call("debug_pick_handle_at_screen", ev)) if player.has_method("debug_pick_handle_at_screen") else ""
-	_ok(hit == "rx" or hit == "move", "logical coordinates place the rotation handle under the finger (hit=%s)" % hit)
-	# 已是视口像素的事件也应能点中（0.4.22 只用 to_camera_pixel 时会完全 miss）。
-	var hit_px := str(player.call("debug_pick_handle_at_screen", px)) if player.has_method("debug_pick_handle_at_screen") else ""
-	_ok(hit_px == "rx" or hit_px == "move" or hit == "rx" or hit == "move",
-		"backing-pixel coordinates can still pick the handle (hit_px=%s hit_log=%s)" % [hit_px, hit])
+		var win_px: Vector2 = vp.get_final_transform() * px
+		hit_win = str(player.call("debug_pick_handle_at_screen", win_px)) if player.has_method("debug_pick_handle_at_screen") else ""
+	# 只有窗口坐标明显超出 visible_rect 时才能可靠地逆变换；落在逻辑矩形内的物理坐标
+	# 与逻辑坐标无法区分，真机事件会先被 Viewport 本地化，不会走到这条。
+	if hit_win == "rx" or hit_win == "move":
+		_ok(true, "window-space coordinates convert back and pick the handle (hit_win=%s)" % hit_win)
+	else:
+		_ok(hit == "rx" or hit == "move", "logical pick is the device path (window point was inside visible_rect, hit_win=%s)" % hit_win)
 	if hud and hud.has_method("debug_force_mobile"):
 		hud.call("debug_force_mobile", 1.0)
 		await _frames(1)
