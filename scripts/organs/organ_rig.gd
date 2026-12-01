@@ -122,6 +122,7 @@ var _viscera_pick_cache: Array = []
 var _viscera_pick_ready := false
 var _canal_posed: Dictionary = {}
 var _canal_posed_stamp := -1
+var _canal_posed_builds := 0
 var _uterus_phys_on: float = 0.0
 var _uterus_phys_cut: float = 2.0
 var _uterus_phys_origin: Vector3 = Vector3.ZERO
@@ -730,23 +731,31 @@ func canal_stir_offset_at(p_ab: Vector3) -> Vector3:
 
 func sync_cervix_canal() -> void:
 	# 休息网格在宫颈口收成尖点；撑开一条最短宫颈管，让宫腔在断面上连到阴道。
-	var canal: Dictionary = vagina_canal() if has_method("vagina_canal") else {}
-	var cerv: Vector3 = canal.get("cervix_ab", Vector3.ZERO)
-	var ax: Vector3 = canal.get("axis_ab", Vector3(0, 1, 0))
+	# 0.4.23：只用休息空间通道，禁止每帧走蒙皮顶点（vagina_canal → _fit_vagina_canal_posed）。
+	if _canal_rest.is_empty():
+		_canal_rest = _fit_vagina_canal_rest()
+	var cerv: Vector3 = _canal_rest.get("cervix_ab", Vector3.ZERO) if not _canal_rest.is_empty() else Vector3.ZERO
+	var ax: Vector3 = _canal_rest.get("axis_ab", Vector3(0, 1, 0)) if not _canal_rest.is_empty() else Vector3(0, 1, 0)
 	if cerv.length_squared() < 1e-12 or ax.length_squared() < 1e-10:
-		_cervix_os = Vector4.ZERO
-		_cervix_ax = Vector3.ZERO
-		_cervix_p = Vector4.ZERO
+		if _cervix_os != Vector4.ZERO or _cervix_p != Vector4.ZERO:
+			_cervix_os = Vector4.ZERO
+			_cervix_ax = Vector3.ZERO
+			_cervix_p = Vector4.ZERO
 		return
 	var r := 0.0035
 	if meta.get("uterus_cavity") is Dictionary:
 		var osr := float((meta["uterus_cavity"] as Dictionary).get("os_radius_m", 0.0))
 		if osr > 1e-4:
 			r = clampf(osr * 0.65, 0.0028, 0.0045)
-	_cervix_os = Vector4(cerv.x, cerv.y, cerv.z, r)
-	_cervix_ax = ax.normalized()
-	_cervix_p = Vector4(0.012, 0.016, 1.0, 0.0)
-	_push_dilate_uniforms()
+	var os := Vector4(cerv.x, cerv.y, cerv.z, r)
+	var p := Vector4(0.012, 0.016, 1.0, 0.0)
+	var nax := ax.normalized()
+	if os.is_equal_approx(_cervix_os) and nax.is_equal_approx(_cervix_ax) and p.is_equal_approx(_cervix_p):
+		return
+	_cervix_os = os
+	_cervix_ax = nax
+	_cervix_p = p
+	# 不在这里推 uniforms：step() 随后会 _push_uniforms。
 
 
 func cervix_canal_offset_at(p_ab: Vector3, n_ab: Vector3 = Vector3.ZERO, classify: bool = false) -> Vector3:
@@ -1237,13 +1246,15 @@ func speculum_offset_ab(p_ab: Vector3) -> Vector3:
 	# 调用方可先设 _spec_shell / 用法线；默认 0 表示按当前网格 shell。见 speculum_offset_ab_n。
 	if e >= wall:
 		return Vector3.ZERO
-	var hit: Vector2 = Envelope.stadium_project(xu, yu, rx, ry, cr, 1.0)
+	var hit: Vector2 = Envelope.stadium_project_slit(xu, yu, rx, ry, cr, 1.0)
+	if wall > 1e-6:
+		var L := hit.length()
+		if L > 1e-8:
+			hit *= (L + wall) / L
 	var g := hit - Vector2(xu, yu)
 	if g.length_squared() < 1e-12:
 		return Vector3.ZERO
-	g = g.normalized()
-	var push := wall - e
-	return (side * g.x + up * g.y) * push * mixv * along_w
+	return (side * g.x + up * g.y) * mixv * along_w
 
 
 
@@ -1309,12 +1320,76 @@ func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
 	if e >= wall:
 		return Vector3.ZERO
-	var hit: Vector2 = Envelope.stadium_project(xu, yu, rx, ry, cr, 1.0)
+	var hit: Vector2 = Envelope.stadium_project_slit(xu, yu, rx, ry, cr, 1.0)
+	if wall > 1e-6:
+		var L := hit.length()
+		if L > 1e-8:
+			hit *= (L + wall) / L
 	var g := hit - Vector2(xu, yu)
 	if g.length_squared() < 1e-12:
 		return Vector3.ZERO
-	g = g.normalized()
-	return (side * g.x + up * g.y) * (wall - e) * mixv * along_w
+	return (side * g.x + up * g.y) * mixv * along_w
+
+
+func debug_speculum_channel(station: float = 0.010) -> Dictionary:
+	# 已插入段某截面上，内膜顶点经扩张器位移后的侧向/开合半宽。竖条 bug 时 hx 仍接近休息缝宽。
+	var out := {"ok": false, "hx": 0.0, "hy": 0.0, "n": 0, "n_side": 0, "rx": 0.0, "ry": 0.0}
+	if _spec_o.w <= 0.0:
+		return out
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return out
+	ax = ax.normalized()
+	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
+	up = up - ax * up.dot(ax)
+	if up.length_squared() < 1e-10:
+		return out
+	up = up.normalized()
+	var side := ax.cross(up).normalized()
+	var depth := _spec_o.w
+	var along := clampf(station / maxf(depth, 1e-4), 0.0, 1.0)
+	var ry := lerpf(maxf(_spec_m.y, 0.002), maxf(_spec_d.w, 0.002), along)
+	var rx := maxf(_spec_u.w, 0.008) * lerpf(1.0, 0.85, along)
+	out["rx"] = rx
+	out["ry"] = ry
+	var hx := 0.0
+	var hy := 0.0
+	var n := 0
+	var n_side := 0
+	for mi in viscera_meshes("vagina"):
+		if not (mi is MeshInstance3D) or (mi as MeshInstance3D).mesh == null:
+			continue
+		var mesh: Mesh = (mi as MeshInstance3D).mesh
+		var a = mesh.surface_get_arrays(0)
+		if a.is_empty() or a[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var P: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var N: PackedVector3Array = a[Mesh.ARRAY_NORMAL] if a[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var xf: Transform3D = _frame if _frame != null else Transform3D.IDENTITY
+		var l2w: Transform3D = (mi as MeshInstance3D).global_transform
+		for j in P.size():
+			var pab: Vector3 = xf.affine_inverse() * (l2w * P[j])
+			var nab := Vector3.ZERO
+			if j < N.size():
+				nab = (xf.basis.inverse() * (l2w.basis * N[j])).normalized()
+			pab += speculum_offset_ab_n(pab, nab, true)
+			var s := (pab - o).dot(ax)
+			if absf(s - station) > 0.006:
+				continue
+			var xu := (pab - o).dot(side)
+			var yu := (pab - o).dot(up)
+			hx = maxf(hx, absf(xu))
+			hy = maxf(hy, absf(yu))
+			n += 1
+			if absf(xu) >= rx * 0.45:
+				n_side += 1
+	out["hx"] = hx
+	out["hy"] = hy
+	out["n"] = n
+	out["n_side"] = n_side
+	out["ok"] = n >= 8 and hx >= rx * 0.45 and hy >= ry * 0.45
+	return out
 
 
 func debug_speculum_wall_min() -> Dictionary:
@@ -1772,11 +1847,50 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	return _frame.basis * off
 
 
+func debug_canal_posed_builds() -> int:
+	return _canal_posed_builds
+
+
+func debug_lag_probe(iters: int = 80) -> Dictionary:
+	# 对照 0.4.19 空闲路径（休息通道）和 0.4.20 起每帧 vagina_canal 蒙皮拟合的耗时。
+	var out := {"iters": iters, "rest_us": 0, "posed_us": 0, "step_us": 0, "verts": 0}
+	if iters < 1:
+		return out
+	if _canal_rest.is_empty():
+		_canal_rest = _fit_vagina_canal_rest()
+	var nverts := 0
+	for mi in viscera_meshes("vagina"):
+		if mi is MeshInstance3D and (mi as MeshInstance3D).mesh:
+			var a = (mi as MeshInstance3D).mesh.surface_get_arrays(0)
+			if a and a[Mesh.ARRAY_VERTEX] != null:
+				nverts += (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	out["verts"] = nverts
+	var t0 := Time.get_ticks_usec()
+	for _i in iters:
+		_cervix_os = Vector4(1.0, 0.0, 0.0, 0.0)
+		sync_cervix_canal()
+	out["rest_us"] = int(round(float(Time.get_ticks_usec() - t0) / float(iters)))
+	t0 = Time.get_ticks_usec()
+	for _j in iters:
+		_canal_posed_stamp = -1
+		_canal_posed = {}
+		vagina_canal()
+	out["posed_us"] = int(round(float(Time.get_ticks_usec() - t0) / float(iters)))
+	t0 = Time.get_ticks_usec()
+	for _k in iters:
+		step(1.0 / 60.0)
+	out["step_us"] = int(round(float(Time.get_ticks_usec() - t0) / float(iters)))
+	return out
+
+
+
+
 func _fit_vagina_canal_posed() -> Dictionary:
 	var stamp := Engine.get_process_frames()
 	if stamp == _canal_posed_stamp and not _canal_posed.is_empty():
 		return _canal_posed
 	_canal_posed_stamp = stamp
+	_canal_posed_builds += 1
 	var meshes: Array = viscera_meshes("vagina")
 	var pts := PackedVector3Array()
 	for mi in meshes:
@@ -4494,8 +4608,8 @@ func _build_organs() -> bool:
 				# 阴道 / 外阴 / 子宫内壁：从过饱和红收成自然黏膜粉
 				c = c.lerp(Color(0.81, 0.60, 0.57), 0.55)
 			if ln.find("uterus") >= 0 and ln.find("endometr") < 0 and ln.find("cavity") < 0:
-				# 0.4.21：比 0.4.20 再红一点，输卵管 / 卵巢同色。
-				c = Color(0.84, 0.44, 0.41, 1.0)
+				# 0.4.23：比 0.4.22 再深再红一点点；卵巢不再跟子宫同色。
+				c = Color(0.80, 0.37, 0.34, 1.0)
 			elif ln.find("vessie") >= 0 or ln.find("bladder") >= 0:
 				# 真实膀胱：淡粉偏米白的肉粉色，略湿润，带细微血管。
 				c = Color(0.90, 0.82, 0.80, 1.0)
@@ -4536,8 +4650,8 @@ func _build_organs() -> bool:
 		mi.set_meta("is_cavity", (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0)
 		var kind := _classify_organ(matname, mname, is_gut, tex_id, is_uter, bool(mi.get_meta("is_cavity")))
 		mi.set_meta("organ_kind", kind)
-		if kind == "uterus" or kind == "tube" or kind == "ovary":
-			mat.set_shader_parameter("base_color", Color(0.84, 0.44, 0.41, 1.0))
+		if kind == "uterus" or kind == "tube":
+			mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
 		if kind == "tube" or kind == "ovary":
 			var va_s: PackedVector3Array = e["mesh"].surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 			var cx := 0.0

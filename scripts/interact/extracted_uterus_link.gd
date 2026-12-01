@@ -5,10 +5,10 @@ extends RefCounted
 ## - 插入：捋直方向是钢球杆在体内的实际插入方向（阴道轴），不是创口向外的体外方向。
 ##   球沿阴道往里走时，体外悬着的部分一边被拉进体内、一边被捋到杆线上；阴道顶端回到静止轴。
 ##   球穿过宫颈进宫腔后，宫体按球径向撑开包住球（内外壁同步，不穿模）。
-## - 带回：球在宫腔里且大到宫颈卡得住（与脱垂触发 #1 同一阈值）时往外拉，宫颈卡住球，
-##   子宫跟着球沿杆退回静止位；到达后结束手术柔体，并以同一颗卡在宫颈里的球直接接上普通子宫脱垂
-##   （descent 从 0 开始，继续往外拉就是正常的脱垂）。
-## 球中途缩小到卡不住：子宫还有部分在体外 → 交还给悬挂物理；已全部回到体内 → 就地放回（不脱垂）。
+## - 顶回（0.4.23）：体外悬挂子宫收回体内只取决于金属棒顶进的深度，与钢球直径无关。
+##   球顶到宫底再往里推，整颗子宫沿杆逐步回到静止位，然后结束手术柔体、接上正常体内状态。
+##   钢球大小只在之后往外拉时决定会不会把已在体内的子宫拉出、触发脱垂。
+## 顶回中途把杆抽出：子宫停在当前进度（仍悬挂）；全部回到体内后才放回静态模型。
 
 const TRANSITION_IN := 0.012     # 与 SoftOrgan.TRANSITION_IN 相同：创口入口在悬挂点内侧
 const CONDUIT_N := 22            # 阴道顶端 → 宫颈的采样点数
@@ -27,6 +27,7 @@ var tool: Node = null
 var k := 0.0                     # 阴道 + 过渡管捋直程度
 var ku := 0.0                    # 体外宫体对齐程度
 var reeling := false
+var reel_push := false
 var reel_u := 0.0                # 0..1 带回进度（只读）
 var handoff_count := 0
 var last_handoff_jump := -1.0    # 交接瞬间球心跳变（米，自检用）
@@ -398,6 +399,17 @@ func fundus_contact_depth(r: float) -> float:
 # ------------------------------------------------------------------ 带回阶段
 
 ## 球在宫腔里往外拉、被宫颈挡住：够大 + 拉得够狠（与脱垂触发 #1 同一判据）就卡住开始带回。
+## 0.4.23：顶到宫底再往里推即可开始把悬挂子宫顶回体内，不看球径、不看外拉。
+func try_push_in() -> bool:
+	if reeling:
+		return true
+	var so := soft()
+	if so == null:
+		return false
+	_begin_reel(so, true)
+	return true
+
+
 func try_catch(ctx: Dictionary) -> bool:
 	if reeling:
 		return true
@@ -422,8 +434,9 @@ func try_catch(ctx: Dictionary) -> bool:
 	return true
 
 
-func _begin_reel(so: Node) -> void:
+func _begin_reel(so: Node, push: bool = false) -> void:
 	reeling = true
+	reel_push = push
 	reel_u = 0.0
 	_P = path.duplicate()
 	_A = arcs.duplicate()
@@ -468,7 +481,10 @@ func _begin_reel(so: Node) -> void:
 func reel_to(desired: float, dt: float) -> void:
 	if not reeling:
 		return
-	_pulled_goal = clampf(_s_g0 - desired, 0.0, _sigma_max + _d2 + 0.01)
+	if reel_push:
+		_pulled_goal = clampf(desired - _s_g0, 0.0, _sigma_max + _d2 + 0.01)
+	else:
+		_pulled_goal = clampf(_s_g0 - desired, 0.0, _sigma_max + _d2 + 0.01)
 	step_reel(dt)
 
 
@@ -551,6 +567,7 @@ func _apply_reel(so: Node) -> void:
 func _handoff(so: Node) -> void:
 	var before: Vector3 = tool.call("tip_world")
 	reeling = false
+	reel_push = false
 	_was_active = false
 	k = 0.0
 	ku = 0.0
@@ -561,7 +578,11 @@ func _handoff(so: Node) -> void:
 	if s and s.has_method("rod_reinsert_uterus"):
 		s.call("rod_reinsert_uterus")
 	handoff_count += 1
-	tool.call("_link_handoff_to_prolapse")
+	# 0.4.23：回到体内后接正常静态子宫，不在此时触发脱垂。
+	if tool and tool.has_method("_link_handoff_to_body"):
+		tool.call("_link_handoff_to_body")
+	elif tool and tool.has_method("_link_handoff_to_prolapse"):
+		tool.call("_link_handoff_to_prolapse")
 	var after: Vector3 = tool.call("tip_world")
 	last_handoff_jump = before.distance_to(after)
 
@@ -582,6 +603,7 @@ func cancel_reel() -> void:
 	k = 0.0
 	ku = 0.0
 	fundus_push = 0.0
+	reel_push = false
 
 
 func clear() -> void:
@@ -589,6 +611,7 @@ func clear() -> void:
 	if so:
 		so.call("rod_clear")
 	reeling = false
+	reel_push = false
 	_was_active = false
 	k = 0.0
 	ku = 0.0

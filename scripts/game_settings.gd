@@ -28,6 +28,13 @@ const UI_SCALE_STEP := 0.05
 const UI_SCALE_DEFAULT_MOBILE := 0.80
 const UI_SCALE_DEFAULT_PC := 1.00
 var ui_scale: float = 0.0
+## 断面图盖面厚度倍率。1.0 = 0.4.19 实心默认（宫壁 20 mm、宫腔 14 mm、阴道 18 mm）。
+const SECTION_CAP_SCALE_DEFAULT := 1.00
+const SECTION_CAP_SCALE_MIN := 0.40
+const SECTION_CAP_SCALE_MAX := 2.00
+const SECTION_CAP_SCALE_STEP := 0.05
+var section_cap_scale: float = SECTION_CAP_SCALE_DEFAULT
+
 ## 布娃娃受击力度（0.35..2.0）。1.0 = 0.2.12 默认，比 0.2.11 明显更强，但不会把尸体打飞出地图。
 const HIT_FORCE_DEFAULT := 1.0
 var hit_force: float = HIT_FORCE_DEFAULT
@@ -69,6 +76,10 @@ func load_cfg() -> void:
 	if c.has_section_key("graphics", "ui_scale"):
 		var raw_ui := float(c.get_value("graphics", "ui_scale", 0.0))
 		ui_scale = snap_ui_scale(raw_ui) if raw_ui >= UI_SCALE_MIN - 0.001 else 0.0
+	if c.has_section_key("graphics", "section_cap_scale"):
+		section_cap_scale = snap_section_cap_scale(float(c.get_value("graphics", "section_cap_scale", SECTION_CAP_SCALE_DEFAULT)))
+	else:
+		section_cap_scale = SECTION_CAP_SCALE_DEFAULT
 	hit_force = clampf(float(c.get_value("combat", "hit_force", HIT_FORCE_DEFAULT)), 0.35, 2.0)
 	pull_force = clampf(float(c.get_value("combat", "pull_force", PULL_FORCE_DEFAULT)), 0.35, 2.5)
 	bullet_hole_penetrate = bool(c.get_value("combat", "bullet_hole_penetrate", false))
@@ -92,6 +103,7 @@ func save_cfg() -> void:
 	c.set_value("ammo", "no_reload", no_reload)
 	c.set_value("graphics", "render_scale", render_scale)
 	c.set_value("graphics", "ui_scale", ui_scale)
+	c.set_value("graphics", "section_cap_scale", section_cap_scale)
 	c.set_value("combat", "hit_force", hit_force)
 	c.set_value("combat", "pull_force", pull_force)
 	c.set_value("combat", "bullet_hole_penetrate", bullet_hole_penetrate)
@@ -263,5 +275,18 @@ func set_ui_scale(v: float) -> void:
 		return
 	ui_scale = v
 	apply_ui_scale()
+	save_cfg()
+
+
+func snap_section_cap_scale(v: float) -> float:
+	v = clampf(v, SECTION_CAP_SCALE_MIN, SECTION_CAP_SCALE_MAX)
+	return snappedf(v, SECTION_CAP_SCALE_STEP)
+
+
+func set_section_cap_scale(v: float) -> void:
+	v = snap_section_cap_scale(v)
+	if is_equal_approx(section_cap_scale, v):
+		return
+	section_cap_scale = v
 	save_cfg()
 

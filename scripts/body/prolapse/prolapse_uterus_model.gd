@@ -41,6 +41,7 @@ var _os_inner := 0.0
 var _wall := 0.0032
 var _os_pulse := 1.0
 var _applied_pulse := 1.0
+var _pulse_ms := 0
 var _rest_vin := PackedVector3Array()
 var _os_c := Vector3.ZERO
 var _os_out := Vector3.UP
@@ -100,8 +101,7 @@ func os_inner_radius() -> float:
 func set_os_pulse(p: float) -> void:
 	_os_pulse = clampf(p, 0.72, 1.28)
 	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * _os_pulse
-	if _am != null and _am.get_surface_count() > 0 and not _rest_vin.is_empty():
-		_morph_os_pulse()
+	# 真正变形放到 rebuild/_same_shape 里做，避免每帧 MeshDataTool 提交。
 
 
 func os_is_open() -> bool:
@@ -453,8 +453,13 @@ func _append_doughnut_lip(V: PackedVector3Array, N: PackedVector3Array, UV: Pack
 func _morph_os_pulse() -> void:
 	if _am == null or _am.get_surface_count() < 1 or _rest_vin.is_empty():
 		return
-	if absf(_os_pulse - _applied_pulse) < 0.008:
+	if absf(_os_pulse - _applied_pulse) < 0.012:
 		return
+	# 0.4.23：最多约 20 Hz，且不用 MeshDataTool 整面提交。
+	var now := Time.get_ticks_msec()
+	if now - _pulse_ms < 50 and absf(_os_pulse - _applied_pulse) < 0.05:
+		return
+	_pulse_ms = now
 	var p := _os_pulse
 	var V := PackedVector3Array()
 	V.resize(_rest_vin.size())
@@ -471,14 +476,13 @@ func _morph_os_pulse() -> void:
 			var s := 1.0 + (p - 1.0) * (0.28 + 0.72 * w)
 			v = _os_c + _os_out * along + inplane * s
 		V[i] = v
-	var mdt := MeshDataTool.new()
-	if mdt.create_from_surface(_am, 0) != OK:
+	var arr: Array = _am.surface_get_arrays(0)
+	if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
 		return
-	var n := mini(mdt.get_vertex_count(), V.size())
-	for i2 in n:
-		mdt.set_vertex(i2, V[i2])
+	arr[Mesh.ARRAY_VERTEX] = V
 	var mat := _am.surface_get_material(0)
-	mdt.commit_to_surface(_am, 0)
+	_am.clear_surfaces()
+	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	if mat:
 		_am.surface_set_material(0, mat)
 	_applied_pulse = p

@@ -696,7 +696,7 @@ func setup(p_kind: String, frame: Transform3D, navel: Vector3, main_meshes: Arra
 	if _mat:
 		# 0.4.20：手术扯出的子宫 / 膀胱跟体内静态模型同一套颜色。
 		if kind == "uterus":
-			_mat.set_shader_parameter("base_color", Color(0.84, 0.44, 0.41, 1.0))
+			_mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
 		elif kind == "bladder":
 			_mat.set_shader_parameter("base_color", Color(0.90, 0.82, 0.80, 1.0))
 			_mat.set_shader_parameter("wet", 0.58)

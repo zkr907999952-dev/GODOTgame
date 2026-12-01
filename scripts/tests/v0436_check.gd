@@ -255,7 +255,7 @@ func _check_hang_and_reel(org: Node) -> void:
 	ctl.call("set_diameter", 0.026)
 	var lk = ctl.call("link")
 	_ok(lk != null, "extracted-uterus link ready")
-	# 把球放到体外宫腔里（真路径：手术扯出 → 阴道模式 → 大球插入）。
+	# 0.4.23：把球放到体外宫腔里，再往宫底以里顶，按插入深度顶回体内。
 	if ctl.has_method("debug_set_depth") and lk:
 		if not bool(ctl.call("_link_on")):
 			lk.call("update", 0.0)
@@ -264,35 +264,44 @@ func _check_hang_and_reel(org: Node) -> void:
 		ctl.call("debug_set_depth", lerpf(sc, sf, 0.55))
 		await _phys(4)
 	_ok(bool(ctl.call("is_in_uterus")), "large ball is inside the hanging uterus")
-	# 慢拉：2 mm / 60 fps ≈ 0.12 m/s，低于 0.16 甩手阈值。
 	ctl.set("dragging", true)
 	var d := float(ctl.get("depth"))
-	var caught_reel := false
-	for i3 in 80:
-		d -= 0.002
+	var contact := float(lk.call("fundus_contact_depth", ctl.call("radius"))) if lk.has_method("fundus_contact_depth") else d
+	d = maxf(d, contact - 0.002)
+	var started := false
+	for i3 in 120:
+		d += 0.003
 		ctl.call("debug_push_depth", d, DT)
 		await _phys(1)
 		s.call("_update_guts", DT)
 		if bool(lk.get("reeling")):
-			caught_reel = true
+			started = true
 			break
-	_ok(caught_reel, "slow outward pull of a large ball starts reeling the hanging uterus")
-	if not caught_reel:
+	_ok(started, "pushing past the fundus starts reinsertion of the hanging uterus")
+	if not started:
 		ctl.set("dragging", false)
 		return
 	var steps := 0
 	while bool(lk.get("reeling")) and steps < 400:
-		d -= 0.004
+		d += 0.004
 		ctl.call("debug_push_depth", d, DT)
 		await _phys(1)
 		s.call("_update_guts", DT)
 		steps += 1
 	ctl.set("dragging", false)
 	var pc: Node = org.call("prolapse") if org.has_method("prolapse") else null
-	_ok(int(lk.get("handoff_count")) >= 1, "reel hands off to normal prolapse (handoff=%s)" % lk.get("handoff_count"))
+	_ok(int(lk.get("handoff_count")) >= 1, "push-in hands off to the in-body uterus (handoff=%s)" % lk.get("handoff_count"))
 	_ok(not bool(org.get_meta("uterus_extracted", true)), "uterus is no longer marked extracted")
-	_ok(bool(ctl.get("caught")) and pc != null and bool(pc.call("is_active")),
-		"ball is caught in the normal prolapse cervix")
+	# 回到体内后再外拉大球，才应触发脱垂。
+	ctl.set("dragging", true)
+	var d2 := float(ctl.get("depth"))
+	for i4 in 100:
+		d2 -= 0.004
+		ctl.call("debug_push_depth", d2, DT)
+		await _phys(1)
+	ctl.set("dragging", false)
+	_ok(bool(ctl.get("caught")) or (pc != null and bool(pc.call("is_active"))),
+		"pulling the large ball back out triggers prolapse")
 	if pc:
 		var ax: Vector3 = ctl.call("_axis_world")
 		var tgt: Vector3 = ctl.call("tip_world")

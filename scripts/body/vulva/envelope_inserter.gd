@@ -24,7 +24,8 @@ func configure(half_x: float, half_y: float, mixv: float, axis: Vector3, up: Vec
 	_tgt_sep = maxf(blade_sep, 0.0)
 	_mix = clampf(mixv, 0.0, 1.0)
 	_along = maxf(along_range, 0.008)
-	_along_out = minf(_along, 0.008)
+	# 外口前方的阴唇往往超过 8 mm，过短会留下挡视线的长三角。
+	_along_out = clampf(_along, 0.028, 0.050)
 	if axis.length_squared() > 1e-8:
 		_axis = axis.normalized()
 	var u := up
@@ -165,6 +166,28 @@ static func stadium_project(x: float, y: float, hx: float, hy: float, cr: float,
 	return Vector2(dx * t, dy * t)
 
 
+static func slit_theta(x: float, y: float, yref: float = 0.012, side_sign: float = 0.0) -> float:
+	# 纵缝左右壁参数角：把贴在中线的顶点摊到整圈，避免全部射向上下极点。
+	var xu := x
+	if absf(side_sign) > 0.5:
+		xu = side_sign * maxf(absf(x), 0.0015)
+	elif absf(xu) < 1e-8:
+		xu = 0.0001
+	var t := clampf(y / maxf(yref, 0.008), -1.0, 1.0)
+	var theta := t * PI * 0.5 if xu >= 0.0 else PI - t * PI * 0.5
+	var geom := atan2(y, xu)
+	var w := 1.0 - smoothstep(0.002, 0.012, absf(x))
+	if absf(side_sign) > 0.5:
+		w = maxf(w, 0.85)
+	return lerpf(geom, theta, w)
+
+
+static func stadium_project_slit(x: float, y: float, hx: float, hy: float, cr: float, margin: float = 1.0, side_sign: float = 0.0) -> Vector2:
+	var th := slit_theta(x, y, maxf(hy, 0.008), side_sign)
+	return stadium_project(cos(th) * 0.01, sin(th) * 0.01, hx, hy, cr, margin)
+
+
+
 func _hull(x: float, y: float) -> Vector2:
 	var hx := maxf(_hx, 1e-5)
 	var hy := maxf(_hy, 1e-5)
@@ -175,7 +198,7 @@ func _hull(x: float, y: float) -> Vector2:
 			return Vector2(0.0, hy)
 		var k := 1.0 / sqrt(e)
 		return Vector2(x * k, y * k)
-	return stadium_project(x, y, hx, hy, cr, 1.0)
+	return stadium_project_slit(x, y, hx, hy, cr, 1.0)
 
 
 func _out_metal(x: float, y: float) -> Vector2:
@@ -188,7 +211,7 @@ func _out_metal(x: float, y: float) -> Vector2:
 			return Vector2(0.0, hy * 1.016)
 		var s := 1.016 / sqrt(e)
 		return Vector2(x * s, y * s)
-	return stadium_project(x, y, hx, hy, cr, 1.016)
+	return stadium_project_slit(x, y, hx, hy, cr, 1.016)
 
 
 func _inside_metal(x: float, y: float) -> bool:

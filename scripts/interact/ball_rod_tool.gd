@@ -193,7 +193,7 @@ func set_diameter(d: float) -> void:
 	diameter = clampf(d, DIAMETER_MIN, DIAMETER_MAX)
 	_sync_visual()
 	diameter_changed.emit(diameter)
-	if _link_reeling():
+	if _link_reeling() and not bool(_link.get("reel_push")):
 		var pc0 := _prolapse()
 		var pp0: Resource = pc0.get("params") if pc0 else null
 		var cap0 := float(pp0.get("cervix_capacity_r")) * float(pp0.get("catch_ratio")) if pp0 else 0.0105 * 1.08
@@ -413,7 +413,7 @@ func _fundus_contact_depth() -> float:
 func _update_fundus_lift(desired: float, dt: float) -> void:
 	var contact0 := _fundus_contact_depth()
 	if _link_on():
-		# 体外子宫：沿插入方向把整颗宫底顶进去，不穿模。
+		# 体外子宫：沿插入方向把整颗宫底顶进去。顶回进行中不再把深度钳回宫底壁。
 		_fundus_lift = 0.0
 		if organs and organs.has_method("clear_fundus_lift"):
 			organs.call("clear_fundus_lift")
@@ -422,10 +422,6 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 			push = clampf(desired - contact0, 0.0, FUNDUS_LIFT_MAX)
 		if _link.has_method("set_fundus_push"):
 			_link.call("set_fundus_push", push)
-		if through_cervix and not caught:
-			var wall_d := _fundus_contact_depth()
-			if depth > wall_d:
-				depth = wall_d
 		return
 	var want := 0.0
 	if through_cervix and not caught and desired > contact0:
@@ -715,7 +711,8 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 	var cerv := _gate_depth()
 	var r := radius()
 	var contact0 := _fundus_contact_depth()
-	var max_in := contact0 + (0.002 if _link_on() else FUNDUS_LIFT_MAX + 0.002)
+	# 0.4.23：悬挂子宫也要能顶过宫底足够深，才能把整颗子宫顶回体内。
+	var max_in := contact0 + FUNDUS_LIFT_MAX + 0.002
 	var min_out := -0.06 - r
 	desired = clampf(desired, min_out, max_in)
 	var gate_start := cerv - r * 0.85
@@ -742,40 +739,19 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 			if pushing and desired > gate_start and cervix_pressure >= cervix_threshold():
 				_do_breakthrough(true, cerv, r)
 	else:
-		# 0.4.22：悬挂子宫里，够大的球一开始外拉就卡住带回，不必精确卡在宫颈闸门窗口；
-		# 更不能在 link 还没建好路径时把球从宫口弹出去。
-		if pulling and _link_catchable() and _ensure_link_ready():
-			var blocked_hang := maxf(maxf(gate_end - desired, 0.0), depth - desired)
-			last_pull_force = maxf(last_pull_force, blocked_hang)
-			if bool(_link.call("try_catch", _reel_catch_ctx(blocked_hang))):
-				cervix_pressure = 0.0
-				cervix_pulse = 1.0
-				jolt_time = 0.0
-				_link.call("reel_to", desired, dt)
-				return
+		# 0.4.23：悬挂子宫顶回只看插入深度。顶到宫底再往里，无论球多大，都把子宫逐步顶回体内。
+		if _link_on() and _ensure_link_ready() and (pushing or desired >= contact0 - 0.006):
+			if desired >= contact0 - 0.006 or depth >= contact0 - 0.006:
+				if _link.has_method("try_push_in") and bool(_link.call("try_push_in")):
+					cervix_pressure = 0.0
+					_link.call("reel_to", desired, dt)
+					return
 		if pulling and depth <= gate_end + r * 0.35:
 			var blocked_out := maxf(gate_end - desired, 0.0)
 			last_pull_force = blocked_out
-			# 0.4.12 触发 #1：球够大 + 扯得够狠 → 宫颈卡住球，子宫被拖出来（不再弹出宫颈）。
-			# 0.4.17：子宫在体外时同一判据 → 卡住体外宫颈，把子宫沿杆带回体内（之后接脱垂）。
-			if _link_on():
-				if bool(_link.call("try_catch", _reel_catch_ctx(blocked_out))):
-					cervix_pressure = 0.0
-					cervix_pulse = 1.0
-					jolt_time = 0.0
-					_link.call("reel_to", desired, dt)
-					return
-				# 球够大时不要从体外宫颈弹出，继续卡住等下一次往外拉。
-				if _link_catchable():
-					cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
-					depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
-					return
-			elif _try_prolapse_trigger(desired):
-				return
-			# 悬挂子宫：够大的球永远不从体外宫颈弹出。
-			if _link_catchable() and _link != null and _link.call("soft") != null:
-				cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
-				depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
+			# 体内子宫：球够大 + 扯得够狠 → 宫颈卡住球，触发脱垂。
+			# 悬挂子宫外拉只是把杆抽出，子宫留在体外，不靠球径卡住带回。
+			if not _link_on() and _try_prolapse_trigger(desired):
 				return
 			cervix_pressure += blocked_out * clampf(dt * 2.8, 0.0, 0.12)
 			depth = _approach(depth, maxf(depth, gate_end), dt, 3.0)
@@ -789,8 +765,7 @@ func _apply_depth_gate(desired: float, dt: float) -> void:
 			if desired >= gate_end or pushing:
 				cervix_pressure = maxf(cervix_pressure - dt * 1.8, 0.0)
 			if pulling and desired < gate_start and cervix_pressure >= cervix_threshold() * 0.85:
-				if not (_link_catchable() and _link != null and _link.call("soft") != null):
-					_do_breakthrough(false, cerv, r)
+				_do_breakthrough(false, cerv, r)
 	depth = clampf(depth, min_out, max_in)
 	_update_fundus_lift(desired, dt)
 	depth = clampf(depth, min_out, minf(max_in, _fundus_contact_depth() + _fundus_lift + 1e-4))
@@ -819,15 +794,23 @@ func _reel_catch_ctx(blocked_out: float) -> Dictionary:
 
 
 func debug_reel_policy(ball_r: float, pull_speed: float, pull_force: float, pressure: float, on_link: bool) -> Dictionary:
+	# 0.4.23：悬挂子宫顶回不看球径。球径只决定体内往外拉会不会触发脱垂。
 	var catchable := ball_r >= 0.0105 * 1.08
 	var force := maxf(pull_force, pressure * 0.2)
-	if on_link and catchable and pull_speed > 0.0:
-		force = maxf(force, 0.03)
-	var would_catch := catchable and (pull_speed >= 0.16 or force >= 0.03)
+	var would_prolapse := (not on_link) and catchable and (pull_speed >= 0.16 or force >= 0.03)
 	return {
 		"catchable": catchable,
-		"would_catch": would_catch,
-		"would_pop": (not would_catch) if not (on_link and catchable) else false,
+		"would_catch": false if on_link else would_prolapse,
+		"would_push_in": on_link,
+		"would_pop": false if on_link else (not would_prolapse),
+	}
+
+
+func debug_push_in_policy() -> Dictionary:
+	return {
+		"depends_on_radius": false,
+		"starts_at_fundus": true,
+		"handoff_to_body": true,
 	}
 
 
@@ -1353,6 +1336,17 @@ func _link_place_ball(ball: Vector3, dir_in: Vector3) -> void:
 
 
 ## 子宫已回到静止位：球此刻就卡在原子宫的宫颈里 → 直接以「已触发」状态接普通脱垂。
+func _link_handoff_to_body() -> void:
+	# 悬挂子宫已被顶回：接正常体内子宫，球仍在宫腔内，此刻不触发脱垂。
+	through_cervix = true
+	caught = false
+	var cerv := _cervix_depth()
+	var contact := _fundus_contact_depth()
+	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
+	_update_bent_shaft()
+	_apply_deform()
+
+
 func _link_handoff_to_prolapse() -> void:
 	through_cervix = true
 	depth = maxf(depth, _cervix_depth() + radius() * 0.55)

@@ -1004,7 +1004,7 @@ func _screen_ray(screen: Vector2) -> Array:
 	return [_camera.project_ray_origin(p), _camera.project_ray_normal(p)]
 
 
-## 手术 / 切口手柄用的射线：永远按 DPI 换算后的视口像素，不受 _ptr_mode 影响。
+## 调试用：只按 to_camera_pixel 换算（不含手术拾取的多坐标回退）。
 func camera_ray(screen: Vector2) -> Array:
 	if _camera == null:
 		return [Vector3.ZERO, Vector3.FORWARD]
@@ -1012,12 +1012,101 @@ func camera_ray(screen: Vector2) -> Array:
 	return [_camera.project_ray_origin(p), _camera.project_ray_normal(p)]
 
 
+## 视口尺寸或 HUD 缩放变了就把锁住的坐标解释清掉，避免「有时偏移像没初始化」。
+func _refresh_pointer_space() -> void:
+	var vp := get_viewport()
+	var win := get_window()
+	var sx := 0.0
+	var sy := 0.0
+	var vx := 0.0
+	var vy := 0.0
+	var cs := 1.0
+	var csz := 0.0
+	if vp:
+		var backing := Vector2(vp.size)
+		var vis := vp.get_visible_rect().size
+		sx = backing.x
+		sy = backing.y
+		vx = vis.x
+		vy = vis.y
+	if win:
+		cs = win.content_scale_factor
+		csz = float(win.content_scale_size.x)
+	var sig := Vector4(sx, sy, vx, vy)
+	var sig2 := Vector2(cs, csz)
+	if not sig.is_equal_approx(_ptr_space_sig) or not sig2.is_equal_approx(_ptr_space_sig2):
+		_ptr_space_sig = sig
+		_ptr_space_sig2 = sig2
+		_ptr_mode = -1
+		_surg_ptr_mode = -1
+
+
+## 把这次事件坐标猜成 Camera3D 用的视口像素：已经超出逻辑矩形就是物理像素，否则按 DPI 换算。
+func _guess_pointer_pixel(screen: Vector2) -> Vector2:
+	var vp := get_viewport()
+	if vp == null:
+		return to_camera_pixel(screen)
+	var vis := vp.get_visible_rect().size
+	if vis.x > 1.0 and (screen.x > vis.x + 0.75 or screen.y > vis.y + 0.75):
+		return screen
+	return to_camera_pixel(screen)
+
+
+func resolve_surgery_pixel(screen: Vector2) -> Vector2:
+	_refresh_pointer_space()
+	if _surg_ptr_mode >= 0:
+		var vs := pointer_variants(screen)
+		if _surg_ptr_mode < vs.size():
+			return vs[_surg_ptr_mode]
+	return _guess_pointer_pixel(screen)
+
+
+func surgery_ray(screen: Vector2) -> Array:
+	if _camera == null:
+		return [Vector3.ZERO, Vector3.FORWARD]
+	var p := resolve_surgery_pixel(screen)
+	return [_camera.project_ray_origin(p), _camera.project_ray_normal(p)]
+
+
+func _lock_surgery_pixel(screen: Vector2, px: Vector2) -> void:
+	var vs := pointer_variants(screen)
+	for i in vs.size():
+		if vs[i].distance_to(px) <= 0.75:
+			_surg_ptr_mode = i
+			return
+
+
 func debug_pick_handle_at_screen(screen: Vector2) -> String:
 	var surg = get_surgery() if has_method("get_surgery") else null
 	if surg == null or not surg.has_method("debug_pick_handle_ray"):
 		return ""
-	var ray: Array = camera_ray(screen)
-	return str(surg.call("debug_pick_handle_ray", ray[0], ray[1]))
+	var ray: Array = surgery_ray(screen)
+	var hit := str(surg.call("debug_pick_handle_ray", ray[0], ray[1]))
+	if hit != "":
+		return hit
+	# 回退：穷举坐标解释，按命中点投回屏幕的误差选最准的一个。
+	if _camera == null:
+		return ""
+	var best := ""
+	var best_s := 90.0
+	var prim := resolve_surgery_pixel(screen)
+	for p in pointer_variants(screen):
+		var origin: Vector3 = _camera.project_ray_origin(p)
+		var dir: Vector3 = _camera.project_ray_normal(p)
+		var h := str(surg.call("debug_pick_handle_ray", origin, dir))
+		if h == "":
+			continue
+		var world: Vector3 = surg.call("debug_handle_world", h) if surg.has_method("debug_handle_world") else Vector3.ZERO
+		if world == Vector3.ZERO:
+			best = h
+			continue
+		var proj: Vector2 = _camera.unproject_position(world)
+		var score := minf(proj.distance_to(p), proj.distance_to(prim))
+		if score < best_s:
+			best_s = score
+			best = h
+			_lock_surgery_pixel(screen, p)
+	return best
 
 
 func _interact_point(ev_pos: Vector2) -> Vector2:
@@ -1053,6 +1142,7 @@ func pick_interact_rig(origin: Vector3, dir: Vector3) -> Node:
 ## 左键按下：拖拽=抓住腹壁 / 击腹=释放冲击 / 拳交=抓住拳头 / 刺刀=选入口或推拉刀柄。
 ## 目标可以是本体或任意分身（第一人称下用准星射线）。
 func _try_begin_interact(screen: Vector2) -> bool:
+	_refresh_pointer_space()
 	_last_interact_via_navel = false
 	var vm := get_vagina_mode() if has_method("get_vagina_mode") else null
 	if vm and bool(vm.call("is_active")):
@@ -1070,13 +1160,12 @@ func _try_begin_interact(screen: Vector2) -> bool:
 		if not bool(surg.call("has_tool")):
 			# t96u：手术里没拿工具时，用手抓悬垂在体外的器官（取出的子宫、输卵管 / 卵巢、肠袢、脱垂子宫）。
 			return _try_begin_hang_grab(screen)
-		# 手术切口手柄必须用 to_camera_pixel，不能沿用腹部拖拽锁住的 _ptr_mode，
-		# 也不能在触屏上穷举多种坐标解释并取第一次命中（会把点打到画面别处）。
+		# 手术拾取不沿用腹部拖拽的 _ptr_mode；触屏仍可回退多种坐标，但按投回屏幕误差评分。
 		if _touch_surgery:
 			return _try_begin_surgery_touch(screen, surg)
 		if surg.has_method("set_touch_pick"):
 			surg.call("set_touch_pick", false)
-		var ray: Array = camera_ray(screen)
+		var ray: Array = surgery_ray(screen)
 		if bool(surg.call("begin_stroke", ray[0], ray[1])):
 			_interact_held = true
 			_interact_screen = screen
@@ -1208,14 +1297,48 @@ func _try_begin_surgery_touch(screen: Vector2, surg: Node) -> bool:
 		if str(surg.call("current_tool")) in ["retractor", "forceps"] and surg.has_method("hover_tool"):
 			surg.call("hover_tool", origin, dir)
 		return false
-	# 0.4.22：只在正确换算后的像素附近容差，不再穷举多种坐标系。
-	var prim := to_camera_pixel(screen)
-	if try_px.call(prim):
+	# 0.4.23：先恢复 0.4.21 的多坐标回退，但不再取第一次命中。
+	# 根因是 _ptr_mode 起始为 -1、HUD 缩放可能尚未就绪，触屏事件有时是逻辑像素、有时已是物理像素；
+	# 未换算坐标先打中腹部会把预览放偏，只用 to_camera_pixel 又会在已经是物理像素时完全点不中。
+	var resolved := resolve_surgery_pixel(screen)
+	if surg.has_method("peek_stroke_hit"):
+		var best_px := resolved
+		var best_s := 90.0
+		var best_ok := false
+		var cands: Array[Vector2] = [resolved]
+		for p0 in pointer_variants(screen):
+			if p0.distance_to(resolved) > 0.5:
+				cands.append(p0)
+		for px in cands:
+			var origin: Vector3 = _camera.project_ray_origin(px)
+			var dir: Vector3 = _camera.project_ray_normal(px)
+			var peek: Dictionary = surg.call("peek_stroke_hit", origin, dir)
+			if not bool(peek.get("ok", false)):
+				continue
+			var world: Vector3 = peek.get("point", Vector3.ZERO)
+			var score := 0.0
+			if world is Vector3 and (world as Vector3).length_squared() > 1e-12 and not _camera.is_position_behind(world):
+				var proj: Vector2 = _camera.unproject_position(world)
+				score = minf(proj.distance_to(px), proj.distance_to(resolved))
+			if score < best_s:
+				best_s = score
+				best_px = px
+				best_ok = true
+		if best_ok and try_px.call(best_px):
+			_lock_surgery_pixel(screen, best_px)
+			return true
+	if try_px.call(resolved):
+		_lock_surgery_pixel(screen, resolved)
 		return true
+	for p in pointer_variants(screen):
+		if try_px.call(p):
+			_lock_surgery_pixel(screen, p)
+			return true
 	for off in [Vector2(20, 0), Vector2(-20, 0), Vector2(0, 20), Vector2(0, -20),
 			Vector2(16, 16), Vector2(-16, 16), Vector2(16, -16), Vector2(-16, -16),
 			Vector2(28, 0), Vector2(-28, 0), Vector2(0, 28), Vector2(0, -28)]:
-		if try_px.call(prim + off):
+		if try_px.call(resolved + off):
+			_lock_surgery_pixel(screen, resolved)
 			return true
 	return false
 
@@ -1277,7 +1400,7 @@ func _try_begin_interact_near(screen: Vector2, variants: Array[Vector2]) -> bool
 
 
 func _drag_active_surgery_from_screen(screen: Vector2) -> bool:
-	var ray: Array = camera_ray(screen)
+	var ray: Array = surgery_ray(screen)
 	return _drag_active_surgery(ray[0], ray[1])
 
 
@@ -2341,6 +2464,9 @@ func is_prolapse_hand_dragging() -> bool:
 	return _prol_hand_rig != null
 ## 已确认的指针坐标解释（-1 = 自动尝试多种）
 var _ptr_mode: int = -1
+var _surg_ptr_mode: int = -1
+var _ptr_space_sig := Vector4.ZERO
+var _ptr_space_sig2 := Vector2.ZERO
 ## 最近一次互动是否走了肚脐近距兜底（自检用）
 var _last_interact_via_navel: bool = false
 var _last_tool_begin: Dictionary = {}

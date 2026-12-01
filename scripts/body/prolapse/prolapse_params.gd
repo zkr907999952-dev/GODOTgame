@@ -26,7 +26,7 @@ class_name ProlapseParams
 ##（Merck Professional / 临床脱垂外观），不是苍白萎缩粉，也不是深暗红。
 ## 有贴图时这些颜色乘在阴道黏膜贴图上，保留原有细节，只统一染色。
 @export var mucosa_tex_tint: Color = Color(1.04, 0.78, 0.74, 1.0)
-@export var mucosa_solid: Color = Color(0.84, 0.44, 0.41, 1.0)
+@export var mucosa_solid: Color = Color(0.80, 0.37, 0.34, 1.0)
 ## 宫颈 / 宫口周围略深、更红润，与宫体同色系，避免硬边。
 @export var cervix_tex_tint: Color = Color(0.98, 0.68, 0.65, 1.0)
 @export var cervix_solid: Color = Color(0.74, 0.40, 0.40, 1.0)
