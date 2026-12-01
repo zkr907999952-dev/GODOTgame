@@ -1118,6 +1118,9 @@ func exit_surgery() -> void:
 	path_points = PackedVector3Array()
 	_clear_cut_preview()
 	stow_tools_for_other_mode()
+	# 切割动画还没提交时先完成，避免退出后 _process 不再推进、创面被清掉。
+	if _cut_anim and has_method("debug_finish_cut_anim"):
+		debug_finish_cut_anim()
 	if not cut_open:
 		_clear_trail()
 	elif _trail_bind.size() >= 2:
@@ -1303,7 +1306,42 @@ func stow_tools_for_other_mode() -> void:
 
 
 func has_open_wound() -> bool:
-	return cut_open or flap_peeled
+	# 已切开、外翻动画进行中、已确认待提交的切割，都算创面还在。
+	return cut_open or flap_peeled or _cut_anim
+
+
+## 切到阴道互动等模式时必须保留的身体手术状态（不要 exit 把创面复原）。
+func should_keep_for_other_mode() -> bool:
+	if has_open_wound() or persist or has_persistent_state():
+		return true
+	if is_speculum_present() if has_method("is_speculum_present") else false:
+		return true
+	if bullet_holes > 0:
+		return true
+	if has_method("soft_organ"):
+		var u = soft_organ("uterus")
+		if u != null and is_instance_valid(u) and u.has_method("is_extracted") and bool(u.call("is_extracted")):
+			return true
+	return false
+
+
+func debug_wound_persist() -> Dictionary:
+	var dress_orig := false
+	if _dress and _dress_mesh_orig:
+		dress_orig = _dress.mesh == _dress_mesh_orig
+	return {
+		"cut_open": cut_open,
+		"persist": persist,
+		"active": active,
+		"cut_anim": _cut_anim,
+		"flap_peeled": flap_peeled,
+		"evert": _evert,
+		"loop_ready": loop_ready,
+		"surgical_ok": _surgical_mi != null and is_instance_valid(_surgical_mi),
+		"surgical_visible": _surgical_mi != null and is_instance_valid(_surgical_mi) and _surgical_mi.visible,
+		"dress_is_orig": dress_orig,
+		"baked": _baked,
+	}
 
 
 func _vagina_mode_on() -> bool:
@@ -1385,6 +1423,53 @@ func begin_stroke(origin: Vector3, dir: Vector3) -> bool:
 	_update_cut_preview()
 	preview_changed.emit()
 	return true
+
+
+## 手术拾取预检：不开始一刀，只返回这次射线会点到的世界点和手柄。
+func peek_stroke_hit(origin: Vector3, dir: Vector3) -> Dictionary:
+	var out := {"ok": false, "point": Vector3.ZERO, "handle": ""}
+	if not active:
+		return out
+	if tool == "scalpel":
+		if _cut_anim:
+			return out
+		var hit: Variant = _mesh_hit(origin, dir)
+		if has_cut_preview():
+			var bind_p: Vector3 = Vector3.INF
+			if hit != null:
+				bind_p = (hit as Dictionary).get("bind", Vector3.INF)
+			var h := _pick_preview_handle(origin, dir, bind_p)
+			if h != "":
+				out["ok"] = true
+				out["handle"] = h
+				if hit != null:
+					out["point"] = (hit as Dictionary)["point"]
+				elif has_method("debug_handle_world"):
+					out["point"] = debug_handle_world(h)
+				return out
+		if hit != null:
+			out["ok"] = true
+			out["point"] = (hit as Dictionary)["point"]
+		return out
+	if tool == "retractor" and has_method("_begin_retractor"):
+		# 只问会不会点中放置/拉钩，不真正开始。
+		if has_method("_ray_hits_retractor"):
+			var ri := int(_ray_hits_retractor(origin, dir))
+			if ri >= 0:
+				out["ok"] = true
+				return out
+		var hit2: Variant = _mesh_hit(origin, dir)
+		if hit2 != null:
+			out["ok"] = true
+			out["point"] = (hit2 as Dictionary)["point"]
+		return out
+	if tool == "grab" or tool == "forceps":
+		var hit3: Variant = _mesh_hit(origin, dir)
+		if hit3 != null:
+			out["ok"] = true
+			out["point"] = (hit3 as Dictionary)["point"]
+		return out
+	return out
 
 
 func drag_stroke(origin: Vector3, dir: Vector3) -> void:
@@ -4045,7 +4130,12 @@ func _navel_world() -> Vector3:
 
 func _process(dt: float) -> void:
 	if active and not body_mode_ok():
-		exit_surgery()
+		# 阴道互动进行中，或已经有创面 / 切割动画时，不能按「模式不合法」退出并丢掉切口。
+		if _vagina_mode_on() or should_keep_for_other_mode() or _cut_anim:
+			if _cut_anim or cut_open or flap_peeled:
+				persist = true
+		else:
+			exit_surgery()
 	# 未进手术 / 无残留切口时也要跟着透视开关，否则腹腔内壁会保持不透明、挡住内脏。
 	_sync_lining_xray_if_changed()
 	if speculum:
@@ -7835,7 +7925,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if cam == null:
 			return
 		var mp := (event as InputEventMouseButton).position
-		if player and player.has_method("to_camera_pixel"):
+		if player and player.has_method("resolve_surgery_pixel"):
+			mp = player.call("resolve_surgery_pixel", mp)
+		elif player and player.has_method("to_camera_pixel"):
 			mp = player.call("to_camera_pixel", mp)
 		var ri := _ray_hits_retractor(cam.project_ray_origin(mp), cam.project_ray_normal(mp))
 		if ri >= 0:

@@ -177,10 +177,12 @@ func enter() -> bool:
 		return true
 	if not _mode_ok():
 		return false
-	# 有创口或已取出的器官时与手术并存：只收起手术钳 / 刀，不退出手术、不关创口。
+	# 有创口 / 切割动画 / 已取出的器官时与手术并存：只收起手术钳 / 刀，不退出手术、不关创口。
 	if surgery and surgery.has_method("is_active") and bool(surgery.call("is_active")):
 		var keep := false
-		if surgery.has_method("has_open_wound"):
+		if surgery.has_method("should_keep_for_other_mode"):
+			keep = bool(surgery.call("should_keep_for_other_mode"))
+		elif surgery.has_method("has_open_wound"):
 			keep = bool(surgery.call("has_open_wound"))
 		elif "cut_open" in surgery:
 			keep = bool(surgery.get("cut_open"))
@@ -190,8 +192,8 @@ func enter() -> bool:
 		if keep:
 			if surgery.has_method("stow_tools_for_other_mode"):
 				surgery.call("stow_tools_for_other_mode")
-			if surgery.has_method("sync_lining_xray"):
-				surgery.call("sync_lining_xray")
+			if "persist" in surgery and (bool(surgery.get("cut_open")) or bool(surgery.get("_cut_anim") if "_cut_anim" in surgery else false)):
+				surgery.set("persist", true)
 		elif surgery.has_method("exit_surgery"):
 			surgery.call("exit_surgery")
 	_resume_play_mode = -1

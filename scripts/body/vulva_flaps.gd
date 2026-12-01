@@ -1960,7 +1960,7 @@ func _hull_2d(x: float, y: float) -> Vector2:
 	# 两瓣共享同一 stadium：blade_sep = hy - corner。
 	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
 	var cr := clampf(hy - cy, 0.001, minf(hx, hy) * 0.95)
-	return Envelope.stadium_project(x, y, hx, hy, cr, 1.0)
+	return Envelope.stadium_project_slit(x, y, hx, hy, cr, 1.0)
 
 
 func _ell_k(x: float, y: float, hx: float, hh: float) -> float:
@@ -1973,7 +1973,7 @@ func _closest_out_metal(x: float, y: float, hx: float, hh: float, cy: float) -> 
 		var hy := cy + hh
 		var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
 		var cr := clampf(hy - cy, 0.001, minf(hx, hy) * 0.95)
-		return Envelope.stadium_project(x, y, hx, hy, cr, 1.016)
+		return Envelope.stadium_project_slit(x, y, hx, hy, cr, 1.016)
 	var ku := _ell_k(x, y, hx, hh)
 	var margin := 1.016
 	if ku < 1e-8:
@@ -2059,7 +2059,7 @@ func _fast_project(p: Vector3, is_inner: bool, side_sign: float = 0.0) -> Vector
 		var cr := clampf(hy - cy, 0.001, minf(hx, hy) * 0.95)
 		inside = Envelope.stadium_sdf(x, y, hx, hy, cr) < 0.0
 		if inside:
-			out2 = Envelope.stadium_project(x, y, hx, hy, cr, 1.016)
+			out2 = Envelope.stadium_project_slit(x, y, hx, hy, cr, 1.024, side_sign)
 	if absf(side_sign) > 0.5 and out2.x * side_sign < 0.0:
 		out2 = _hull_2d(x, y)
 	if not inside and is_inner:
@@ -2143,12 +2143,12 @@ func _step_soft() -> void:
 				var inside0 := _fast_inside_metal(C[i0])
 				was_in[i0] = 1 if inside0 else 0
 				if inside0:
-					# 进了叶片的点必须完全推出，接缝处也一样，周围皮肤跟着走。
+					# 进了叶片的点必须完全推出，接缝处也一样；按左右瓣参数角拨到叶片外侧。
 					P[i0] = _fast_project(C[i0], false, sgx)
 					D[i0] = P[i0] - C[i0]
 					hard[i0] = 1
 					near.append(i0)
-				elif (not is_pin) and iwv > 0.55:
+				elif (not is_pin) and iwv > 0.28:
 					var q0 := _fast_project(C[i0], true, sgx)
 					D[i0] = q0 - C[i0]
 					P[i0] = q0

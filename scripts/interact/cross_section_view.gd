@@ -71,6 +71,9 @@ func setup(p_mode: Node, p_organs: Node, p_player: Node) -> void:
 	_ensure_ui()
 	set_process(true)
 	set_visible_on(false)
+	var gs = player.get_parent().get_node_or_null("GameSettings") if player else null
+	if gs and gs.has_signal("changed") and not gs.changed.is_connected(apply_cap_thickness):
+		gs.changed.connect(apply_cap_thickness)
 
 
 func set_visible_on(on: bool) -> void:
@@ -563,21 +566,45 @@ func debug_cap_thickness(tissue: int, kind: String) -> float:
 	return _cap_thickness_for(tissue, kind)
 
 
+func _section_cap_scale() -> float:
+	# 1.0 = 0.4.19 实心默认。只改着色器 cap_thickness，不重建网格。
+	if player:
+		var g = player.get_parent()
+		var s = g.get_node_or_null("GameSettings") if g else null
+		if s:
+			return clampf(float(s.get("section_cap_scale")), 0.40, 2.00)
+	return 1.0
+
+
 func _cap_thickness_for(tissue: int, kind: String) -> float:
 	# 平切填充厚度：薄壁只填切口一圈，实心金属棒要盖过球体半径（最大 16 mm）。
+	var base := 0.010
 	if tissue == 6 or kind == "rod":
-		return 0.040
-	# 0.4.22：盖面恢复到 0.4.19 的实心填充厚度（宫壁 20 mm、宫腔 14 mm、阴道 18 mm），
-	# 避免只剩一圈轮廓；宫颈管连通仍由 cervix_canal / canal_open 挖孔保证。
-	if tissue == 4 or kind == "prolapse_uterus" or kind == "uterus":
-		return 0.020
-	if tissue == 5 or kind == "uterus_cavity":
-		return 0.014
-	if kind == "skin":
-		return 0.008
-	if tissue == 3:
-		return 0.018
-	return 0.010
+		base = 0.040
+	elif tissue == 4 or kind == "prolapse_uterus" or kind == "uterus":
+		# 0.4.19 实心：宫壁 20 mm、宫腔 14 mm、阴道 18 mm。
+		base = 0.020
+	elif tissue == 5 or kind == "uterus_cavity":
+		base = 0.014
+	elif kind == "skin":
+		base = 0.008
+	elif tissue == 3:
+		base = 0.018
+	return base * _section_cap_scale()
+
+
+func apply_cap_thickness() -> void:
+	# 设置滑条实时生效：只写已有材质的 uniforms，不重建拷贝或网格。
+	for rec in _copies:
+		var tissue := int(rec.get("tissue", 0))
+		var kind := str(rec.get("kind", ""))
+		var thick := _cap_thickness_for(tissue, kind)
+		var cut = rec.get("cut")
+		var cap = rec.get("cap")
+		if cut is ShaderMaterial:
+			(cut as ShaderMaterial).set_shader_parameter("cap_thickness", thick)
+		if cap is ShaderMaterial:
+			(cap as ShaderMaterial).set_shader_parameter("cap_thickness", thick)
 
 
 func _cap_priority(kind: String, tissue: int) -> int:
@@ -1059,12 +1086,14 @@ func _ensure_coronal_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab:
 func _write_plane(rec: Dictionary, plane: Plane, pnt: Vector3, src_params: ShaderMaterial, open_ab: Vector3, axis_ab: Vector3) -> void:
 	_apply_shared_deform(rec["cut"], rec["cap"], src_params, rec)
 	_apply_prolapse_uniforms(rec)
+	var thick := _cap_thickness_for(int(rec.get("tissue", 0)), str(rec.get("kind", "")))
 	for m in [rec["cut"], rec["cap"]]:
 		m.set_shader_parameter("section_on", 1.0)
 		m.set_shader_parameter("section_point", pnt)
 		m.set_shader_parameter("section_normal", plane.normal)
 		m.set_shader_parameter("canal_open_ab", open_ab)
 		m.set_shader_parameter("canal_axis_ab", axis_ab)
+		m.set_shader_parameter("cap_thickness", thick)
 	_write_limb_exclusion(rec["cut"], rec["cap"], rec)
 
 
@@ -1480,7 +1509,7 @@ func debug_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.84, 0.44, 0.41),
+		"uter_wall": Color(0.80, 0.37, 0.34),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1693,7 +1722,7 @@ func debug_gpu_ball_pink(which: String, ball_world: Vector3, radius: float) -> D
 		out["reason"] = "rod disk too small"
 		return out
 	var rod_col := Color(0.78, 0.82, 0.86)
-	var pinks := [Color(0.84, 0.44, 0.41), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
+	var pinks := [Color(0.80, 0.37, 0.34), Color(0.45, 0.16, 0.22), Color(0.91, 0.55, 0.60), Color(0.58, 0.24, 0.30)]
 	var n := 0
 	var rod := 0
 	var pink := 0
@@ -1769,7 +1798,7 @@ func debug_gpu_section_metrics(which: String) -> Dictionary:
 	var rod := 0
 	var palette := {
 		"cavity": Color(0.48, 0.20, 0.26),
-		"uter_wall": Color(0.84, 0.44, 0.41),
+		"uter_wall": Color(0.80, 0.37, 0.34),
 		"uter_lumen": Color(0.45, 0.16, 0.22),
 		"vag_wall": Color(0.91, 0.55, 0.60),
 		"skin": Color(0.91, 0.75, 0.66),
@@ -1982,7 +2011,7 @@ func _fill_color_at(l: Vector3, open_ab: Vector3, ax: Vector3, cerv: Vector3, ca
 	var lin := maxf(ulen * 0.52 - uwall, 0.012)
 	var q_in := (ua * ua) / (lin * lin) + urad.length_squared() / (rin * rin)
 	if q_out <= 1.0 and q_in >= 1.0:
-		return Color(0.84, 0.44, 0.41)
+		return Color(0.80, 0.37, 0.34)
 	if q_in < 1.0:
 		return Color(0.45, 0.16, 0.22)
 	var along_vag := along >= -0.012 and along <= canal_len + 0.006

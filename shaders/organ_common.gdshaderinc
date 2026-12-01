@@ -227,6 +227,18 @@ float vertex_shell(vec3 p, vec3 origin, vec3 ax) {
 	return dot(_shell_n, radial) > 0.0 ? max(w, 0.0035) : 0.0;
 }
 
+// 休息阴道是左右壁贴在一起的纵缝。用几何角或 SDF 最近点，几乎所有顶点
+// 都会被推到叶片的上下极点，通道只剩中间一条竖条。按左右壁参数角摊到整圈。
+float slit_theta(float xu, float yu, float yref) {
+	float sx = xu;
+	if (abs(sx) < 1e-8) sx = 1e-6;
+	float t = clamp(yu / max(yref, 0.008), -1.0, 1.0);
+	float theta = sx >= 0.0 ? t * 1.57079632679 : (3.14159265359 - t * 1.57079632679);
+	float geom = atan(yu, sx);
+	float w = 1.0 - smoothstep(0.002, 0.012, abs(xu));
+	return mix(geom, theta, w);
+}
+
 vec3 speculum_offset(vec3 p) {
 	float depth = spec_o.w;
 	if (depth <= 0.0) return vec3(0.0);
@@ -247,19 +259,20 @@ vec3 speculum_offset(vec3 p) {
 	float half_tip = max(spec_d.w, 0.002);
 	float half_side = max(spec_u.w, 0.008);
 	float mixv = clamp(spec_m.x, 0.0, 1.0);
-	float half_closed = max(spec_m.y, 0.002);
+	float half_intro = max(spec_m.y, 0.002);
 	float cr = spec_m.z;
 	if (cr < 1e-5) cr = 0.004;
 	vec3 v = p - o;
 	float s = dot(v, ax);
 	// 只推开叶片当前占据的通道和外口附近几毫米；完全拔出时 depth<=0，整段位移为 0。
-	float smin = -0.010;
+	float smin = -0.012;
 	float smax = depth + 0.014;
 	if (s < smin - 0.012 || s > smax + 0.025) return vec3(0.0);
 	float along_w = smoothstep(smin - 0.010, smin, s) * (1.0 - smoothstep(smax, smax + 0.02, s));
 	if (along_w < 0.01) return vec3(0.0);
 	float along = clamp(s / max(depth, 1e-4), 0.0, 1.0);
-	float ry = mix(half_closed, half_tip, along);
+	// spec_m.y = 外口处叶片半开距（不再误用闭合半高），spec_d.w = 已插入尖端半开距。
+	float ry = mix(half_intro, half_tip, along);
 	float rx = half_side * mix(1.0, 0.85, along);
 	cr = min(cr, min(rx, ry) - 0.0004);
 	float xu = dot(v, side);
@@ -268,17 +281,16 @@ vec3 speculum_offset(vec3 p) {
 	// 内膜推到 stadium 表面，外膜再向外加壁厚，避免内外壁被压到同一层而穿模撕裂。
 	float wall = vertex_shell(p, o, ax);
 	if (e >= wall) return vec3(0.0);
-	vec2 g = stadium_grad(vec2(xu, yu), vec2(rx, ry), cr);
-	float gl = length(g);
-	if (gl < 1e-8) {
-		vec2 hit = stadium_ray(vec2(xu, yu), vec2(rx, ry), cr);
-		g = hit - vec2(xu, yu);
-		gl = length(g);
-		if (gl < 1e-8) return vec3(0.0);
+	float th = slit_theta(xu, yu, max(ry, half_intro));
+	vec2 hit = stadium_ray(vec2(cos(th), sin(th)), vec2(rx, ry), cr);
+	if (wall > 1e-6) {
+		vec2 gn = stadium_grad(hit, vec2(rx, ry), cr);
+		float gln = length(gn);
+		if (gln > 1e-8) hit += (gn / gln) * wall;
 	}
-	g /= gl;
-	float push = wall - e;
-	return (side * g.x + up * g.y) * push * mixv * along_w;
+	vec2 g = hit - vec2(xu, yu);
+	if (dot(g, g) < 1e-12) return vec3(0.0);
+	return (side * g.x + up * g.y) * mixv * along_w;
 }
 
 // 阴道扩张环：跟着金属球沿轴线走，弹性，球过后回缩到杆径。

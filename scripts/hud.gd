@@ -77,6 +77,8 @@ var _chk_no_reload: CheckButton
 var _res_option: OptionButton
 var _ui_scale_slider: HSlider
 var _ui_scale_value: Label
+var _section_cap_slider: HSlider
+var _section_cap_value: Label
 var _cam_sens_slider: HSlider
 var _btn_fp: Button
 var _btn_play_mode: Button
@@ -216,6 +218,7 @@ func setup(player: Node) -> void:
 	_sync_pull_force_ui()
 	_sync_render_scale_ui()
 	_sync_ui_scale_ui()
+	_sync_section_cap_ui()
 	_bind_settings_changed()
 	if _touch:
 		_touch.call("setup", player, self, get_parent())
@@ -1731,6 +1734,26 @@ func _build_settings_panel() -> PanelContainer:
 	_ui_scale_slider.value_changed.connect(_on_ui_scale_changed)
 	v.add_child(_ui_scale_slider)
 
+	var sc_row := HBoxContainer.new()
+	var sc_l := Label.new()
+	sc_l.text = "断面图厚度"
+	sc_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	sc_row.add_child(sc_l)
+	_section_cap_value = Label.new()
+	_section_cap_value.text = "100%"
+	_section_cap_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	sc_row.add_child(_section_cap_value)
+	v.add_child(sc_row)
+	_section_cap_slider = HSlider.new()
+	_section_cap_slider.min_value = 40.0
+	_section_cap_slider.max_value = 200.0
+	_section_cap_slider.step = 5.0
+	_section_cap_slider.value = 100.0
+	_section_cap_slider.custom_minimum_size = Vector2(220, 18)
+	_section_cap_slider.value_changed.connect(_on_section_cap_changed)
+	v.add_child(_section_cap_slider)
+
 	_chk_bullet_cam = CheckButton.new()
 	_chk_bullet_cam.text = "弹道特写"
 	_chk_bullet_cam.button_pressed = true
@@ -2560,6 +2583,7 @@ func _sync_from_systems() -> void:
 	if st and _chk_no_reload:
 		_chk_no_reload.set_pressed_no_signal(bool(st.get("no_reload")))
 	_sync_ui_scale_ui()
+	_sync_section_cap_ui()
 	_sync_flight_mode_ui()
 	if "first_person" in _player and _btn_fp:
 		_btn_fp.text = "第一人称" if bool(_player.first_person) else "第三人称"
@@ -2932,6 +2956,7 @@ func _bind_settings_changed() -> void:
 
 func _on_settings_changed() -> void:
 	_sync_ui_scale_ui()
+	_sync_section_cap_ui()
 	# 其它设置改动也可以顺带重排；UI 缩放变化时必须重排，否则逻辑可见区域已经变了。
 	if _root_ui:
 		_apply_layout()
@@ -2961,6 +2986,30 @@ func _on_ui_scale_changed(v: float) -> void:
 		s.call("set_ui_scale", float(pct) / 100.0)
 	# content_scale_factor 变化会改逻辑可见区域，立刻重排以免按钮和断面图错位。
 	_apply_layout()
+
+
+func _sync_section_cap_ui() -> void:
+	var s := _settings()
+	if s == null or _section_cap_slider == null:
+		return
+	var sc := 1.0
+	if "section_cap_scale" in s:
+		sc = float(s.get("section_cap_scale"))
+	var pct := int(round(sc * 100.0))
+	_section_cap_slider.set_block_signals(true)
+	_section_cap_slider.value = float(pct)
+	_section_cap_slider.set_block_signals(false)
+	if _section_cap_value:
+		_section_cap_value.text = "%d%%" % pct
+
+
+func _on_section_cap_changed(v: float) -> void:
+	var pct := int(round(v))
+	if _section_cap_value:
+		_section_cap_value.text = "%d%%" % pct
+	var s := _settings()
+	if s and s.has_method("set_section_cap_scale"):
+		s.call("set_section_cap_scale", float(pct) / 100.0)
 
 
 func camera_panel_open() -> bool:

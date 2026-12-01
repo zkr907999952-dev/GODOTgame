@@ -305,7 +305,9 @@ func _push_deform() -> void:
 	# 只按当前实际插入深度计算：外口截面 = 叶片与外口相交处的横截面；
 	# 通道深处的半开距 = 已插入这一段叶片在尖端的开度，不再用整根 114 mm 叶片。
 	var in_len := clampf(insert_depth, 0.0, MeshFactory.BLADE_LEN)
-	var half_gap := _blade_half_at(in_len)
+	# 铰链在体外：尖端始终距铰链 BLADE_LEN，外口在 BLADE_LEN-in_len。
+	# 以前误把 tip 开度算成 _blade_half_at(in_len)、外口算成闭合半高，入口只被上下拉开。
+	var half_tip := _blade_half_at(MeshFactory.BLADE_LEN)
 	var station_intro := maxf(MeshFactory.BLADE_LEN - in_len, 0.0)
 	var half_intro := _blade_half_at(station_intro)
 	var origin := _open_ab
@@ -313,7 +315,7 @@ func _push_deform() -> void:
 		origin += organs.call("soft_offset_ab", _open_ab)
 	var half_width := MeshFactory.BLADE_WIDTH * 0.5 + MeshFactory.BLADE_THICK
 	const CORNER := 0.004
-	organs.call("set_speculum_deform", origin, _axis_ab, _up_ab, in_len, half_gap, mixv, MeshFactory.CLOSED_HALF, half_width, CORNER)
+	organs.call("set_speculum_deform", origin, _axis_ab, _up_ab, in_len, half_tip, mixv, half_intro, half_width, CORNER)
 	var t_along := clampf(station_intro / MeshFactory.BLADE_LEN, 0.0, 1.0)
 	var taper := lerpf(1.0, 0.85, t_along)
 	var hx := MeshFactory.BLADE_WIDTH * 0.5 * taper + MeshFactory.BLADE_THICK
