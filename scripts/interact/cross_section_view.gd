@@ -638,7 +638,7 @@ func _add_copy(src: MeshInstance3D, tissue: int, kind: String = "") -> void:
 			return
 	var copy := MeshInstance3D.new()
 	copy.name = "Section_" + src.name
-	copy.mesh = src.mesh
+	copy.mesh = _section_mesh_of(src)
 	copy.skin = src.skin
 	copy.skeleton = src.skeleton
 	copy.layers = SECTION_LAYER_LONG
@@ -679,7 +679,7 @@ func _make_fill_copy(src: MeshInstance3D, layer_bit: int, which: String, prefix:
 	# 体表网格的「最近一层」着色拷贝：背面 = 体内（暗红），正面 / 无 = 体外（黑）。
 	var copy := MeshInstance3D.new()
 	copy.name = prefix + src.name
-	copy.mesh = src.mesh
+	copy.mesh = _section_mesh_of(src)
 	copy.skin = src.skin
 	copy.skeleton = src.skeleton
 	copy.layers = layer_bit
@@ -894,6 +894,22 @@ func _copies_stale() -> bool:
 	return false
 
 
+const SECTION_INTACT_META := "section_intact_mesh"
+
+
+## 0.4.28：断面拷贝用的网格。腹壁被手术切开后，Dress 主视图挂的是挖空版，
+## 断面改用 surgery 记下的完整（封闭）体表网格，填充按封闭轮廓走、不会被切口打穿；主视图不受影响。
+## 只换指针，不重建网格。
+func _section_mesh_of(src: MeshInstance3D) -> Mesh:
+	if src == null:
+		return null
+	if src.has_meta(SECTION_INTACT_META):
+		var m = src.get_meta(SECTION_INTACT_META)
+		if m is Mesh:
+			return m
+	return src.mesh
+
+
 func _sync_source_meshes() -> void:
 	# 脱垂模型每次形状/宫口脉搏都会换一份新的 ArrayMesh。断面拷贝只更新指针和包围盒，不重建网格。
 	for rec in _copies:
@@ -905,8 +921,9 @@ func _sync_source_meshes() -> void:
 			continue
 		var src: MeshInstance3D = srcv
 		var copy: MeshInstance3D = copyv
-		if copy.mesh != src.mesh:
-			copy.mesh = src.mesh
+		var want := _section_mesh_of(src)
+		if copy.mesh != want:
+			copy.mesh = want
 		copy.custom_aabb = src.custom_aabb
 		copy.extra_cull_margin = src.extra_cull_margin
 
@@ -928,7 +945,8 @@ func debug_copy_info() -> Array:
 			"kind": str(rec.get("kind", "")),
 			"which": str(rec.get("which", "long")),
 			"src_visible": src.visible if src else false,
-			"mesh_same": copy != null and src != null and copy.mesh == src.mesh,
+			"mesh_same": copy != null and src != null and copy.mesh == _section_mesh_of(src),
+			"intact": src != null and src.has_meta(SECTION_INTACT_META) and copy != null and copy.mesh == src.get_meta(SECTION_INTACT_META),
 			"has_mesh": copy != null and copy.mesh != null,
 			"center": center,
 			"aabb_ok": aabb_ok,
@@ -1051,7 +1069,7 @@ func _ensure_trans_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab: V
 			continue
 		var copy := MeshInstance3D.new()
 		copy.name = "SectionT_" + src.name
-		copy.mesh = src.mesh
+		copy.mesh = _section_mesh_of(src)
 		copy.skin = src.skin
 		copy.skeleton = src.skeleton
 		copy.layers = SECTION_LAYER_TRANS
@@ -1114,7 +1132,7 @@ func _ensure_coronal_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab:
 			continue
 		var copy := MeshInstance3D.new()
 		copy.name = "SectionC_" + src.name
-		copy.mesh = src.mesh
+		copy.mesh = _section_mesh_of(src)
 		copy.skin = src.skin
 		copy.skeleton = src.skeleton
 		copy.layers = SECTION_LAYER_CORONAL

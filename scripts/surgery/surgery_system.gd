@@ -1164,6 +1164,11 @@ func restore_body() -> void:
 	_surgical_mi = null
 	_cavity_mi = null
 	_wall_mi = null
+	var vf_r = _vulva_on_dress(false)
+	if vf_r != null and bool(vf_r.call("has_dress_face_mask")):
+		vf_r.call("clear_dress_face_mask")
+	if _dress and _dress.has_meta(SECTION_INTACT_META):
+		_dress.remove_meta(SECTION_INTACT_META)
 	if _dress and _dress_mesh_orig:
 		_dress.mesh = _dress_mesh_orig
 		if _skin:
@@ -2863,6 +2868,23 @@ func _apply_navel_flat() -> void:
 	_rebuild_surgical_meshes(_outer, _inner, _wall_md)
 
 
+const SECTION_INTACT_META := "section_intact_mesh"
+
+
+## 0.4.28：同一个 Dress 上挂着外阴软体（organ_rig.vulva）时返回它。need_intact = 当前 Dress 必须正挂着它的完整网格。
+func _vulva_on_dress(need_intact: bool = true):
+	if _dress == null or _organs == null or not is_instance_valid(_organs):
+		return null
+	var vf = _organs.get("vulva")
+	if vf == null or not vf.has_method("set_dress_face_mask"):
+		return null
+	if vf.get("_dress_mi") != _dress:
+		return null
+	if need_intact and _dress.mesh != vf.call("intact_dress_mesh"):
+		return null
+	return vf
+
+
 func _bake_if_needed() -> bool:
 	if _baked and _outer != null and _surgical_mi != null:
 		return true
@@ -2899,7 +2921,20 @@ func _bake_if_needed() -> bool:
 	_wrap = Geom.make_cavity_wrap(_inner, back_z, _guts_min, _guts_max, _lumbar_z, wrap_skin, _wrap_torso_n, _navel_rest)
 	# 用去掉腹部的 Dress 替换原网格，避免与手术网格重叠。
 	if _rest.face_count() > 0:
-		_dress.mesh = _rest.to_array_mesh()
+		var intact_mesh: Mesh = _dress.mesh
+		# 0.4.28：Dress 同时被外阴软体改写（钢球 / 扩张器撑开外口时会把顶点写回 Dress）。
+		# 以前这里另造一份 _rest 网格挂上去，外阴一写回就用它自己保存的整块原网格把腹部盖回切口。
+		# 现在让外阴系统持有「挖空」索引：两边写的是同一份挖空网格，切口状态只有这一个来源。
+		var vf = _vulva_on_dress()
+		var masked: ArrayMesh = null
+		if vf != null:
+			masked = vf.call("set_dress_face_mask", extracted.get("rest_src_idx", PackedInt32Array()))
+			if masked != null:
+				intact_mesh = vf.call("intact_dress_mesh")
+		if masked == null:
+			_dress.mesh = _rest.to_array_mesh()
+		# 断面图专用：完整（未切开、封闭）的体表网格。主视图仍显示挖空 Dress + 带切口的手术腹网。
+		_dress.set_meta(SECTION_INTACT_META, intact_mesh)
 		# 保留蒙皮与已有透视材质。
 		if _skin:
 			_dress.skin = _skin

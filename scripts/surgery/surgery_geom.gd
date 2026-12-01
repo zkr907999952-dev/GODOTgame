@@ -228,7 +228,7 @@ static func _v2(p: Vector3) -> Vector2:
 
 static func extract_abdomen(mi: MeshInstance3D, navel: Vector3, include_front_only: bool = true) -> Dictionary:
 	## 从 Dress 网格取出腹部三角。返回 {abdomen: MeshData, rest: MeshData, dress: MeshInstance3D}
-	var out := {"abdomen": MeshData.new(), "rest": MeshData.new(), "ok": false, "dress": mi}
+	var out := {"abdomen": MeshData.new(), "rest": MeshData.new(), "ok": false, "dress": mi, "rest_src_idx": PackedInt32Array()}
 	if mi == null or mi.mesh == null:
 		return out
 	var mesh := mi.mesh
@@ -259,6 +259,7 @@ static func extract_abdomen(mi: MeshInstance3D, navel: Vector3, include_front_on
 	var rest: MeshData = out["rest"]
 	var map_ab: Dictionary = {}
 	var map_rest: Dictionary = {}
+	var rest_src_idx := PackedInt32Array()
 	var _bones_of := func(i: int) -> PackedInt32Array:
 		var b := PackedInt32Array()
 		b.resize(4)
@@ -284,6 +285,10 @@ static func extract_abdomen(mi: MeshInstance3D, navel: Vector3, include_front_on
 		if a >= v.size() or b >= v.size() or c >= v.size():
 			continue
 		var ab_face := int(in_band[a]) + int(in_band[b]) + int(in_band[c]) >= 2
+		if not ab_face:
+			# 0.4.28：余下躯干的面也按原网格顶点编号记一份（只换索引、不换顶点），
+			# 外阴软体写回 Dress 时据此保持腹部挖空，不再用整块原网格把切口盖回去。
+			rest_src_idx.append_array([a, b, c])
 		var dest: MeshData = ab if ab_face else rest
 		var mp: Dictionary = map_ab if ab_face else map_rest
 		var ia := int(mp.get(a, -1))
@@ -299,6 +304,7 @@ static func extract_abdomen(mi: MeshInstance3D, navel: Vector3, include_front_on
 			ic = dest.add_vert(v[c], _nrm_of.call(c), _uv_of.call(c), _bones_of.call(c), _w_of.call(c))
 			mp[c] = ic
 		dest.add_face(ia, ib, ic)
+	out["rest_src_idx"] = rest_src_idx
 	out["ok"] = ab.face_count() > 20 and rest.face_count() > 0
 	return out
 

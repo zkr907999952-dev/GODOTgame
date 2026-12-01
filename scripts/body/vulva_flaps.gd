@@ -83,6 +83,8 @@ var _dress_mi: MeshInstance3D
 var _body_am: ArrayMesh
 var _body_flags := PackedInt32Array()
 var _body_surf: Array = []
+var _dress_mask_idx := PackedInt32Array()
+var _masked_am: ArrayMesh
 var _dress_rest := PackedVector3Array()
 var _dress_inf := PackedFloat32Array()
 var _dress_tris := PackedInt32Array()
@@ -1788,7 +1790,89 @@ func _write_dress_verts(P: PackedVector3Array) -> void:
 			_body_am.surface_set_material(sidx, rec["mat"])
 		if rec["name"]:
 			_body_am.surface_set_name(sidx, rec["name"])
-	_dress_mi.mesh = _body_am
+	# 0.4.28：手术切开腹壁后 Dress 显示的是「挖掉腹部」的版本（同一套顶点、只换索引）。
+	# 以前这里直接把整块原网格 _body_am 挂回 Dress，钢球一撑开外口，腹部皮肤就把切口盖回去了。
+	# _body_am 仍保持完整（断面图拿它做封闭体表填充），主视图只挂挖空版。
+	if not _dress_mask_idx.is_empty():
+		_rebuild_masked_dress()
+		_assign_dress_mesh(_masked_am)
+	else:
+		_assign_dress_mesh(_body_am)
+
+
+## 0.4.28：surgery 接管腹部时调用。keep_idx = 原网格 surface 0 中保留的三角（原顶点编号）。
+## 返回挂在 Dress 上的挖空网格；之后外阴软体写回顶点时一直保持挖空，不会把腹部皮肤盖回去。
+func set_dress_face_mask(keep_idx: PackedInt32Array) -> ArrayMesh:
+	if _dress_mi == null or _body_am == null or keep_idx.is_empty():
+		return null
+	_dress_mask_idx = keep_idx.duplicate()
+	if _masked_am == null:
+		_masked_am = ArrayMesh.new()
+		_masked_am.resource_name = _body_am.resource_name + "_surgery"
+	_rebuild_masked_dress()
+	_assign_dress_mesh(_masked_am)
+	return _masked_am
+
+
+## 复原身体：撤掉挖空，Dress 挂回完整网格。
+func clear_dress_face_mask() -> void:
+	_dress_mask_idx = PackedInt32Array()
+	if _dress_mi != null and _body_am != null:
+		_assign_dress_mesh(_body_am)
+
+
+func has_dress_face_mask() -> bool:
+	return not _dress_mask_idx.is_empty()
+
+
+## 完整（未挖空）的 Dress 网格，随外阴软体实时更新；断面图用它填充体表。
+func intact_dress_mesh() -> ArrayMesh:
+	return _body_am
+
+
+func masked_dress_mesh() -> ArrayMesh:
+	return _masked_am if not _dress_mask_idx.is_empty() else null
+
+
+func _rebuild_masked_dress() -> void:
+	if _masked_am == null or _body_am == null:
+		return
+	var surfs: Array = _body_surf
+	if surfs.is_empty():
+		surfs = []
+		for sidx in _body_am.get_surface_count():
+			surfs.append({
+				"arr": _body_am.surface_get_arrays(sidx),
+				"prim": _body_am.surface_get_primitive_type(sidx),
+				"mat": _body_am.surface_get_material(sidx),
+				"name": _body_am.surface_get_name(sidx),
+			})
+	_masked_am.clear_surfaces()
+	for sidx in surfs.size():
+		var rec: Dictionary = surfs[sidx]
+		var a: Array = rec["arr"]
+		if sidx == 0:
+			a = a.duplicate()
+			a[Mesh.ARRAY_INDEX] = _dress_mask_idx
+		var fl := _body_flags[sidx] if sidx < _body_flags.size() else 0
+		_masked_am.add_surface_from_arrays(rec["prim"], a, [], {}, fl)
+		if rec["mat"]:
+			_masked_am.surface_set_material(sidx, rec["mat"])
+		if rec["name"]:
+			_masked_am.surface_set_name(sidx, rec["name"])
+
+
+func _assign_dress_mesh(m: Mesh) -> void:
+	if _dress_mi == null or m == null:
+		return
+	if _dress_mi.mesh == m:
+		return
+	var ovr: Array = []
+	for i in _dress_mi.get_surface_override_material_count():
+		ovr.append(_dress_mi.get_surface_override_material(i))
+	_dress_mi.mesh = m
+	for i in mini(ovr.size(), _dress_mi.get_surface_override_material_count()):
+		_dress_mi.set_surface_override_material(i, ovr[i])
 
 
 func _commit_dress_soft() -> void:
