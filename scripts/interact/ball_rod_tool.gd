@@ -46,6 +46,17 @@ var last_pull_force := 0.0          # 被宫颈挡住的行程（m）
 var prolapse_trigger_count := 0
 var _last_desired := INF
 var _caught_target := Vector3.ZERO
+var _clamp_reason := "无"
+# 0.4.27：拖拽用屏幕增量映射到插入轴，顶到宫底后再往同一方向拖仍能增加 desired。
+var _drag_screen_on := false
+var _drag_screen0 := Vector2.ZERO
+var _drag_depth0 := 0.0
+var _drag_screen_in := Vector2.ZERO
+var _drag_mpp := 0.0
+# 脱垂滞回：只有明确悬挂过再被顶回，才切回体内，避免刚触发就复位造成闪烁。
+var _prolapse_latch := false
+const PROLAPSE_LATCH := 0.018
+const PROLAPSE_RELEASE := 0.005
 
 var _root: Node3D
 var _tip_mi: MeshInstance3D
@@ -215,10 +226,9 @@ func begin_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 		activate()
 	dragging = true
 	_last_desired = INF
+	_begin_screen_drag(_screen)
 	if caught:
-		# 顶回体内后不能再走卡住/脱垂驱动：否则会在 descent=0 时 begin_drive 把脱垂重新激活，
-		# 并且指针投影若落到反向轴上，往里插会把子宫再送出去、往外拖则没有反应。
-		if _prolapse_fully_in():
+		if _should_leave_caught_to_body():
 			_finish_prolapse_to_body()
 		else:
 			var pc := _prolapse()
@@ -227,10 +237,10 @@ func begin_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 			_drive_caught(origin, dir)
 			return true
 	if _link_reeling():
-		_link.call("reel_to", float(_link.call("project", origin, dir)), 0.016)
+		_link.call("reel_to", _desired_for_drag(_screen, origin, dir), 0.016)
 		_update_bent_shaft()
 		return true
-	_move_from_ray(origin, dir, 1.0)
+	_move_from_ray(origin, dir, 1.0, _screen)
 	return true
 
 
@@ -238,7 +248,7 @@ func update_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> void:
 	if not dragging:
 		return
 	if caught:
-		if _prolapse_fully_in():
+		if _should_leave_caught_to_body():
 			_finish_prolapse_to_body()
 		else:
 			_drive_caught(origin, dir)
@@ -247,15 +257,16 @@ func update_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> void:
 		var dt0 := 0.016
 		if Engine.get_main_loop() and Engine.get_main_loop().root:
 			dt0 = clampf(float(Engine.get_main_loop().root.get_process_delta_time()), 0.004, 0.05)
-		_link.call("reel_to", float(_link.call("project", origin, dir)), dt0)
+		_link.call("reel_to", _desired_for_drag(_screen, origin, dir), dt0)
 		_update_bent_shaft()
 		return
-	_move_from_ray(origin, dir, 1.0)
+	_move_from_ray(origin, dir, 1.0, _screen)
 
 
 func end_drag() -> void:
 	dragging = false
 	_last_desired = INF
+	_drag_screen_on = false
 	if caught:
 		# 松手：子宫停在已达到的等级挂着甩，球仍卡在宫颈里，可以再拖。
 		var pc := _prolapse()
@@ -475,6 +486,13 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 		var wall_d := contact0 + _fundus_lift
 		if depth > wall_d:
 			depth = wall_d
+			_clamp_reason = "宫底+顶升"
+		elif _fundus_lift > 1e-5:
+			_clamp_reason = "顶升中"
+		else:
+			_clamp_reason = "无" if desired <= contact0 else "待顶升"
+	elif not through_cervix:
+		_clamp_reason = "未过宫颈"
 	if organs == null:
 		return
 	if _fundus_lift > 1e-5 and organs.has_method("set_fundus_lift"):
@@ -717,11 +735,11 @@ func _lateral_slack(along: float) -> float:
 	if s < radius() + 0.004:
 		return 0.008
 	if through_cervix:
-		return 0.020
-	return 0.010
+		return 0.028
+	return 0.018
 
 
-func _move_from_ray(origin: Vector3, dir: Vector3, _k: float) -> void:
+func _move_from_ray(origin: Vector3, dir: Vector3, _k: float, _move_screen: Vector2 = Vector2(INF, INF)) -> void:
 	if _link_on():
 		var dtl := 0.016
 		if Engine.get_main_loop() and Engine.get_main_loop().root:
@@ -742,8 +760,8 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float) -> void:
 	var p := project_pointer(origin, dir)
 	var opening := _opening_world()
 	var axis := _axis_world()
-	var desired := (p - opening).dot(axis)
-	var lat := p - (opening + axis * desired)
+	var desired := _desired_for_drag(_move_screen, origin, dir)
+	var lat := p - (opening + axis * (p - opening).dot(axis))
 	var slack := _lateral_slack(desired if not through_cervix else depth)
 	if lat.length() > slack:
 		lat = lat.limit_length(slack)
@@ -1026,9 +1044,9 @@ func _apply_deform() -> void:
 func _push_canal_follow(opening_ab: Vector3, axis_ab: Vector3, lat_ab: Vector3, mixv: float) -> void:
 	if organs == null or not organs.has_method("set_canal_follow"):
 		return
-	# 持久跟随场：杆平移时阴道 / 子宫跟着走，停下也保持，直到杆回到中线。
-	if mixv > 0.05 and lat_ab.length() > 1e-6 and depth > 1e-4:
-		organs.call("set_canal_follow", lat_ab, opening_ab, axis_ab, maxf(depth, 0.001))
+	# 持久跟随场：整段中心线（含外口）吸附到杆的实际位置，停下也保持。
+	if mixv > 0.05 and lat_ab.length() > 1e-6 and depth > -radius() * 0.4:
+		organs.call("set_canal_follow", lat_ab, opening_ab, axis_ab, maxf(depth, radius() + 0.01))
 	elif organs.has_method("clear_canal_follow"):
 		organs.call("clear_canal_follow")
 
@@ -1305,8 +1323,8 @@ func drive_caught_to(target: Vector3) -> void:
 		if target.distance_to(c) > over:
 			_release_catch(true)
 			return
-	if float(pc.get("descent")) <= 1e-4:
-		# 还按着往里推、子宫已经完全回到体内：立刻离开卡住分支，不要等松手后再 begin_drive 把脱垂重新点着。
+	_update_prolapse_latch()
+	if _should_leave_caught_to_body():
 		_finish_prolapse_to_body()
 		return
 	_follow_cervix()
@@ -1314,9 +1332,11 @@ func drive_caught_to(target: Vector3) -> void:
 
 func _follow_cervix() -> void:
 	var pc := _prolapse()
-	if pc == null or not bool(pc.call("is_active")) or float(pc.get("descent")) <= 1e-4:
-		# 脱垂已完全顶回 / 被复原：彻底离开卡住分支，接正常体内（可顶升、外拉可再脱垂）。
+	_update_prolapse_latch()
+	if _should_leave_caught_to_body():
 		_finish_prolapse_to_body()
+		return
+	if pc == null or not bool(pc.call("is_active")):
 		return
 	var nodes: PackedVector3Array = pc.call("node_positions")
 	if nodes.size() < 2 or _root == null:
@@ -1406,11 +1426,27 @@ func _link_place_ball(ball: Vector3, dir_in: Vector3) -> void:
 	_hide_bent_shaft()
 
 
-func _prolapse_fully_in() -> bool:
+func _update_prolapse_latch() -> void:
 	var pc := _prolapse()
-	if pc == null or not bool(pc.call("is_active")):
+	if pc and bool(pc.call("is_active")) and float(pc.get("descent")) >= PROLAPSE_LATCH:
+		_prolapse_latch = true
+
+
+func _should_leave_caught_to_body() -> bool:
+	# 刚触发时 descent 仍接近 0，不能当成「已顶回」立刻复位（0.4.26 闪烁的根因）。
+	_update_prolapse_latch()
+	var pc := _prolapse()
+	if _prolapse_latch:
+		if pc == null or not bool(pc.call("is_active")):
+			return true
+		return float(pc.get("descent")) <= PROLAPSE_RELEASE
+	if caught and (pc == null or not bool(pc.call("is_active"))):
 		return true
-	return float(pc.get("descent")) <= 1e-4
+	return false
+
+
+func _prolapse_fully_in() -> bool:
+	return _should_leave_caught_to_body()
 
 
 ## 脱垂/卡住已完全回到体内：结束脱垂状态机，接正常体内杆逻辑。
@@ -1429,20 +1465,27 @@ func _finish_prolapse_to_body() -> void:
 
 ## 悬挂或脱垂顶回后：彻底离开悬挂/卡住分支，按休息插入轴重算深度并摆直杆。
 func _leave_hanging_to_body() -> void:
+	# 与初始化正常钢球模式同一套清理，只保留当前球位。
 	through_cervix = true
 	caught = false
+	_prolapse_latch = false
+	_drag_screen_on = false
+	if _link and _link.has_method("clear"):
+		_link.call("clear")
 	if organs and organs.has_method("invalidate_posed_canal"):
 		organs.call("invalidate_posed_canal")
 	if organs and organs.has_method("clear_fundus_lift"):
 		organs.call("clear_fundus_lift")
 	_fundus_lift = 0.0
 	_hide_bent_shaft()
+	if organs and organs.has_method("set_kind_visible"):
+		for k in ["uterus", "uterus_cavity", "tube", "ovary"]:
+			organs.call("set_kind_visible", k, true)
 	var tip := tip_world()
 	var opening := _opening_world()
 	var axis := _inward_axis_world()
 	var cerv := _cervix_depth()
 	var contact := _fundus_contact_depth()
-	# 用当前球位在休息插入轴上重算深度，避免沿旧悬挂轴留下的 depth 在换轴后把符号弄反或把球弹飞。
 	if axis.length_squared() > 1e-8:
 		depth = (tip - opening).dot(axis)
 	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
@@ -1516,3 +1559,147 @@ static func _resample_pts(pts: PackedVector3Array, n: int) -> PackedVector3Array
 
 func debug_bent_shaft() -> MeshInstance3D:
 	return _bent_shaft
+
+
+func _begin_screen_drag(screen: Vector2) -> void:
+	_drag_screen0 = screen
+	_drag_depth0 = depth
+	_drag_screen_on = false
+	_drag_screen_in = Vector2.ZERO
+	_drag_mpp = 0.0
+	var cam := _player_camera()
+	if cam == null or not screen.is_finite():
+		return
+	var opening := _opening_world()
+	var axis := _inward_axis_world()
+	if axis.length_squared() < 1e-8:
+		return
+	var a := tip_world()
+	if a.length_squared() < 1e-12:
+		a = opening + axis * maxf(depth, 0.02)
+	var b := a + axis * 0.04
+	if cam.is_position_behind(a) or cam.is_position_behind(b):
+		a = opening + axis * 0.03
+		b = a + axis * 0.04
+		if cam.is_position_behind(a) or cam.is_position_behind(b):
+			return
+	var sa: Vector2 = cam.unproject_position(a)
+	var sb: Vector2 = cam.unproject_position(b)
+	var v: Vector2 = sb - sa
+	if v.length() < 2.0:
+		return
+	_drag_screen_in = v.normalized()
+	_drag_mpp = 0.04 / v.length()
+	_drag_screen_on = true
+
+
+func _player_camera() -> Camera3D:
+	if player and player.has_method("get_camera"):
+		var cam = player.call("get_camera")
+		if cam is Camera3D:
+			return cam
+	return null
+
+
+func _desired_for_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> float:
+	var opening := _opening_world()
+	var axis := _inward_axis_world()
+	var abs_des := (project_pointer(origin, dir) - opening).dot(axis)
+	if dragging and _drag_screen_on and screen.is_finite() and screen.x < 1.0e8:
+		# 屏幕沿插入轴的增量：往体外/外口方向拖 = 深度减小，顶到宫底后再沿轴向里拖 = 深度超过触壁、触发顶升。
+		return _drag_depth0 + (screen - _drag_screen0).dot(_drag_screen_in) * _drag_mpp
+	return abs_des
+
+
+## 脱垂子宫已完全出来且球在体外时，点中宫口则把球放到宫颈并沿宫腔轴插入。
+func try_begin_os_insert(origin: Vector3, dir: Vector3) -> bool:
+	if caught or _link_on() or _link_reeling():
+		return false
+	if through_cervix and depth > _gate_depth() + 0.008:
+		return false
+	var pc := _prolapse()
+	if pc == null or not bool(pc.call("is_active")):
+		return false
+	if float(pc.get("descent")) < 0.02:
+		return false
+	var os: Vector3 = pc.call("cervix_world")
+	var model = pc.call("soft_organ") if pc.has_method("soft_organ") else null
+	if model and model.has_method("os_center_ab") and organs and organs.has_method("abdomen_frame"):
+		var xf: Transform3D = organs.call("abdomen_frame")
+		var osc: Vector3 = xf * (model.call("os_center_ab") as Vector3)
+		if osc.length_squared() > 1e-10:
+			os = osc
+	var d := dir.normalized() if dir.length_squared() > 1e-12 else Vector3.FORWARD
+	var t := (os - origin).dot(d)
+	if t <= 0.02:
+		return false
+	var perp := (origin + d * t).distance_to(os)
+	var hit_os := perp <= 0.030
+	if not hit_os and pc.has_method("ray_pick"):
+		var hit: Dictionary = pc.call("ray_pick", origin, dir)
+		hit_os = (not hit.is_empty()) and int(hit.get("node", -1)) == 0
+	if not hit_os:
+		return false
+	var nodes: PackedVector3Array = pc.call("node_positions")
+	var din := _inward_axis_world() * -1.0
+	if nodes.size() >= 2:
+		var v: Vector3 = nodes[1] - nodes[0]
+		if v.length_squared() > 1e-8:
+			din = v.normalized()
+	var ball := os + din * (radius() + 0.004)
+	if _root == null or not _root.visible:
+		activate()
+	caught = true
+	through_cervix = true
+	lateral = Vector3.ZERO
+	_prolapse_latch = float(pc.get("descent")) >= PROLAPSE_LATCH
+	var opening := _opening_world()
+	var z := (ball - opening)
+	if z.length_squared() < 1e-8:
+		z = din
+	z = z.normalized()
+	var up := _up_world()
+	var x := up.cross(z)
+	if x.length_squared() < 1e-8:
+		x = Vector3.RIGHT.cross(z)
+	x = x.normalized()
+	if _root:
+		_root.global_transform = Transform3D(Basis(x, z.cross(x).normalized(), z), ball)
+	depth = (ball - opening).dot(_inward_axis_world())
+	_hide_bent_shaft()
+	if not bool(pc.call("is_driving")):
+		pc.call("begin_drive", "ball_rod", 0, ball, true)
+	_caught_target = ball
+	prolapse_caught.emit(true)
+	_apply_deform()
+	return true
+
+
+func debug_insert_state() -> Dictionary:
+	var pc := _prolapse()
+	var branch := "体内"
+	if _link_reeling():
+		branch = "悬挂顶回"
+	elif _link_on():
+		branch = "悬挂路径"
+	elif caught:
+		branch = "脱垂卡住"
+	elif not through_cervix:
+		branch = "阴道内"
+	var des := _last_desired if _last_desired != INF else depth
+	return {
+		"branch": branch,
+		"through_cervix": through_cervix,
+		"caught": caught,
+		"latch": _prolapse_latch,
+		"link_on": _link_on(),
+		"reeling": _link_reeling(),
+		"desired": des,
+		"depth": depth,
+		"contact0": _fundus_contact_depth(),
+		"lift": _fundus_lift,
+		"lift_max": FUNDUS_LIFT_MAX,
+		"clamp": _clamp_reason,
+		"descent": float(pc.get("descent")) if pc else 0.0,
+		"screen_drag": _drag_screen_on,
+	}

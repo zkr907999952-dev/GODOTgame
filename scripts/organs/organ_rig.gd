@@ -695,6 +695,40 @@ func canal_follow_offset() -> Vector3:
 	return _follow_off
 
 
+## 杆上采样点是否都在变形后的阴道管内（中心线已跟到杆，半径 ≥ 杆/球）。
+func debug_canal_wraps_rod(opening_world: Vector3, axis_world: Vector3, lateral_world: Vector3, depth: float, shaft_r: float, ball_r: float, samples: int = 10) -> Dictionary:
+	_update_frame()
+	var inv := _frame.affine_inverse()
+	var o_ab: Vector3 = inv * opening_world
+	var ax: Vector3 = (inv.basis * axis_world)
+	if ax.length_squared() < 1e-10:
+		return {"ok": false, "worst": 99.0, "fail_s": 0.0}
+	ax = ax.normalized()
+	var lat: Vector3 = inv.basis * lateral_world
+	var worst := 0.0
+	var fail_s := 0.0
+	var ok := true
+	var n := maxi(samples, 4)
+	for i in n:
+		var u := float(i) / float(n - 1)
+		var s := -0.005 + u * (depth + 0.005)
+		var on_rod: Vector3 = o_ab + ax * s + lat
+		# 休息点在轴上，跟随后应落到杆上。
+		var rest: Vector3 = o_ab + ax * s
+		var moved: Vector3 = rest + canal_follow_offset_at(rest)
+		var err := (moved - on_rod).length()
+		var need := shaft_r
+		if absf(s - depth) <= ball_r:
+			need = maxf(need, sqrt(maxf(ball_r * ball_r - (s - depth) * (s - depth), 0.0)))
+		# 杆心到跟随后中心线的距离，应远小于撑开半径。
+		if err > 0.003:
+			ok = false
+		if err > worst:
+			worst = err
+			fail_s = s
+	return {"ok": ok, "worst": worst, "fail_s": fail_s, "follow": _follow_off.length()}
+
+
 func canal_follow_offset_at(p_ab: Vector3) -> Vector3:
 	var tip := _follow_o.w
 	if tip <= 1e-5 or _follow_off.length_squared() < 1e-12:
@@ -705,17 +739,20 @@ func canal_follow_offset_at(p_ab: Vector3) -> Vector3:
 	ax = ax.normalized()
 	var origin := Vector3(_follow_o.x, _follow_o.y, _follow_o.z)
 	var s := (p_ab - origin).dot(ax)
+	var s_lo := -0.025
+	var s_hi := tip + 0.02
 	var w := 0.0
-	if s <= 0.0:
-		w = 0.0
-	elif s >= tip:
+	if s >= s_lo and s <= s_hi:
 		w = 1.0
-	else:
-		var u := s / tip
+	elif s > s_hi and s < s_hi + 0.045:
+		var u := 1.0 - (s - s_hi) / 0.045
 		w = u * u * (3.0 - 2.0 * u)
-	var mid := origin + ax * clampf(s, 0.0, tip)
+	elif s < s_lo and s > s_lo - 0.03:
+		var u2 := 1.0 - (s_lo - s) / 0.03
+		w = u2 * u2 * (3.0 - 2.0 * u2)
+	var mid := origin + ax * clampf(s, s_lo, s_hi)
 	var rad := (p_ab - mid).length()
-	var rw := 1.0 - smoothstep(0.070, 0.130, rad)
+	var rw := 1.0 - smoothstep(0.090, 0.170, rad)
 	return _follow_off * w * rw
 
 
@@ -976,6 +1013,18 @@ func clear_fundus_lift() -> void:
 
 func fundus_lift() -> float:
 	return _fundus_lift
+
+
+func debug_vagina_lift_offsets() -> Dictionary:
+	# 外口应几乎不动，宫颈端应跟上顶升，用于确认阴道被拉长。
+	var rest := canal_rest()
+	var open_ab: Vector3 = rest.get("opening_ab", _fundus_open_ab)
+	var cerv_ab: Vector3 = rest.get("cervix_ab", _fundus_cerv_ab)
+	return {
+		"open": fundus_lift_offset_at(open_ab).length(),
+		"cerv": fundus_lift_offset_at(cerv_ab).length(),
+		"lift": _fundus_lift,
+	}
 
 
 func debug_fundus_shift_world() -> Vector3:

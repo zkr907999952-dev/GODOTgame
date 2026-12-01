@@ -356,6 +356,10 @@ func begin_tool_drag(screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 			return true
 	# 0.4.12：球卡在宫颈里时先交给球杆（拖球 = 拖子宫）；否则点中体外脱出物 = 用手拖子宫。
 	var caught := _controller != null and is_instance_valid(_controller) and _controller.has_method("is_caught") and bool(_controller.call("is_caught"))
+	# 0.4.27：完全脱垂且球已拔出时，点宫口则把球重新插入子宫，优先于用手拖宫体。
+	if not caught and _controller and is_instance_valid(_controller) and _controller.has_method("try_begin_os_insert"):
+		if bool(_controller.call("try_begin_os_insert", origin, dir)):
+			return true
 	if not caught and begin_prolapse_drag(origin, dir):
 		return true
 	if _controller == null or not is_instance_valid(_controller):

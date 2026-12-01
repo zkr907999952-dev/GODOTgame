@@ -709,6 +709,8 @@ uniform vec3 follow_ax = vec3(0.0);
 uniform vec3 follow_off = vec3(0.0);
 
 vec3 canal_follow_offset(vec3 p) {
+	// 0.4.27：整段通道中心线（含外口）平移到杆的实际中心线。
+	// 以前 s<=0 时权重为 0，外口不跟着杆走，侧向偏移时杆从管壁穿出。
 	float tip = follow_o.w;
 	if (tip <= 1e-5 || dot(follow_off, follow_off) < 1e-12) return vec3(0.0);
 	vec3 ax = follow_ax;
@@ -716,16 +718,20 @@ vec3 canal_follow_offset(vec3 p) {
 	if (al < 1e-5) return vec3(0.0);
 	ax /= al;
 	float s = dot(p - follow_o.xyz, ax);
+	float s_lo = -0.025;
+	float s_hi = tip + 0.02;
 	float w = 0.0;
-	if (s <= 0.0) w = 0.0;
-	else if (s >= tip) w = 1.0;
-	else {
-		float u = s / tip;
+	if (s >= s_lo && s <= s_hi) w = 1.0;
+	else if (s > s_hi && s < s_hi + 0.045) {
+		float u = 1.0 - (s - s_hi) / 0.045;
+		w = u * u * (3.0 - 2.0 * u);
+	} else if (s < s_lo && s > s_lo - 0.03) {
+		float u = 1.0 - (s_lo - s) / 0.03;
 		w = u * u * (3.0 - 2.0 * u);
 	}
-	vec3 mid = follow_o.xyz + ax * clamp(s, 0.0, tip);
+	vec3 mid = follow_o.xyz + ax * clamp(s, s_lo, s_hi);
 	float rad = length(p - mid);
-	float rw = 1.0 - smoothstep(0.070, 0.130, rad);
+	float rw = 1.0 - smoothstep(0.090, 0.170, rad);
 	return follow_off * w * rw;
 }
 

@@ -172,6 +172,8 @@ var _flight_mode_option: OptionButton
 var _chk_bullet_cam: CheckButton
 var _chk_bullet_hole: CheckButton
 var _chk_show_collision: CheckButton
+var _chk_lift_debug: CheckButton
+var _lift_debug_label: Label
 var _btn_restore_body: Button
 var _cam_chance_slider: HSlider
 var _cam_chance_value: Label
@@ -1773,6 +1775,12 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_show_collision.toggled.connect(_on_show_collision_toggled)
 	v.add_child(_chk_show_collision)
 
+	_chk_lift_debug = CheckButton.new()
+	_chk_lift_debug.text = "插入调试信息"
+	_chk_lift_debug.button_pressed = false
+	_chk_lift_debug.toggled.connect(_on_lift_debug_toggled)
+	v.add_child(_chk_lift_debug)
+
 	_btn_restore_body = Button.new()
 	_btn_restore_body.text = "复原身体"
 	_btn_restore_body.custom_minimum_size = Vector2(220, 34)
@@ -2845,6 +2853,7 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	_tick_lift_debug()
 	if _surgery_hint_t > 0.0:
 		_surgery_hint_t = maxf(0.0, _surgery_hint_t - _delta)
 		if _surgery_hint_label:
@@ -3620,6 +3629,66 @@ func _on_show_collision_toggled(on: bool) -> void:
 	var g := get_parent()
 	if g and g.has_method("set_show_collision"):
 		g.call("set_show_collision", on)
+
+
+func _on_lift_debug_toggled(on: bool) -> void:
+	var s := _settings()
+	if s and s.has_method("set_debug_lift_overlay"):
+		s.call("set_debug_lift_overlay", on)
+	_ensure_lift_debug_label()
+	if _lift_debug_label:
+		_lift_debug_label.visible = on
+
+
+func _ensure_lift_debug_label() -> void:
+	if _lift_debug_label != null and is_instance_valid(_lift_debug_label):
+		return
+	var lab := Label.new()
+	lab.name = "LiftDebugOverlay"
+	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lab.add_theme_font_size_override("font_size", 15)
+	lab.add_theme_color_override("font_color", Color(0.95, 0.98, 0.7, 1.0))
+	lab.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	lab.add_theme_constant_override("outline_size", 4)
+	lab.position = Vector2(12, 80)
+	lab.z_index = 80
+	add_child(lab)
+	_lift_debug_label = lab
+
+
+func _tick_lift_debug() -> void:
+	var s := _settings()
+	var on := s != null and bool(s.get("debug_lift_overlay"))
+	if _chk_lift_debug and _chk_lift_debug.button_pressed != on and not _chk_lift_debug.has_focus():
+		_chk_lift_debug.set_pressed_no_signal(on)
+	if not on:
+		if _lift_debug_label:
+			_lift_debug_label.visible = false
+		return
+	_ensure_lift_debug_label()
+	if _lift_debug_label == null:
+		return
+	_lift_debug_label.visible = true
+	var txt := "插入调试：无钢球"
+	var player = _player
+	if player and player.has_method("get_vagina_mode"):
+		var vm = player.call("get_vagina_mode")
+		var ctl = vm.call("tool_controller") if vm and vm.has_method("tool_controller") else null
+		if ctl and ctl.has_method("debug_insert_state"):
+			var d: Dictionary = ctl.call("debug_insert_state")
+			txt = "插入调试\n分支 %s\nthrough_cervix %s  caught %s  latch %s\ndesired %.1f mm\ndepth   %.1f mm\ncontact0 %.1f mm\nlift    %.1f / %.1f mm\n钳制 %s" % [
+				str(d.get("branch", "?")),
+				"是" if bool(d.get("through_cervix", false)) else "否",
+				"是" if bool(d.get("caught", false)) else "否",
+				"是" if bool(d.get("latch", false)) else "否",
+				float(d.get("desired", 0.0)) * 1000.0,
+				float(d.get("depth", 0.0)) * 1000.0,
+				float(d.get("contact0", 0.0)) * 1000.0,
+				float(d.get("lift", 0.0)) * 1000.0,
+				float(d.get("lift_max", 0.2)) * 1000.0,
+				str(d.get("clamp", "无")),
+			]
+	_lift_debug_label.text = txt
 
 
 func _on_restore_body_pressed() -> void:
