@@ -216,11 +216,16 @@ func begin_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
 	dragging = true
 	_last_desired = INF
 	if caught:
-		var pc := _prolapse()
-		if pc:
-			pc.call("begin_drive", "ball_rod", 0, _caught_pointer(origin, dir), true)
-		_drive_caught(origin, dir)
-		return true
+		# 顶回体内后不能再走卡住/脱垂驱动：否则会在 descent=0 时 begin_drive 把脱垂重新激活，
+		# 并且指针投影若落到反向轴上，往里插会把子宫再送出去、往外拖则没有反应。
+		if _prolapse_fully_in():
+			_finish_prolapse_to_body()
+		else:
+			var pc := _prolapse()
+			if pc:
+				pc.call("begin_drive", "ball_rod", 0, _caught_pointer(origin, dir), true)
+			_drive_caught(origin, dir)
+			return true
 	if _link_reeling():
 		_link.call("reel_to", float(_link.call("project", origin, dir)), 0.016)
 		_update_bent_shaft()
@@ -233,8 +238,11 @@ func update_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> void:
 	if not dragging:
 		return
 	if caught:
-		_drive_caught(origin, dir)
-		return
+		if _prolapse_fully_in():
+			_finish_prolapse_to_body()
+		else:
+			_drive_caught(origin, dir)
+			return
 	if _link_reeling():
 		var dt0 := 0.016
 		if Engine.get_main_loop() and Engine.get_main_loop().root:
@@ -403,13 +411,11 @@ func debug_visible_uterus_center() -> Vector3:
 
 func _inward_axis_world() -> Vector3:
 	# 插入正向：休息通道外口→宫颈（朝体内），不跟悬挂路径或反转的蒙皮轴。
+	# 不要回退到 _axis_world()，避免与体内轴统一后互相递归。
 	if organs and organs.has_method("canal_inward_axis_world"):
 		var ax: Vector3 = organs.call("canal_inward_axis_world")
 		if ax.length_squared() > 1e-8:
 			return ax.normalized()
-	var a := _axis_world()
-	if a.length_squared() > 1e-8:
-		return a.normalized()
 	return Vector3(0, 1, 0)
 
 
@@ -587,16 +593,31 @@ func fill_insert() -> Dictionary:
 	}
 
 
+func _rest_opening_world() -> Vector3:
+	# 休息外口（腹部坐标系），不跟悬挂/脱垂后仍外翻的蒙皮外口。
+	if organs and organs.has_method("canal_rest") and organs.has_method("abdomen_frame"):
+		var d: Dictionary = organs.call("canal_rest")
+		if not d.is_empty() and d.has("opening_ab"):
+			var xf: Transform3D = organs.call("abdomen_frame")
+			return xf * (d["opening_ab"] as Vector3)
+	if mode and mode.has_method("introitus_world"):
+		return mode.call("introitus_world")
+	return Vector3.ZERO
+
+
 func _opening_world() -> Vector3:
+	# 杆的深度/投影一律用休息外口，避免顶回后蒙皮外口把 (p-opening)·axis 的符号弄反。
+	var rest := _rest_opening_world()
+	if rest.length_squared() > 1e-12:
+		return rest
 	if mode and mode.has_method("introitus_world"):
 		return mode.call("introitus_world")
 	return Vector3.ZERO
 
 
 func _axis_world() -> Vector3:
-	if mode and mode.has_method("canal_axis_world"):
-		return mode.call("canal_axis_world")
-	return Vector3(0, 1, 0)
+	# 体内与顶回交接后一律用休息插入轴（外口→宫颈）。悬挂路径的位姿由 link.point_at / tangent_at 给出。
+	return _inward_axis_world()
 
 
 func _up_world() -> Vector3:
@@ -1284,15 +1305,18 @@ func drive_caught_to(target: Vector3) -> void:
 		if target.distance_to(c) > over:
 			_release_catch(true)
 			return
+	if float(pc.get("descent")) <= 1e-4:
+		# 还按着往里推、子宫已经完全回到体内：立刻离开卡住分支，不要等松手后再 begin_drive 把脱垂重新点着。
+		_finish_prolapse_to_body()
+		return
 	_follow_cervix()
 
 
 func _follow_cervix() -> void:
 	var pc := _prolapse()
-	if pc == null or not bool(pc.call("is_active")):
-		# 脱垂被复原（复原按钮 / 手术）：球留在宫腔里，回到普通状态。
-		caught = false
-		prolapse_caught.emit(false)
+	if pc == null or not bool(pc.call("is_active")) or float(pc.get("descent")) <= 1e-4:
+		# 脱垂已完全顶回 / 被复原：彻底离开卡住分支，接正常体内（可顶升、外拉可再脱垂）。
+		_finish_prolapse_to_body()
 		return
 	var nodes: PackedVector3Array = pc.call("node_positions")
 	if nodes.size() < 2 or _root == null:
@@ -1382,29 +1406,54 @@ func _link_place_ball(ball: Vector3, dir_in: Vector3) -> void:
 	_hide_bent_shaft()
 
 
-## 子宫已回到静止位：球此刻就卡在原子宫的宫颈里 → 直接以「已触发」状态接普通脱垂。
-func _link_handoff_to_body() -> void:
-	# 悬挂子宫已被顶回：接正常体内子宫，球仍在宫腔内，此刻不触发脱垂。
+func _prolapse_fully_in() -> bool:
+	var pc := _prolapse()
+	if pc == null or not bool(pc.call("is_active")):
+		return true
+	return float(pc.get("descent")) <= 1e-4
+
+
+## 脱垂/卡住已完全回到体内：结束脱垂状态机，接正常体内杆逻辑。
+func _finish_prolapse_to_body() -> void:
+	var pc := _prolapse()
+	if pc and bool(pc.call("is_active")):
+		if pc.has_method("reset"):
+			pc.call("reset")
+		elif pc.has_method("end_drive"):
+			pc.call("end_drive")
+	var was_caught := caught
+	_leave_hanging_to_body()
+	if was_caught:
+		prolapse_caught.emit(false)
+
+
+## 悬挂或脱垂顶回后：彻底离开悬挂/卡住分支，按休息插入轴重算深度并摆直杆。
+func _leave_hanging_to_body() -> void:
 	through_cervix = true
 	caught = false
-	var tip := tip_world()
 	if organs and organs.has_method("invalidate_posed_canal"):
 		organs.call("invalidate_posed_canal")
 	if organs and organs.has_method("clear_fundus_lift"):
 		organs.call("clear_fundus_lift")
 	_fundus_lift = 0.0
 	_hide_bent_shaft()
+	var tip := tip_world()
 	var opening := _opening_world()
 	var axis := _inward_axis_world()
 	var cerv := _cervix_depth()
 	var contact := _fundus_contact_depth()
-	# 用当前球位在休息插入轴上重算深度，避免沿旧悬挂轴留下的 depth 在换轴后把球弹飞。
+	# 用当前球位在休息插入轴上重算深度，避免沿旧悬挂轴留下的 depth 在换轴后把符号弄反或把球弹飞。
 	if axis.length_squared() > 1e-8:
 		depth = (tip - opening).dot(axis)
 	depth = clampf(depth, cerv + radius() * 0.95 + 0.006, contact)
 	lateral = Vector3.ZERO
 	_sync_pose(0.0)
 	_apply_deform()
+
+
+## 子宫已回到静止位：球仍在宫腔内，接正常体内状态（此刻不触发脱垂）。
+func _link_handoff_to_body() -> void:
+	_leave_hanging_to_body()
 
 
 func _link_handoff_to_prolapse() -> void:

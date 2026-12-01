@@ -329,12 +329,16 @@ func _rebuild_copies() -> void:
 				_add_copy(mi, 0, "skin")
 				_copies.append(_make_fill_copy(mi, SECTION_LAYER_LONG, "long", "SectionFill_"))
 	_ensure_fills()
+	var pc := _prolapse_ctl()
+	var prol_on := pc != null and (not pc.has_method("is_active") or bool(pc.call("is_active")))
 	if organs.has_method("viscera_meshes"):
 		for kind in ["vagina", "uterus", "uterus_cavity"]:
 			var arr: Array = organs.call("viscera_meshes", kind)
 			for mi in arr:
 				if mi is MeshInstance3D:
-					# 脱垂时原子宫已隐藏，只拷贝可见网格，避免和脱垂模型叠出残缺切面。
+					# 脱垂时原子宫/宫腔已隐藏：不要再拷贝休息位网格，否则断面上看不到随脱垂下来的子宫。
+					if prol_on and kind != "vagina" and not (mi as MeshInstance3D).visible:
+						continue
 					_add_copy(mi, _tissue_of(kind, mi), kind)
 	if organs.get("vulva") != null:
 		var v = organs.vulva
@@ -343,20 +347,27 @@ func _rebuild_copies() -> void:
 		if v.get("flaps_mi") is MeshInstance3D:
 			_add_copy(v.flaps_mi, 0, "flaps")
 	# 0.4.12 子宫脱垂：脱垂柔体子宫（子宫壁）。套筒接口已移除，保留兼容调用。
-	var pc := _prolapse_ctl()
 	if pc:
 		var so = pc.call("soft_organ")
 		if so is MeshInstance3D:
+			var n0 := _copies.size()
 			_add_copy(so, 4, "prolapse_uterus")
-			(_copies[_copies.size() - 1] as Dictionary)["no_deform"] = true
+			if _copies.size() > n0:
+				(_copies[_copies.size() - 1] as Dictionary)["no_deform"] = true
 		var sl = pc.call("sleeve")
 		if sl is MeshInstance3D:
+			var n1 := _copies.size()
 			_add_copy(sl, 3, "sleeve")
-			var rec: Dictionary = _copies[_copies.size() - 1]
-			rec["no_deform"] = true
-			for m in [rec["cut"], rec["cap"]]:
-				(m as ShaderMaterial).set_shader_parameter("stylize_layers", 0.0)
-	_prol_built = pc != null
+			if _copies.size() > n1:
+				var rec: Dictionary = _copies[_copies.size() - 1]
+				rec["no_deform"] = true
+				for m in [rec["cut"], rec["cap"]]:
+					(m as ShaderMaterial).set_shader_parameter("stylize_layers", 0.0)
+	_prol_built = false
+	for recp in _copies:
+		if str(recp.get("kind", "")) == "prolapse_uterus":
+			_prol_built = true
+			break
 	# 手术取出的柔体子宫：原子宫已隐藏，断面要拷贝悬挂的柔体，否则宫腔区域填充会空缺或错乱。
 	var so_ex := _extracted_uterus_mi()
 	if so_ex:
@@ -835,8 +846,11 @@ func _process(_delta: float) -> void:
 	_bind_worlds()
 	_isolate_main_cameras()
 	# 工具刚生成时补拷贝；脱垂开始 / 结束时也重建（加上 / 去掉脱垂柔体和套筒）。
-	if _copies.is_empty() or not _copies_alive() or _prol_built != (_prolapse_ctl() != null) or _extracted_built != (_extracted_uterus_mi() != null) or _copies_stale():
+	var pc_now := _prolapse_ctl()
+	var want_prol := pc_now != null and (not pc_now.has_method("is_active") or bool(pc_now.call("is_active")))
+	if _copies.is_empty() or not _copies_alive() or _prol_built != want_prol or _extracted_built != (_extracted_uterus_mi() != null) or _copies_stale():
 		_rebuild_copies()
+	_sync_source_meshes()
 	var pl := _planes()
 	_sync_materials(pl)
 	_set_copies_visible(true)
@@ -858,16 +872,68 @@ func _copies_stale() -> bool:
 	# 体表或金属棒晚于首次建拷贝才出现时，补进同一剖切面。
 	var has_skin := false
 	var has_rod := false
+	var has_prol := false
 	for rec in _copies:
-		if str(rec.get("kind", "")) == "skin":
+		var k := str(rec.get("kind", ""))
+		if k == "skin":
 			has_skin = true
-		elif str(rec.get("kind", "")) == "rod":
+		elif k == "rod":
 			has_rod = true
+		elif k == "prolapse_uterus":
+			has_prol = true
 	if organs and organs.get("skin_meshes") is Array and (organs.skin_meshes as Array).size() > 0 and not has_skin:
 		return true
 	if organs and organs.get_node_or_null("BallRod") != null and not has_rod:
 		return true
+	# 脱垂已开始且柔体网格已经有了，但还没有断面拷贝（首次重建时 mesh 仍为 null）：补建一次。
+	var pc := _prolapse_ctl()
+	if pc and (not pc.has_method("is_active") or bool(pc.call("is_active"))) and not has_prol:
+		var so = pc.call("soft_organ") if pc.has_method("soft_organ") else null
+		if so is MeshInstance3D and (so as MeshInstance3D).mesh != null:
+			return true
 	return false
+
+
+func _sync_source_meshes() -> void:
+	# 脱垂模型每次形状/宫口脉搏都会换一份新的 ArrayMesh。断面拷贝只更新指针和包围盒，不重建网格。
+	for rec in _copies:
+		var srcv = rec.get("src")
+		var copyv = rec.get("copy")
+		if not (srcv is MeshInstance3D) or not (copyv is MeshInstance3D):
+			continue
+		if not is_instance_valid(srcv) or not is_instance_valid(copyv):
+			continue
+		var src: MeshInstance3D = srcv
+		var copy: MeshInstance3D = copyv
+		if copy.mesh != src.mesh:
+			copy.mesh = src.mesh
+		copy.custom_aabb = src.custom_aabb
+		copy.extra_cull_margin = src.extra_cull_margin
+
+
+func debug_copy_info() -> Array:
+	var out: Array = []
+	for rec in _copies:
+		var srcv = rec.get("src")
+		var copyv = rec.get("copy")
+		var src: MeshInstance3D = srcv if srcv is MeshInstance3D and is_instance_valid(srcv) else null
+		var copy: MeshInstance3D = copyv if copyv is MeshInstance3D and is_instance_valid(copyv) else null
+		var center := Vector3.ZERO
+		var aabb_ok := false
+		if copy and copy.mesh:
+			var ab: AABB = copy.mesh.get_aabb()
+			center = copy.global_transform * ab.get_center()
+			aabb_ok = ab.size.length() > 1e-6
+		out.append({
+			"kind": str(rec.get("kind", "")),
+			"which": str(rec.get("which", "long")),
+			"src_visible": src.visible if src else false,
+			"mesh_same": copy != null and src != null and copy.mesh == src.mesh,
+			"has_mesh": copy != null and copy.mesh != null,
+			"center": center,
+			"aabb_ok": aabb_ok,
+		})
+	return out
 
 
 func _sync_materials(pl: Dictionary) -> void:
@@ -1121,7 +1187,7 @@ func _place_cameras(pl: Dictionary) -> void:
 				hi = Vector2(maxf(hi.x, r.x), maxf(hi.y, r.y))
 			var mid := (lo + hi) * 0.5
 			c = opening + fwd * mid.x + up * mid.y
-			size = clampf(maxf(hi.x - lo.x, hi.y - lo.y) * 1.3, 0.20, 0.34)
+			size = clampf(maxf(hi.x - lo.x, hi.y - lo.y) * 1.3, 0.20, 0.42)
 		var from := side * 0.22
 		_long_cam.global_transform = Transform3D(Basis().looking_at(-from, up), c + from)
 		_long_cam.size = size
