@@ -200,8 +200,12 @@ void vertex() {
 	// 腹部鼓包/搅动时，肠子和其它脏器跟着体表一起走（对照网页 FistPlay.deformColon + 肚皮 fist_offset）。
 	// 以前只在 contain 里当边界，脏器不会随腹部鼓起或左右搅动。
 	vec3 belly = organ_fist_offset(l);
+	if (belly_follow.w > 0.5 && fist_bulge.w <= 0.0) {
+		belly = belly_follow_offset(l);
+	}
 	if (is_gut) {
 		off += belly * 0.95;
+		off += viscera_uterus_push(l + off);
 		off += rod_offset(l + off);
 	} else if (is_uterus) {
 		off += belly * 0.72;
@@ -215,6 +219,7 @@ void vertex() {
 		off += uterus_ball_offset(l + off);
 	} else {
 		off += belly * 0.62;
+		off += viscera_uterus_push(l + off);
 		off += canal_stir_offset(l + off);
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);

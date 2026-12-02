@@ -5331,6 +5331,15 @@ func _gut_rim_world() -> PackedVector3Array:
 	return out
 
 
+func incision_rim_world() -> PackedVector3Array:
+	# 当前创口边缘的世界坐标，给腹壁鼓包按距离切口衰减用。
+	if not cut_open and not flap_peeled:
+		return PackedVector3Array()
+	if _outer == null:
+		return PackedVector3Array()
+	return _gut_rim_world()
+
+
 ## 出口：离锚点最近的创缘点往创口中心收 35%、再抬出皮面 4mm——肠子从这里搭出创缘。
 func _gut_exit(anchor: Vector3, rim: PackedVector3Array, hole_c: Vector3, in_w: Vector3) -> Vector3:
 	if rim.is_empty():

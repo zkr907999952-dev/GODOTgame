@@ -337,7 +337,7 @@ func _rebuild_copies() -> void:
 	var pc := _prolapse_ctl()
 	var prol_on := pc != null and (not pc.has_method("is_active") or bool(pc.call("is_active")))
 	if organs.has_method("viscera_meshes"):
-		for kind in ["vagina", "uterus", "uterus_cavity"]:
+		for kind in ["vagina", "uterus", "uterus_cavity", "colon", "small_intestine", "bladder"]:
 			var arr: Array = organs.call("viscera_meshes", kind)
 			for mi in arr:
 				if mi is MeshInstance3D:
@@ -573,6 +573,8 @@ func _tissue_of(kind: String, mi: MeshInstance3D) -> int:
 		return 5
 	if kind == "uterus":
 		return 4
+	if kind == "colon" or kind == "small_intestine" or kind == "bladder":
+		return 2
 	if kind == "vagina":
 		return 3
 	return 3
@@ -960,6 +962,7 @@ func _copies_stale() -> bool:
 	var has_skin := false
 	var has_rod := false
 	var has_prol := false
+	var has_gut := false
 	for rec in _copies:
 		var k := str(rec.get("kind", ""))
 		if k == "skin":
@@ -968,10 +971,16 @@ func _copies_stale() -> bool:
 			has_rod = true
 		elif k == "prolapse_uterus":
 			has_prol = true
+		elif k == "colon" or k == "small_intestine" or k == "bladder":
+			has_gut = true
 	if organs and organs.get("skin_meshes") is Array and (organs.skin_meshes as Array).size() > 0 and not has_skin:
 		return true
 	if organs and organs.get_node_or_null("BallRod") != null and not has_rod:
 		return true
+	if organs and organs.has_method("viscera_meshes") and not has_gut:
+		var guts: Array = organs.call("viscera_meshes", "colon")
+		if guts.size() > 0:
+			return true
 	# 脱垂已开始且柔体网格已经有了，但还没有断面拷贝（首次重建时 mesh 仍为 null）：补建一次。
 	var pc := _prolapse_ctl()
 	if pc and (not pc.has_method("is_active") or bool(pc.call("is_active"))) and not has_prol:
@@ -1091,8 +1100,11 @@ func _deform_keys(rec: Dictionary) -> Array:
 	if bool(rec.get("no_deform", false)):
 		return keys
 	if str(rec.get("kind", "")) == "skin" or str(rec.get("kind", "")) == "skinfill":
-		# 体表与皮肤着色器一致：骨骼蒙皮已随源网格，这里只补打击/拖拽/按压，不套通道扩张。
-		return ["drag_grab", "drag_off", "drag_radius", "dent", "dent_off", "ab_navel", "ab_right", "ab_up", "ab_fwd"]
+		# 体表与皮肤着色器一致：骨骼蒙皮已随源网格，这里只补打击/拖拽/按压和腹壁鼓包，不套通道扩张。
+		return ["drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
+				"fist_bulge", "fist_lean", "fist_par",
+				"belly_follow", "belly_follow_lean", "belly_follow_par",
+				"ab_navel", "ab_right", "ab_up", "ab_fwd"]
 	return [
 		"spec_o", "spec_d", "spec_u", "spec_m",
 		"dilate_o", "dilate_d", "dilate_p", "dilate_lat",
@@ -1105,8 +1117,161 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
 		"canal_stretch_on", "canal_os_rest", "canal_os_now", "canal_open_rest",
 		"drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
+		"fist_bulge", "fist_lean", "fist_par",
+		"belly_follow", "belly_follow_lean", "belly_follow_par",
+		"viscera_u", "viscera_ax", "viscera_k",
+		"rod_a", "rod_d", "rod_m",
 		"ab_navel", "ab_right", "ab_up", "ab_fwd",
 	]
+
+
+func _mat_vec4(mat: ShaderMaterial, key: String) -> Vector4:
+	if mat == null:
+		return Vector4.ZERO
+	var v = mat.get_shader_parameter(key)
+	return v if v is Vector4 else Vector4.ZERO
+
+
+func _mat_vec2(mat: ShaderMaterial, key: String) -> Vector2:
+	if mat == null:
+		return Vector2.ZERO
+	var v = mat.get_shader_parameter(key)
+	return v if v is Vector2 else Vector2.ZERO
+
+
+func _canonical_wall_bulge() -> Dictionary:
+	# 主视图腹壁鼓包：子宫顶起写在 organ_rig._uter_belly / _skin_mats，拳交写在 fist_bulge_params。
+	var out := {"bulge": Vector4.ZERO, "lean": Vector2.ZERO, "par": Vector4(1.4, 0.70, 0.7, 1.0)}
+	if organs == null:
+		return out
+	var ub = organs.get("_uter_belly")
+	if ub is Vector4 and (ub as Vector4).w > 0.5 and (ub as Vector4).z > 0.0:
+		out["bulge"] = ub
+		var ln = organs.get("_uter_belly_lean")
+		if ln is Vector2:
+			out["lean"] = ln
+		var pr = organs.get("_uter_belly_par")
+		if pr is Vector4 and pr != Vector4.ZERO:
+			out["par"] = pr
+		return out
+	var tools = organs.get("tools")
+	if tools and bool(tools.get("fist_enabled")) and tools.has_method("fist_bulge_params"):
+		var fb = tools.call("fist_bulge_params")
+		if fb is Array and (fb as Array).size() > 0 and (fb as Array)[0] is Vector4 and ((fb as Array)[0] as Vector4).w > 0.5:
+			out["bulge"] = (fb as Array)[0]
+			if (fb as Array).size() > 1 and (fb as Array)[1] is Vector2:
+				out["lean"] = (fb as Array)[1]
+			out["par"] = Vector4(float(tools.get("fist_bulge")), float(tools.get("fist_spread")), float(tools.get("fist_rise")), float(tools.get("fist_lever")))
+			return out
+	var mats = organs.get("_skin_mats")
+	if mats is Array:
+		for m in mats:
+			if not (m is ShaderMaterial):
+				continue
+			var b := _mat_vec4(m as ShaderMaterial, "fist_bulge")
+			if b.w > 0.5 and b.z > 0.0:
+				out["bulge"] = b
+				out["lean"] = _mat_vec2(m as ShaderMaterial, "fist_lean")
+				var p := _mat_vec4(m as ShaderMaterial, "fist_par")
+				if p != Vector4.ZERO:
+					out["par"] = p
+				return out
+	return out
+
+
+func _copy_wall_bulge_to_section(cut: ShaderMaterial, cap: ShaderMaterial, rec: Dictionary) -> void:
+	var kind := str(rec.get("kind", ""))
+	var srcn = rec.get("src")
+	if not (is_instance_valid(srcn) and srcn is MeshInstance3D):
+		return
+	var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
+	if kind == "skin" or kind == "skinfill":
+		# 一律用主视图那一套腹壁鼓包，避免某块皮肤材质没写 uniforms 时断面是平的。
+		var can: Dictionary = _canonical_wall_bulge()
+		var bulge: Vector4 = can["bulge"]
+		var lean: Vector2 = can["lean"]
+		var par: Vector4 = can["par"]
+		if bulge.w <= 0.0 or bulge.z <= 0.0:
+			bulge = _mat_vec4(own, "fist_bulge")
+			lean = _mat_vec2(own, "fist_lean")
+			par = _mat_vec4(own, "fist_par")
+			if bulge.w <= 0.0 or bulge.z <= 0.0:
+				var b2 := _mat_vec4(own, "belly_follow")
+				if b2.w > 0.0 and b2.z > 0.0:
+					bulge = b2
+					lean = _mat_vec2(own, "belly_follow_lean")
+					par = _mat_vec4(own, "belly_follow_par")
+		if par == Vector4.ZERO:
+			par = Vector4(1.4, 0.70, 0.7, 1.0)
+		for m in [cut, cap]:
+			if m == null:
+				continue
+			m.set_shader_parameter("fist_bulge", bulge)
+			m.set_shader_parameter("fist_lean", lean)
+			m.set_shader_parameter("fist_par", par)
+			m.set_shader_parameter("belly_follow", bulge)
+			m.set_shader_parameter("belly_follow_lean", lean)
+			m.set_shader_parameter("belly_follow_par", par)
+	else:
+		# 脏器：把源网格自己的跟随/子宫挤开拷到断面，避免被 _all_mats[0] 的值盖掉。
+		if own == null:
+			return
+		for m in [cut, cap]:
+			if m == null:
+				continue
+			for key in ["belly_follow", "belly_follow_lean", "belly_follow_par", "viscera_u", "viscera_ax", "viscera_k"]:
+				var v = own.get_shader_parameter(key)
+				if v != null:
+					m.set_shader_parameter(key, v)
+
+
+func debug_section_vs_main_bulge() -> Dictionary:
+	# 断面材质上的腹壁鼓包 / 内脏位移应与主视图源材质同一帧一致。
+	var out := {
+		"ok": false, "n_skin": 0, "n_fill": 0, "n_gut": 0, "max_err": 0.0,
+		"main": Vector4.ZERO, "section_skin": Vector4.ZERO, "section_fill": Vector4.ZERO,
+		"intact": false, "viscera_ok": true, "viscera_err": 0.0,
+	}
+	for rec in _copies:
+		var kind := str(rec.get("kind", ""))
+		var srcn = rec.get("src")
+		var cut: ShaderMaterial = rec.get("cut")
+		if not (is_instance_valid(srcn) and srcn is MeshInstance3D) or cut == null:
+			continue
+		var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
+		if kind == "skin" or kind == "skinfill":
+			var can: Dictionary = _canonical_wall_bulge()
+			var main_b: Vector4 = can["bulge"]
+			var main_l: Vector2 = can["lean"]
+			var sec_b := _mat_vec4(cut, "belly_follow")
+			if sec_b == Vector4.ZERO:
+				sec_b = _mat_vec4(cut, "fist_bulge")
+			var sec_l := _mat_vec2(cut, "belly_follow_lean")
+			if sec_l == Vector2.ZERO:
+				sec_l = _mat_vec2(cut, "fist_lean")
+			var err := (sec_b - main_b).length() + (sec_l - main_l).length()
+			out["max_err"] = maxf(float(out["max_err"]), err)
+			out["main"] = main_b
+			if kind == "skin":
+				out["n_skin"] = int(out["n_skin"]) + 1
+				out["section_skin"] = sec_b
+			else:
+				out["n_fill"] = int(out["n_fill"]) + 1
+				out["section_fill"] = sec_b
+			if bool(rec.get("intact", false)) or (srcn.has_meta(SECTION_INTACT_META) and (rec.get("copy") is MeshInstance3D) and (rec.get("copy") as MeshInstance3D).mesh == srcn.get_meta(SECTION_INTACT_META)):
+				out["intact"] = true
+		elif kind == "colon" or kind == "small_intestine" or kind == "bladder" or kind == "other":
+			var mb := _mat_vec4(own, "belly_follow")
+			var sb := _mat_vec4(cut, "belly_follow")
+			var mu := _mat_vec4(own, "viscera_u")
+			var su := _mat_vec4(cut, "viscera_u")
+			var verr := (sb - mb).length() + (su - mu).length()
+			out["viscera_err"] = maxf(float(out["viscera_err"]), verr)
+			out["n_gut"] = int(out["n_gut"]) + 1
+			if verr >= 1e-4:
+				out["viscera_ok"] = false
+	out["ok"] = int(out["n_skin"]) + int(out["n_fill"]) > 0 and float(out["max_err"]) < 1e-4 and bool(out["viscera_ok"])
+	return out
 
 
 func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderMaterial, rec: Dictionary = {}) -> void:
@@ -1125,11 +1290,18 @@ func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderM
 		var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
 		for key2 in ["uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall",
 				"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
-				"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len"]:
+				"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len",
+				"fist_bulge", "fist_lean", "fist_par",
+				"belly_follow", "belly_follow_lean", "belly_follow_par",
+				"viscera_u", "viscera_ax", "viscera_k",
+				"rod_a", "rod_d", "rod_m"]:
 			var v2 = own.get_shader_parameter(key2)
 			if v2 != null:
 				cut.set_shader_parameter(key2, v2)
 				cap.set_shader_parameter(key2, v2)
+	# 主视图皮肤鼓包在 fist_bulge（skin_common）；断面体表/填充着色器读 belly_follow。
+	# 切开时断面用完整腹壁网格，但仍要从同一源材质把鼓包（含切口衰减）拷过去。
+	_copy_wall_bulge_to_section(cut, cap, rec)
 
 
 func _ensure_trans_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab: Vector3, axis_ab: Vector3) -> void:

@@ -1363,11 +1363,7 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 func _update_belly_bulge() -> void:
 	if organs == null:
 		return
-	if organs.has_method("abdomen_wall_is_open") and bool(organs.call("abdomen_wall_is_open")):
-		if organs.has_method("clear_uterus_belly_bulge"):
-			organs.call("clear_uterus_belly_bulge")
-		return
-	# 完整腹壁：鼓包位置和高度取可见宫底/宫体的世界坐标，紧包突出的子宫。
+	# 完整腹壁或离切口较远时鼓起；靠近切口时由 apply 按距离缓慢收回。不要在切开时立刻清掉。
 	if organs.has_method("apply_uterus_belly_from_visible"):
 		organs.call("apply_uterus_belly_from_visible")
 		return

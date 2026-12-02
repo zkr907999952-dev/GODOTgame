@@ -96,20 +96,13 @@ vec3 rod_offset(vec3 p) {
 		float len = length(o);
 		float want = rad + 0.01 * w;
 		float mixv = rod_m[i].x;
-		// 网页 deformColon / deformGuts：杆内顶点撑到半径外
+		// 只把进入杆半径的肠管推到杆表面外，让出拳头/前臂通道。
+		// 不再按 rad*2.9 做球形扩张，避免内脏鼓成一个球。
 		if (len < want) {
 			vec3 o2 = len > 1e-5 ? o * (want / len) : vec3(want, 0.0, 0.0);
 			q += (c + o2 - q) * w * mixv;
 			o = q - c;
 			len = length(o);
-		}
-		// 附近肠袢被推开（软衰减），让通道随拳头移动时更明显
-		float infl = rad * 2.9 + 0.02;
-		if (len < infl) {
-			float aw = 1.0 - smoothstep(want * 0.8, infl, len);
-			aw = aw * aw * w;
-			vec3 nrm = len > 1e-5 ? o / len : vec3(1.0, 0.0, 0.0);
-			q += nrm * max(0.0, infl - len) * 0.52 * mixv * aw;
 		}
 	}
 	return q - p;
@@ -862,3 +855,81 @@ vec3 fundus_lift_offset(vec3 p) {
 	return ax * fundus_lift * t * rw;
 }
 
+
+// 0.4.33：内脏跟随腹壁鼓包（与皮肤 fist_offset 同一套形变，独立 uniforms，避免和皮肤着色器的 fist_bulge 重名）。
+uniform vec4 belly_follow = vec4(0.0);
+uniform vec2 belly_follow_lean = vec2(0.0);
+uniform vec4 belly_follow_par = vec4(1.4, 1.0, 0.7, 1.0);
+
+vec3 belly_follow_offset(vec3 l) {
+	if (belly_follow.w <= 0.0 || belly_follow.z <= 0.0) return vec3(0.0);
+	float over = belly_follow.z;
+	float front = clamp((l.z + 0.124) / 0.11, 0.0, 1.0);
+	float d = length(l.xy - belly_follow.xy);
+	float r = 0.16 * max(0.2, belly_follow_par.y);
+	float t = d / max(r, 1e-4);
+	float b = 0.0;
+	if (t < 1.0) {
+		float u = 1.0 - t;
+		b = u * u * u * (u * (u * 6.0 - 15.0) + 10.0) * front;
+	}
+	float rise = belly_follow_par.z;
+	vec3 o = vec3(0.0);
+	o.z += over * 0.9 * belly_follow_par.x * rise * b;
+	o.y += over * 0.26 * belly_follow_par.x * rise * b;
+	o.x += belly_follow_lean.x * 0.07 * over * b * 6.0 * belly_follow_par.w * rise;
+	o.z += belly_follow_lean.y * 0.05 * over * b * 6.0 * belly_follow_par.w * rise;
+	return o;
+}
+
+// 0.4.33：内脏被已顶起的子宫挤开（胶囊排斥，不含球形扩张）。
+// viscera_u.xyz = 宫体中心(ab)，w = 半径（<=0 关）；viscera_ax.xyz = 长轴，w = 半长；
+// viscera_k.x = 混合，y = 沿轴附加顶开，z = 余量。
+uniform vec4 viscera_u = vec4(0.0);
+uniform vec4 viscera_ax = vec4(0.0, 1.0, 0.0, 0.0);
+uniform vec3 viscera_k = vec3(0.0);
+
+vec3 viscera_uterus_push(vec3 p) {
+	if (viscera_u.w <= 1e-5 || viscera_k.x <= 1e-5) return vec3(0.0);
+	vec3 c = viscera_u.xyz;
+	vec3 ax = viscera_ax.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	float halfL = max(viscera_ax.w, 0.01);
+	float R = viscera_u.w;
+	float margin = max(viscera_k.z, 0.004);
+	vec3 v = p - c;
+	float s = clamp(dot(v, ax), -halfL, halfL);
+	vec3 mid = c + ax * s;
+	vec3 rad = p - mid;
+	float len = length(rad);
+	float want = R + margin;
+	// 两端收成半球，构成胶囊。
+	float overhang = max(abs(dot(v, ax)) - halfL, 0.0);
+	if (overhang > 0.0) {
+		want = length(vec2(want, 0.0)); // keep radius; distance already includes axial leftover below
+	}
+	float dist;
+	vec3 nrm;
+	if (abs(dot(v, ax)) <= halfL) {
+		dist = len;
+		nrm = len > 1e-5 ? rad / len : normalize(cross(ax, vec3(0.0, 0.0, 1.0)));
+	} else {
+		vec3 endp = c + ax * sign(dot(v, ax)) * halfL;
+		vec3 er = p - endp;
+		dist = length(er);
+		nrm = dist > 1e-5 ? er / dist : ax * sign(dot(v, ax));
+	}
+	if (dist < want) {
+		// 只沿径向推到胶囊表面。轴向附加会把已经在面上的点再送回囊内。
+		return nrm * (want - dist) * viscera_k.x;
+	}
+	float soft = want + 0.016;
+	if (dist < soft) {
+		float w = 1.0 - smoothstep(want, soft, dist);
+		w = w * w;
+		return nrm * (soft - dist) * 0.22 * viscera_k.x * w + ax * viscera_k.y * 0.35 * w;
+	}
+	return vec3(0.0);
+}

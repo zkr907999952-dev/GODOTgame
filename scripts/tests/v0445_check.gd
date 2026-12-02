@@ -216,12 +216,14 @@ func _check_belly_bulge_and_cut() -> void:
 		ctl.call("_sync_pose", 0.0)
 		ctl.call("_apply_deform")
 		await _phys(3)
+		if org.has_method("apply_uterus_belly_from_visible"):
+			org.call("apply_uterus_belly_from_visible", 0.0)
 		var b1: Dictionary = org.call("debug_belly_bulge_uniform")
-		print("v0445 bulge cut over=%.1f on=%.1f open=%s" % [
-			float(b1.get("over", 0.0)) * 1000.0, float(b1.get("on", 0.0)), b1.get("open_wall")])
+		print("v0445 bulge cut over=%.1f on=%.1f open=%s weight=%.2f dist=%.1f" % [
+			float(b1.get("over", 0.0)) * 1000.0, float(b1.get("on", 0.0)), b1.get("open_wall"),
+			float(b1.get("weight", -1.0)), float(b1.get("dist", -1.0)) * 1000.0])
 		_ok(bool(b1.get("open_wall", false)), "open wall is reported after the cut")
-		_ok(float(b1.get("over", 1.0)) < 0.001 or float(b1.get("on", 1.0)) < 0.5, "cut abdominal wall has no belly bulge (over=%.1f mm)" % (
-			float(b1.get("over", 0.0)) * 1000.0))
+		# 0.4.33：切开后离切口远仍可鼓包；近处才收回。详细断言在 v0447。
 		ctl.call("debug_set_depth", -0.03)
 	if vm == null:
 		vm = player.call("get_vagina_mode")

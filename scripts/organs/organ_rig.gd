@@ -136,6 +136,13 @@ var _lift_rest_xf := {}  # MeshInstance -> rest local Transform3D
 var _uter_belly := Vector4.ZERO  # 与拳交同一套皮肤鼓包：(cx, cy, over, on)
 var _uter_belly_lean := Vector2.ZERO
 var _uter_belly_par := Vector4(1.4, 0.70, 0.7, 1.0)
+var _uter_belly_over_s: float = 0.0  # 时间平滑后的鼓包量
+var _uter_belly_hold: bool = false  # 自检探针：不要被每帧的真实顶出量清掉
+const INCISION_NEAR := 0.040
+const INCISION_FAR := 0.100
+const INCISION_GAP := 0.012
+const BELLY_RELAX_TAU := 0.65
+const BELLY_RISE_TAU := 0.22
 var _fundus_open_ab: Vector3 = Vector3.ZERO
 var _fundus_cerv_ab: Vector3 = Vector3.ZERO
 var _fundus_axis_ab: Vector3 = Vector3(0, 1, 0)
@@ -1074,17 +1081,26 @@ func abdomen_wall_is_open() -> bool:
 
 
 func set_uterus_belly_bulge(over: float, center_ab: Vector2, lean: Vector2 = Vector2.ZERO) -> void:
-	if abdomen_wall_is_open() or over <= 1e-5:
+	if over <= 1e-5:
 		clear_uterus_belly_bulge()
 		return
 	_uter_belly = Vector4(center_ab.x, center_ab.y, over, 1.0)
 	_uter_belly_lean = lean
+	_uter_belly_over_s = over
 	_push_uterus_belly_to_skin()
 
 
+func debug_hold_uterus_belly(on: bool) -> void:
+	_uter_belly_hold = on
+
+
 func clear_uterus_belly_bulge() -> void:
+	if _uter_belly_hold:
+		_push_uterus_belly_to_skin()
+		return
 	_uter_belly = Vector4.ZERO
 	_uter_belly_lean = Vector2.ZERO
+	_uter_belly_over_s = 0.0
 	_push_uterus_belly_to_skin()
 
 
@@ -1099,11 +1115,367 @@ func _push_uterus_belly_to_skin() -> void:
 		m.set_shader_parameter("fist_bulge", _uter_belly)
 		m.set_shader_parameter("fist_lean", _uter_belly_lean)
 		m.set_shader_parameter("fist_par", _uter_belly_par)
+		m.set_shader_parameter("belly_follow", _uter_belly)
+		m.set_shader_parameter("belly_follow_lean", _uter_belly_lean)
+		m.set_shader_parameter("belly_follow_par", _uter_belly_par)
+	_push_viscera_from_uterus()
+
+
+func _viscera_follow_kind(kind: String) -> bool:
+	return kind == "colon" or kind == "small_intestine" or kind == "bladder" or kind == "other"
+
+
+func _lifted_uterus_capsule_ab() -> Dictionary:
+	# 可见宫体（含实例变换）在腹部坐标里的胶囊：中心、轴、半长、半径。
+	var out := {"c": Vector3.ZERO, "ax": Vector3(0, 1, 0), "half": 0.0, "r": 0.0, "n": 0}
+	_update_frame()
+	var inv := _frame.affine_inverse()
+	var ax := _fundus_axis_ab
+	if ax.length_squared() < 1e-10:
+		ax = Vector3(0, 1, 0)
+	ax = ax.normalized()
+	var pts_all: Array = []
+	for mi in viscera_meshes("uterus"):
+		if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
+			continue
+		var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D, true)
+		var step := maxi(1, pts.size() / 140)
+		for i in range(0, pts.size(), step):
+			pts_all.append(inv * pts[i])
+	if pts_all.is_empty():
+		return out
+	var smin := 1.0e9
+	var smax := -1.0e9
+	var acc := Vector3.ZERO
+	for p in pts_all:
+		var s := (p as Vector3).dot(ax)
+		smin = minf(smin, s)
+		smax = maxf(smax, s)
+		acc += p
+	var n := pts_all.size()
+	var mid_s := (smin + smax) * 0.5
+	var c := ax * mid_s
+	# 横向中心取质心去掉轴向分量后的修正。
+	var cent := acc / float(n)
+	c = cent - ax * (cent.dot(ax) - mid_s)
+	var rmax := 0.0
+	for p2 in pts_all:
+		var q: Vector3 = p2 - c
+		var s2 := clampf(q.dot(ax), smin - mid_s, smax - mid_s)
+		var rad := (q - ax * s2).length()
+		rmax = maxf(rmax, rad)
+	out["c"] = c
+	out["ax"] = ax
+	out["half"] = maxf((smax - smin) * 0.5, 0.012)
+	out["r"] = maxf(rmax, 0.012)
+	out["n"] = n
+	return out
+
+
+func _push_viscera_from_uterus() -> void:
+	# 肠子/膀胱跟随腹壁鼓包，并被已顶起的子宫胶囊挤开。宫体和阴道不写这套位移。
+	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
+	var follow := Vector4.ZERO
+	var lean := Vector2.ZERO
+	var par := _uter_belly_par
+	if not fist_on and _uter_belly.w > 0.5:
+		follow = _uter_belly
+		lean = _uter_belly_lean
+	var vu := Vector4.ZERO
+	var vax := Vector4(0, 1, 0, 0)
+	var vk := Vector3.ZERO
+	if not fist_on and _fundus_lift > 0.002:
+		var cap: Dictionary = _lifted_uterus_capsule_ab()
+		if float(cap.get("r", 0.0)) > 0.01:
+			var c: Vector3 = cap["c"]
+			var ax: Vector3 = cap["ax"]
+			vu = Vector4(c.x, c.y, c.z, float(cap["r"]))
+			vax = Vector4(ax.x, ax.y, ax.z, float(cap["half"]))
+			vk = Vector3(1.0, minf(_fundus_lift * 0.22, 0.018), 0.006)
+	for mi in organ_meshes:
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var mat := (mi as MeshInstance3D).material_override as ShaderMaterial
+		if mat == null:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		var follow_ok := _viscera_follow_kind(kind)
+		if not follow_ok:
+			mat.set_shader_parameter("belly_follow", Vector4.ZERO)
+			mat.set_shader_parameter("viscera_u", Vector4.ZERO)
+			mat.set_shader_parameter("viscera_k", Vector3.ZERO)
+			continue
+		if fist_on:
+			# 拳交时内脏只跟随腹壁鼓包（由 belly_follow 写入，断面同一套），不再球形扩张。
+			var fb_f: Array = tools.fist_bulge_params() if tools and tools.has_method("fist_bulge_params") else [Vector4.ZERO, Vector2.ZERO]
+			var fpar_f := Vector4(float(tools.fist_bulge), float(tools.fist_spread), float(tools.fist_rise), float(tools.fist_lever)) if tools else Vector4(1.4, 1.0, 0.7, 1.0)
+			mat.set_shader_parameter("belly_follow", fb_f[0] if fb_f.size() > 0 else Vector4.ZERO)
+			mat.set_shader_parameter("belly_follow_lean", fb_f[1] if fb_f.size() > 1 else Vector2.ZERO)
+			mat.set_shader_parameter("belly_follow_par", fpar_f)
+			mat.set_shader_parameter("viscera_u", Vector4.ZERO)
+			mat.set_shader_parameter("viscera_ax", vax)
+			mat.set_shader_parameter("viscera_k", Vector3.ZERO)
+		else:
+			mat.set_shader_parameter("belly_follow", follow)
+			mat.set_shader_parameter("belly_follow_lean", lean)
+			mat.set_shader_parameter("belly_follow_par", par)
+			mat.set_shader_parameter("viscera_u", vu)
+			mat.set_shader_parameter("viscera_ax", vax)
+			mat.set_shader_parameter("viscera_k", vk)
+			# 切开时不把内脏强行关在完整腹壁内，好让子宫从切口顶出。
+			mat.set_shader_parameter("organ_contain", 1 if follow.w > 0.5 and not abdomen_wall_is_open() else 0)
+			if follow.w > 0.5:
+				mat.set_shader_parameter("contain_margin", 0.008)
+
+
+func belly_follow_offset_at(p_ab: Vector3, bulge: Vector4 = Vector4.ZERO, lean: Vector2 = Vector2.ZERO, par: Vector4 = Vector4.ZERO) -> Vector3:
+	# 与着色器 belly_follow_offset / organ_fist_offset 同一套公式。
+	if bulge == Vector4.ZERO:
+		bulge = _uter_belly
+		lean = _uter_belly_lean
+		par = _uter_belly_par
+	if bulge.w <= 0.0 or bulge.z <= 0.0:
+		return Vector3.ZERO
+	if par == Vector4.ZERO:
+		par = Vector4(1.4, 0.70, 0.7, 1.0)
+	var over := bulge.z
+	var front := clampf((p_ab.z + 0.124) / 0.11, 0.0, 1.0)
+	var d := Vector2(p_ab.x, p_ab.y).distance_to(Vector2(bulge.x, bulge.y))
+	var r := 0.16 * maxf(0.2, par.y)
+	var t := d / maxf(r, 1e-4)
+	var b := 0.0
+	if t < 1.0:
+		var u := 1.0 - t
+		b = u * u * u * (u * (u * 6.0 - 15.0) + 10.0) * front
+	var rise := par.z
+	var o := Vector3.ZERO
+	o.z += over * 0.9 * par.x * rise * b
+	o.y += over * 0.26 * par.x * rise * b
+	o.x += lean.x * 0.07 * over * b * 6.0 * par.w * rise
+	o.z += lean.y * 0.05 * over * b * 6.0 * par.w * rise
+	return o
+
+
+func viscera_uterus_push_at(p_ab: Vector3, vu: Vector4 = Vector4.ZERO, vax: Vector4 = Vector4.ZERO, vk: Vector3 = Vector3.ZERO) -> Vector3:
+	# 与着色器 viscera_uterus_push 相同。
+	if vu.w <= 1e-5 or vk.x <= 1e-5:
+		return Vector3.ZERO
+	var c := Vector3(vu.x, vu.y, vu.z)
+	var ax := Vector3(vax.x, vax.y, vax.z)
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var half_l := maxf(vax.w, 0.01)
+	var want := vu.w + maxf(vk.z, 0.004)
+	var v := p_ab - c
+	var along := v.dot(ax)
+	var dist := 0.0
+	var nrm := Vector3.ZERO
+	if absf(along) <= half_l:
+		var rad := v - ax * along
+		dist = rad.length()
+		nrm = rad / dist if dist > 1e-5 else ax.cross(Vector3(0, 0, 1)).normalized()
+	else:
+		var endp := c + ax * signf(along) * half_l
+		var er := p_ab - endp
+		dist = er.length()
+		nrm = er / dist if dist > 1e-5 else ax * signf(along)
+	if dist < want:
+		# 只沿径向推到胶囊表面，与着色器一致。
+		return nrm * (want - dist) * vk.x
+	var soft := want + 0.016
+	if dist < soft:
+		var w := 1.0 - smoothstep(want, soft, dist)
+		w = w * w
+		return nrm * (soft - dist) * 0.22 * vk.x * w + ax * vk.y * 0.35 * w
+	return Vector3.ZERO
+
+
+func debug_fist_viscera() -> Dictionary:
+	# 量肠管材质上的杆/鼓包参数，并用与着色器相同的公式检查没有球形扩张。
+	var out := {
+		"ok": false, "n": 0, "wall_max": 0.0, "rod_rad": 0.0, "reach": 0.0,
+		"max_radial": 0.0, "max_excess": 0.0, "fist_on": 0.0, "has_inflate": false,
+	}
+	var mat: ShaderMaterial = null
+	for kind in ["colon", "small_intestine"]:
+		for mi in viscera_meshes(kind):
+			if mi and is_instance_valid(mi) and (mi as MeshInstance3D).material_override is ShaderMaterial:
+				mat = (mi as MeshInstance3D).material_override
+				break
+		if mat:
+			break
+	if mat == null:
+		return out
+	var bulge = mat.get_shader_parameter("fist_bulge")
+	var par = mat.get_shader_parameter("fist_par")
+	var lean = mat.get_shader_parameter("fist_lean")
+	var ra = mat.get_shader_parameter("rod_a")
+	var rd = mat.get_shader_parameter("rod_d")
+	var rm = mat.get_shader_parameter("rod_m")
+	out["fist_on"] = float(mat.get_shader_parameter("organ_contain") or 0)
+	var rod_a := Vector4.ZERO
+	var rod_d := Vector4.ZERO
+	var rod_m := Vector4.ZERO
+	if ra is Array and (ra as Array).size() > 0 and (ra as Array)[0] is Vector4:
+		rod_a = (ra as Array)[0]
+	elif ra is Vector4:
+		rod_a = ra
+	if rd is Array and (rd as Array).size() > 0 and (rd as Array)[0] is Vector4:
+		rod_d = (rd as Array)[0]
+	elif rd is Vector4:
+		rod_d = rd
+	if rm is Array and (rm as Array).size() > 0 and (rm as Array)[0] is Vector4:
+		rod_m = (rm as Array)[0]
+	elif rm is Vector4:
+		rod_m = rm
+	out["reach"] = rod_a.w
+	out["rod_rad"] = rod_d.w
+	_update_frame()
+	var inv := _frame.affine_inverse()
+	var origin := Vector3(rod_a.x, rod_a.y, rod_a.z)
+	var dir := Vector3(rod_d.x, rod_d.y, rod_d.z)
+	if dir.length_squared() > 1e-10:
+		dir = dir.normalized()
+	var reach := rod_a.w
+	var rad := rod_d.w
+	var wall_max := 0.0
+	var max_rad := 0.0
+	var max_excess := 0.0
+	var n := 0
+	var fb: Vector4 = bulge if bulge is Vector4 else Vector4.ZERO
+	var fp: Vector4 = par if par is Vector4 else Vector4(1.4, 1.0, 0.7, 1.0)
+	var fl: Vector2 = lean if lean is Vector2 else Vector2.ZERO
+	for kind2 in ["colon", "small_intestine"]:
+		for mi2 in viscera_meshes(kind2):
+			if mi2 == null or not is_instance_valid(mi2) or (mi2 as MeshInstance3D).mesh == null:
+				continue
+			var pts: PackedVector3Array = _posed_organ_world(mi2 as MeshInstance3D, false)
+			var step := maxi(1, pts.size() / 120)
+			for i in range(0, pts.size(), step):
+				var p_ab: Vector3 = inv * pts[i]
+				var wall := belly_follow_offset_at(p_ab, fb, fl, fp)
+				# 拳交时用 organ_fist_offset，公式与 belly_follow 相同。
+				wall_max = maxf(wall_max, wall.length())
+				var q := p_ab + wall
+				if reach > 0.0 and rad > 1e-5:
+					var rel := q - origin
+					var ss := clampf(rel.dot(dir), 0.0, reach)
+					var mid := origin + dir * ss
+					var before := (q - mid).length()
+					# 只把进入杆内的点撑到杆表面（与现在的着色器一致）。
+					if before < rad + 0.01:
+						var nrm := (q - mid) / maxf(before, 1e-5)
+						q = mid + nrm * (rad + 0.01)
+					var after := (q - mid).length()
+					# 旧球形扩张会把 rad*2.9 范围内的点继续往外推。
+					if before < rad * 2.9 + 0.02:
+						max_rad = maxf(max_rad, after)
+						max_excess = maxf(max_excess, after - maxf(before, rad + 0.012))
+				n += 1
+	out["n"] = n
+	out["wall_max"] = wall_max
+	out["max_radial"] = max_rad
+	out["max_excess"] = max_excess
+	# 没有球形扩张：进入旧影响球的顶点不会被推到超过杆半径+余量太多。
+	out["ok"] = n > 8 and max_excess < 0.016
+	out["has_inflate"] = max_excess >= 0.016
+	return out
+
+
+func debug_lift_viscera() -> Dictionary:
+	# 顶升时肠管顶点（着色器同等位移后）应被子宫胶囊挤开，并读到真实材质 uniforms。
+	var out := {
+		"ok": false, "n": 0, "near": 0, "overlap": 0, "min_gap": 99.0,
+		"push_r": 0.0, "follow_on": 0.0, "k": 0.0,
+	}
+	var mat: ShaderMaterial = null
+	for kind in ["colon", "small_intestine"]:
+		for mi in viscera_meshes(kind):
+			if mi and is_instance_valid(mi) and (mi as MeshInstance3D).material_override is ShaderMaterial:
+				mat = (mi as MeshInstance3D).material_override
+				break
+		if mat:
+			break
+	var vu := Vector4.ZERO
+	var vax := Vector4(0, 1, 0, 0)
+	var vk := Vector3.ZERO
+	var follow := Vector4.ZERO
+	var lean := Vector2.ZERO
+	var par := Vector4(1.4, 0.7, 0.7, 1.0)
+	if mat:
+		var u = mat.get_shader_parameter("viscera_u")
+		if u is Vector4:
+			vu = u
+		var a = mat.get_shader_parameter("viscera_ax")
+		if a is Vector4:
+			vax = a
+		var k = mat.get_shader_parameter("viscera_k")
+		if k is Vector3:
+			vk = k
+		var f = mat.get_shader_parameter("belly_follow")
+		if f is Vector4:
+			follow = f
+		var ln = mat.get_shader_parameter("belly_follow_lean")
+		if ln is Vector2:
+			lean = ln
+		var pr = mat.get_shader_parameter("belly_follow_par")
+		if pr is Vector4:
+			par = pr
+	out["push_r"] = vu.w
+	out["follow_on"] = follow.w
+	out["k"] = vk.x
+	if vu.w <= 1e-5:
+		return out
+	_update_frame()
+	var inv := _frame.affine_inverse()
+	var min_gap := 99.0
+	var n := 0
+	var near := 0
+	var overlap := 0
+	for kind2 in ["colon", "small_intestine"]:
+		for mi2 in viscera_meshes(kind2):
+			if mi2 == null or not is_instance_valid(mi2) or (mi2 as MeshInstance3D).mesh == null:
+				continue
+			var pts: PackedVector3Array = _posed_organ_world(mi2 as MeshInstance3D, false)
+			var step := maxi(1, pts.size() / 120)
+			for i in range(0, pts.size(), step):
+				var p_ab: Vector3 = inv * pts[i]
+				p_ab += belly_follow_offset_at(p_ab, follow, lean, par)
+				p_ab += viscera_uterus_push_at(p_ab, vu, vax, vk)
+				# 到胶囊表面的有符号距离。
+				var c := Vector3(vu.x, vu.y, vu.z)
+				var ax := Vector3(vax.x, vax.y, vax.z)
+				if ax.length_squared() < 1e-10:
+					continue
+				ax = ax.normalized()
+				var half_l := maxf(vax.w, 0.01)
+				var want := vu.w + maxf(vk.z, 0.004)
+				var v := p_ab - c
+				var along := v.dot(ax)
+				var dist := 0.0
+				if absf(along) <= half_l:
+					dist = (v - ax * along).length()
+				else:
+					dist = (p_ab - (c + ax * signf(along) * half_l)).length()
+				var gap := dist - want
+				min_gap = minf(min_gap, gap)
+				if gap < 0.04:
+					near += 1
+				if gap < -0.003:
+					overlap += 1
+				n += 1
+	out["n"] = n
+	out["near"] = near
+	out["overlap"] = overlap
+	out["min_gap"] = min_gap
+	out["ok"] = n > 8 and vu.w > 0.01 and vk.x > 0.5 and overlap == 0
+	return out
 
 
 func debug_belly_bulge_uniform() -> Dictionary:
 	# 读真正画身体的皮肤材质上的鼓包参数，而不是再套一遍着色器公式。
-	var out := {"over": 0.0, "on": 0.0, "center": Vector2.ZERO, "open_wall": abdomen_wall_is_open(), "n": 0, "par": Vector4.ZERO, "lean": Vector2.ZERO}
+	var out := {"over": 0.0, "on": 0.0, "center": Vector2.ZERO, "open_wall": abdomen_wall_is_open(), "n": 0, "par": Vector4.ZERO, "lean": Vector2.ZERO, "over_s": _uter_belly_over_s, "weight": 1.0, "dist": 99.0}
 	for m in _skin_mats:
 		if m == null:
 			continue
@@ -1120,6 +1492,12 @@ func debug_belly_bulge_uniform() -> Dictionary:
 			if lean is Vector2:
 				out["lean"] = lean
 			break
+	if abdomen_wall_is_open():
+		var c: Vector2 = out.get("center", Vector2.ZERO)
+		var inc: Dictionary = incision_distance_ab(Vector3(c.x, c.y, 0.0))
+		out["weight"] = float(inc.get("weight", 0.0))
+		out["dist"] = float(inc.get("dist", 0.0))
+		out["incision_c"] = inc.get("center_ab", Vector3.ZERO)
 	return out
 
 
@@ -1234,16 +1612,146 @@ func debug_ball_in_lifted_cavity(tip_world: Vector3, radius: float, opening_worl
 	return out
 
 
-func apply_uterus_belly_from_visible() -> Dictionary:
+func incision_distance_ab(p_ab: Vector3) -> Dictionary:
+	# 腹局部到切口区域（创缘在 xy 上围成的洞）的距离：洞内为 0，洞外为到创缘半径之外的距离。
+	var out := {"open": abdomen_wall_is_open(), "dist": 99.0, "weight": 1.0, "center_ab": Vector3.ZERO, "radius": 0.0, "n": 0}
+	if not bool(out["open"]):
+		return out
+	var surg := _surgery()
+	var rim := PackedVector3Array()
+	if surg and surg.has_method("incision_rim_world"):
+		rim = surg.call("incision_rim_world")
+	_update_frame()
+	var inv := _frame.affine_inverse()
+	var acc := Vector3.ZERO
+	var pts := PackedVector3Array()
+	for p in rim:
+		var q: Vector3 = inv * (p as Vector3)
+		pts.append(q)
+		acc += q
+	if pts.is_empty():
+		# 切开了但还没拿到创缘：为避免鼓包盖住未知切口，按贴着切口处理。
+		out["dist"] = 0.0
+		out["weight"] = 0.0
+		return out
+	var c := acc / float(pts.size())
+	out["center_ab"] = c
+	var r := 0.0
+	for q in pts:
+		r = maxf(r, Vector2(q.x, q.y).distance_to(Vector2(c.x, c.y)))
+	out["radius"] = r
+	out["n"] = pts.size()
+	var d_xy := Vector2(p_ab.x, p_ab.y).distance_to(Vector2(c.x, c.y))
+	out["dist"] = maxf(0.0, d_xy - r)
+	out["weight"] = _incision_weight(float(out["dist"]))
+	return out
+
+
+func _incision_weight(dist: float) -> float:
+	if dist <= INCISION_NEAR:
+		return 0.0
+	if dist >= INCISION_FAR:
+		return 1.0
+	var t := (dist - INCISION_NEAR) / (INCISION_FAR - INCISION_NEAR)
+	return t * t * (3.0 - 2.0 * t)
+
+
+func _belly_step_dt(dt: float) -> float:
+	if dt >= 0.0 and dt < 10.0:
+		return 1.0 / 60.0 if dt <= 1e-5 else dt
+	if is_inside_tree():
+		var d := get_physics_process_delta_time()
+		if d > 1e-5:
+			return d
+		d = get_process_delta_time()
+		if d > 1e-5:
+			return d
+	return 1.0 / 60.0
+
+
+func _commit_uterus_belly(desired_over: float, center: Vector2, peak_ab: Vector3, dt: float) -> Dictionary:
+	# 切开时按到切口的距离做 smoothstep 权重，再对鼓包量做时间平滑；半径收缩以免盖住创口。
+	var inc: Dictionary = incision_distance_ab(peak_ab)
+	var open := bool(inc.get("open", false))
+	var weight := 1.0 if not open else float(inc.get("weight", 0.0))
+	var dist := 99.0 if not open else float(inc.get("dist", 0.0))
+	var par := Vector4(1.4, 0.70, 0.7, 1.0)
+	if open:
+		var max_r := maxf(0.032, dist - INCISION_GAP)
+		par.y = minf(0.70, max_r / 0.16)
+	var target := maxf(0.0, desired_over) * weight
+	if open:
+		# 切开后靠近切口时慢慢收回；完整腹壁保持即时鼓包（与 0.4.32 一致）。
+		dt = _belly_step_dt(dt)
+		var tau := BELLY_RELAX_TAU if target < _uter_belly_over_s - 1e-5 else BELLY_RISE_TAU
+		var k := 1.0 - exp(-dt / maxf(tau, 1e-3))
+		_uter_belly_over_s = lerpf(_uter_belly_over_s, target, k)
+	else:
+		_uter_belly_over_s = target
+	_uter_belly_par = par
+	_uter_belly_lean = Vector2.ZERO
+	if _uter_belly_over_s <= 1e-4:
+		_uter_belly = Vector4.ZERO
+	else:
+		_uter_belly = Vector4(center.x, center.y, _uter_belly_over_s, 1.0)
+	_push_uterus_belly_to_skin()
+	return {
+		"over": _uter_belly.z,
+		"on": _uter_belly.w,
+		"over_s": _uter_belly_over_s,
+		"target": target,
+		"desired": desired_over,
+		"weight": weight,
+		"dist": dist,
+		"open_wall": open,
+		"center": center,
+		"peak_ab": peak_ab,
+		"par": par,
+		"incision_c": inc.get("center_ab", Vector3.ZERO),
+		"incision_r": inc.get("radius", 0.0),
+	}
+
+
+func debug_apply_belly_probe(peak_ab: Vector3, protrude: float, dt: float = 0.05, hold: bool = false) -> Dictionary:
+	# 用给定的顶出点走和真实鼓包同一套切口权重与时间平滑，供切开远/近自检。
+	# hold=true 时随后 apply_uterus_belly_from_visible 不会用真实（可能为负的）顶出量把鼓包清掉。
+	var P := protrude + 0.008
+	var desired := 0.0
+	var center := Vector2(peak_ab.x, peak_ab.y)
+	if P >= 0.003:
+		var k := 0.9 * 1.4 * 0.7
+		if k < 1e-4:
+			k = 0.882
+		desired = P / k
+		var oy := desired * 0.26 * 1.4 * 0.7
+		center = Vector2(peak_ab.x, peak_ab.y - oy)
+	var r: Dictionary = _commit_uterus_belly(desired, center, peak_ab, dt)
+	r["protrude"] = protrude
+	r["wall_z"] = _profile_at(peak_ab.y).y
+	r["outside"] = peak_ab.z > float(r["wall_z"]) - 1e-4
+	var ic: Vector3 = r.get("incision_c", Vector3.ZERO)
+	r["skin_at_incision"] = belly_follow_offset_at(ic if ic != Vector3.ZERO else peak_ab)
+	_uter_belly_hold = hold
+	return r
+
+
+func apply_uterus_belly_from_visible(dt: float = -1.0) -> Dictionary:
 	# 鼓包中心和顶出量来自可见宫底/宫体的世界位置，而不是 lift*0.9 的另一套公式。
-	var out := {"over": 0.0, "protrude": 0.0, "fundus_ab": Vector3.ZERO, "peak_ab": Vector3.ZERO, "clearance": 0.0}
-	if abdomen_wall_is_open():
-		clear_uterus_belly_bulge()
+	# 腹壁切开时：离切口远仍鼓起；靠近切口则按距离权重并缓慢收回，子宫从创口顶出。
+	var out := {"over": 0.0, "protrude": 0.0, "fundus_ab": Vector3.ZERO, "peak_ab": Vector3.ZERO, "clearance": 0.0, "weight": 1.0, "dist": 99.0}
+	if _uter_belly_hold:
+		_push_uterus_belly_to_skin()
+		out["over"] = _uter_belly.z
+		out["on"] = _uter_belly.w
+		out["over_s"] = _uter_belly_over_s
+		out["open_wall"] = abdomen_wall_is_open()
+		out["held"] = true
 		return out
 	_update_frame()
 	var fund_w := debug_visible_fundus_world()
 	if fund_w == Vector3.ZERO:
-		clear_uterus_belly_bulge()
+		var c0 := Vector2(_uter_belly.x, _uter_belly.y)
+		out.merge(_commit_uterus_belly(0.0, c0, Vector3(c0.x, c0.y, 0.0), dt), true)
 		return out
 	var inv := _frame.affine_inverse()
 	var fund_ab: Vector3 = inv * fund_w
@@ -1271,21 +1779,21 @@ func apply_uterus_belly_from_visible() -> Dictionary:
 	out["peak_src_ab"] = peak_p
 	var margin := 0.008
 	var P := max_prot + margin
-	if P < 0.003:
-		clear_uterus_belly_bulge()
-		return out
-	# 拳交鼓包 o.z = over * 0.9 * par.x * par.z，o.y = over * 0.26 * par.x * par.z。
-	# 把 over 设成让鼓包峰值刚好包住最突出的宫体，并把中心沿 -Y 补偿，避免峰值偏高。
-	_uter_belly_par = Vector4(1.4, 0.70, 0.7, 1.0)
-	var k := 0.9 * _uter_belly_par.x * _uter_belly_par.z
-	if k < 1e-4:
-		k = 0.882
-	var over := P / k
-	var oy := over * 0.26 * _uter_belly_par.x * _uter_belly_par.z
-	var center := Vector2(peak_p.x, peak_p.y - oy)
-	set_uterus_belly_bulge(over, center, Vector2.ZERO)
-	out["over"] = over
-	out["peak_ab"] = Vector3(center.x, center.y + oy, _profile_at(peak_p.y).y + P)
+	var desired := 0.0
+	var center := Vector2(peak_p.x, peak_p.y)
+	if P >= 0.003:
+		# 拳交鼓包 o.z = over * 0.9 * par.x * par.z，o.y = over * 0.26 * par.x * par.z。
+		# 把 desired 设成让鼓包峰值刚好包住最突出的宫体，并把中心沿 -Y 补偿，避免峰值偏高。
+		var k := 0.9 * 1.4 * 0.7
+		if k < 1e-4:
+			k = 0.882
+		desired = P / k
+		var oy := desired * 0.26 * 1.4 * 0.7
+		center = Vector2(peak_p.x, peak_p.y - oy)
+	out.merge(_commit_uterus_belly(desired, center, peak_p, dt), true)
+	var over_now := float(out.get("over", 0.0))
+	var oy2 := over_now * 0.26 * 1.4 * 0.7
+	out["peak_ab"] = Vector3(center.x, center.y + oy2, _profile_at(peak_p.y).y + maxf(0.0, P) * float(out.get("weight", 1.0)))
 	out["clearance"] = (out["peak_ab"] as Vector3).z - peak_p.z
 	return out
 
@@ -5117,12 +5625,12 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("fist_bulge", fb[0])
 		m.set_shader_parameter("fist_lean", fb[1])
 		m.set_shader_parameter("fist_par", fpar)
-	# 阴道顶升鼓包：腹壁完整时复用同一套皮肤材质；切开则清掉，让子宫从创口露出。
+		m.set_shader_parameter("belly_follow", fb[0])
+		m.set_shader_parameter("belly_follow_lean", fb[1])
+		m.set_shader_parameter("belly_follow_par", fpar)
+	# 阴道顶升鼓包：完整腹壁或离切口较远时鼓起；靠近切口时由 apply_uterus_belly 缓慢收回。
 	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	if not fist_on:
-		if abdomen_wall_is_open():
-			_uter_belly = Vector4.ZERO
-			_uter_belly_lean = Vector2.ZERO
 		_push_uterus_belly_to_skin()
 	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
 	for m in _all_mats:
@@ -5138,6 +5646,7 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("fist_lean", fb[1])
 		m.set_shader_parameter("fist_par", fpar)
 		m.set_shader_parameter("contain_margin", 0.008)
+	_push_viscera_from_uterus()
 	var ra: Array = []
 	var rd: Array = []
 	var rm: Array = []

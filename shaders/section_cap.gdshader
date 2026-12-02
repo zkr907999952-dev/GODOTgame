@@ -37,6 +37,9 @@ void vertex() {
 	off += prolapse_offset4(l + off).xyz;
 	off += canal_stretch(l + off);
 	off += fundus_lift_offset(l + off);
+	off += belly_follow_offset(l + off);
+	off += viscera_uterus_push(l + off);
+	off += rod_offset(l + off);
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
 	wp += off_w;
