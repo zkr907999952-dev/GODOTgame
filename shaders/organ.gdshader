@@ -182,7 +182,10 @@ void vertex() {
 		// 半径收到中线，被扯出的那段从体内模型上消失。
 		VERTEX -= CUSTOM0.yzw * eat;
 	}
-	VERTEX = soft_ball_push(VERTEX);
+	// 宫体/宫腔/附件只走实例变换，不被软球撑开。
+	if (!is_uterus) {
+		VERTEX = soft_ball_push(VERTEX);
+	}
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
 	v_l0 = l;
@@ -208,18 +211,10 @@ void vertex() {
 		off += viscera_uterus_push(l + off);
 		off += rod_offset(l + off);
 	} else if (is_uterus) {
-		off += belly * 0.72;
-		off += uter_offset(l);
-		off += uterus_straighten_offset(l + off);
-		off += canal_stir_offset(l + off);
-		off += rod_offset(l + off) * 0.55;
-		off += speculum_offset(l + off);
-		off += dilate_offset(l + off);
-		off += cervix_canal_offset(l + off);
-		off += uterus_ball_offset(l + off);
+		// 顶升宫体只走刚体实例变换。腹壁跟随、内脏挤开、搅动、杆推、
+		// 着色器拉直/顶升/球撑开都不加，避免把子宫网格挤扭变形。
 	} else {
-		off += belly * 0.62;
-		off += viscera_uterus_push(l + off);
+		// 阴道等：不加内脏胶囊排斥，以免宫颈端被挤扭。
 		off += canal_stir_offset(l + off);
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);
@@ -232,8 +227,11 @@ void vertex() {
 		}
 	}
 	// 0.4.11：阴道宫颈端跟随脱出的柔体子宫颈（未脱出时 canal_stretch_on=0）。
-	off += canal_stretch(l + off);
-	off += fundus_lift_offset(l + off);
+	// 宫体自身不再走这些着色器位移（实例变换已经把它整块带走）。
+	if (!is_uterus) {
+		off += canal_stretch(l + off);
+		off += fundus_lift_offset(l + off);
+	}
 	off += uterus_live_offset(l + off);
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;

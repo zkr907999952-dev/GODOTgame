@@ -307,6 +307,16 @@ func _layout_views() -> void:
 		_coronal_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if (live and _coronal_box and _coronal_box.visible and visible_on) else SubViewport.UPDATE_DISABLED
 
 
+func _set_live(on: bool) -> void:
+	var live := on and visible_on and (DisplayServer.get_name() != "headless" or _test_render)
+	if _long_vp:
+		_long_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if (live and _long_box and _long_box.visible) else SubViewport.UPDATE_DISABLED
+	if _trans_vp:
+		_trans_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if (live and _trans_box and _trans_box.visible) else SubViewport.UPDATE_DISABLED
+	if _coronal_vp:
+		_coronal_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if (live and _coronal_box and _coronal_box.visible) else SubViewport.UPDATE_DISABLED
+
+
 func _bind_worlds() -> void:
 	if DisplayServer.get_name() == "headless" and not _test_render:
 		return
@@ -337,7 +347,8 @@ func _rebuild_copies() -> void:
 	var pc := _prolapse_ctl()
 	var prol_on := pc != null and (not pc.has_method("is_active") or bool(pc.call("is_active")))
 	if organs.has_method("viscera_meshes"):
-		for kind in ["vagina", "uterus", "uterus_cavity", "colon", "small_intestine", "bladder"]:
+		# 0.4.34：断面只保留阴道、子宫/宫腔和躯体，不再拷贝肠管/膀胱（手机端过卡）。
+		for kind in ["vagina", "uterus", "uterus_cavity"]:
 			var arr: Array = organs.call("viscera_meshes", kind)
 			for mi in arr:
 				if mi is MeshInstance3D:
@@ -926,6 +937,9 @@ func _planes() -> Dictionary:
 	}
 
 
+var _sec_tick := 0
+
+
 func _process(_delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	if not visible_on:
@@ -937,15 +951,23 @@ func _process(_delta: float) -> void:
 	# 工具刚生成时补拷贝；脱垂开始 / 结束时也重建（加上 / 去掉脱垂柔体和套筒）。
 	var pc_now := _prolapse_ctl()
 	var want_prol := pc_now != null and (not pc_now.has_method("is_active") or bool(pc_now.call("is_active")))
-	if _copies.is_empty() or not _copies_alive() or _prol_built != want_prol or _extracted_built != (_extracted_uterus_mi() != null) or _copies_stale():
+	var need_rebuild := _copies.is_empty() or not _copies_alive() or _prol_built != want_prol or _extracted_built != (_extracted_uterus_mi() != null) or _copies_stale()
+	_sec_tick += 1
+	# 非自检时断面隔帧刷新，减轻手机端每帧三视口+材质同步的开销。
+	var heavy := _test_render or need_rebuild or (_sec_tick % 2 == 0)
+	if need_rebuild:
 		_rebuild_copies()
-	_sync_source_meshes()
-	var pl := _planes()
-	_sync_materials(pl)
-	_set_copies_visible(true)
-	_place_cameras(pl)
-	# 相机位姿落定后再铺腹膜四边形，法线与切片一致、面向相机。
-	_sync_cavity(pl)
+	if heavy:
+		_sync_source_meshes()
+		var pl := _planes()
+		_sync_materials(pl)
+		_set_copies_visible(true)
+		_place_cameras(pl)
+		# 相机位姿落定后再铺腹膜四边形，法线与切片一致、面向相机。
+		_sync_cavity(pl)
+		_set_live(true)
+	else:
+		_set_live(false)
 	_place_panel()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
@@ -962,7 +984,6 @@ func _copies_stale() -> bool:
 	var has_skin := false
 	var has_rod := false
 	var has_prol := false
-	var has_gut := false
 	for rec in _copies:
 		var k := str(rec.get("kind", ""))
 		if k == "skin":
@@ -971,16 +992,10 @@ func _copies_stale() -> bool:
 			has_rod = true
 		elif k == "prolapse_uterus":
 			has_prol = true
-		elif k == "colon" or k == "small_intestine" or k == "bladder":
-			has_gut = true
 	if organs and organs.get("skin_meshes") is Array and (organs.skin_meshes as Array).size() > 0 and not has_skin:
 		return true
 	if organs and organs.get_node_or_null("BallRod") != null and not has_rod:
 		return true
-	if organs and organs.has_method("viscera_meshes") and not has_gut:
-		var guts: Array = organs.call("viscera_meshes", "colon")
-		if guts.size() > 0:
-			return true
 	# 脱垂已开始且柔体网格已经有了，但还没有断面拷贝（首次重建时 mesh 仍为 null）：补建一次。
 	var pc := _prolapse_ctl()
 	if pc and (not pc.has_method("is_active") or bool(pc.call("is_active"))) and not has_prol:
@@ -988,6 +1003,25 @@ func _copies_stale() -> bool:
 		if so is MeshInstance3D and (so as MeshInstance3D).mesh != null:
 			return true
 	return false
+
+
+func debug_section_perf() -> Dictionary:
+	var n_gut := 0
+	var n_copy := 0
+	var kinds := {}
+	for rec in _copies:
+		n_copy += 1
+		var k := str(rec.get("kind", ""))
+		kinds[k] = int(kinds.get(k, 0)) + 1
+		if k == "colon" or k == "small_intestine" or k == "bladder":
+			n_gut += 1
+	return {
+		"n": n_copy,
+		"n_gut": n_gut,
+		"kinds": kinds,
+		"last_step_usec": last_step_usec,
+		"size": Vector2i(170, 168),
+	}
 
 
 const SECTION_INTACT_META := "section_intact_mesh"
