@@ -219,7 +219,7 @@ func _check_lever_slide_and_wrap() -> void:
 	var perp := (tip - pivot).cross(rod).length()
 	print("v0444 lever ang=%.1f slide=%.1f perp=%.2f mm" % [rad_to_deg(ang), slide.length() * 1000.0, perp * 1000.0])
 	_ok(slide.length() > 0.003 and slide.length() <= 0.009 + 0.0005, "medium offset uses a small pivot slide (%.1f mm)" % (slide.length() * 1000.0))
-	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(15.5), "medium offset tilt stays within 15° (%.1f°)" % rad_to_deg(ang))
+	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(10.5), "medium side offset tilt stays within 10° (%.1f°)" % rad_to_deg(ang))
 	_ok(perp < 0.003, "rod stays rigid through the slid pivot (perp=%.2f mm)" % (perp * 1000.0))
 	# 纯小平移（小于 9 mm）不应再被迫摆角。
 	ctl.set("lateral", side * 0.005)
@@ -236,7 +236,7 @@ func _check_lever_slide_and_wrap() -> void:
 	ctl.call("_sync_pose", 0.0)
 	ctl.call("_apply_deform")
 	await _phys(2)
-	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(15.5) + 0.002, "large offset clamps tilt to 15°")
+	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(10.5) + 0.002, "large side offset clamps tilt to 10°")
 	_ok(Vector3(ctl.call("pivot_slide_world")).length() <= 0.009 + 0.0005, "large offset clamps slide to 9 mm")
 	var depth := float(ctl.get("depth"))
 	var opening2: Vector3 = opening + Vector3(ctl.call("pivot_slide_world"))

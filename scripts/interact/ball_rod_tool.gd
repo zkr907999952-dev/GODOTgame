@@ -13,8 +13,11 @@ const DIAMETER_MAX := 0.032
 const DIAMETER_DEFAULT := 0.020
 const SHAFT_RADIUS := 0.004
 const SHAFT_CLEARANCE := 0.0065  # 杆半径 + 2.5 mm，管壁始终包住杆
-const MAX_TILT := 0.2617993877991494  # 15°，杠杆绕支点的最大摆角
+const MAX_TILT_ANT := 0.7853981633974483  # 45°，向腹壁
+const MAX_TILT_POST := 0.17453292519943295  # 10°，向背部
+const MAX_TILT_LAT := 0.17453292519943295  # 10°，左右
 const MAX_SLIDE := 0.009  # 9 mm，支点/外口允许的侧向平移
+const LIFT_CONTACT_RAISE := 0.008  # 触壁再往宫底提 8 mm
 const SHAFT_LEN := 0.18
 const OS_REST_R := 0.0049
 
@@ -76,6 +79,13 @@ var _straighten := 0.0
 var _fundus_lift := 0.0
 const FUNDUS_LIFT_MAX := 0.200
 var _debug_dt := 0.0
+var precision_mode := false
+var angle_lock := true
+var _tilt_ap := 0.0  # 弧度，+ 向腹壁，- 向背部
+var _tilt_lr := 0.0  # 弧度，+ 向模型右侧
+var _pivot_slide := Vector3.ZERO
+var _lat_applied := Vector3.ZERO
+var _tilts_from_input := false
 ## 0.4.17（t5u）：子宫被手术扯出体外时，杆经阴道 → 过渡管 → 宫颈进到体外子宫，并可把它带回接脱垂。
 var _link: RefCounted = null
 var _bent_shaft: MeshInstance3D = null
@@ -99,11 +109,18 @@ func activate() -> void:
 	uterus_distend = 0.0
 	depth = -0.04 - radius()
 	lateral = Vector3.ZERO
+	_tilt_ap = 0.0
+	_tilt_lr = 0.0
+	_pivot_slide = Vector3.ZERO
+	_lat_applied = Vector3.ZERO
+	_tilts_from_input = false
 	dragging = false
 	_have_prev_tip = false
 	_stir_world = Vector3.ZERO
 	_straighten = 0.0
 	_fundus_lift = 0.0
+	precision_mode = false
+	angle_lock = true
 	if _root:
 		_root.visible = true
 	_sync_pose(0.0)
@@ -125,7 +142,16 @@ func deactivate() -> void:
 	residual = 0.0
 	uterus_distend = 0.0
 	_fundus_lift = 0.0
+	_tilt_ap = 0.0
+	_tilt_lr = 0.0
+	_pivot_slide = Vector3.ZERO
+	_lat_applied = Vector3.ZERO
+	_tilts_from_input = false
+	precision_mode = false
+	angle_lock = true
 	if organs:
+		if organs.has_method("clear_uterus_belly_bulge"):
+			organs.call("clear_uterus_belly_bulge")
 		if organs.has_method("clear_canal_dilate"):
 			organs.call("clear_canal_dilate")
 		if organs.has_method("clear_uterus_ball"):
@@ -324,6 +350,11 @@ func debug_set_depth(s: float) -> void:
 	# 测试布置：直接放到该深度，不走宫颈闸门。
 	depth = s
 	lateral = Vector3.ZERO
+	_tilt_ap = 0.0
+	_tilt_lr = 0.0
+	_pivot_slide = Vector3.ZERO
+	_lat_applied = Vector3.ZERO
+	_tilts_from_input = false
 	if _link and not _link_reeling():
 		_link.call("update", 0.0)
 	var cerv := _gate_depth()
@@ -372,6 +403,13 @@ func debug_fundus_lift() -> float:
 
 func fundus_contact_depth() -> float:
 	return _fundus_contact_depth()
+
+
+func _in_uterine_cavity() -> bool:
+	# 必须已经突破宫颈，并且球心已经进到宫腔内（过宫颈一个可见余量）。
+	if not through_cervix or caught:
+		return false
+	return depth > _cervix_depth() + maxf(radius() * 0.35, 0.006)
 
 
 func debug_push_depth(desired: float, dt: float = 0.05) -> void:
@@ -430,7 +468,9 @@ func _inward_axis_world() -> Vector3:
 
 
 func _fundus_contact_depth() -> float:
-	# 球心碰到可见宫腔内壁最深处时的插入深度，不含当前顶起。
+	# 球心碰到「被顶直后」的宫腔内壁最深处时的插入深度，不含当前顶起。
+	# 0.4.30 沿休息阴道轴量前倾宫腔最深点，触壁只比宫颈深约一个球半径，
+	# 突破宫颈后几乎马上顶升，用户感觉不到先入宫腔再顶到宫底。
 	var r := radius()
 	if _link_on():
 		return float(_link.call("fundus_contact_depth", r))
@@ -439,20 +479,14 @@ func _fundus_contact_depth() -> float:
 		var uc = organs.meta["uterus_cavity"]
 		if uc is Dictionary:
 			wall = maxf(float(uc.get("wall_m", wall)), 0.0025) + 0.0006
-	var opening := _opening_world()
-	var axis := _inward_axis_world()
-	# 0.4.29：用宫腔网格沿插入轴的实际最深点。0.4.24 把前倾宫底投影到休息通道轴上，
-	# 触壁比可见宫底浅了约 30 mm，顶升数值先涨、杆却已穿出未移动的子宫。
-	if organs and organs.has_method("cavity_fundus_along_world") and axis.length_squared() > 1e-8:
-		var apex := float(organs.call("cavity_fundus_along_world", opening, axis))
-		if apex > _cervix_depth() + 0.02:
-			return apex - wall - r - 0.003
 	var cerv := _cervix_depth()
-	var fund := _fundus_world()
-	var uter_len := _cervix_world().distance_to(fund)
-	if uter_len < 0.02:
+	var uter_len := 0.0
+	if organs and organs.has_method("cavity_canal_len_from_cervix"):
+		uter_len = float(organs.call("cavity_canal_len_from_cervix"))
+	if uter_len < 0.025:
 		uter_len = maxf(_uterus_rest_len(), 0.04)
-	return cerv + uter_len - wall - r - 0.003
+	# 拉直后宫底沿杆轴在 cerv+uter_len；再往里提一点，必须先在宫腔里走一段。
+	return cerv + uter_len - wall - r - 0.003 + LIFT_CONTACT_RAISE
 
 
 func _update_fundus_lift(desired: float, dt: float) -> void:
@@ -470,7 +504,7 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 		return
 	# 0.4.24：正常体内、悬挂顶回交接后，都走同一套宫底顶升（沿休息插入轴朝体内）。
 	var want := 0.0
-	if through_cervix and not caught and desired > contact0:
+	if _in_uterine_cavity() and desired > contact0:
 		want = clampf(desired - contact0, 0.0, FUNDUS_LIFT_MAX)
 	if dt <= 1e-5:
 		dt = 0.016
@@ -478,7 +512,7 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 	_fundus_lift = lerpf(_fundus_lift, want, k)
 	if _fundus_lift < 1e-5:
 		_fundus_lift = 0.0
-	if through_cervix and not caught:
+	if _in_uterine_cavity():
 		var wall_d := contact0 + _fundus_lift
 		if depth > wall_d:
 			depth = wall_d
@@ -634,11 +668,10 @@ func _axis_world() -> Vector3:
 	return _inward_axis_world()
 
 
-## 刚性直杆当前朝向：以阴道口为支点，相对休息插入轴偏转，幅度不超过 MAX_TILT。
+## 刚性直杆当前朝向：以阴道口为支点，按非对称摆角限制转向。
 func rod_axis_world() -> Vector3:
 	var rest := _inward_axis_world()
-	var slide := _clamped_slide(rest, lateral)
-	return _clamped_rod_axis(rest, lateral - slide, depth)
+	return _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
 
 
 func rod_tilt_angle() -> float:
@@ -651,7 +684,7 @@ func rod_tilt_angle() -> float:
 
 ## 支点相对休息外口的侧向平移（世界，垂直于休息插入轴），长度 ≤ MAX_SLIDE。
 func pivot_slide_world() -> Vector3:
-	return _clamped_slide(_inward_axis_world(), lateral)
+	return _clamped_slide(_inward_axis_world(), _pivot_slide)
 
 
 func _clamped_slide(rest: Vector3, lat: Vector3) -> Vector3:
@@ -664,29 +697,150 @@ func _clamped_slide(rest: Vector3, lat: Vector3) -> Vector3:
 	return lat_p.limit_length(MAX_SLIDE)
 
 
-func _clamped_rod_axis(rest: Vector3, lat: Vector3, dep: float) -> Vector3:
+func _abdomen_axes(rest: Vector3) -> Array:
 	if rest.length_squared() < 1e-10:
 		rest = Vector3(0, 1, 0)
 	rest = rest.normalized()
-	var lat_p := lat - rest * lat.dot(rest)
-	if lat_p.length_squared() < 1e-12:
+	var ant := Vector3(0, 0, 1)
+	if organs and organs.has_method("abdomen_forward_world"):
+		ant = organs.call("abdomen_forward_world")
+	ant = ant - rest * ant.dot(rest)
+	if ant.length_squared() < 1e-10:
+		ant = _up_world()
+		ant = ant - rest * ant.dot(rest)
+	if ant.length_squared() < 1e-10:
+		ant = Vector3.FORWARD
+	ant = ant.normalized()
+	var right := rest.cross(ant)
+	if right.length_squared() < 1e-10:
+		right = Vector3.RIGHT
+	else:
+		right = right.normalized()
+	ant = right.cross(rest)
+	if ant.length_squared() > 1e-10:
+		ant = ant.normalized()
+	return [ant, right]
+
+
+func _axis_from_tilts(rest: Vector3, ap: float, lr: float) -> Vector3:
+	if rest.length_squared() < 1e-10:
+		rest = Vector3(0, 1, 0)
+	rest = rest.normalized()
+	var axes: Array = _abdomen_axes(rest)
+	var ant: Vector3 = axes[0]
+	var right: Vector3 = axes[1]
+	var axis := rest.rotated(right, ap)
+	if absf(lr) > 1e-8:
+		axis = axis.rotated(ant, -lr)
+	if axis.length_squared() < 1e-12:
 		return rest
-	var ref_s := dep
-	if absf(ref_s) < 0.02:
-		ref_s = 0.02 if dep >= -1e-6 else -0.02
-	var offset := rest * ref_s + lat_p
+	return axis.normalized()
+
+
+func _tilts_from_axis(rest: Vector3, axis: Vector3) -> Vector2:
+	if rest.length_squared() < 1e-10 or axis.length_squared() < 1e-10:
+		return Vector2.ZERO
+	rest = rest.normalized()
+	axis = axis.normalized()
+	var axes: Array = _abdomen_axes(rest)
+	var ant: Vector3 = axes[0]
+	var right: Vector3 = axes[1]
+	var ap := atan2(axis.dot(ant), axis.dot(rest))
+	var lr := atan2(axis.dot(right), axis.dot(rest))
+	return Vector2(ap, lr)
+
+
+func _clamp_tilts(ap: float, lr: float) -> Vector2:
+	return Vector2(clampf(ap, -MAX_TILT_POST, MAX_TILT_ANT), clampf(lr, -MAX_TILT_LAT, MAX_TILT_LAT))
+
+
+func rod_tilt_ap() -> float:
+	return _tilt_ap
+
+
+func rod_tilt_lr() -> float:
+	return _tilt_lr
+
+
+func set_tilt_angles(ap: float, lr: float) -> void:
+	var c := _clamp_tilts(ap, lr)
+	_tilt_ap = c.x
+	_tilt_lr = c.y
+	var rest := _inward_axis_world()
+	_pivot_slide = _clamped_slide(rest, _pivot_slide)
+	var axis := _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
+	var dep := depth
+	if absf(dep) < 0.02:
+		dep = 0.02 if dep >= -1e-6 else -0.02
+	lateral = _pivot_slide + (axis * dep - rest * dep)
+	_tilts_from_input = true
+	_lat_applied = lateral
+	_sync_pose(0.0)
+	_apply_deform()
+
+
+func set_precision_mode(on: bool) -> void:
+	precision_mode = on
+	if on:
+		angle_lock = true
+
+
+func set_angle_lock(on: bool) -> void:
+	angle_lock = on
+
+
+func set_precision_depth(s: float) -> void:
+	apply_desired_depth(s, 0.05)
+
+
+func precision_state() -> Dictionary:
+	return {
+		"on": precision_mode,
+		"lock": angle_lock,
+		"ap": _tilt_ap,
+		"lr": _tilt_lr,
+		"depth": depth,
+	}
+
+
+func _sync_tilts_from_lateral() -> void:
+	var rest := _inward_axis_world()
+	_pivot_slide = _clamped_slide(rest, lateral)
+	var leftover := lateral - _pivot_slide
+	if leftover.length_squared() < 1e-12:
+		_tilt_ap = 0.0
+		_tilt_lr = 0.0
+		return
+	var dep := depth
+	if absf(dep) < 0.02:
+		dep = 0.02 if dep >= -1e-6 else -0.02
+	var offset := rest * dep + leftover
 	if offset.length_squared() < 1e-12:
-		return rest
+		_tilt_ap = 0.0
+		_tilt_lr = 0.0
+		return
 	var axis := offset.normalized() if dep >= -1e-6 else -offset.normalized()
 	if axis.dot(rest) < 0.0:
-		return rest
-	var ang := acos(clampf(axis.dot(rest), -1.0, 1.0))
-	if ang > MAX_TILT:
-		var n := rest.cross(axis)
-		if n.length_squared() < 1e-12:
-			return rest
-		axis = rest.rotated(n.normalized(), MAX_TILT)
-	return axis.normalized()
+		_tilt_ap = 0.0
+		_tilt_lr = 0.0
+		return
+	var raw := _tilts_from_axis(rest, axis)
+	var c := _clamp_tilts(raw.x, raw.y)
+	_tilt_ap = c.x
+	_tilt_lr = c.y
+
+
+func _clamped_rod_axis(rest: Vector3, lat: Vector3, dep: float) -> Vector3:
+	# 仍给旧调用用：由侧向偏移算出并钳制摆角。
+	var saved := lateral
+	lateral = lat
+	var saved_d := depth
+	depth = dep
+	_sync_tilts_from_lateral()
+	var axis := _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
+	depth = saved_d
+	lateral = saved
+	return axis
 
 
 func _up_world() -> Vector3:
@@ -800,7 +954,9 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float, _move_screen: Vect
 		var p_l := project_pointer(origin, dir)
 		var desired_l := float(_link.call("project", origin, dir))
 		var lat_l := p_l - (opening_l + axis_l * (p_l - opening_l).dot(axis_l)) if axis_l.length_squared() > 1e-8 else Vector3.ZERO
-		lateral = lat_l
+		if not (precision_mode and angle_lock):
+			lateral = lat_l
+			_sync_tilts_from_lateral()
 		_apply_depth_gate(desired_l, dtl)
 		_sync_pose(dtl)
 		_apply_deform()
@@ -810,7 +966,9 @@ func _move_from_ray(origin: Vector3, dir: Vector3, _k: float, _move_screen: Vect
 	var axis := _axis_world()
 	var desired := _desired_for_drag(_move_screen, origin, dir)
 	var lat := p - (opening + axis * (p - opening).dot(axis))
-	lateral = lat
+	if not (precision_mode and angle_lock):
+		lateral = lat
+		_sync_tilts_from_lateral()
 	var dt := 0.016
 	if Engine.get_main_loop():
 		dt = clampf(float(Engine.get_main_loop().root.get_process_delta_time()) if Engine.get_main_loop().root else 0.016, 0.004, 0.05)
@@ -967,7 +1125,12 @@ func _sync_pose(dt: float) -> void:
 	if _link_reeling():
 		_update_bent_shaft()
 		return
-	# 0.4.30：支点可小幅平移（MAX_SLIDE），再绕新支点按 MAX_TILT 摆。杆始终是刚直杆。
+	# 0.4.31：支点可小幅平移（MAX_SLIDE），摆角向腹壁 45°、向背 10°、左右 10°。杆始终刚直。
+	if lateral.distance_squared_to(_lat_applied) > 1e-16:
+		_tilts_from_input = false
+	if not _tilts_from_input and not (precision_mode and angle_lock and dragging):
+		_sync_tilts_from_lateral()
+	_lat_applied = lateral
 	var slide := pivot_slide_world()
 	var z := rod_axis_world()
 	var pos := opening + slide + z * depth
@@ -1097,6 +1260,7 @@ func _apply_deform() -> void:
 		organs.call("clear_uterus_ball")
 	_push_canal_follow(follow_open, rest_ab, follow_off, mixv)
 	_apply_stir_and_straighten(opening_ab, axis_ab, cerv_s, r, mixv, lat_ab)
+	_update_belly_bulge()
 
 
 func _push_canal_follow(opening_ab: Vector3, rest_ab: Vector3, follow_off: Vector3, mixv: float) -> void:
@@ -1150,26 +1314,55 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 			organs.call("set_canal_stir", stir_ab, tip_ab, influence)
 		elif organs.has_method("clear_canal_stir"):
 			organs.call("clear_canal_stir")
-	# 进入宫腔后按深入程度把前倾子宫顶直，抽出时放松。宫颈闸门仍由 _apply_depth_gate 管。
+	# 进入宫腔后把前倾子宫绕宫颈顶直到杆轴；到触壁/顶升时应已基本拉直。
 	var want := 0.0
 	if through_cervix and depth > cerv_s - r * 0.2:
-		var rest_len := _uterus_rest_len()
+		var contact0 := _fundus_contact_depth()
 		var into := maxf(depth - cerv_s, 0.0)
-		var t := clampf(into / maxf(rest_len * 0.65, 0.02), 0.0, 1.0)
+		var span := maxf(contact0 - cerv_s, 0.02)
+		var t := clampf(into / span, 0.0, 1.0)
 		want = t * t * (3.0 - 2.0 * t)
-	var ks := 1.0 - exp(-dt * 8.0)
+		if _fundus_lift > 1e-4:
+			want = 1.0
+	var ks := 1.0 - exp(-dt * 10.0)
 	_straighten = lerpf(_straighten, want, ks)
+	if want >= 0.999:
+		_straighten = 1.0
 	if organs.has_method("set_uterus_straighten") and _straighten > 0.01:
 		var cerv_ab: Vector3 = opening_ab + axis_ab * cerv_s
 		var rest_ax: Vector3 = organs.call("uterus_rest_axis_ab") if organs.has_method("uterus_rest_axis_ab") else axis_ab
 		var rod_ax := axis_ab
-		if _root:
-			rod_ax = (xf.basis.inverse() * _axis_world())
+		var rod_w := rod_axis_world()
+		if rod_w.length_squared() > 1e-8:
+			rod_ax = xf.basis.inverse() * rod_w
 			if rod_ax.length_squared() > 1e-8:
 				rod_ax = rod_ax.normalized()
 		organs.call("set_uterus_straighten", _straighten, cerv_ab, rest_ax, rod_ax, maxf(_uterus_rest_len(), 0.04))
 	elif organs.has_method("clear_uterus_straighten"):
 		organs.call("clear_uterus_straighten")
+
+
+
+func _update_belly_bulge() -> void:
+	if organs == null or not organs.has_method("set_uterus_belly_bulge"):
+		return
+	if organs.has_method("abdomen_wall_is_open") and bool(organs.call("abdomen_wall_is_open")):
+		organs.call("clear_uterus_belly_bulge")
+		return
+	# 完整腹壁：顶升或向前腹壁推时，用拳交同一套皮肤鼓包包住突出的宫底。
+	var over := 0.0
+	if _fundus_lift > 0.002:
+		over += _fundus_lift * 0.9
+	if _tilt_ap > 0.02:
+		over += sin(_tilt_ap) * 0.055
+	if over < 0.003:
+		if organs.has_method("clear_uterus_belly_bulge"):
+			organs.call("clear_uterus_belly_bulge")
+		return
+	var xf: Transform3D = organs.get("_frame") if organs.get("_frame") != null else Transform3D.IDENTITY
+	var fund := _cervix_world() + rod_axis_world() * (_uterus_rest_len() + _fundus_lift)
+	var fund_ab: Vector3 = xf.affine_inverse() * fund
+	organs.call("set_uterus_belly_bulge", over, Vector2(fund_ab.x, fund_ab.y), Vector2(clampf(_tilt_lr, -0.4, 0.4), clampf(_tilt_ap, -0.2, 0.6)))
 
 
 func _uterus_rest_len() -> float:

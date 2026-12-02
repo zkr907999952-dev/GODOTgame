@@ -132,6 +132,9 @@ var _uterus_phys_blend: float = 0.007
 # 钢球顶到宫底后的轴向顶起（米）；默认 0，与手术取出用的 canal_stretch 分开。
 var _fundus_lift: float = 0.0
 var _lift_rest_xf := {}  # MeshInstance -> rest local Transform3D
+var _uter_belly := Vector4.ZERO  # 与拳交同一套皮肤鼓包：(cx, cy, over, on)
+var _uter_belly_lean := Vector2.ZERO
+var _uter_belly_par := Vector4(1.4, 1.15, 0.7, 1.0)
 var _fundus_open_ab: Vector3 = Vector3.ZERO
 var _fundus_cerv_ab: Vector3 = Vector3.ZERO
 var _fundus_axis_ab: Vector3 = Vector3(0, 1, 0)
@@ -1040,13 +1043,152 @@ func _fundus_lift_kinds(kind: String, mi: MeshInstance3D) -> bool:
 	return bool(mi.get_meta("is_uterus", false)) if mi else false
 
 
+func abdomen_forward_world() -> Vector3:
+	_update_frame()
+	return _frame.basis.z
+
+
+func abdomen_wall_is_open() -> bool:
+	var surg := _surgery()
+	if surg:
+		if bool(surg.get("cut_open")) or bool(surg.get("flap_peeled")):
+			return true
+	if vulva and vulva.has_method("has_dress_face_mask") and bool(vulva.call("has_dress_face_mask")):
+		return true
+	return false
+
+
+func set_uterus_belly_bulge(over: float, center_ab: Vector2, lean: Vector2 = Vector2.ZERO) -> void:
+	if abdomen_wall_is_open() or over <= 1e-5:
+		clear_uterus_belly_bulge()
+		return
+	_uter_belly = Vector4(center_ab.x, center_ab.y, over, 1.0)
+	_uter_belly_lean = lean
+	_push_uterus_belly_to_skin()
+
+
+func clear_uterus_belly_bulge() -> void:
+	_uter_belly = Vector4.ZERO
+	_uter_belly_lean = Vector2.ZERO
+	_push_uterus_belly_to_skin()
+
+
+func _push_uterus_belly_to_skin() -> void:
+	# 只写皮肤，不写脏器材质，避免宫体再叠一层着色器位移。
+	# 拳交开启时由 _push_uniforms 的拳头参数覆盖。
+	if tools != null and bool(tools.fist_enabled):
+		return
+	for m in _skin_mats:
+		if m == null:
+			continue
+		m.set_shader_parameter("fist_bulge", _uter_belly)
+		m.set_shader_parameter("fist_lean", _uter_belly_lean)
+		m.set_shader_parameter("fist_par", _uter_belly_par)
+
+
+func debug_belly_bulge_uniform() -> Dictionary:
+	# 读真正画身体的皮肤材质上的鼓包参数，而不是再套一遍着色器公式。
+	var out := {"over": 0.0, "on": 0.0, "center": Vector2.ZERO, "open_wall": abdomen_wall_is_open(), "n": 0}
+	for m in _skin_mats:
+		if m == null:
+			continue
+		var v = m.get_shader_parameter("fist_bulge")
+		if v is Vector4:
+			out["over"] = float((v as Vector4).z)
+			out["on"] = float((v as Vector4).w)
+			out["center"] = Vector2((v as Vector4).x, (v as Vector4).y)
+			out["n"] = int(out["n"]) + 1
+			break
+	return out
+
+
+## 沿子宫自身休息轴，从宫颈到宫腔内壁最深处的长度（米），不含顶升/拉直实例变换。
+func cavity_canal_len_from_cervix() -> float:
+	_update_frame()
+	var canal: Dictionary = canal_rest() if has_method("canal_rest") else {}
+	if canal.is_empty() and has_method("vagina_canal"):
+		canal = vagina_canal()
+	var cerv_ab: Vector3 = canal.get("cervix_ab", Vector3.ZERO)
+	var ax := uterus_rest_axis_ab()
+	if ax.length_squared() < 1e-10:
+		return 0.0
+	ax = ax.normalized()
+	var inv := _frame.affine_inverse()
+	var best := 0.0
+	var n := 0
+	var kinds := ["uterus_cavity", "uterus"]
+	for kind in kinds:
+		for mi in viscera_meshes(kind):
+			if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
+				continue
+			var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D, false)
+			var step := maxi(1, pts.size() / 80)
+			for i in range(0, pts.size(), step):
+				var p_ab: Vector3 = inv * pts[i]
+				var along := (p_ab - cerv_ab).dot(ax)
+				if along > best:
+					best = along
+				n += 1
+		if n > 8 and best > 0.02:
+			break
+	return best
+
+
+func debug_visible_uterus_axis_world() -> Vector3:
+	# 可见宫体（蒙皮 + 实例拉直/顶升）从宫颈指向最远点的方向。
+	_update_frame()
+	var canal: Dictionary = canal_rest() if has_method("canal_rest") else {}
+	if canal.is_empty() and has_method("vagina_canal"):
+		canal = vagina_canal()
+	var cerv_w: Vector3 = _frame * canal.get("cervix_ab", Vector3.ZERO)
+	var acc := Vector3.ZERO
+	var n := 0
+	var best := -1.0
+	var samples: Array = []
+	for mi in viscera_meshes("uterus"):
+		if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
+			continue
+		if not (mi as MeshInstance3D).visible:
+			continue
+		var pts: PackedVector3Array = _posed_organ_world(mi as MeshInstance3D, true)
+		var step := maxi(1, pts.size() / 80)
+		for i in range(0, pts.size(), step):
+			var d := pts[i].distance_squared_to(cerv_w)
+			samples.append([d, pts[i]])
+			if d > best:
+				best = d
+	if best < 1e-8:
+		return Vector3.ZERO
+	var cut := best * 0.72
+	for s in samples:
+		if float(s[0]) >= cut:
+			acc += (s[1] as Vector3) - cerv_w
+			n += 1
+	if n <= 0:
+		return Vector3.ZERO
+	return (acc / float(n)).normalized()
+
+
 ## 把顶升写到真正画出来的宫体网格实例上（骨骼蒙皮之后的节点变换）。
 ## 断面拷贝是这些节点的子节点，会一起走。
 func _apply_visible_fundus_lift() -> void:
+	# 拉直：绕宫颈把休息宫轴转到杆轴；再沿杆轴整体顶升。都写在可见网格实例上。
 	_update_frame()
 	var off_world := Vector3.ZERO
 	if _fundus_lift > 1e-6 and _fundus_axis_ab.length_squared() > 1e-10:
 		off_world = _frame.basis * _fundus_axis_ab.normalized() * _fundus_lift
+	var rot_world := Basis.IDENTITY
+	var pivot_world := Vector3.ZERO
+	var have_rot := false
+	if _uter_str > 0.01 and _uter_str_from.length_squared() > 1e-10 and _uter_str_to.length_squared() > 1e-10:
+		var fr := (_frame.basis * _uter_str_from.normalized()).normalized()
+		var to := (_frame.basis * _uter_str_to.normalized()).normalized()
+		var ax := fr.cross(to)
+		var ang := acos(clampf(fr.dot(to), -1.0, 1.0)) * clampf(_uter_str, 0.0, 1.0)
+		if ax.length_squared() > 1e-12 and absf(ang) > 1e-5:
+			rot_world = Basis(ax.normalized(), ang)
+			pivot_world = _frame * _uter_str_pivot
+			have_rot = true
 	for mi in organ_meshes:
 		if mi == null or not is_instance_valid(mi):
 			continue
@@ -1057,10 +1199,17 @@ func _apply_visible_fundus_lift() -> void:
 			_lift_rest_xf[id] = mi.transform
 		var rest: Transform3D = _lift_rest_xf[id]
 		var parent := mi.get_parent() as Node3D
+		var xf := rest
+		if have_rot and parent:
+			var pg := parent.global_transform
+			var rest_g := pg * rest
+			var pivot_l: Vector3 = pg.affine_inverse() * pivot_world
+			var rot_l := pg.basis.inverse() * rot_world * pg.basis
+			xf = Transform3D(rot_l * rest.basis, pivot_l + rot_l * (rest.origin - pivot_l))
 		var off_local := off_world
 		if parent:
 			off_local = parent.global_transform.basis.inverse() * off_world
-		mi.transform = Transform3D(rest.basis, rest.origin + off_local)
+		mi.transform = Transform3D(xf.basis, xf.origin + off_local)
 
 
 ## 主场景里所有可能画出子宫的网格：名称、可见性、层、着色器、顶升参数、包围盒。
@@ -1874,6 +2023,7 @@ func _push_dilate_uniforms() -> void:
 			if mat2:
 				mat2.set_shader_parameter("fundus_lift", 0.0)
 				mat2.set_shader_parameter("fundus_lift_rigid", 0.0)
+				mat2.set_shader_parameter("uter_str", 0.0)
 	_apply_visible_fundus_lift()
 
 
@@ -4597,6 +4747,13 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("fist_bulge", fb[0])
 		m.set_shader_parameter("fist_lean", fb[1])
 		m.set_shader_parameter("fist_par", fpar)
+	# 阴道顶升鼓包：腹壁完整时复用同一套皮肤材质；切开则清掉，让子宫从创口露出。
+	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
+	if not fist_on:
+		if abdomen_wall_is_open():
+			_uter_belly = Vector4.ZERO
+			_uter_belly_lean = Vector2.ZERO
+		_push_uterus_belly_to_skin()
 	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
 	for m in _all_mats:
 		if m in _skin_mats:
@@ -4605,7 +4762,6 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
 		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
 		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
-	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	for m in _organ_mats:
 		m.set_shader_parameter("organ_contain", 1 if fist_on else 0)
 		m.set_shader_parameter("fist_bulge", fb[0])

@@ -61,6 +61,16 @@ var _ball_box: VBoxContainer
 var _prolapse_label: Label   # 0.4.12 子宫脱垂等级
 var _ball_slider: HSlider
 var _ball_value: Label
+var _btn_precision: Button
+var _precision_box: VBoxContainer
+var _precision_ap: HSlider
+var _precision_ap_val: Label
+var _precision_lr: HSlider
+var _precision_lr_val: Label
+var _precision_depth: HSlider
+var _precision_depth_val: Label
+var _btn_angle_lock: Button
+var _precision_syncing := false
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
 var _panel_camera: PanelContainer
@@ -2870,6 +2880,7 @@ func _process(_delta: float) -> void:
 	_refresh_possess_aim(_delta)
 	_refresh_bed_actions()
 	_tick_prolapse_label()
+	_sync_precision_sliders()
 	if _panel_interact and _panel_interact.visible:
 		_refresh_interact_actions()
 	# 模式由任何途径改变（Tab / 按钮 / 脚本）都刷新状态栏
@@ -4882,6 +4893,38 @@ func _build_vagina_ui(root: Control) -> void:
 	_ball_slider.value_changed.connect(_on_ball_diameter)
 	_ball_box.add_child(_ball_slider)
 	root.add_child(_ball_box)
+	_btn_precision = _make_chrome_button("精确控制")
+	_btn_precision.name = "PrecisionControlButton"
+	_btn_precision.toggle_mode = true
+	_btn_precision.visible = false
+	_btn_precision.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_precision.pressed.connect(_on_precision_toggled)
+	root.add_child(_btn_precision)
+	_precision_box = VBoxContainer.new()
+	_precision_box.name = "PrecisionControlBox"
+	_precision_box.visible = false
+	_precision_box.add_theme_constant_override("separation", 4)
+	_precision_box.mouse_filter = Control.MOUSE_FILTER_STOP
+	var ap_row := _precision_slider_row("前后角度", -10.0, 45.0, 0.5, 0.0)
+	_precision_ap = ap_row[0]
+	_precision_ap_val = ap_row[1]
+	_precision_ap.value_changed.connect(_on_precision_ap)
+	var lr_row := _precision_slider_row("左右角度", -10.0, 10.0, 0.5, 0.0)
+	_precision_lr = lr_row[0]
+	_precision_lr_val = lr_row[1]
+	_precision_lr.value_changed.connect(_on_precision_lr)
+	var dp_row := _precision_slider_row("插入深度", -60.0, 280.0, 0.5, 0.0)
+	_precision_depth = dp_row[0]
+	_precision_depth_val = dp_row[1]
+	_precision_depth.value_changed.connect(_on_precision_depth)
+	_btn_angle_lock = _make_chrome_button("插入角度锁定")
+	_btn_angle_lock.name = "InsertionAngleLockButton"
+	_btn_angle_lock.toggle_mode = true
+	_btn_angle_lock.button_pressed = true
+	_btn_angle_lock.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_angle_lock.pressed.connect(_on_angle_lock_toggled)
+	_precision_box.add_child(_btn_angle_lock)
+	root.add_child(_precision_box)
 	_prolapse_label = Label.new()
 	_prolapse_label.name = "ProlapseGradeLabel"
 	_prolapse_label.visible = false
@@ -4891,6 +4934,121 @@ func _build_vagina_ui(root: Control) -> void:
 	_prolapse_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_prolapse_label)
 	_bind_vagina()
+
+
+func _precision_slider_row(label: String, lo: float, hi: float, step: float, value: float) -> Array:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	row.add_child(l)
+	var vl := Label.new()
+	vl.text = "%.1f" % value
+	vl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	row.add_child(vl)
+	_precision_box.add_child(row)
+	var sl := HSlider.new()
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.step = step
+	sl.value = value
+	sl.custom_minimum_size = Vector2(240, 22)
+	sl.mouse_filter = Control.MOUSE_FILTER_STOP
+	_precision_box.add_child(sl)
+	return [sl, vl]
+
+
+func _ball_rod_ctl() -> Node:
+	var vm := _vagina()
+	if vm and vm.has_method("tool_controller") and str(vm.call("current_tool")) == "ball_rod":
+		return vm.call("tool_controller")
+	return null
+
+
+func _on_precision_toggled() -> void:
+	var ctl := _ball_rod_ctl()
+	var on := _btn_precision.button_pressed if _btn_precision else false
+	if ctl and ctl.has_method("set_precision_mode"):
+		ctl.call("set_precision_mode", on)
+	if _precision_box:
+		_precision_box.visible = on and ctl != null
+	if on and _btn_angle_lock:
+		_btn_angle_lock.button_pressed = true
+		_style_button(_btn_angle_lock, true)
+	_style_button(_btn_precision, on)
+	_sync_precision_sliders()
+
+
+func _on_angle_lock_toggled() -> void:
+	var ctl := _ball_rod_ctl()
+	var on := _btn_angle_lock.button_pressed if _btn_angle_lock else true
+	if ctl and ctl.has_method("set_angle_lock"):
+		ctl.call("set_angle_lock", on)
+	_style_button(_btn_angle_lock, on)
+
+
+func _on_precision_ap(v: float) -> void:
+	if _precision_syncing:
+		return
+	if _precision_ap_val:
+		_precision_ap_val.text = "%.1f°" % v
+	var ctl := _ball_rod_ctl()
+	if ctl and ctl.has_method("set_tilt_angles"):
+		var lr := deg_to_rad(float(_precision_lr.value)) if _precision_lr else 0.0
+		ctl.call("set_tilt_angles", deg_to_rad(v), lr)
+
+
+func _on_precision_lr(v: float) -> void:
+	if _precision_syncing:
+		return
+	if _precision_lr_val:
+		_precision_lr_val.text = "%.1f°" % v
+	var ctl := _ball_rod_ctl()
+	if ctl and ctl.has_method("set_tilt_angles"):
+		var ap := deg_to_rad(float(_precision_ap.value)) if _precision_ap else 0.0
+		ctl.call("set_tilt_angles", ap, deg_to_rad(v))
+
+
+func _on_precision_depth(v: float) -> void:
+	if _precision_syncing:
+		return
+	if _precision_depth_val:
+		_precision_depth_val.text = "%.1f mm" % v
+	var ctl := _ball_rod_ctl()
+	if ctl and ctl.has_method("set_precision_depth"):
+		ctl.call("set_precision_depth", v * 0.001)
+
+
+func _sync_precision_sliders() -> void:
+	if _precision_box == null or not _precision_box.visible:
+		return
+	var ctl := _ball_rod_ctl()
+	if ctl == null:
+		return
+	_precision_syncing = true
+	var ap := rad_to_deg(float(ctl.call("rod_tilt_ap")) if ctl.has_method("rod_tilt_ap") else 0.0)
+	var lr := rad_to_deg(float(ctl.call("rod_tilt_lr")) if ctl.has_method("rod_tilt_lr") else 0.0)
+	var dep := float(ctl.get("depth")) * 1000.0
+	if _precision_ap and absf(_precision_ap.value - ap) > 0.2:
+		_precision_ap.set_value_no_signal(ap)
+	if _precision_ap_val:
+		_precision_ap_val.text = "%.1f°" % ap
+	if _precision_lr and absf(_precision_lr.value - lr) > 0.2:
+		_precision_lr.set_value_no_signal(lr)
+	if _precision_lr_val:
+		_precision_lr_val.text = "%.1f°" % lr
+	if _precision_depth and absf(_precision_depth.value - dep) > 0.4:
+		_precision_depth.set_value_no_signal(dep)
+	if _precision_depth_val:
+		_precision_depth_val.text = "%.1f mm" % dep
+	if _btn_angle_lock and ctl:
+		var locked := bool(ctl.get("angle_lock")) if "angle_lock" in ctl else true
+		if _btn_angle_lock.button_pressed != locked:
+			_btn_angle_lock.set_pressed_no_signal(locked)
+		_style_button(_btn_angle_lock, locked)
+	_precision_syncing = false
 
 
 func _bind_vagina() -> void:
@@ -4993,6 +5151,10 @@ func _refresh_vagina_ui() -> void:
 			_btn_spec_remove.visible = false
 		if _ball_box:
 			_ball_box.visible = false
+		if _btn_precision:
+			_btn_precision.visible = false
+		if _precision_box:
+			_precision_box.visible = false
 		if _prolapse_label:
 			_prolapse_label.visible = false
 		return
@@ -5063,6 +5225,29 @@ func _refresh_vagina_ui() -> void:
 				_ball_slider.set_value_no_signal(mm)
 			if _ball_value:
 				_ball_value.text = "%.0f mm" % mm
+		var prec_y := bar_yb + (52.0 if touch_ui else 44.0)
+		if _btn_precision:
+			_btn_precision.visible = tool == "ball_rod"
+			_btn_precision.position = Vector2(sl, prec_y)
+			_btn_precision.custom_minimum_size = Vector2(140, 40) if touch_ui else Vector2(120, 32)
+			var pon := ctl != null and bool(ctl.get("precision_mode")) if ctl and "precision_mode" in ctl else false
+			_btn_precision.set_pressed_no_signal(pon)
+			_style_button(_btn_precision, pon)
+		if _precision_box:
+			_precision_box.visible = tool == "ball_rod" and ctl != null and bool(ctl.get("precision_mode")) if ctl and "precision_mode" in ctl else false
+			_precision_box.position = Vector2(sl, prec_y + (48.0 if touch_ui else 40.0))
+			if touch_ui:
+				if _precision_ap:
+					_precision_ap.custom_minimum_size = Vector2(280, 32)
+				if _precision_lr:
+					_precision_lr.custom_minimum_size = Vector2(280, 32)
+				if _precision_depth:
+					_precision_depth.custom_minimum_size = Vector2(280, 32)
+			_sync_precision_sliders()
+	elif _btn_precision:
+		_btn_precision.visible = false
+		if _precision_box:
+			_precision_box.visible = false
 	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))
 
 

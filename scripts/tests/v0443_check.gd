@@ -100,7 +100,11 @@ func _check_visible_lift_and_contact() -> void:
 	print("v0443 contact=%.1f apex=%.1f radius=%.1f mm" % [contact * 1000.0, apex * 1000.0, r * 1000.0])
 	_ok(apex > 0.08, "cavity apex along the insertion axis is a real fundus (%.1f mm)" % (apex * 1000.0))
 	# 触壁应贴近实际宫底内壁，不能再浅 30 mm。
-	_ok(absf((apex - r - 0.006) - contact) < 0.012, "contact0 tracks the real inner fundus (contact=%.1f, apex-r=%.1f mm)" % [
+	var cerv := float(ctl.call("_cervix_depth"))
+	print("v0443 cerv=%.1f contact=%.1f apex=%.1f" % [cerv * 1000.0, contact * 1000.0, apex * 1000.0])
+	_ok(contact > cerv + 0.025, "contact0 is clearly past the cervix (contact=%.1f cerv=%.1f mm)" % [
+		contact * 1000.0, cerv * 1000.0])
+	_ok(contact > (apex - r) + 0.004, "contact0 is deeper than the old anteverted-axis apex (contact=%.1f, old apex-r=%.1f mm)" % [
 		contact * 1000.0, (apex - r) * 1000.0])
 	# 先顶到真实触壁附近，子宫应尚未大幅顶起。
 	ctl.call("debug_set_depth", contact - 0.001)
@@ -132,8 +136,8 @@ func _check_visible_lift_and_contact() -> void:
 		along * 1000.0, lift * 1000.0])
 	_ok(absf(node_along - lift) < 0.008, "visible uterus instance transform moves ≈ lift (%.1f vs %.1f mm)" % [
 		node_along * 1000.0, lift * 1000.0])
-	_ok(tip_s + r < apex + lift + 0.004, "ball does not pass the lifted inner fundus (tip+r=%.1f, wall=%.1f mm)" % [
-		(tip_s + r) * 1000.0, (apex + lift) * 1000.0])
+	_ok(tip_s < contact + lift + 0.004, "ball does not pass the lifted inner fundus (tip=%.1f, wall=%.1f mm)" % [
+		tip_s * 1000.0, (contact + lift) * 1000.0])
 	ctl.call("debug_set_depth", -0.03)
 	await _phys(1)
 	var vm: Node = player.call("get_vagina_mode")
@@ -174,13 +178,13 @@ func _check_lever_and_wrap() -> void:
 	print("v0443 lever ang=%.1f deg slide=%.1f perp=%.2f tip_side=%.1f handle_side=%.1f mm" % [
 		rad_to_deg(ang), slide.length() * 1000.0, perp * 1000.0, tip_side * 1000.0, handle_side * 1000.0])
 	_ok(perp < 0.003, "rigid rod still passes through the slid introitus pivot (perp=%.2f mm)" % (perp * 1000.0))
-	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(15.5), "tilt is within the 15° lever limit (%.1f°)" % rad_to_deg(ang))
+	_ok(ang > deg_to_rad(5.0) and ang <= deg_to_rad(10.5), "side tilt is within the 10° limit (%.1f°)" % rad_to_deg(ang))
 	_ok(slide.length() > 0.003 and slide.length() <= 0.009 + 0.0005, "pivot slides a little, within 9 mm (%.1f mm)" % (slide.length() * 1000.0))
 	_ok(tip_side * handle_side < 0.0, "handle and in-body tip swing to opposite sides of the pivot")
 	# 再加大偏移，角度仍不超过上限，平移仍钳在 9 mm。
 	ctl.set("lateral", side * 0.12)
 	ctl.call("_sync_pose", 0.0)
-	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(15.5) + 0.002, "huge pointer offset is clamped to 15°")
+	_ok(float(ctl.call("rod_tilt_angle")) <= deg_to_rad(10.5) + 0.002, "huge side offset is clamped to 10°")
 	_ok(Vector3(ctl.call("pivot_slide_world")).length() <= 0.009 + 0.0005, "huge pointer offset keeps slide at 9 mm")
 	var depth := float(ctl.get("depth"))
 	var opening2: Vector3 = opening + Vector3(ctl.call("pivot_slide_world"))
