@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0443_check.gd"
-## 0.4.31：宫颈突破后才顶升、宫体拉直到杆轴、非对称摆角、腹壁鼓包、精确控制。
+## 0.4.32：宫颈突破后才顶升、宫体拉直到杆轴、非对称摆角（腹壁 55°）、腹壁鼓包、精确控制。
 ##   godot --headless --path . -s res://scripts/tests/v0445_check.gd
 
 func _run() -> void:
@@ -111,12 +111,12 @@ func _check_asymmetric_angles() -> void:
 	if right.length_squared() < 1e-8:
 		right = rest.cross(Vector3.RIGHT)
 	right = right.normalized()
-	# 向腹壁：超过 45° 的偏移应钳在 45°。
+	# 向腹壁：超过 55° 的偏移应钳在 55°。
 	ctl.call("set_tilt_angles", deg_to_rad(60.0), 0.0)
 	await _phys(1)
 	var ap := float(ctl.call("rod_tilt_ap"))
 	print("v0445 ant tilt=%.1f deg" % rad_to_deg(ap))
-	_ok(ap > deg_to_rad(40.0) and ap <= deg_to_rad(45.0) + 0.003, "anterior tilt clamps to 45° (%.1f°)" % rad_to_deg(ap))
+	_ok(ap > deg_to_rad(50.0) and ap <= deg_to_rad(55.0) + 0.003, "anterior tilt clamps to 55° (%.1f°)" % rad_to_deg(ap))
 	# 向背部：10°。
 	ctl.call("set_tilt_angles", deg_to_rad(-40.0), 0.0)
 	await _phys(1)
@@ -129,7 +129,7 @@ func _check_asymmetric_angles() -> void:
 	var lr := float(ctl.call("rod_tilt_lr"))
 	print("v0445 lr tilt=%.1f deg" % rad_to_deg(lr))
 	_ok(absf(absf(lr) - deg_to_rad(10.0)) < 0.004, "left/right tilt clamps to 10° (%.1f°)" % rad_to_deg(lr))
-	# 真实侧向输入（向腹壁的大偏移）也应钳在 45° 以内，向侧则 10°。
+	# 真实侧向输入（向腹壁的大偏移）也应钳在 55° 以内，向侧则 10°。
 	ctl.set("lateral", ant * 0.20)
 	ctl.call("_sync_pose", 0.0)
 	ctl.call("_apply_deform")
@@ -137,8 +137,8 @@ func _check_asymmetric_angles() -> void:
 	var ap2 := float(ctl.call("rod_tilt_ap"))
 	var ang := float(ctl.call("rod_tilt_angle"))
 	print("v0445 real anterior drag ap=%.1f ang=%.1f" % [rad_to_deg(ap2), rad_to_deg(ang)])
-	_ok(ap2 > deg_to_rad(20.0) and ap2 <= deg_to_rad(45.0) + 0.004, "real anterior drag is allowed up to 45° (%.1f°)" % rad_to_deg(ap2))
-	_ok(ang <= deg_to_rad(45.0) + 0.004, "total tilt stays within the anterior cap (%.1f°)" % rad_to_deg(ang))
+	_ok(ap2 > deg_to_rad(20.0) and ap2 <= deg_to_rad(55.0) + 0.004, "real anterior drag is allowed up to 55° (%.1f°)" % rad_to_deg(ap2))
+	_ok(ang <= deg_to_rad(55.0) + 0.004, "total tilt stays within the anterior cap (%.1f°)" % rad_to_deg(ang))
 	ctl.set("lateral", -ant * 0.20)
 	ctl.call("_sync_pose", 0.0)
 	await _phys(1)
@@ -169,6 +169,8 @@ func _check_belly_bulge_and_cut() -> void:
 	ctl.call("debug_set_depth", contact + 0.040)
 	if ctl.has_method("_update_fundus_lift"):
 		ctl.call("_update_fundus_lift", contact + 0.040, 0.25)
+	if ctl.has_method("set_tilt_angles"):
+		ctl.call("set_tilt_angles", deg_to_rad(35.0), 0.0)
 	ctl.call("_sync_pose", 0.0)
 	ctl.call("_apply_deform")
 	await _phys(3)
@@ -176,8 +178,16 @@ func _check_belly_bulge_and_cut() -> void:
 	print("v0445 bulge intact over=%.1f on=%.1f open=%s" % [
 		float(b0.get("over", 0.0)) * 1000.0, float(b0.get("on", 0.0)), b0.get("open_wall")])
 	_ok(not bool(b0.get("open_wall", true)), "abdominal wall is intact before surgery")
-	_ok(float(b0.get("over", 0.0)) > 0.008 and float(b0.get("on", 0.0)) > 0.5, "intact wall shows a belly bulge uniform on the visible skin (over=%.1f mm)" % (
-		float(b0.get("over", 0.0)) * 1000.0))
+	# 鼓包必须来自可见宫体相对腹壁的真实突出量，不能再用 lift×0.9 造一个偏高的鼓包。
+	var over0 := float(b0.get("over", 0.0))
+	_ok(over0 < 0.20, "intact-wall bulge is not the old lift×0.9 formula (over=%.1f mm)" % (over0 * 1000.0))
+	if org.has_method("apply_uterus_belly_from_visible"):
+		var app0: Dictionary = org.call("apply_uterus_belly_from_visible")
+		var prot0 := float(app0.get("protrude", 0.0))
+		if prot0 + 0.008 > 0.003:
+			_ok(over0 > 0.006 and float(b0.get("on", 0.0)) > 0.5, "protruding fundus raises a belly bulge (over=%.1f mm)" % (over0 * 1000.0))
+		else:
+			_ok(over0 < 0.001 or float(b0.get("on", 0.0)) < 0.5, "no fake bulge while the uterus is still inside the intact wall (over=%.1f mm, protrude=%.1f)" % [over0 * 1000.0, prot0 * 1000.0])
 	# 手术切开后鼓包必须关掉。
 	var vm: Node = player.call("get_vagina_mode")
 	if vm and bool(vm.call("is_active")):
@@ -201,6 +211,8 @@ func _check_belly_bulge_and_cut() -> void:
 		ctl.call("debug_set_depth", contact + 0.040)
 		if ctl.has_method("_update_fundus_lift"):
 			ctl.call("_update_fundus_lift", contact + 0.040, 0.25)
+		if ctl.has_method("set_tilt_angles"):
+			ctl.call("set_tilt_angles", deg_to_rad(35.0), 0.0)
 		ctl.call("_sync_pose", 0.0)
 		ctl.call("_apply_deform")
 		await _phys(3)

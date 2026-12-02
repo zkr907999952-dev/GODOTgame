@@ -13,7 +13,7 @@ const DIAMETER_MAX := 0.032
 const DIAMETER_DEFAULT := 0.020
 const SHAFT_RADIUS := 0.004
 const SHAFT_CLEARANCE := 0.0065  # 杆半径 + 2.5 mm，管壁始终包住杆
-const MAX_TILT_ANT := 0.7853981633974483  # 45°，向腹壁
+const MAX_TILT_ANT := 0.9599310885968813  # 55°，向腹壁
 const MAX_TILT_POST := 0.17453292519943295  # 10°，向背部
 const MAX_TILT_LAT := 0.17453292519943295  # 10°，左右
 const MAX_SLIDE := 0.009  # 9 mm，支点/外口允许的侧向平移
@@ -512,8 +512,38 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 	_fundus_lift = lerpf(_fundus_lift, want, k)
 	if _fundus_lift < 1e-5:
 		_fundus_lift = 0.0
+	# 先把可见宫体实例移到本帧的顶升位置，再按已位移的宫腔内壁钳制球深，避免用上一帧未顶起的壁把深度打回去。
+	if organs:
+		if _fundus_lift > 1e-5 and organs.has_method("set_fundus_lift"):
+			var opening_ab := Vector3.ZERO
+			var cerv_ab := Vector3.ZERO
+			var axis_ab := Vector3(0, 1, 0)
+			var canal: Dictionary = organs.call("canal_rest") if organs.has_method("canal_rest") else {}
+			if canal.is_empty() and organs.has_method("vagina_canal"):
+				canal = organs.call("vagina_canal")
+			opening_ab = canal.get("opening_ab", opening_ab)
+			cerv_ab = canal.get("cervix_ab", cerv_ab)
+			var xf: Transform3D = organs.get("_frame") if organs.get("_frame") != null else Transform3D.IDENTITY
+			var rod_ab: Vector3 = xf.basis.inverse() * rod_axis_world()
+			if rod_ab.length_squared() > 1e-10:
+				axis_ab = rod_ab.normalized()
+			else:
+				axis_ab = canal.get("axis_ab", axis_ab)
+			organs.call("set_fundus_lift", _fundus_lift, opening_ab, cerv_ab, axis_ab)
+		elif organs.has_method("clear_fundus_lift"):
+			organs.call("clear_fundus_lift")
 	if _in_uterine_cavity():
 		var wall_d := contact0 + _fundus_lift
+		if organs and organs.has_method("cavity_fundus_along_world"):
+			var lifted_wall := float(organs.call("cavity_fundus_along_world", _opening_world() + pivot_slide_world(), rod_axis_world(), true))
+			if lifted_wall > 0.04:
+				var wall_t := 0.0035
+				if organs.get("meta") is Dictionary and (organs.meta as Dictionary).has("uterus_cavity"):
+					var uc = organs.meta["uterus_cavity"]
+					if uc is Dictionary:
+						wall_t = maxf(float(uc.get("wall_m", wall_t)), 0.003)
+				wall_d = minf(wall_d, lifted_wall - wall_t - radius() - 0.003)
+				wall_d = maxf(wall_d, contact0)
 		if depth > wall_d:
 			depth = wall_d
 			_clamp_reason = "宫底+顶升"
@@ -523,22 +553,6 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 			_clamp_reason = "无" if desired <= contact0 else "待顶升"
 	elif not through_cervix:
 		_clamp_reason = "未过宫颈"
-	if organs == null:
-		return
-	if _fundus_lift > 1e-5 and organs.has_method("set_fundus_lift"):
-		var opening_ab := Vector3.ZERO
-		var cerv_ab := Vector3.ZERO
-		var axis_ab := Vector3(0, 1, 0)
-		# 只用休息通道，避免 vagina_canal() 再走蒙皮拟合，也避免悬挂残留轴。
-		var canal: Dictionary = organs.call("canal_rest") if organs.has_method("canal_rest") else {}
-		if canal.is_empty() and organs.has_method("vagina_canal"):
-			canal = organs.call("vagina_canal")
-		opening_ab = canal.get("opening_ab", opening_ab)
-		cerv_ab = canal.get("cervix_ab", cerv_ab)
-		axis_ab = canal.get("axis_ab", axis_ab)
-		organs.call("set_fundus_lift", _fundus_lift, opening_ab, cerv_ab, axis_ab)
-	elif organs.has_method("clear_fundus_lift"):
-		organs.call("clear_fundus_lift")
 
 
 func debug_add_pressure(p: float) -> void:
@@ -1125,7 +1139,7 @@ func _sync_pose(dt: float) -> void:
 	if _link_reeling():
 		_update_bent_shaft()
 		return
-	# 0.4.31：支点可小幅平移（MAX_SLIDE），摆角向腹壁 45°、向背 10°、左右 10°。杆始终刚直。
+	# 0.4.32：支点可小幅平移（MAX_SLIDE），摆角向腹壁 55°、向背 10°、左右 10°。杆始终刚直。
 	if lateral.distance_squared_to(_lat_applied) > 1e-16:
 		_tilts_from_input = false
 	if not _tilts_from_input and not (precision_mode and angle_lock and dragging):
@@ -1179,7 +1193,10 @@ func _apply_deform() -> void:
 		_straighten = 0.0
 		_fundus_lift = 0.0
 		return
-	var canal: Dictionary = organs.call("vagina_canal")
+	# 杆的支点是休息外口；跟随/扩张也必须用休息通道，不能用蒙皮拟合外口，否则平移时会偏出二十多毫米。
+	var canal: Dictionary = organs.call("canal_rest") if organs.has_method("canal_rest") else {}
+	if canal.is_empty() and organs.has_method("vagina_canal"):
+		canal = organs.call("vagina_canal")
 	if canal.is_empty():
 		return
 	var opening_ab: Vector3 = canal.get("opening_ab", Vector3.ZERO)
@@ -1206,9 +1223,9 @@ func _apply_deform() -> void:
 	var slide_w := pivot_slide_world()
 	var lat_ab: Vector3 = xf0.basis.inverse() * slide_w
 	lat_ab = lat_ab - rest_ab * lat_ab.dot(rest_ab)
-	# 跟随场：外口跟着支点平移，再从新支点沿杆偏到杆轴。
+	# 跟随场：休息外口为原点，follow_lat 带走外口平移，杆尖位移含平移+倾斜。
 	var tip_s := maxf(depth, 0.01)
-	var follow_off := (rod_ab - rest_ab) * tip_s
+	var follow_off := lat_ab + (rod_ab - rest_ab) * tip_s
 	var follow_open := opening_ab + lat_ab
 	if organs.has_method("set_canal_dilate"):
 		var res := residual + cervix_pulse * 0.45
@@ -1240,7 +1257,7 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv if through_cervix else 0.0
 		_straighten = 0.0
 		_fundus_lift = 0.0
-		_push_canal_follow(follow_open, rest_ab, follow_off, mixv)
+		_push_canal_follow(opening_ab, rest_ab, follow_off, mixv, lat_ab)
 		return
 	# 进入宫腔后撑开子宫和 UterusCavity。
 	uterus_distend = 0.0
@@ -1258,18 +1275,18 @@ func _apply_deform() -> void:
 		uterus_distend = r * mixv
 	elif organs.has_method("clear_uterus_ball"):
 		organs.call("clear_uterus_ball")
-	_push_canal_follow(follow_open, rest_ab, follow_off, mixv)
+	_push_canal_follow(opening_ab, rest_ab, follow_off, mixv, lat_ab)
 	_apply_stir_and_straighten(opening_ab, axis_ab, cerv_s, r, mixv, lat_ab)
 	_update_belly_bulge()
 
 
-func _push_canal_follow(opening_ab: Vector3, rest_ab: Vector3, follow_off: Vector3, mixv: float) -> void:
+func _push_canal_follow(opening_ab: Vector3, rest_ab: Vector3, follow_off: Vector3, mixv: float, lat_ab: Vector3 = Vector3.ZERO) -> void:
 	if organs == null or not organs.has_method("set_canal_follow"):
 		return
-	# follow_off 已按 tip_s = max(depth, 0.01) 计算：(rod-rest)*tip_s。这里必须用同一个 tip_s。
+	# follow_off = lat + (rod-rest)*tip_s，opening_ab 为休息外口。
 	var tip_s := maxf(depth, 0.01)
-	if mixv > 0.05 and follow_off.length_squared() > 1e-12 and depth > -radius() * 0.4:
-		organs.call("set_canal_follow", follow_off, opening_ab, rest_ab, tip_s)
+	if mixv > 0.05 and depth > -radius() * 0.4 and (follow_off.length_squared() > 1e-12 or lat_ab.length_squared() > 1e-12):
+		organs.call("set_canal_follow", follow_off, opening_ab, rest_ab, tip_s, lat_ab)
 	elif organs.has_method("clear_canal_follow"):
 		organs.call("clear_canal_follow")
 
@@ -1344,25 +1361,18 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 
 
 func _update_belly_bulge() -> void:
-	if organs == null or not organs.has_method("set_uterus_belly_bulge"):
+	if organs == null:
 		return
 	if organs.has_method("abdomen_wall_is_open") and bool(organs.call("abdomen_wall_is_open")):
-		organs.call("clear_uterus_belly_bulge")
-		return
-	# 完整腹壁：顶升或向前腹壁推时，用拳交同一套皮肤鼓包包住突出的宫底。
-	var over := 0.0
-	if _fundus_lift > 0.002:
-		over += _fundus_lift * 0.9
-	if _tilt_ap > 0.02:
-		over += sin(_tilt_ap) * 0.055
-	if over < 0.003:
 		if organs.has_method("clear_uterus_belly_bulge"):
 			organs.call("clear_uterus_belly_bulge")
 		return
-	var xf: Transform3D = organs.get("_frame") if organs.get("_frame") != null else Transform3D.IDENTITY
-	var fund := _cervix_world() + rod_axis_world() * (_uterus_rest_len() + _fundus_lift)
-	var fund_ab: Vector3 = xf.affine_inverse() * fund
-	organs.call("set_uterus_belly_bulge", over, Vector2(fund_ab.x, fund_ab.y), Vector2(clampf(_tilt_lr, -0.4, 0.4), clampf(_tilt_ap, -0.2, 0.6)))
+	# 完整腹壁：鼓包位置和高度取可见宫底/宫体的世界坐标，紧包突出的子宫。
+	if organs.has_method("apply_uterus_belly_from_visible"):
+		organs.call("apply_uterus_belly_from_visible")
+		return
+	if organs.has_method("clear_uterus_belly_bulge"):
+		organs.call("clear_uterus_belly_bulge")
 
 
 func _uterus_rest_len() -> float:

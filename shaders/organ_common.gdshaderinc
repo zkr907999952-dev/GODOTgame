@@ -632,7 +632,7 @@ vec3 canal_stretch(vec3 p) {
 	t = t * t * (3.0 - 2.0 * t);
 	vec3 mid = canal_open_rest + axis * (dot(p - canal_open_rest, axis) / len2);
 	float rad = length(p - mid);
-	float rw = 1.0 - smoothstep(0.018, 0.038, rad);
+	float rw = 1.0 - smoothstep(0.055, 0.110, rad);
 	if (rw <= 1e-5) return vec3(0.0);
 	return (canal_os_now - canal_os_rest) * t * rw * canal_stretch_on;
 }
@@ -707,12 +707,14 @@ uniform vec4 stir_p = vec4(0.0);
 uniform vec4 follow_o = vec4(0.0);
 uniform vec3 follow_ax = vec3(0.0);
 uniform vec3 follow_off = vec3(0.0);
+uniform vec3 follow_lat = vec3(0.0);
 
 vec3 canal_follow_offset(vec3 p) {
-	// 0.4.28：杠杆——follow_ax 为休息轴，follow_off 为杆尖处相对休息轴的位移。
-	// 外口（s=0）不动，偏移沿深度线性增加到杆尖，通道始终包住过支点的直杆。
+	// 0.4.32：follow_o = 休息外口，follow_lat = 外口平移，follow_off = 杆尖处相对休息轴的位移（含平移）。
+	// 偏移从外口的 follow_lat 线性过渡到杆尖的 follow_off，通道跟着平移并包住倾斜的直杆。
 	float tip = follow_o.w;
-	if (tip <= 1e-5 || dot(follow_off, follow_off) < 1e-12) return vec3(0.0);
+	if (tip <= 1e-5) return vec3(0.0);
+	if (dot(follow_off, follow_off) < 1e-12 && dot(follow_lat, follow_lat) < 1e-12) return vec3(0.0);
 	vec3 ax = follow_ax;
 	float al = length(ax);
 	if (al < 1e-5) return vec3(0.0);
@@ -733,7 +735,7 @@ vec3 canal_follow_offset(vec3 p) {
 	vec3 mid = follow_o.xyz + ax * clamp(s, 0.0, tip);
 	float rad = length(p - mid);
 	float rw = 1.0 - smoothstep(0.090, 0.170, rad);
-	return follow_off * u * rw;
+	return mix(follow_lat, follow_off, u) * rw;
 }
 
 vec3 canal_stir_offset(vec3 p) {

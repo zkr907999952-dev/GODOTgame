@@ -1099,7 +1099,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall", "shell_classify",
 		"dilate_s01", "dilate_sh",
 		"stir_off", "stir_p",
-		"follow_o", "follow_ax", "follow_off",
+		"follow_o", "follow_ax", "follow_off", "follow_lat",
 		"cervix_os", "cervix_ax", "cervix_p",
 		"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len",
 		"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
@@ -1124,7 +1124,8 @@ func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderM
 	if is_instance_valid(srcn) and srcn is MeshInstance3D and (srcn as MeshInstance3D).material_override is ShaderMaterial:
 		var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
 		for key2 in ["uter_ball", "uter_ball_p", "uterus_ball_axis", "shell_wall",
-				"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab"]:
+				"fundus_lift", "fundus_lift_rigid", "fundus_open_ab", "fundus_cerv_ab", "fundus_axis_ab",
+				"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_str_len"]:
 			var v2 = own.get_shader_parameter(key2)
 			if v2 != null:
 				cut.set_shader_parameter(key2, v2)

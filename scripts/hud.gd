@@ -4905,7 +4905,7 @@ func _build_vagina_ui(root: Control) -> void:
 	_precision_box.visible = false
 	_precision_box.add_theme_constant_override("separation", 4)
 	_precision_box.mouse_filter = Control.MOUSE_FILTER_STOP
-	var ap_row := _precision_slider_row("前后角度", -10.0, 45.0, 0.5, 0.0)
+	var ap_row := _precision_slider_row("前后角度", -10.0, 55.0, 0.5, 0.0)
 	_precision_ap = ap_row[0]
 	_precision_ap_val = ap_row[1]
 	_precision_ap.value_changed.connect(_on_precision_ap)
