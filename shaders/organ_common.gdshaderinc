@@ -923,7 +923,8 @@ vec3 viscera_uterus_push(vec3 p) {
 	}
 	if (dist < want) {
 		// 只沿径向推到胶囊表面。轴向附加会把已经在面上的点再送回囊内。
-		return nrm * (want - dist) * viscera_k.x;
+		// 0.4.36：囊内始终推满（不穿模）；viscera_k.x 只调囊外的顶开/拉扯带。
+		return nrm * (want - dist);
 	}
 	float soft = want + 0.016;
 	if (dist < soft) {

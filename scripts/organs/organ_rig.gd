@@ -952,36 +952,44 @@ func uterus_straighten() -> float:
 
 
 func uterus_rest_axis_ab() -> Vector3:
-	var canal: Dictionary = vagina_canal() if has_method("vagina_canal") else {}
-	var cerv: Vector3 = canal.get("cervix_ab", Vector3.ZERO)
-	var far := cerv
-	var best := -1.0
+	# 0.4.36：休息宫轴 = 宫颈 → 可见宫腔（蒙皮后、不含拉直/顶升实例变换）的质心。
+	# 0.4.34/35 用「当前 global_transform × 未蒙皮顶点里离宫颈最远的点」：
+	#  1) 拉直后再量就量到已转过的宫轴，下一帧又按它再转一次，宫体每帧在杆轴附近乱摆
+	#     （宫腔质心沿杆轴跳 ±20 mm），触底深度跟着乱跳，看起来球在宫颈外就把子宫顶高了；
+	#  2) 未蒙皮顶点和画面里的蒙皮宫体不是同一个姿势，最远点又是一侧宫角，杆轴对不上宫腔。
+	_update_frame()
+	var canal: Dictionary = canal_rest()
+	if canal.is_empty():
+		canal = vagina_canal()
+	# 与拉直旋转用同一个支点（宫颈），否则方向对不上。
+	var cerv: Vector3 = _uter_str_pivot if _uter_str_pivot.length_squared() > 1e-12 else canal.get("cervix_ab", Vector3.ZERO)
+	var acc := Vector3.ZERO
 	var n := 0
-	if has_method("viscera_meshes"):
-		var arr: Array = viscera_meshes("uterus")
-		if arr.is_empty():
-			arr = viscera_meshes("uterus_cavity")
-		for mi in arr:
-			if not (mi is MeshInstance3D) or (mi as MeshInstance3D).mesh == null:
-				continue
-			var mesh: Mesh = (mi as MeshInstance3D).mesh
-			if mesh.get_surface_count() < 1:
-				continue
-			var a: Array = mesh.surface_get_arrays(0)
-			if a.is_empty() or a[Mesh.ARRAY_VERTEX] == null:
-				continue
-			var P: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-			var xf: Transform3D = (mi as MeshInstance3D).global_transform
-			var step := maxi(1, P.size() / 120)
-			for i in range(0, P.size(), step):
-				var p_ab: Vector3 = _frame.affine_inverse() * (xf * P[i])
-				var d := p_ab.distance_squared_to(cerv)
-				if d > best:
-					best = d
-					far = p_ab
-				n += 1
-	if n > 0 and best > 1e-6:
-		return (far - cerv).normalized()
+	var arr: Array = viscera_meshes("uterus_cavity")
+	if arr.is_empty():
+		arr = viscera_meshes("uterus")
+	var inv := _frame.affine_inverse()
+	for mi in arr:
+		if not (mi is MeshInstance3D) or (mi as MeshInstance3D).mesh == null:
+			continue
+		var step := maxi(1, _organ_vcount(mi as MeshInstance3D) / 400)
+		var pts := _posed_organ_world_step(mi as MeshInstance3D, false, step)
+		# 不含实例变换的蒙皮顶点 → 乘上休息实例变换（相对骨架），即未拉直/未顶升时画面里的位置。
+		var rest_extra := Transform3D.IDENTITY
+		var rid := (mi as MeshInstance3D).get_instance_id()
+		var par := (mi as MeshInstance3D).get_parent() as Node3D
+		if par != null and par == _skel:
+			var rest_l: Transform3D = _lift_rest_xf.get(rid, (mi as MeshInstance3D).transform)
+			var sg := par.global_transform
+			rest_extra = sg * rest_l * sg.affine_inverse()
+		var m := inv * rest_extra
+		for q in pts:
+			acc += m * q
+			n += 1
+	if n > 0:
+		var cen := acc / float(n)
+		if cen.distance_squared_to(cerv) > 1e-6:
+			return (cen - cerv).normalized()
 	var canal_ax: Vector3 = canal.get("axis_ab", Vector3(0, 1, 0))
 	var up: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
 	var fallback := canal_ax * 0.35 + up * 0.65
@@ -1199,6 +1207,9 @@ func _lifted_uterus_capsule_ab() -> Dictionary:
 	return out
 
 
+const VISCERA_PUSH_K := 0.5
+
+
 func _push_viscera_from_uterus() -> void:
 	_viscera_dirty = true
 	_ensure_flush_node()
@@ -1223,7 +1234,9 @@ func _push_viscera_from_uterus_now() -> void:
 			var ax: Vector3 = cap["ax"]
 			vu = Vector4(c.x, c.y, c.z, float(cap["r"]))
 			vax = Vector4(ax.x, ax.y, ax.z, float(cap["half"]))
-			vk = Vector3(1.0, minf(_fundus_lift * 0.11, 0.009), 0.006)
+			# 0.4.36（t94u）：顶升挤开/拉扯减弱：囊外顶开带强度 0.5、轴向带动减半、外扩边距 6→4 mm；
+			# 囊内仍推到宫体表面，肠管不穿进子宫。
+			vk = Vector3(VISCERA_PUSH_K, minf(_fundus_lift * 0.05, 0.004), 0.004)
 	for mi in organ_meshes:
 		if mi == null or not is_instance_valid(mi):
 			continue
@@ -1233,7 +1246,7 @@ func _push_viscera_from_uterus_now() -> void:
 		var kind := str(mi.get_meta("organ_kind", ""))
 		var follow_ok := _viscera_follow_kind(kind)
 		if not follow_ok:
-			_sanitize_organ_displacement_mat(mat, kind == "vagina")
+			_sanitize_organ_displacement_mat(mat, kind == "vagina", kind == "uterus" or kind == "uterus_cavity")
 			continue
 		if fist_on:
 			# 拳交时内脏只跟随腹壁鼓包（由 belly_follow 写入，断面同一套），不再球形扩张。
@@ -1245,6 +1258,13 @@ func _push_viscera_from_uterus_now() -> void:
 			mat.set_shader_parameter("viscera_u", Vector4.ZERO)
 			mat.set_shader_parameter("viscera_ax", vax)
 			mat.set_shader_parameter("viscera_k", Vector3.ZERO)
+		elif kind == "bladder":
+			# 0.4.36（t94u）：膀胱完全不受子宫顶升影响（不跟顶升鼓包、不被宫体胶囊挤开）。
+			mat.set_shader_parameter("belly_follow", Vector4.ZERO)
+			mat.set_shader_parameter("belly_follow_lean", Vector2.ZERO)
+			mat.set_shader_parameter("viscera_u", Vector4.ZERO)
+			mat.set_shader_parameter("viscera_k", Vector3.ZERO)
+			mat.set_shader_parameter("organ_contain", 0)
 		else:
 			mat.set_shader_parameter("belly_follow", follow)
 			mat.set_shader_parameter("belly_follow_lean", lean)
@@ -1313,7 +1333,7 @@ func viscera_uterus_push_at(p_ab: Vector3, vu: Vector4 = Vector4.ZERO, vax: Vect
 		nrm = er / dist if dist > 1e-5 else ax * signf(along)
 	if dist < want:
 		# 只沿径向推到胶囊表面，与着色器一致。
-		return nrm * (want - dist) * vk.x
+		return nrm * (want - dist)  # 0.4.36：囊内推满，与着色器一致
 	var soft := want + 0.016
 	if dist < soft:
 		var w := 1.0 - smoothstep(want, soft, dist)
@@ -2095,7 +2115,9 @@ func lifted_cervix_world() -> Vector3:
 func _sync_vagina_to_lifted_cervix() -> void:
 	# 阴道顶端跟随已位移的宫颈，用 canal_stretch 每帧写 uniforms，不重建网格。
 	# 手术取出的子宫若已占用这条拉伸，不要抢走。
-	if _fundus_lift <= 1e-5:
+	# 0.4.36：拉直时宫颈被平移到杆轴上（cerv_follow）也要跟，否则阴道顶端和宫颈错开。
+	var follow_moved := _uter_cerv_follow_on and _uter_cerv_follow.length_squared() > 0.0005 * 0.0005
+	if _fundus_lift <= 1e-5 and not follow_moved:
 		if _lift_owns_stretch:
 			clear_canal_stretch()
 			_lift_owns_stretch = false
@@ -3055,8 +3077,9 @@ func _is_uterus_rigid_kind(kind: String, mi: MeshInstance3D = null) -> bool:
 	return bool(mi.get_meta("is_uterus", false)) if mi else false
 
 
-func _sanitize_organ_displacement_mat(mat: ShaderMaterial, vagina_only: bool = false) -> void:
+func _sanitize_organ_displacement_mat(mat: ShaderMaterial, vagina_only: bool = false, keep_ball: bool = false) -> void:
 	# 宫体/附件（或阴道）去掉内脏挤开、腹壁跟随、搅动和拳交鼓包路径。
+	# 0.4.36：宫体/宫腔保留球撑开（keep_ball），可见宫腔比钢球窄，否则球会穿出宫壁。
 	if mat == null:
 		return
 	mat.set_shader_parameter("fist_bulge", Vector4.ZERO)
@@ -3071,8 +3094,9 @@ func _sanitize_organ_displacement_mat(mat: ShaderMaterial, vagina_only: bool = f
 	mat.set_shader_parameter("stir_off", Vector3.ZERO)
 	mat.set_shader_parameter("uter_str", 0.0)
 	mat.set_shader_parameter("fundus_lift", 0.0)
-	mat.set_shader_parameter("uter_ball", Vector4.ZERO)
-	mat.set_shader_parameter("uter_ball_p", Vector4.ZERO)
+	if not keep_ball:
+		mat.set_shader_parameter("uter_ball", Vector4.ZERO)
+		mat.set_shader_parameter("uter_ball_p", Vector4.ZERO)
 	mat.set_shader_parameter("soft_ball", Vector4.ZERO)
 
 
@@ -3092,7 +3116,7 @@ func _sanitize_all_uterus_mats_now() -> void:
 		if kind == "vagina":
 			_sanitize_organ_displacement_mat(mat, true)
 		elif _is_uterus_rigid_kind(kind, mi as MeshInstance3D):
-			_sanitize_organ_displacement_mat(mat, false)
+			_sanitize_organ_displacement_mat(mat, false, kind == "uterus" or kind == "uterus_cavity")
 
 
 func debug_uterus_shader_deform() -> Dictionary:
@@ -3130,8 +3154,17 @@ func debug_uterus_shader_deform() -> Dictionary:
 		out["max_str"] = maxf(float(out["max_str"]), absf(float(mat.get_shader_parameter("uter_str") or 0.0)))
 		out["max_lift"] = maxf(float(out["max_lift"]), absf(float(mat.get_shader_parameter("fundus_lift") or 0.0)))
 		var ub = mat.get_shader_parameter("uter_ball")
+		# 0.4.36：宫体/宫腔保留被球撑开（球必须包在可见宫腔里），单独记；附件仍须为 0。
 		if ub is Vector4:
-			out["max_ball"] = maxf(float(out["max_ball"]), absf((ub as Vector4).w))
+			if kind == "uterus" or kind == "uterus_cavity":
+				out["uterus_ball"] = maxf(float(out.get("uterus_ball", 0.0)), absf((ub as Vector4).w))
+			else:
+				out["max_ball"] = maxf(float(out["max_ball"]), absf((ub as Vector4).w))
+		if kind == "tube" or kind == "ovary":
+			out["adnexa_n"] = int(out.get("adnexa_n", 0)) + 1
+			if not bool(mat.get_shader_parameter("rigid_follow")):
+				out["adnexa_not_rigid"] = int(out.get("adnexa_not_rigid", 0)) + 1
+			out["adnexa_stretch_k"] = maxf(float(out.get("adnexa_stretch_k", 0.0)), absf(float(mat.get_shader_parameter("canal_stretch_k"))))
 		out["live"] = maxf(float(out["live"]), absf(float(mat.get_shader_parameter("uterus_live") or 0.0)))
 	var mx := maxf(float(out["max_fist"]), maxf(float(out["max_follow"]), maxf(float(out["max_viscera"]),
 			maxf(float(out["max_stir"]), maxf(float(out["max_str"]), maxf(float(out["max_lift"]), float(out["max_ball"])))))))
@@ -3166,6 +3199,9 @@ func debug_ball_cavity_enclosure(tip_world: Vector3, radius: float, opening_worl
 	var cav_r := 0.0
 	var min_d := 99.0
 	var n := 0
+	var ns := 0
+	var perp_acc := Vector3.ZERO
+	var slice: Array = []
 	for mi in viscera_meshes("uterus_cavity"):
 		if mi == null or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
 			continue
@@ -3174,25 +3210,35 @@ func debug_ball_cavity_enclosure(tip_world: Vector3, radius: float, opening_worl
 		for i in pts.size():
 			var rel := pts[i] - opening_world
 			var s := rel.dot(ax)
-			var rr := (rel - ax * s).length()
 			if absf(s - tip_along) <= maxf(radius * 1.6, 0.012):
-				cav_r = maxf(cav_r, rr)
+				var perp := rel - ax * s
+				perp_acc += perp
+				slice.append(perp)
+				ns += 1
 			min_d = minf(min_d, pts[i].distance_to(tip_world))
 			n += 1
+	# 0.4.36：宫腔比钢球窄，侧壁由球撑开（着色器 uterus_ball_offset），不再要求球面离所有顶点 ≥ 半径。
+	# 径向：球心要在该截面宫腔中心线附近（≤ 截面平均半径）；轴向：不超过宫底接触深度。
+	var center_off := 0.0
+	if ns > 0:
+		var cmean := perp_acc / float(ns)
+		var racc := 0.0
+		for pv in slice:
+			racc += ((pv as Vector3) - cmean).length()
+		cav_r = racc / float(ns)
+		center_off = (rad - cmean).length()
 	out["n"] = n
 	out["cavity_r"] = cav_r
+	out["center_off"] = center_off
 	out["min_vert_dist"] = min_d
 	var cap := cavity_ball_center_cap(opening_world, ax, radius, true)
 	out["cap"] = cap
-	out["clearance"] = min_d - radius
-	# 间隙：到最近内壁的余量（顶升时应贴住，≤ 1 mm）。
-	if min_d < 90.0:
-		out["gap"] = min_d - radius
+	if cap > 0.0:
+		out["gap"] = cap - tip_along
+	out["clearance"] = float(out["gap"])
 	var along_ok: bool = cap < 0.0 or tip_along <= cap + 0.002
-	var rad_now := float(out["radial"])
-	var rad_ok: bool = cav_r <= 1e-5 or (rad_now + radius <= cav_r + 0.002)
-	var clear_ok: bool = min_d + 1e-4 >= radius - 0.002
-	out["inside"] = n > 8 and along_ok and rad_ok and clear_ok
+	var rad_ok: bool = ns < 4 or center_off <= maxf(cav_r, 0.004)
+	out["inside"] = n > 8 and along_ok and rad_ok
 	out["ok"] = bool(out["inside"])
 	return out
 
@@ -3208,17 +3254,15 @@ func visible_fundus_inner_along(opening_world: Vector3, axis_world: Vector3, inc
 
 
 func cavity_ball_center_cap(opening_world: Vector3, axis_world: Vector3, radius: float, include_instance: bool = true) -> float:
-	# 球心沿杆轴最深可到的位置：任何宫腔顶点到球心的距离不得小于半径。
-	# 比「最深顶点减半径」更紧，能挡住宫底变窄处把球挤出侧壁。
+	# 0.4.36：球心沿杆轴最深可到的位置 = 球前表面碰到「可见宫腔宫底」时的球心深度。
+	# 可见宫腔是一道窄缝（半径 8–12 mm，比 24 mm 钢球还窄），侧壁/宫颈管由球撑开，不能当硬壁：
+	# 0.4.34 的「任何宫腔顶点到球心 ≥ 半径」会被宫颈管顶点卡在宫颈外（约 47 mm，宫颈 51 mm），
+	# 球根本进不了宫腔，触壁又被兜底成「宫颈 + 半径 + 8 mm」，于是球停在宫颈外就开始顶升。
 	if axis_world.length_squared() < 1e-10 or radius <= 1e-6:
 		return -1.0
 	var ax := axis_world.normalized()
 	var r := radius
 	var r2 := r * r
-	var max_s := -1.0e9
-	var cap := 1.0e9
-	var n := 0
-	# 0.4.35：同一宫腔姿态（蒙皮版本 + 实例变换）、同一外口/杆轴/半径时直接复用上次结果。
 	var sig: Array = [opening_world, ax, r, include_instance]
 	var sets: Array = []
 	for mi in viscera_meshes("uterus_cavity"):
@@ -3229,26 +3273,27 @@ func cavity_ball_center_cap(opening_world: Vector3, axis_world: Vector3, radius:
 		sig.append(_skin_last_sig)
 	if sig == _cap_memo_key:
 		return _cap_memo_val
+	# 可见宫腔沿杆轴是一条半径 7–9 mm 的细管，顶端在宫底处向两侧宫角张开；轴线上没有顶点，
+	# 球-面最近点只会落在侧壁上。所以宫底取「离轴 2.5r 以内宫腔最深的顶点深度」，
+	# 球前表面顶到这里时球心深度 = 宫底 - r。
+	var max_s := -1.0e9
+	var apex_s := -1.0e9
+	var core2 := r2 * 6.25
+	var n := 0
 	for pts_v in sets:
 		var pts: PackedVector3Array = pts_v
 		for i in pts.size():
 			var rel: Vector3 = pts[i] - opening_world
 			var s := rel.dot(ax)
-			var rho2 := rel.length_squared() - s * s
-			if rho2 < 0.0:
-				rho2 = 0.0
 			max_s = maxf(max_s, s)
-			if rho2 < r2:
-				var room := sqrt(r2 - rho2)
-				cap = minf(cap, s - room)
 			n += 1
+			if s <= apex_s:
+				continue
+			if maxf(rel.length_squared() - s * s, 0.0) < core2:
+				apex_s = s
 	var res := -1.0
-	if n < 8 or max_s < 0.04:
-		res = -1.0
-	elif cap > 1.0e8:
-		res = max_s - r
-	else:
-		res = minf(max_s - r, cap)
+	if n >= 8 and max_s >= 0.04:
+		res = (apex_s if apex_s > -1.0e8 else max_s) - r
 	_cap_memo_key = sig
 	_cap_memo_val = res
 	return res
@@ -6596,6 +6641,9 @@ func _build_organs() -> bool:
 		mi.set_meta("organ_kind", kind)
 		if kind == "uterus" or kind == "tube":
 			mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
+		# 0.4.36：附件刚体随宫体；阴道顶端拉伸只给阴道。
+		mat.set_shader_parameter("rigid_follow", kind == "tube" or kind == "ovary")
+		mat.set_shader_parameter("canal_stretch_k", 1.0 if kind == "vagina" else 0.0)
 		if kind == "tube" or kind == "ovary":
 			var va_s: PackedVector3Array = e["mesh"].surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 			var cx := 0.0

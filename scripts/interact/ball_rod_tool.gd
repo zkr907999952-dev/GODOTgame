@@ -85,6 +85,8 @@ var angle_lock := true
 var _tilt_ap := 0.0  # 弧度，+ 向腹壁，- 向背部
 var _tilt_lr := 0.0  # 弧度，+ 向模型右侧
 var _pivot_slide := Vector3.ZERO
+## 0.4.36：插入点（阴道口支点）是否允许平移。默认关闭：只绕外口转角度，不平移。
+var pivot_move_enabled := false
 var _lat_applied := Vector3.ZERO
 var _tilts_from_input := false
 ## 0.4.17（t5u）：子宫被手术扯出体外时，杆经阴道 → 过渡管 → 宫颈进到体外子宫，并可把它带回接脱垂。
@@ -525,7 +527,8 @@ func _update_fundus_lift(desired: float, dt: float) -> void:
 		return
 	# 0.4.24：正常体内、悬挂顶回交接后，都走同一套宫底顶升（沿休息插入轴朝体内）。
 	var want := 0.0
-	if _in_uterine_cavity() and desired > contact0:
+	# 0.4.36：球必须整个过了宫颈（球心 ≥ 宫颈 + 半径）并碰到可见宫底才顶升；位移 = 超出触底点的深度。
+	if _in_uterine_cavity() and depth >= _cervix_depth() + radius() - 0.001 and desired > contact0:
 		want = clampf(desired - contact0, 0.0, FUNDUS_LIFT_MAX)
 	if dt <= 1e-5:
 		dt = 0.016
@@ -815,7 +818,58 @@ func rod_tilt_angle() -> float:
 
 ## 支点相对休息外口的侧向平移（世界，垂直于休息插入轴），长度 ≤ MAX_SLIDE。
 func pivot_slide_world() -> Vector3:
+	if not pivot_move_enabled:
+		return Vector3.ZERO
 	return _clamped_slide(_inward_axis_world(), _pivot_slide)
+
+
+func _slide_from_lateral(rest: Vector3, lat: Vector3) -> Vector3:
+	return _clamped_slide(rest, lat) if pivot_move_enabled else Vector3.ZERO
+
+
+## 0.4.36：「插入点可移动」开关。关掉时平移清零，侧向输入全部变成绕外口的摆角。
+func set_pivot_move_enabled(on: bool) -> void:
+	if pivot_move_enabled == on:
+		return
+	pivot_move_enabled = on
+	if not on:
+		_pivot_slide = Vector3.ZERO
+	_rebuild_lateral_from_tilts()
+
+
+## 精确控制：插入点平移（mm，前后=朝腹壁为正，左右=朝右为正），钳在 MAX_SLIDE 内。开关关闭时忽略。
+func set_pivot_slide_mm(ap_mm: float, lr_mm: float) -> void:
+	if not pivot_move_enabled:
+		_pivot_slide = Vector3.ZERO
+		_rebuild_lateral_from_tilts()
+		return
+	var rest := _inward_axis_world()
+	var axes: Array = _abdomen_axes(rest)
+	var v: Vector3 = (axes[0] as Vector3) * ap_mm * 0.001 + (axes[1] as Vector3) * lr_mm * 0.001
+	_pivot_slide = _clamped_slide(rest, v)
+	_rebuild_lateral_from_tilts()
+
+
+func pivot_slide_mm() -> Vector2:
+	var s := pivot_slide_world()
+	if s.length_squared() < 1e-14:
+		return Vector2.ZERO
+	var axes: Array = _abdomen_axes(_inward_axis_world())
+	return Vector2(s.dot(axes[0]) * 1000.0, s.dot(axes[1]) * 1000.0)
+
+
+func _rebuild_lateral_from_tilts() -> void:
+	var rest := _inward_axis_world()
+	var axis := _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
+	var dep := depth
+	if absf(dep) < 0.02:
+		dep = 0.02 if dep >= -1e-6 else -0.02
+	lateral = (_pivot_slide if pivot_move_enabled else Vector3.ZERO) + (axis * dep - rest * dep)
+	_tilts_from_input = true
+	_lat_applied = lateral
+	if _root:
+		_sync_pose(0.0)
+		_apply_deform()
 
 
 func _clamped_slide(rest: Vector3, lat: Vector3) -> Vector3:
@@ -898,7 +952,7 @@ func set_tilt_angles(ap: float, lr: float) -> void:
 	_tilt_ap = c.x
 	_tilt_lr = c.y
 	var rest := _inward_axis_world()
-	_pivot_slide = _clamped_slide(rest, _pivot_slide)
+	_pivot_slide = _slide_from_lateral(rest, _pivot_slide)
 	var axis := _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
 	var dep := depth
 	if absf(dep) < 0.02:
@@ -931,12 +985,14 @@ func precision_state() -> Dictionary:
 		"ap": _tilt_ap,
 		"lr": _tilt_lr,
 		"depth": depth,
+		"pivot_move": pivot_move_enabled,
+		"slide_mm": pivot_slide_mm(),
 	}
 
 
 func _sync_tilts_from_lateral() -> void:
 	var rest := _inward_axis_world()
-	_pivot_slide = _clamped_slide(rest, lateral)
+	_pivot_slide = _slide_from_lateral(rest, lateral)
 	var leftover := lateral - _pivot_slide
 	if leftover.length_squared() < 1e-12:
 		_tilt_ap = 0.0

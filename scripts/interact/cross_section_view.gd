@@ -36,6 +36,9 @@ var player: Node
 var visible_on := false
 var view_mode := MODE_BOTH
 var follow_ball := true
+## 0.4.36：断面是否显示小肠/结肠/膀胱等其它内脏（测试期默认开）。只在开关或重建时建拷贝，不每帧重建。
+var show_viscera := true
+const VISCERA_KINDS := ["small_intestine", "colon", "bladder"]
 var trans_depth := 0.0
 var last_step_usec := 0
 
@@ -60,6 +63,7 @@ var _plane_axis := Vector3.ZERO
 var _plane_up := Vector3.ZERO
 var _plane_snap := false
 var _btn_both: Button
+var _btn_viscera: Button
 var _copies: Array = []
 var _env: Environment
 var _built := false
@@ -89,6 +93,26 @@ func set_visible_on(on: bool) -> void:
 	if _btn_toggle:
 		_btn_toggle.set_pressed_no_signal(on)
 		_style_toggle(_btn_toggle, on)
+
+
+func set_show_viscera(on: bool) -> void:
+	if show_viscera == on:
+		return
+	show_viscera = on
+	if _btn_viscera:
+		_style_toggle(_btn_viscera, on)
+	# 只在切换时重建一次拷贝；关闭时直接去掉肠管/膀胱拷贝。
+	if _built:
+		_rebuild_copies()
+
+
+func debug_viscera_copies() -> Dictionary:
+	var out := {}
+	for rec in _copies:
+		var k := str(rec.get("kind", ""))
+		if k in VISCERA_KINDS:
+			out[k] = int(out.get(k, 0)) + 1
+	return out
 
 
 func toggle() -> void:
@@ -161,10 +185,16 @@ func _ensure_ui() -> void:
 	_btn_trans = _chip("横向", func(): set_view_mode(MODE_TRANS))
 	_btn_coronal = _chip("平扫", func(): set_view_mode(MODE_CORONAL))
 	_btn_both = _chip("并排", func(): set_view_mode(MODE_BOTH))
+	_btn_viscera = _chip("其他内脏", func(): set_show_viscera(not show_viscera))
+	_btn_viscera.name = "SectionVisceraToggle"
+	_btn_viscera.toggle_mode = true
+	_btn_viscera.tooltip_text = "断面显示小肠等其他内脏"
 	bar.add_child(_btn_long)
 	bar.add_child(_btn_trans)
 	bar.add_child(_btn_coronal)
 	bar.add_child(_btn_both)
+	bar.add_child(_btn_viscera)
+	_style_toggle(_btn_viscera, show_viscera)
 	_row = HBoxContainer.new()
 	_row.add_theme_constant_override("separation", 6)
 	col.add_child(_row)
@@ -333,7 +363,11 @@ func _bind_worlds() -> void:
 			vp.world_3d = w
 
 
+var rebuild_count := 0
+
+
 func _rebuild_copies() -> void:
+	rebuild_count += 1
 	_clear_copies()
 	if organs == null:
 		return
@@ -347,8 +381,11 @@ func _rebuild_copies() -> void:
 	var pc := _prolapse_ctl()
 	var prol_on := pc != null and (not pc.has_method("is_active") or bool(pc.call("is_active")))
 	if organs.has_method("viscera_meshes"):
-		# 0.4.34：断面只保留阴道、子宫/宫腔和躯体，不再拷贝肠管/膀胱（手机端过卡）。
-		for kind in ["vagina", "uterus", "uterus_cavity"]:
+		# 0.4.34：断面默认只保留阴道、子宫/宫腔和躯体；0.4.36 起由 show_viscera 决定是否加肠管/膀胱（只在重建时建一次）。
+		var kinds_list: Array = ["vagina", "uterus", "uterus_cavity"]
+		if show_viscera:
+			kinds_list.append_array(VISCERA_KINDS)
+		for kind in kinds_list:
 			var arr: Array = organs.call("viscera_meshes", kind)
 			for mi in arr:
 				if mi is MeshInstance3D:
@@ -1331,7 +1368,7 @@ func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderM
 				"fist_bulge", "fist_lean", "fist_par",
 				"belly_follow", "belly_follow_lean", "belly_follow_par",
 				"viscera_u", "viscera_ax", "viscera_k",
-				"rod_a", "rod_d", "rod_m"]:
+				"rod_a", "rod_d", "rod_m", "canal_stretch_k"]:
 			var v2 = own.get_shader_parameter(key2)
 			if v2 != null:
 				cut.set_shader_parameter(key2, v2)

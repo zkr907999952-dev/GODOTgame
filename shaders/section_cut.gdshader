@@ -8,6 +8,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, unshaded, shadows_disabled,
 uniform vec4 cap_color : source_color = vec4(0.81, 0.60, 0.57, 1.0);
 // 0=皮肤 1=脂肪 2=肌壁 3=黏膜 4=子宫壁 5=宫腔 6=金属插入物
 uniform int tissue = 3;
+// 0.4.36：与 organ 着色器一致，阴道顶端拉伸只给阴道（其它拷贝从源材质拷 0）。
+uniform float canal_stretch_k = 1.0;
 uniform float section_on = 0.0;
 uniform vec3 section_point = vec3(0.0);
 uniform vec3 section_normal = vec3(0.0, 0.0, 1.0);
@@ -36,7 +38,7 @@ void vertex() {
 	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
 	// 0.4.12：脱垂时阴道内翻 / 撑开（只有阴道拷贝的 prol_o.w = 1）。
 	off += prolapse_offset4(l + off).xyz;
-	off += canal_stretch(l + off);
+	off += canal_stretch(l + off) * canal_stretch_k;
 	off += fundus_lift_offset(l + off);
 	off += belly_follow_offset(l + off);
 	off += viscera_uterus_push(l + off);

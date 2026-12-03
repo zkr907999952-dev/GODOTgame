@@ -83,6 +83,10 @@ uniform float wet = 0.45;
 uniform float vessel_amp = 0.0;
 uniform bool is_gut = false;
 uniform bool is_uterus = false;
+// 0.4.36：输卵管/卵巢跟宫体同一实例变换刚体移动，不走任何内脏/通道位移。
+uniform bool rigid_follow = false;
+// 0.4.36：阴道顶端跟随宫颈（canal_stretch）只给阴道；其它脏器 0，免得被顶升拉扯。
+uniform float canal_stretch_k = 1.0;
 uniform float uterus_live = 0.0;
 uniform vec3 uterus_live_c = vec3(0.0);
 
@@ -183,7 +187,7 @@ void vertex() {
 		VERTEX -= CUSTOM0.yzw * eat;
 	}
 	// 宫体/宫腔/附件只走实例变换，不被软球撑开。
-	if (!is_uterus) {
+	if (!is_uterus && !rigid_follow) {
 		VERTEX = soft_ball_push(VERTEX);
 	}
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -210,9 +214,12 @@ void vertex() {
 		off += belly * 0.95;
 		off += viscera_uterus_push(l + off);
 		off += rod_offset(l + off);
-	} else if (is_uterus) {
-		// 顶升宫体只走刚体实例变换。腹壁跟随、内脏挤开、搅动、杆推、
-		// 着色器拉直/顶升/球撑开都不加，避免把子宫网格挤扭变形。
+	} else if (is_uterus || rigid_follow) {
+		// 顶升宫体/附件只走刚体实例变换。腹壁跟随、内脏挤开、搅动、杆推、着色器拉直/顶升都不加。
+		// 0.4.36：可见宫腔比钢球窄，宫体/宫腔只保留被球（和杆）撑开，球始终包在可见宫腔里。
+		if (is_uterus) {
+			off += uterus_ball_offset(l + off);
+		}
 	} else {
 		// 阴道等：不加内脏胶囊排斥，以免宫颈端被挤扭。
 		off += canal_stir_offset(l + off);
@@ -228,8 +235,8 @@ void vertex() {
 	}
 	// 0.4.11：阴道宫颈端跟随脱出的柔体子宫颈（未脱出时 canal_stretch_on=0）。
 	// 宫体自身不再走这些着色器位移（实例变换已经把它整块带走）。
-	if (!is_uterus) {
-		off += canal_stretch(l + off);
+	if (!is_uterus && !rigid_follow) {
+		off += canal_stretch(l + off) * canal_stretch_k;
 		off += fundus_lift_offset(l + off);
 	}
 	off += uterus_live_offset(l + off);

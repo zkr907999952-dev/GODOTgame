@@ -67,6 +67,9 @@ func _check_section_no_guts_and_perf() -> void:
 	_ok(sec != null, "cross section exists")
 	if sec == null:
 		return
+	# 0.4.36：断面其他内脏改为可选（默认开）；这里验证关掉后没有内脏拷贝。
+	if sec.has_method("set_show_viscera"):
+		sec.call("set_show_viscera", false)
 	sec.call("set_visible_on", true)
 	if sec.has_method("set_view_mode"):
 		sec.call("set_view_mode", "long")
@@ -82,6 +85,8 @@ func _check_section_no_guts_and_perf() -> void:
 	var n_skin := int(vsb.get("n_skin", 0)) + int(vsb.get("n_fill", 0))
 	_ok(n_skin > 0, "section still has body copies")
 	sec.call("set_visible_on", false)
+	if sec.has_method("set_show_viscera"):
+		sec.call("set_show_viscera", true)
 
 
 func _check_contact_gap_and_bulge() -> void:
@@ -122,6 +127,8 @@ func _check_contact_gap_and_bulge() -> void:
 	_ok(float(ctl.get("depth")) <= contact - 0.003, "ball is still short of contact (depth=%.1f contact=%.1f)" % [
 		float(ctl.get("depth")) * 1000.0, contact * 1000.0])
 	# 推到触壁：顶升可以开始，球与壁的距离应在 2 mm 内。
+	# 0.4.36：宫体此时已完全拉直，按拉直后的可见宫底重量触底点。
+	contact = float(ctl.call("fundus_contact_depth"))
 	_push(ctl, contact + 0.001, 6)
 	await _phys(2)
 	var at: Dictionary = ctl.call("debug_ball_fundus_gap")

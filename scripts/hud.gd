@@ -70,6 +70,11 @@ var _precision_lr_val: Label
 var _precision_depth: HSlider
 var _precision_depth_val: Label
 var _btn_angle_lock: Button
+var _btn_pivot_move: Button
+var _precision_slide_ap: HSlider
+var _precision_slide_ap_val: Label
+var _precision_slide_lr: HSlider
+var _precision_slide_lr_val: Label
 var _precision_syncing := false
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
@@ -4900,6 +4905,14 @@ func _build_vagina_ui(root: Control) -> void:
 	_btn_precision.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_precision.pressed.connect(_on_precision_toggled)
 	root.add_child(_btn_precision)
+	_btn_pivot_move = _make_chrome_button("插入点可移动")
+	_btn_pivot_move.name = "PivotMoveButton"
+	_btn_pivot_move.toggle_mode = true
+	_btn_pivot_move.button_pressed = false
+	_btn_pivot_move.visible = false
+	_btn_pivot_move.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_pivot_move.pressed.connect(_on_pivot_move_toggled)
+	root.add_child(_btn_pivot_move)
 	_precision_box = VBoxContainer.new()
 	_precision_box.name = "PrecisionControlBox"
 	_precision_box.visible = false
@@ -4917,6 +4930,17 @@ func _build_vagina_ui(root: Control) -> void:
 	_precision_depth = dp_row[0]
 	_precision_depth_val = dp_row[1]
 	_precision_depth.value_changed.connect(_on_precision_depth)
+	# 0.4.36：插入点平移（仅「插入点可移动」打开时可调；关闭时置灰并归零）。
+	var sap_row := _precision_slider_row("插入点前后平移", -9.0, 9.0, 0.5, 0.0)
+	_precision_slide_ap = sap_row[0]
+	_precision_slide_ap_val = sap_row[1]
+	_precision_slide_ap.name = "PivotSlideAP"
+	_precision_slide_ap.value_changed.connect(_on_precision_slide)
+	var slr_row := _precision_slider_row("插入点左右平移", -9.0, 9.0, 0.5, 0.0)
+	_precision_slide_lr = slr_row[0]
+	_precision_slide_lr_val = slr_row[1]
+	_precision_slide_lr.name = "PivotSlideLR"
+	_precision_slide_lr.value_changed.connect(_on_precision_slide)
 	_btn_angle_lock = _make_chrome_button("插入角度锁定")
 	_btn_angle_lock.name = "InsertionAngleLockButton"
 	_btn_angle_lock.toggle_mode = true
@@ -5011,6 +5035,29 @@ func _on_precision_lr(v: float) -> void:
 		ctl.call("set_tilt_angles", ap, deg_to_rad(v))
 
 
+func _on_pivot_move_toggled() -> void:
+	var ctl := _ball_rod_ctl()
+	var on := _btn_pivot_move.button_pressed if _btn_pivot_move else false
+	if ctl and ctl.has_method("set_pivot_move_enabled"):
+		ctl.call("set_pivot_move_enabled", on)
+	_style_button(_btn_pivot_move, on)
+	_sync_precision_sliders()
+
+
+func _on_precision_slide(_v: float) -> void:
+	if _precision_syncing:
+		return
+	var ap := float(_precision_slide_ap.value) if _precision_slide_ap else 0.0
+	var lr := float(_precision_slide_lr.value) if _precision_slide_lr else 0.0
+	if _precision_slide_ap_val:
+		_precision_slide_ap_val.text = "%.1f mm" % ap
+	if _precision_slide_lr_val:
+		_precision_slide_lr_val.text = "%.1f mm" % lr
+	var ctl := _ball_rod_ctl()
+	if ctl and ctl.has_method("set_pivot_slide_mm"):
+		ctl.call("set_pivot_slide_mm", ap, lr)
+
+
 func _on_precision_depth(v: float) -> void:
 	if _precision_syncing:
 		return
@@ -5043,6 +5090,18 @@ func _sync_precision_sliders() -> void:
 		_precision_depth.set_value_no_signal(dep)
 	if _precision_depth_val:
 		_precision_depth_val.text = "%.1f mm" % dep
+	var pm_on := bool(ctl.get("pivot_move_enabled")) if "pivot_move_enabled" in ctl else false
+	var sl_mm: Vector2 = ctl.call("pivot_slide_mm") if ctl.has_method("pivot_slide_mm") else Vector2.ZERO
+	for pair in [[_precision_slide_ap, _precision_slide_ap_val, sl_mm.x], [_precision_slide_lr, _precision_slide_lr_val, sl_mm.y]]:
+		var s_sl: HSlider = pair[0]
+		var s_vl: Label = pair[1]
+		if s_sl:
+			s_sl.editable = pm_on
+			s_sl.modulate = Color(1, 1, 1, 1.0 if pm_on else 0.45)
+			if absf(s_sl.value - float(pair[2])) > 0.2:
+				s_sl.set_value_no_signal(float(pair[2]))
+		if s_vl:
+			s_vl.text = ("%.1f mm" % float(pair[2])) if pm_on else "关闭"
 	if _btn_angle_lock and ctl:
 		var locked := bool(ctl.get("angle_lock")) if "angle_lock" in ctl else true
 		if _btn_angle_lock.button_pressed != locked:
@@ -5153,6 +5212,8 @@ func _refresh_vagina_ui() -> void:
 			_ball_box.visible = false
 		if _btn_precision:
 			_btn_precision.visible = false
+		if _btn_pivot_move:
+			_btn_pivot_move.visible = false
 		if _precision_box:
 			_precision_box.visible = false
 		if _prolapse_label:
@@ -5233,6 +5294,13 @@ func _refresh_vagina_ui() -> void:
 			var pon := ctl != null and bool(ctl.get("precision_mode")) if ctl and "precision_mode" in ctl else false
 			_btn_precision.set_pressed_no_signal(pon)
 			_style_button(_btn_precision, pon)
+		if _btn_pivot_move:
+			_btn_pivot_move.visible = tool == "ball_rod"
+			_btn_pivot_move.position = Vector2(sl + (148.0 if touch_ui else 128.0), prec_y)
+			_btn_pivot_move.custom_minimum_size = Vector2(150, 40) if touch_ui else Vector2(130, 32)
+			var pmo := bool(ctl.get("pivot_move_enabled")) if ctl and "pivot_move_enabled" in ctl else false
+			_btn_pivot_move.set_pressed_no_signal(pmo)
+			_style_button(_btn_pivot_move, pmo)
 		if _precision_box:
 			_precision_box.visible = tool == "ball_rod" and ctl != null and bool(ctl.get("precision_mode")) if ctl and "precision_mode" in ctl else false
 			_precision_box.position = Vector2(sl, prec_y + (48.0 if touch_ui else 40.0))
@@ -5243,9 +5311,15 @@ func _refresh_vagina_ui() -> void:
 					_precision_lr.custom_minimum_size = Vector2(280, 32)
 				if _precision_depth:
 					_precision_depth.custom_minimum_size = Vector2(280, 32)
+				if _precision_slide_ap:
+					_precision_slide_ap.custom_minimum_size = Vector2(280, 32)
+				if _precision_slide_lr:
+					_precision_slide_lr.custom_minimum_size = Vector2(280, 32)
 			_sync_precision_sliders()
 	elif _btn_precision:
 		_btn_precision.visible = false
+		if _btn_pivot_move:
+			_btn_pivot_move.visible = false
 		if _precision_box:
 			_precision_box.visible = false
 	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))

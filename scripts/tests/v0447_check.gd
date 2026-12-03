@@ -153,7 +153,9 @@ func _check_section_matches_main() -> void:
 	_ok(int(a.get("n_skin", 0)) + int(a.get("n_fill", 0)) > 0, "section has skin or fill copies")
 	_ok(float((a.get("main", Vector4.ZERO) as Vector4).z) > 0.006, "main-view bulge is still on after section frames")
 	_ok(bool(a.get("ok", false)), "section bulge equals main-view bulge (err=%.5f)" % float(a.get("max_err", 0.0)))
-	_ok(int(a.get("n_gut", 0)) == 0, "section has no viscera copies (n_gut=%s)" % a.get("n_gut"))
+	# 0.4.36：断面其他内脏改为可选，默认开：开时应有内脏拷贝，关时没有。
+	var want_gut := bool(sec.get("show_viscera")) if sec.get("show_viscera") != null else false
+	_ok((int(a.get("n_gut", 0)) > 0) == want_gut, "section viscera copies follow the option (n_gut=%s, on=%s)" % [a.get("n_gut"), want_gut])
 	_ok(bool(a.get("viscera_ok", false)), "section viscera uniforms match the main view (err=%.5f)" % float(a.get("viscera_err", 0.0)))
 	# 再过一帧仍一致。
 	await _frames(1)

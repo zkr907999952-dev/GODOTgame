@@ -50,9 +50,13 @@ func _check_caches_and_frame_cost() -> void:
 		sec.call("set_visible_on", true)
 	var cerv := float(ctl.call("_cervix_depth"))
 	var r := float(ctl.call("radius"))
+	# 0.4.36：触底点要在球整个进宫腔、宫体拉直后量（可见宫底在宫腔深处）；宫体沿杆轴拉直，
+	# 腹壁鼓包要杆朝腹壁摆（55°）才顶得到前腹壁。
+	_place(ctl, cerv + r + 0.004)
+	_push(ctl, cerv + r + 0.004, 8)
 	var contact := float(ctl.call("fundus_contact_depth"))
 	# 1) 顶升后：缓存的可见宫腔点 = 清缓存后重算；且就是可见实例变换作用在未顶升蒙皮上的结果。
-	_place(ctl, contact + 0.03, deg_to_rad(20.0), 0.0)
+	_place(ctl, contact + 0.03, deg_to_rad(55.0), 0.0)
 	_push(ctl, contact + 0.03, 6)
 	await _frames(3)
 	var cav: MeshInstance3D = org.call("viscera_meshes", "uterus_cavity")[0]
@@ -110,7 +114,7 @@ func _check_caches_and_frame_cost() -> void:
 	_ok(absf(float(bu1["over"]) - float(bu0["over"])) < 0.0005 and float(bu1["over"]) > 0.001, "idle bulge stays on the skin material")
 	ctl.set("dragging", true)
 	m0 = int(org.get("belly_measures"))
-	_place(ctl, contact + 0.006, deg_to_rad(20.0), 0.0)
+	_place(ctl, contact + 0.006, deg_to_rad(55.0), 0.0)
 	_push(ctl, contact + 0.006, 8)
 	await _frames(40)
 	var bu2: Dictionary = org.call("debug_belly_bulge_uniform")
@@ -131,9 +135,10 @@ func _check_caches_and_frame_cost() -> void:
 		if kind == "vagina":
 			vag_ok = vag_ok and mat.get_shader_parameter("dilate_p") == org.get("_dilate_p") and mat.get_shader_parameter("canal_os_now") == org.get("_canal_os_now")
 		elif kind == "uterus" or kind == "uterus_cavity":
-			var ub = mat.get_shader_parameter("uter_ball")
+			# 0.4.36：宫体/宫腔只保留被球撑开（uter_ball），内脏/腹壁跟随仍须为 0。
 			var bf = mat.get_shader_parameter("belly_follow")
-			ut_ok = ut_ok and (ub == null or (ub as Vector4) == Vector4.ZERO) and (bf == null or (bf as Vector4) == Vector4.ZERO)
+			var vk = mat.get_shader_parameter("viscera_k")
+			ut_ok = ut_ok and (bf == null or (bf as Vector4) == Vector4.ZERO) and (vk == null or (vk as Vector3) == Vector3.ZERO)
 	_ok(vag_ok, "vagina material carries this frame's dilate/canal-stretch values")
 	_ok(ut_ok, "uterus materials stay free of shader displacement")
 	# 5) 外口：静止时不再每帧整片重建，且外口仍贴合插入物包络（≤ 0.2 mm）。
