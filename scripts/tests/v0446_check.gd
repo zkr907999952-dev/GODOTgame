@@ -55,9 +55,10 @@ func _check_vagina_follows_cervix_and_rigid() -> void:
 		float(gap.get("open_move", 0.0)) * 1000.0,
 		float(gap.get("stretch_on", 0.0)),
 		gap.get("n")])
-	_ok(float(gap.get("stretch_on", 0.0)) > 0.5, "vagina material has canal_stretch on during lift")
-	_ok(float(gap.get("gap", 99.0)) <= 0.006, "vaginal top stays within 6 mm of the lifted cervix (gap=%.1f mm)" % (
-		float(gap.get("gap", 99.0)) * 1000.0))
+	# 0.4.37：顶端连接改走 canal_link（不再占用 canal_stretch）；顶端与宫颈的距离按「相对静止」量（模型本身差约 2 cm）。
+	_ok(float(gap.get("link_on", 0.0)) > 0.5, "vagina material has the apex-cervix link on during lift")
+	_ok(float(gap.get("rel_dev", 99.0)) <= 0.003, "vaginal top stays on the lifted cervix (dev=%.1f mm, rest gap %.1f)" % [
+		float(gap.get("rel_dev", 99.0)) * 1000.0, float(gap.get("rest_gap", 0.0)) * 1000.0])
 	_ok(float(gap.get("open_move", 99.0)) <= 0.008, "vaginal opening barely moves while the canal stretches (%.1f mm)" % (
 		float(gap.get("open_move", 0.0)) * 1000.0))
 	var rig: Dictionary = org.call("debug_uterus_instance_rigid")

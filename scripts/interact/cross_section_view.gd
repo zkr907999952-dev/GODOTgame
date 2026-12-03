@@ -727,6 +727,7 @@ func _add_copy(src: MeshInstance3D, tissue: int, kind: String = "") -> void:
 	var rec_new := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": tissue, "kind": kind}
 	if kind == "rod" or kind == "prolapse_uterus" or kind == "sleeve":
 		rec_new["no_deform"] = true
+	_mark_organ_mode(rec_new)
 	_copies.append(rec_new)
 
 
@@ -867,6 +868,9 @@ func _planes() -> Dictionary:
 	if up.length_squared() < 1e-8:
 		up = Vector3(0, 0, 1)
 	up = up.normalized()
+	# 0.4.37：摄像机「上方」固定在身体（静止通道）坐标系，不随杆转；杆倾斜才会在断面里显出倾角。
+	var body_axis := axis
+	var body_up := up
 	var side := axis.cross(up)
 	if side.length_squared() < 1e-8:
 		side = Vector3.RIGHT
@@ -971,6 +975,8 @@ func _planes() -> Dictionary:
 		"trans_p": trans_p,
 		"coronal_p": cor_p,
 		"coronal_look": cor_look,
+		"body_axis": body_axis,
+		"body_up": body_up,
 	}
 
 
@@ -1141,7 +1147,8 @@ func _sync_materials(pl: Dictionary) -> void:
 		# 为保持便宜，同一套拷贝用当前「主」平面，并排时给两路各备一份过重。
 		# 这里用材质的 section_* 只服务一个平面；并排时对每个源做 long/trans 各一份。
 		_apply_shared_deform(cut, cap, src_params, rec)
-		_apply_prolapse_uniforms(rec)
+		if not bool(rec.get("organ_mode", false)):
+			_apply_prolapse_uniforms(rec)
 		# 默认先写纵向；_ensure_split_copies 会给横向单独的拷贝。
 		var which := str(rec.get("which", "long"))
 		var plane: Plane = pl["long"]
@@ -1309,7 +1316,8 @@ func debug_section_vs_main_bulge() -> Dictionary:
 	for rec in _copies:
 		var kind := str(rec.get("kind", ""))
 		var srcn = rec.get("src")
-		var cut: ShaderMaterial = rec.get("cut")
+		# 读实际画出来的材质（material_override = cap）。
+		var cut: ShaderMaterial = rec.get("cap")
 		if not (is_instance_valid(srcn) and srcn is MeshInstance3D) or cut == null:
 			continue
 		var own := (srcn as MeshInstance3D).material_override as ShaderMaterial
@@ -1348,7 +1356,86 @@ func debug_section_vs_main_bulge() -> Dictionary:
 	return out
 
 
+# 0.4.37：脏器拷贝（源是 organ.gdshader）在断面着色器里走 organ_mode = 1，
+# 与主视图同一段顶点位移代码；uniform 按「两边共有的名字」整组从源网格自己的材质拷，
+# 只写有变化的值（每个源每次刷新只读一遍）。以前断面只拷了一部分键、且断面着色器对所有组织
+# 一律套全部位移（没有 uterus_live / 软球 / 肠蠕动 / 体腔约束，内脏也套了阴道通道位移），
+# 所以子宫、内脏和主视图对不上。
+const ORGAN_SECTION_ONLY := ["tissue", "section_on", "section_point", "section_normal", "canal_open_ab", "canal_axis_ab",
+		"stylize_layers", "cap_thickness", "exclude_limbs", "limb_a", "limb_b", "limb_r", "limb_count", "cap_color",
+		"organ_mode", "cap_pass"]
+var _organ_keys_cache: Array = []
+var _parity_tick := -1
+var _parity_src_cache := {}
+
+
+func _is_organ_src(src: MeshInstance3D) -> bool:
+	if src == null or not (src.material_override is ShaderMaterial):
+		return false
+	var sh := (src.material_override as ShaderMaterial).shader
+	return sh != null and sh.resource_path.ends_with("organ.gdshader")
+
+
+func _mark_organ_mode(rec: Dictionary) -> void:
+	var srcv = rec.get("src")
+	if bool(rec.get("no_deform", false)) or not (is_instance_valid(srcv) and srcv is MeshInstance3D):
+		return
+	if not _is_organ_src(srcv):
+		return
+	rec["organ_mode"] = true
+	rec["par_last"] = {}
+	for m in [rec["cut"], rec["cap"]]:
+		(m as ShaderMaterial).set_shader_parameter("organ_mode", 1)
+
+
+## 主视图 organ.gdshader 与断面 cap 着色器共有、且不属于断面自身的 uniform 名。
+func organ_parity_keys() -> Array:
+	if not _organ_keys_cache.is_empty():
+		return _organ_keys_cache
+	var org_sh: Shader = load("res://shaders/organ.gdshader")
+	var names := {}
+	for u in CAP_SHADER.get_shader_uniform_list():
+		names[str(u.get("name", ""))] = true
+	for u2 in org_sh.get_shader_uniform_list():
+		var n := str(u2.get("name", ""))
+		if names.has(n) and not ORGAN_SECTION_ONLY.has(n):
+			_organ_keys_cache.append(n)
+	return _organ_keys_cache
+
+
+func _apply_organ_parity(rec: Dictionary) -> void:
+	var srcv = rec.get("src")
+	if not (is_instance_valid(srcv) and srcv is MeshInstance3D):
+		return
+	var own := (srcv as MeshInstance3D).material_override as ShaderMaterial
+	if own == null:
+		return
+	var f := Engine.get_process_frames()
+	if f != _parity_tick:
+		_parity_tick = f
+		_parity_src_cache.clear()
+	var vals: Array = _parity_src_cache.get(own.get_instance_id(), [])
+	var keys := organ_parity_keys()
+	if vals.is_empty():
+		vals.resize(keys.size())
+		for i in keys.size():
+			vals[i] = own.get_shader_parameter(keys[i])
+		_parity_src_cache[own.get_instance_id()] = vals
+	var cap: ShaderMaterial = rec["cap"]
+	var last: Dictionary = rec.get("par_last", {})
+	for i in keys.size():
+		var k: String = keys[i]
+		var v = vals[i]
+		if not last.has(k) or last[k] != v:
+			last[k] = v
+			cap.set_shader_parameter(k, v)
+	rec["par_last"] = last
+
+
 func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderMaterial, rec: Dictionary = {}) -> void:
+	if bool(rec.get("organ_mode", false)):
+		_apply_organ_parity(rec)
+		return
 	if src == null:
 		return
 	for key in _deform_keys(rec):
@@ -1436,6 +1523,7 @@ func _ensure_trans_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab: V
 			cut.set_shader_parameter("stylize_layers", 0.0)
 			cap.set_shader_parameter("stylize_layers", 0.0)
 		var nrec := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": rec["tissue"], "which": "trans", "no_deform": rec.get("no_deform", false), "kind": rec.get("kind", "")}
+		_mark_organ_mode(nrec)
 		extras.append(nrec)
 		_write_plane(nrec, pl["trans"], pl["trans_p"], src_params, open_ab, axis_ab)
 	for e in extras:
@@ -1496,6 +1584,7 @@ func _ensure_coronal_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab:
 			if sk3:
 				copy.skeleton = copy.get_path_to(sk3)
 		var nrec := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": rec["tissue"], "which": "coronal", "no_deform": rec.get("no_deform", false), "kind": rec.get("kind", "")}
+		_mark_organ_mode(nrec)
 		extras.append(nrec)
 		_write_plane(nrec, pl["coronal"], pl["coronal_p"], src_params, open_ab, axis_ab)
 	for e in extras:
@@ -1504,7 +1593,8 @@ func _ensure_coronal_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab:
 
 func _write_plane(rec: Dictionary, plane: Plane, pnt: Vector3, src_params: ShaderMaterial, open_ab: Vector3, axis_ab: Vector3) -> void:
 	_apply_shared_deform(rec["cut"], rec["cap"], src_params, rec)
-	_apply_prolapse_uniforms(rec)
+	if not bool(rec.get("organ_mode", false)):
+		_apply_prolapse_uniforms(rec)
 	var thick := _cap_thickness_for(int(rec.get("tissue", 0)), str(rec.get("kind", "")))
 	for m in [rec["cut"], rec["cap"]]:
 		m.set_shader_parameter("section_on", 1.0)
@@ -1542,7 +1632,12 @@ func _place_cameras(pl: Dictionary) -> void:
 			c = opening + fwd * mid.x + up * mid.y
 			size = clampf(maxf(hi.x - lo.x, hi.y - lo.y) * 1.3, 0.20, 0.42)
 		var from := side * 0.22
-		_long_cam.global_transform = Transform3D(Basis().looking_at(-from, up), c + from)
+		# 0.4.37：以前 up 取「垂直于杆」，摄像机随杆一起转，杆在断面里永远水平、子宫/内脏跟着转偏。
+		var cam_up: Vector3 = pl.get("body_up", up)
+		cam_up = cam_up - side * cam_up.dot(side)
+		if cam_up.length_squared() < 1e-6:
+			cam_up = up
+		_long_cam.global_transform = Transform3D(Basis().looking_at(-from, cam_up.normalized()), c + from)
 		_long_cam.size = size
 	# 横向正交摄像机沿通道轴线正对横切面。
 	if _trans_cam and (view_mode == MODE_TRANS or view_mode == MODE_BOTH):
@@ -1557,8 +1652,12 @@ func _place_cameras(pl: Dictionary) -> void:
 	if _coronal_cam and (view_mode == MODE_CORONAL or view_mode == MODE_BOTH):
 		var c3: Vector3 = pl.get("coronal_look", pl["coronal_p"])
 		var from3 := up * 0.22
-		var cup := axis
-		if absf(from3.normalized().dot(axis)) > 0.92:
+		var cup: Vector3 = pl.get("body_axis", axis)
+		cup = cup - up * cup.dot(up)
+		if cup.length_squared() < 1e-6:
+			cup = axis
+		cup = cup.normalized()
+		if absf(from3.normalized().dot(cup)) > 0.92:
 			cup = side
 		_coronal_cam.global_transform = Transform3D(Basis().looking_at(-from3, cup), c3 + from3)
 		_coronal_cam.size = 0.22

@@ -2113,21 +2113,68 @@ func lifted_cervix_world() -> Vector3:
 
 
 func _sync_vagina_to_lifted_cervix() -> void:
-	# 阴道顶端跟随已位移的宫颈，用 canal_stretch 每帧写 uniforms，不重建网格。
-	# 手术取出的子宫若已占用这条拉伸，不要抢走。
-	# 0.4.36：拉直时宫颈被平移到杆轴上（cerv_follow）也要跟，否则阴道顶端和宫颈错开。
-	var follow_moved := _uter_cerv_follow_on and _uter_cerv_follow.length_squared() > 0.0005 * 0.0005
-	if _fundus_lift <= 1e-5 and not follow_moved:
-		if _lift_owns_stretch:
-			clear_canal_stretch()
-			_lift_owns_stretch = false
-		return
-	if has_prolapse():
-		return
-	if _canal_stretch_on > 1e-5 and not _lift_owns_stretch:
-		return
-	set_canal_stretch(lifted_cervix_world(), 1.0)
-	_lift_owns_stretch = true
+	# 0.4.37：阴道顶端连到宫颈改在帧末 flush 里统一算（跟随场/搅动/拉直/顶升都已落定）。
+	_link_dirty = true
+	_ensure_flush_node()
+
+
+var _link_dirty := false
+
+
+func _update_vagina_cervix_link_now() -> void:
+	# 0.4.37：阴道顶端连到宫颈。阴道着色器先走跟随场（canal_stir_offset：杆倾斜时整条通道跟杆转），
+	# 0.4.36 再用 canal_stretch 把顶端拉到「已顶起宫颈」：
+	#  1) 跟随场已经把顶端带走一次，再叠宫颈位移 → 大角度时顶端被推过头（55° 偏 15–17 mm），和宫颈脱开；
+	#  2) 拉伸起点是蒙皮阴道顶端、目标却是拉直支点（两者差约 2 cm），一接上就跳。
+	# 现在单独一组 canal_link：顶端附近的顶点从「跟随场位移」平滑过渡到「宫颈实际位移」（拉直平移 + 顶升），
+	# 宫颈处正好等于宫颈位移；球没到宫颈时过渡从杆尖开始（杆尖以内照样跟杆、包住杆）。
+	var link := Vector4.ZERO
+	var lo := Vector4.ZERO
+	var la := Vector4(0, 1, 0, 0.05)
+	if not has_prolapse():
+		_update_frame()
+		var rest := canal_rest()
+		if not rest.is_empty():
+			var open_ab: Vector3 = rest.get("opening_ab", Vector3.ZERO)
+			var cerv_ab: Vector3 = rest.get("cervix_ab", Vector3.ZERO)
+			var ax: Vector3 = cerv_ab - open_ab
+			var L := ax.length()
+			if L >= 0.01:
+				ax /= L
+				var delta_w := Vector3.ZERO
+				if _uter_cerv_follow_on:
+					delta_w += _uter_cerv_follow
+				if _fundus_lift > 1e-6 and _fundus_axis_ab.length_squared() > 1e-10:
+					delta_w += _frame.basis * _fundus_axis_ab.normalized() * _fundus_lift
+				var delta_ab: Vector3 = _frame.basis.inverse() * delta_w
+				var field := canal_stir_offset_at(cerv_ab)
+				if (delta_ab - field).length_squared() > 1e-10:
+					var start_s := 0.0
+					var tip := _follow_o.w
+					if tip > 1e-5:
+						start_s = clampf(tip, 0.0, L - 0.012) * (1.0 - smoothstep(L - 0.020, L, tip))
+					link = Vector4(delta_ab.x, delta_ab.y, delta_ab.z, 1.0)
+					lo = Vector4(open_ab.x, open_ab.y, open_ab.z, start_s)
+					la = Vector4(ax.x, ax.y, ax.z, L)
+	if link != _canal_link or lo != _canal_link_o or la != _canal_link_a:
+		_canal_link = link
+		_canal_link_o = lo
+		_canal_link_a = la
+		_canal_dirty = true
+	# 旧的「顶升占用 canal_stretch」不再使用（手术/脱垂仍可用 canal_stretch）。
+	if _lift_owns_stretch:
+		clear_canal_stretch()
+		_lift_owns_stretch = false
+
+
+var _canal_link := Vector4.ZERO
+var _canal_link_o := Vector4.ZERO
+var _canal_link_a := Vector4(0, 1, 0, 0.05)
+
+
+func canal_link_world_delta() -> Vector3:
+	_update_frame()
+	return _frame.basis * Vector3(_canal_link.x, _canal_link.y, _canal_link.z) if _canal_link.w > 0.5 else Vector3.ZERO
 
 
 ## 主场景里所有可能画出子宫的网格：名称、可见性、层、着色器、顶升参数、包围盒。
@@ -2292,15 +2339,19 @@ func debug_vagina_cervix_gap() -> Dictionary:
 		var mat := (mi as MeshInstance3D).material_override as ShaderMaterial
 		if mat:
 			out["stretch_on"] = float(mat.get_shader_parameter("canal_stretch_on"))
+			var lk = mat.get_shader_parameter("canal_link")
+			out["link_on"] = (lk as Vector4).w if lk is Vector4 else 0.0
 			var now = mat.get_shader_parameter("canal_os_now")
 			if now is Vector3:
 				out["os_now_uniform"] = now
 			break
 	var cerv_w: Vector3 = out["cervix_world"]
 	var acc := Vector3.ZERO
+	var acc0 := Vector3.ZERO
 	var n := 0
 	var open_acc := 0.0
 	var open_n := 0
+	var piv := _uter_str_pivot if _uter_str_pivot.length_squared() > 1e-12 else cerv_ab
 	for mi2 in viscera_meshes("vagina"):
 		if mi2 == null or not is_instance_valid(mi2) or (mi2 as MeshInstance3D).mesh == null:
 			continue
@@ -2311,12 +2362,14 @@ func debug_vagina_cervix_gap() -> Dictionary:
 		for i in pts.size():
 			var p_ab: Vector3 = _frame.affine_inverse() * pts[i]
 			var ss := (p_ab - open_ab).dot(axis_ab)
-			var moved_ab: Vector3 = canal_deform_ab(p_ab)
+			# 0.4.37：与阴道着色器同序：跟随场 → 顶端 canal_link → （手术/脱垂的）canal_stretch。
+			var moved_ab: Vector3 = canal_deform_ab(p_ab + canal_stir_offset_at(p_ab) + canal_link_offset_ab(p_ab))
 			if ss <= 0.012:
 				open_acc += (moved_ab - p_ab).length()
 				open_n += 1
 			if ss >= L - 0.010:
 				acc += _frame * moved_ab
+				acc0 += p_ab
 				n += 1
 	if open_n > 0:
 		out["open_move"] = open_acc / float(open_n)
@@ -2325,6 +2378,10 @@ func debug_vagina_cervix_gap() -> Dictionary:
 		out["fornix_world"] = fornix
 		out["gap"] = fornix.distance_to(cerv_w)
 		out["n"] = n
+		# 静止时阴道顶端到宫颈支点本来就差约 2 cm（模型）；「连着」= 相对静止时的偏差。
+		var a0 := acc0 / float(n)
+		out["rest_gap"] = a0.distance_to(piv)
+		out["rel_dev"] = (fornix - cerv_w).distance_to(_frame.basis * (a0 - piv))
 	elif _canal_stretch_on > 1e-5:
 		# 没采到顶点时，退回用材质目标点。
 		out["fornix_world"] = canal_os_now_world() if has_method("canal_os_now_world") else cerv_w
@@ -2954,6 +3011,9 @@ func _ensure_flush_node() -> void:
 
 
 func flush_uniforms() -> void:
+	if _dilate_dirty or _link_dirty:
+		_link_dirty = false
+		_update_vagina_cervix_link_now()
 	if _dilate_dirty:
 		_dilate_dirty = false
 		var snap := _dilate_snapshot()
@@ -3990,7 +4050,7 @@ var _canal_last_snap: Array = []
 
 
 func _flush_canal_stretch_now() -> void:
-	var snap := [_all_mats.size(), _canal_stretch_on, _canal_os_rest, _canal_os_now, _canal_open_rest]
+	var snap := [_all_mats.size(), _canal_stretch_on, _canal_os_rest, _canal_os_now, _canal_open_rest, _canal_link, _canal_link_o, _canal_link_a]
 	if snap == _canal_last_snap:
 		return
 	_canal_last_snap = snap
@@ -4001,6 +4061,9 @@ func _flush_canal_stretch_now() -> void:
 		m.set_shader_parameter("canal_os_rest", _canal_os_rest)
 		m.set_shader_parameter("canal_os_now", _canal_os_now)
 		m.set_shader_parameter("canal_open_rest", _canal_open_rest)
+		m.set_shader_parameter("canal_link", _canal_link)
+		m.set_shader_parameter("canal_link_o", _canal_link_o)
+		m.set_shader_parameter("canal_link_a", _canal_link_a)
 
 
 func clear_canal_stretch() -> void:
@@ -4168,6 +4231,25 @@ func canal_os_now_world() -> Vector3:
 
 
 ## 与着色器 canal_stretch 相同的腹部局部位移，方便自检。
+## 0.4.37：阴道着色器 canal_link 的 CPU 镜像（输入是静止 ab 坐标）。
+func canal_link_offset_ab(p_ab: Vector3) -> Vector3:
+	if _canal_link.w <= 1e-5:
+		return Vector3.ZERO
+	var ax := Vector3(_canal_link_a.x, _canal_link_a.y, _canal_link_a.z)
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var L := maxf(_canal_link_a.w, 0.01)
+	var s0 := clampf(_canal_link_o.w, 0.0, L - 0.004)
+	var o := Vector3(_canal_link_o.x, _canal_link_o.y, _canal_link_o.z)
+	var s := (p_ab - o).dot(ax)
+	var s1 := minf(L, maxf(L - 0.010, s0 + 0.008))
+	var t := clampf((s - s0) / maxf(s1 - s0, 1e-4), 0.0, 1.0)
+	t = t * t * (3.0 - 2.0 * t)
+	var rw := 1.0 - smoothstep(0.055, 0.110, p_ab.distance_to(o + ax * s))
+	return (Vector3(_canal_link.x, _canal_link.y, _canal_link.z) - canal_stir_offset_at(p_ab)) * t * rw * _canal_link.w
+
+
 func canal_deform_ab(p_ab: Vector3) -> Vector3:
 	if _canal_stretch_on <= 1e-5:
 		return p_ab

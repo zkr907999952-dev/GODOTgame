@@ -113,22 +113,20 @@ func _check_lift_geometry() -> void:
 		_ok(bool(g.get("inside", false)), "ball inside the visible cavity during lift (+%.0f mm)" % (extra * 1000.0))
 		_ok(absf(float(g.get("gap", 99.0))) <= 0.0015, "ball rests on the fundus during lift (gap %.2f mm)" % (float(g.get("gap", 99.0)) * 1000.0))
 		_ok(past > r + 0.010, "ball is fully past the lifted cervix (%.1f mm > r+10)" % (past * 1000.0))
-		# 4) 阴道同帧接住宫颈：本帧输入 → flush → 阴道材质的 canal_os_now = 已顶升宫颈。
+		# 4) 阴道同帧接住宫颈（0.4.37 起走 canal_link）：本帧输入 → flush → 阴道材质的宫颈位移 = 宫体实例变换下宫颈的位移。
 		ctl.call("apply_desired_depth", want + 0.002, 0.016)
 		org.call("flush_uniforms")
 		var fr: Transform3D = org.get("_frame")
-		var lc_ab: Vector3 = fr.affine_inverse() * (org.call("lifted_cervix_world") as Vector3)
+		var piv: Vector3 = org.get("_uter_str_pivot")
+		var cerv_move_w: Vector3 = _delta_xf(org, ut) * (fr * piv) - fr * piv
 		var vag_err := 99.0
-		var vag_on := 0.0
-		var vag_k := 0.0
 		for vm in org.call("viscera_meshes", "vagina"):
 			var vmat := (vm as MeshInstance3D).material_override as ShaderMaterial
 			if vmat:
-				vag_err = minf(vag_err, (vmat.get_shader_parameter("canal_os_now") as Vector3).distance_to(lc_ab))
-				vag_on = float(vmat.get_shader_parameter("canal_stretch_on"))
-				vag_k = float(vmat.get_shader_parameter("canal_stretch_k"))
-		_ok(vag_err < 0.0002 and vag_on > 0.99 and vag_k > 0.99, "vagina apex is on the lifted cervix in the same frame (%.3f mm)" % (vag_err * 1000.0))
-	# 可见宫腔被球撑开后包住球：撑开后的宫腔顶点到球心 ≥ r - 2 mm。
+				var lk: Vector4 = vmat.get_shader_parameter("canal_link")
+				vag_err = minf(vag_err, (fr.basis * Vector3(lk.x, lk.y, lk.z)).distance_to(cerv_move_w) if lk.w > 0.5 else 99.0)
+		_ok(vag_err < 0.0002, "vagina apex follows the visible cervix in the same frame (%.3f mm)" % (vag_err * 1000.0))
+		# 可见宫腔被球撑开后包住球：撑开后的宫腔顶点到球心 ≥ r - 2 mm。
 	var tipw: Vector3 = ctl.call("tip_world")
 	var frx: Transform3D = org.get("_frame")
 	var cavm: MeshInstance3D = org.call("viscera_meshes", "uterus_cavity")[0]

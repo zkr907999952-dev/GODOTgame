@@ -4,12 +4,13 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, unshaded, shadows_disabled, specular_schlick_ggx;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#include "res://shaders/organ_vertex.gdshaderinc"
 
 uniform vec4 cap_color : source_color = vec4(0.81, 0.60, 0.57, 1.0);
 // 0=皮肤 1=脂肪 2=肌壁 3=黏膜 4=子宫壁 5=宫腔 6=金属插入物
 uniform int tissue = 3;
-// 0.4.36：与 organ 着色器一致，阴道顶端拉伸只给阴道（其它拷贝从源材质拷 0）。
-uniform float canal_stretch_k = 1.0;
+// 0.4.37：organ_mode = 1 时（脏器拷贝）走和主视图 organ.gdshader 完全相同的顶点位移。
+uniform int organ_mode = 0;
 uniform float section_on = 0.0;
 uniform vec3 section_point = vec3(0.0);
 uniform vec3 section_normal = vec3(0.0, 0.0, 1.0);
@@ -28,6 +29,10 @@ varying vec3 v_world;
 varying vec3 v_ab;
 
 void vertex() {
+	if (organ_mode == 1) {
+		float eat0 = 0.0;
+		VERTEX = organ_pre_vertex(VERTEX, CUSTOM0, eat0);
+	}
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
 
@@ -35,17 +40,30 @@ void vertex() {
 		vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
 		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
 	}
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
-	// 0.4.12：脱垂时阴道内翻 / 撑开（只有阴道拷贝的 prol_o.w = 1）。
-	off += prolapse_offset4(l + off).xyz;
-	off += canal_stretch(l + off) * canal_stretch_k;
-	off += fundus_lift_offset(l + off);
-	off += belly_follow_offset(l + off);
-	off += viscera_uterus_push(l + off);
-	off += rod_offset(l + off);
+	vec3 off = vec3(0.0);
+	if (organ_mode == 1) {
+		// 0.4.37：脏器拷贝与主视图 organ.gdshader 同一段位移代码、同一组 uniform。
+		off = organ_offsets(l, NORMAL);
+	} else {
+		off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
+		// 0.4.12：脱垂时阴道内翻 / 撑开（只有阴道拷贝的 prol_o.w = 1）。
+		off += prolapse_offset4(l + off).xyz;
+		off += canal_stretch(l + off) * canal_stretch_k;
+		off += fundus_lift_offset(l + off);
+		off += belly_follow_offset(l + off);
+		off += viscera_uterus_push(l + off);
+		off += rod_offset(l + off);
+	}
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
 	wp += off_w;
+	if (organ_mode == 1) {
+		vec3 dw = organ_contain_delta(wp);
+		if (dot(dw, dw) > 1e-12) {
+			wp += dw;
+			VERTEX += inverse(mat3(MODEL_MATRIX)) * dw;
+		}
+	}
 	v_world = wp;
 	v_ab = l + off;
 }
