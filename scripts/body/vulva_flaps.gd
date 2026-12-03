@@ -59,6 +59,9 @@ var _rest_edges := [PackedInt32Array(), PackedInt32Array()]
 var _rest_len := [PackedFloat32Array(), PackedFloat32Array()]
 var last_step_usec := 0
 var last_commit_usec := 0
+const INTRO_EPS := 1e-4
+const INTRO_MIN_FRAMES := 2
+var intro_deferred := 0
 var commits := 0
 var _commit_frame := -1
 var _vest_idx := PackedInt32Array()
@@ -424,7 +427,15 @@ func set_introitus_open(half_x: float, half_y: float, mix: float, axis: Vector3 
 	var sep := maxf(blade_sep, 0.0)
 	var ang := angle_deg
 	var lat := offset - ax * offset.dot(ax)
-	if absf(m - _intro_mix) < 1e-4 and absf(hx - _intro_hx) < 1e-5 and absf(hy - _intro_hy) < 1e-5 and absf(sep - _intro_sep) < 1e-5 and absf(ang - _intro_angle) < 1e-3 and ax.dot(_intro_axis) > 0.999 and u.dot(_intro_up) > 0.999 and lat.distance_to(_intro_lat) < 1e-5:
+	# 0.4.35：去重阈值 0.1 mm / 0.001 / 0.05°（外口回缩是逐帧 0.01–0.02 mm 的渐近衰减，以前每帧都整片重建）。
+	if absf(m - _intro_mix) < 1e-3 and absf(hx - _intro_hx) < INTRO_EPS and absf(hy - _intro_hy) < INTRO_EPS and absf(sep - _intro_sep) < INTRO_EPS and absf(ang - _intro_angle) < 0.05 and ax.dot(_intro_axis) > 0.999 and u.dot(_intro_up) > 0.999 and lat.distance_to(_intro_lat) < INTRO_EPS:
+		return
+	# 限频：小变化（< 1 mm、mix < 0.05、轴 < ~1.8°）在上一帧刚重建过时跳过；调用方每个物理帧都会再调，下帧带最新值重建。
+	# 皮瓣软体每次从休息形重解（无时间积分），少解一次只多一帧延迟，不改变形状。
+	var closing := m < 1e-4 and _intro_mix >= 1e-4
+	var big := closing or absf(m - _intro_mix) > 0.05 or absf(hx - _intro_hx) > 0.001 or absf(hy - _intro_hy) > 0.001 or absf(sep - _intro_sep) > 0.001 or lat.distance_to(_intro_lat) > 0.001 or ax.dot(_intro_axis) < 0.9995 or u.dot(_intro_up) < 0.9995 or absf(ang - _intro_angle) > 1.0
+	if not big and Engine.get_process_frames() - _commit_frame < INTRO_MIN_FRAMES:
+		intro_deferred += 1
 		return
 	_intro_mix = m
 	_intro_hx = hx

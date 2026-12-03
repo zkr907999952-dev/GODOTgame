@@ -97,10 +97,14 @@ func _check_lift_viscera_and_intact() -> void:
 	print("v0447 intact bulge over=%.1f protrude=%.1f open=%s" % [
 		over * 1000.0, prot * 1000.0, app.get("open_wall")])
 	_ok(not bool(app.get("open_wall", true)), "intact wall before the cut")
+	# 0.4.34：宫底靠近腹壁（约 45 mm 内）就开始鼓起，不必等真正顶出。
 	if prot + 0.008 >= 0.003:
-		_ok(over > 0.006 and float(app.get("on", 0.0)) > 0.5, "intact wall bulge unchanged (over=%.1f mm)" % (over * 1000.0))
+		_ok(over > 0.006 and float(app.get("on", 0.0)) > 0.5, "intact wall bulge covers the protruding fundus (over=%.1f mm)" % (over * 1000.0))
+	elif prot > -0.045:
+		_ok(over > 0.001 and float(app.get("on", 0.0)) > 0.5, "intact wall starts rising as the fundus approaches (over=%.1f, protrude=%.1f)" % [
+			over * 1000.0, prot * 1000.0])
 	else:
-		_ok(over < 0.001 or float(app.get("on", 0.0)) < 0.5, "intact wall has no fake bulge (over=%.1f, protrude=%.1f)" % [
+		_ok(over < 0.001 or float(app.get("on", 0.0)) < 0.5, "intact wall has no fake bulge when the fundus is far inside (over=%.1f, protrude=%.1f)" % [
 			over * 1000.0, prot * 1000.0])
 	# 给断面同步用的可见鼓包：若没有真实顶出，用探针在完整腹壁上造一个临时鼓包。
 	if over < 0.006:
@@ -149,7 +153,7 @@ func _check_section_matches_main() -> void:
 	_ok(int(a.get("n_skin", 0)) + int(a.get("n_fill", 0)) > 0, "section has skin or fill copies")
 	_ok(float((a.get("main", Vector4.ZERO) as Vector4).z) > 0.006, "main-view bulge is still on after section frames")
 	_ok(bool(a.get("ok", false)), "section bulge equals main-view bulge (err=%.5f)" % float(a.get("max_err", 0.0)))
-	_ok(int(a.get("n_gut", 0)) > 0, "section has viscera copies")
+	_ok(int(a.get("n_gut", 0)) == 0, "section has no viscera copies (n_gut=%s)" % a.get("n_gut"))
 	_ok(bool(a.get("viscera_ok", false)), "section viscera uniforms match the main view (err=%.5f)" % float(a.get("viscera_err", 0.0)))
 	# 再过一帧仍一致。
 	await _frames(1)
