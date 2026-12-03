@@ -964,6 +964,18 @@ func set_tilt_angles(ap: float, lr: float) -> void:
 	_apply_deform()
 
 
+## 0.4.38（t97u）：精确控制「复位」——前后/左右角度归 0°、插入点平移归 0 mm，深度不变。
+func reset_precision_pose() -> void:
+	_tilt_ap = 0.0
+	_tilt_lr = 0.0
+	_pivot_slide = Vector3.ZERO
+	lateral = Vector3.ZERO
+	_tilts_from_input = true
+	_lat_applied = lateral
+	_sync_pose(0.0)
+	_apply_deform()
+
+
 func set_precision_mode(on: bool) -> void:
 	precision_mode = on
 	if on:

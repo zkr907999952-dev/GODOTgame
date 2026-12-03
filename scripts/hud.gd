@@ -76,6 +76,7 @@ var _precision_slide_ap_val: Label
 var _precision_slide_lr: HSlider
 var _precision_slide_lr_val: Label
 var _precision_syncing := false
+var _btn_precision_reset: Button
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
 var _panel_camera: PanelContainer
@@ -4941,6 +4942,12 @@ func _build_vagina_ui(root: Control) -> void:
 	_precision_slide_lr_val = slr_row[1]
 	_precision_slide_lr.name = "PivotSlideLR"
 	_precision_slide_lr.value_changed.connect(_on_precision_slide)
+	# 0.4.38（t97u）：一键复位到中间姿态（0°/0 mm），深度不变，拉条同步。
+	_btn_precision_reset = _make_chrome_button("复位")
+	_btn_precision_reset.name = "PrecisionResetButton"
+	_btn_precision_reset.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_precision_reset.pressed.connect(_on_precision_reset)
+	_precision_box.add_child(_btn_precision_reset)
 	_btn_angle_lock = _make_chrome_button("插入角度锁定")
 	_btn_angle_lock.name = "InsertionAngleLockButton"
 	_btn_angle_lock.toggle_mode = true
@@ -5002,6 +5009,18 @@ func _on_precision_toggled() -> void:
 		_btn_angle_lock.button_pressed = true
 		_style_button(_btn_angle_lock, true)
 	_style_button(_btn_precision, on)
+	_sync_precision_sliders()
+
+
+func _on_precision_reset() -> void:
+	var ctl := _ball_rod_ctl()
+	if ctl and ctl.has_method("reset_precision_pose"):
+		ctl.call("reset_precision_pose")
+	_precision_syncing = true
+	for sl in [_precision_ap, _precision_lr, _precision_slide_ap, _precision_slide_lr]:
+		if sl:
+			(sl as HSlider).set_value_no_signal(0.0)
+	_precision_syncing = false
 	_sync_precision_sliders()
 
 

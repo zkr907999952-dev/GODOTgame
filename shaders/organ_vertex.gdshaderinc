@@ -173,6 +173,18 @@ vec3 organ_pre_vertex(vec3 v, vec4 c0, out float eat) {
 uniform vec4 canal_link = vec4(0.0);
 uniform vec4 canal_link_o = vec4(0.0);
 uniform vec4 canal_link_a = vec4(0.0, 1.0, 0.0, 0.05);
+// 0.4.38：canal_link_s.xyz = 跟随场在宫颈点的位移。通道中段按「宫颈处剩余差」线性摊开（直线，沿杆走向），
+// 只有顶端 1.5 cm 内逐顶点过渡到宫颈位移（保证穹窿一圈正好接住宫颈）。
+uniform vec4 canal_link_s = vec4(0.0);
+
+float canal_link_apex(vec3 p) {
+	vec3 ax = normalize(canal_link_a.xyz + vec3(0.0, 1e-6, 0.0));
+	float L = max(canal_link_a.w, 0.01);
+	float s0 = clamp(canal_link_o.w, 0.0, L - 0.004);
+	float s1 = min(L, max(L - 0.010, s0 + 0.008));
+	float s = dot(p - canal_link_o.xyz, ax);
+	return smoothstep(s1 - 0.015, s1, s);
+}
 
 float canal_link_w(vec3 p) {
 	if (canal_link.w <= 1e-5) return 0.0;
@@ -186,10 +198,33 @@ float canal_link_w(vec3 p) {
 	// 顶端 1 cm（穹窿一圈）整体等于宫颈位移，过渡段在它下面。
 	float s1 = min(L, max(L - 0.010, s0 + 0.008));
 	float t = clamp((s - s0) / max(s1 - s0, 1e-4), 0.0, 1.0);
-	t = t * t * (3.0 - 2.0 * t);
+	// 球已过宫颈（起点在外口）时线性摊开：跟随场本身沿杆线性，加线性剩余 → 通道是外口到宫颈的直线。
+	float lin = 1.0 - smoothstep(0.0, 0.02, s0);
+	t = mix(t * t * (3.0 - 2.0 * t), t, lin);
 	vec3 mid = canal_link_o.xyz + ax * s;
 	float rw = 1.0 - smoothstep(0.055, 0.110, length(p - mid));
 	return t * rw * canal_link.w;
+}
+
+// 0.4.38：去掉内脏的「子宫胶囊排斥」（圆形空腔）和体腔约束（隐形墙）。
+// 子宫附近的肠管改为跟着可见子宫的实例位移（拉直 + 顶升）一起走，离子宫越远越回到「跟随腹壁鼓包」：
+// 静止时不在子宫里的肠管，被带着走后也不会穿进子宫，也没有额外的圆形挤开边界。
+// uter_carry = 可见子宫在腹部坐标里的位移变换（D），uter_carry_inv = D 的逆；uter_cap_c/a = 静止宫体胶囊（中心/半长，轴/半径）。
+uniform mat4 uter_carry = mat4(1.0);
+uniform mat4 uter_carry_inv = mat4(1.0);
+uniform vec4 uter_cap_c = vec4(0.0);
+uniform vec4 uter_cap_a = vec4(0.0, 1.0, 0.0, 0.0);
+// carry_k.x = 开关，y = 完全随子宫的距离，z = 回到腹壁跟随的距离（到静止宫体表面）
+uniform vec4 carry_k = vec4(0.0, 0.012, 0.075, 0.0);
+// 附件韧带牵拉：adnexa_lag.x = 最大滞留比例，y/z = 到静止宫体表面的起止距离（越远越偏回原位）
+uniform vec4 adnexa_lag = vec4(0.0, 0.004, 0.090, 0.0);
+
+float uter_cap_dist(vec3 p) {
+	if (uter_cap_a.w <= 1e-5) return 1.0;
+	vec3 ax = normalize(uter_cap_a.xyz + vec3(0.0, 1e-6, 0.0));
+	vec3 v = p - uter_cap_c.xyz;
+	float s = clamp(dot(v, ax), -uter_cap_c.w, uter_cap_c.w);
+	return max(length(v - ax * s) - uter_cap_a.w, 0.0);
 }
 
 vec3 organ_offsets(vec3 l, inout vec3 nrm) {
@@ -201,13 +236,24 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 	}
 	vec3 stir_v = vec3(0.0);
 	if (is_gut) {
-		off += belly * 0.95;
-		off += viscera_uterus_push(l + off);
+		vec3 fol = belly * 0.95;
+		if (carry_k.x > 0.5) {
+			float w = 1.0 - smoothstep(carry_k.y, carry_k.z, uter_cap_dist(l));
+			vec3 carry = (uter_carry * vec4(l, 1.0)).xyz - l;
+			fol = mix(fol, carry, w);
+		}
+		off += fol;
 		off += rod_offset(l + off);
 	} else if (is_uterus || rigid_follow) {
 		// 顶升宫体/附件只走刚体实例变换；宫体/宫腔只保留被球（和杆）撑开。
 		if (is_uterus) {
 			off += uterus_ball_offset(l + off);
+		}
+		// 附件：子宫端跟宫体走，远端按到宫体的距离部分滞留回原位（韧带牵拉）。
+		if (rigid_follow && adnexa_lag.x > 1e-4) {
+			vec3 pr = (uter_carry_inv * vec4(l, 1.0)).xyz;
+			float k = adnexa_lag.x * smoothstep(adnexa_lag.y, adnexa_lag.z, uter_cap_dist(pr));
+			off += (pr - l) * k;
 		}
 	} else {
 		// 阴道等：不加内脏胶囊排斥，以免宫颈端被挤扭。
@@ -226,7 +272,8 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		off += canal_stretch(l + off) * canal_stretch_k;
 		off += fundus_lift_offset(l + off);
 		if (!is_gut && canal_stretch_k > 0.5) {
-			off += (canal_link.xyz - stir_v) * canal_link_w(l);
+			vec3 ref = mix(canal_link_s.xyz, stir_v, canal_link_apex(l));
+			off += (canal_link.xyz - ref) * canal_link_w(l);
 		}
 	}
 	off += uterus_live_offset(l + off);

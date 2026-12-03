@@ -96,14 +96,13 @@ vec3 rod_offset(vec3 p) {
 		float len = length(o);
 		float want = rad + 0.01 * w;
 		float mixv = rod_m[i].x;
-		// 只把进入杆半径的肠管推到杆表面外，让出拳头/前臂通道。
-		// 不再按 rad*2.9 做球形扩张，避免内脏鼓成一个球。
-		if (len < want) {
-			vec3 o2 = len > 1e-5 ? o * (want / len) : vec3(want, 0.0, 0.0);
-			q += (c + o2 - q) * w * mixv;
-			o = q - c;
-			len = length(o);
-		}
+		// 0.4.38：不再「硬推到杆表面」（硬投影在肠管里切出一圈圆形空腔的边）。改为平滑最大值：
+		// 新半径 = smoothmax(len, want)，杆内的点仍让到杆外（不穿模），杆边附近平滑过渡，3 倍半径外为 0，没有边界。
+		float kk = 0.5 * want;
+		float nl = 0.5 * (len + want + sqrt((len - want) * (len - want) + kk * kk));
+		float fade = 1.0 - smoothstep(2.0 * want, 3.0 * want, len);
+		vec3 dir = len > 1e-5 ? o / len : normalize(cross(d, vec3(0.0, 0.0, 1.0)) + vec3(1e-4, 0.0, 0.0));
+		q += dir * (nl - len) * fade * w * mixv;
 	}
 	return q - p;
 }
@@ -728,7 +727,25 @@ vec3 canal_follow_offset(vec3 p) {
 	vec3 mid = follow_o.xyz + ax * clamp(s, 0.0, tip);
 	float rad = length(p - mid);
 	float rw = 1.0 - smoothstep(0.090, 0.170, rad);
-	return mix(follow_lat, follow_off, u) * rw;
+	vec3 o = mix(follow_lat, follow_off, u);
+	// 0.4.38：截面跟着杆一起转（不只是平移）。只平移时截面保持休息朝向，
+	// 杆大角度倾斜后通道在垂直杆方向被压扁到 cos(角) 倍，看起来弯折、包不住杆。
+	vec3 nd = ax * tip + follow_off - follow_lat;
+	float nl = length(nd);
+	if (nl > 1e-5 && s > 0.0) {
+		nd /= nl;
+		vec3 kx = cross(ax, nd);
+		float sn = length(kx);
+		if (sn > 1e-4) {
+			kx /= sn;
+			float cs = dot(ax, nd);
+			vec3 r = p - mid;
+			vec3 rr = r * cs + cross(kx, r) * sn + kx * dot(kx, r) * (1.0 - cs);
+			float rotw = smoothstep(0.0, 0.020, s) * (s >= tip ? u : 1.0);
+			o += (rr - r) * rotw;
+		}
+	}
+	return o * rw;
 }
 
 vec3 canal_stir_offset(vec3 p) {

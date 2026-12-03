@@ -184,7 +184,8 @@ func _check_lift_geometry() -> void:
 				gut_k = maxf(gut_k, (vk as Vector3).x)
 				gut_ax = maxf(gut_ax, (vk as Vector3).y)
 	print("v0450 viscera push k=%.2f axial=%.1f mm bladder n=%d max=%.5f other canal_stretch_k=%.1f lift=%.1f" % [gut_k, gut_ax * 1000.0, bl_n, bl_max, other_stretch, float(ctl.call("debug_fundus_lift")) * 1000.0])
-	_ok(gut_k > 0.0 and gut_k <= 0.5 + 1e-6 and gut_ax <= 0.004 + 1e-6, "lift push on guts is weakened (k=%.2f axial=%.1f mm)" % [gut_k, gut_ax * 1000.0])
+	# 0.4.38：胶囊排斥整体移除（改为 uter_carry 跟随，见 v0452）。
+	_ok(gut_k <= 1e-6, "0.4.38: capsule push on guts removed (k=%.2f axial=%.1f mm)" % [gut_k, gut_ax * 1000.0])
 	_ok(bl_n > 0 and bl_max < 1e-6, "bladder gets no lift follow / push")
 	_ok(other_stretch == 0.0, "canal stretch only on the vagina")
 

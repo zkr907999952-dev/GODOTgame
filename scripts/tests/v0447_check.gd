@@ -86,10 +86,9 @@ func _check_lift_viscera_and_intact() -> void:
 	print("v0447 lift viscera n=%s overlap=%s gap=%.1f r=%.1f k=%.2f ok=%s" % [
 		lv.get("n", 0), lv.get("overlap", -1), float(lv.get("min_gap", 0.0)) * 1000.0,
 		float(lv.get("push_r", 0.0)) * 1000.0, float(lv.get("k", 0.0)), lv.get("ok")])
-	_ok(int(lv.get("n", 0)) > 8, "lift viscera sampled bowel vertices")
-	_ok(int(lv.get("overlap", 1)) == 0 and bool(lv.get("ok", false)),
-		"bowel near the lifted uterus is pushed aside (overlap=%s, gap=%.1f mm)" % [
-			lv.get("overlap"), float(lv.get("min_gap", 0.0)) * 1000.0])
+	# 0.4.38：子宫胶囊排斥（圆形挤开）已按需求移除，改为肠管跟随子宫位移（uter_carry），
+	# 「不穿进子宫 / 没有圆形挤开」由 v0452 _check_guts 量真实 uniform 覆盖。这里只确认排斥确实关掉了。
+	_ok(float(lv.get("k", 0.0)) <= 1e-6, "0.4.38: capsule push on bowel is off (k=%.2f)" % float(lv.get("k", 0.0)))
 	# 完整腹壁：没有顶出就不造假鼓包；有顶出则鼓包即时出现（不被时间平滑拖住）。
 	var app: Dictionary = org.call("apply_uterus_belly_from_visible", 0.0)
 	var over := float(app.get("over", 0.0))

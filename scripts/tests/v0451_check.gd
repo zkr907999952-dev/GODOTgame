@@ -49,7 +49,10 @@ func _vagina_apex_offset(mat: ShaderMaterial, p: Vector3) -> Vector3:
 			u = s / tip
 		var mid := o + ax * clampf(s, 0.0, tip)
 		var rw := 1.0 - smoothstep(0.090, 0.170, (p - mid).length())
-		off += flat.lerp(foff, u) * rw
+		var fo3 := flat.lerp(foff, u)
+		var rig_s: Script = load("res://scripts/organs/organ_rig.gd")
+		fo3 += rig_s.call("follow_section_rotation", p - mid, ax, tip, foff, flat, s, u)
+		off += fo3 * rw
 	var sp: Vector4 = _u(mat, "stir_p", Vector4.ZERO)
 	var so: Vector3 = _u(mat, "stir_off", Vector3.ZERO)
 	if sp.w > 1e-5 and so.length_squared() >= 1e-12:
@@ -82,9 +85,12 @@ func _vagina_apex_offset(mat: ShaderMaterial, p: Vector3) -> Vector3:
 		var s := (p - o).dot(lax)
 		var s1 := minf(L, maxf(L - 0.010, s0 + 0.008))
 		var tt := clampf((s - s0) / maxf(s1 - s0, 1e-4), 0.0, 1.0)
-		tt = tt * tt * (3.0 - 2.0 * tt)
+		var lin := 1.0 - smoothstep(0.0, 0.02, s0)
+		tt = lerpf(tt * tt * (3.0 - 2.0 * tt), tt, lin)
 		var rw3 := 1.0 - smoothstep(0.055, 0.110, p.distance_to(o + lax * s))
-		off += (Vector3(lk.x, lk.y, lk.z) - stir_v) * tt * rw3 * lk.w
+		var lsv: Vector4 = _u(mat, "canal_link_s", Vector4.ZERO)
+		var ref := Vector3(lsv.x, lsv.y, lsv.z).lerp(stir_v, smoothstep(s1 - 0.015, s1, s))
+		off += (Vector3(lk.x, lk.y, lk.z) - ref) * tt * rw3 * lk.w
 	return off
 
 
