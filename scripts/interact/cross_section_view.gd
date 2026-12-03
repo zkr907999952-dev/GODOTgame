@@ -946,6 +946,9 @@ func _process(_delta: float) -> void:
 		_place_panel()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
 		return
+	# 0.4.35：主材质 uniform 改为帧末统一写；断面拷贝前先把本帧标脏的值落地，保持与主视图同帧。
+	if organs != null and is_instance_valid(organs) and organs.has_method("flush_uniforms"):
+		organs.call("flush_uniforms")
 	_bind_worlds()
 	_isolate_main_cameras()
 	# 工具刚生成时补拷贝；脱垂开始 / 结束时也重建（加上 / 去掉脱垂柔体和套筒）。
