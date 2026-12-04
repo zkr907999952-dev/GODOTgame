@@ -9,13 +9,14 @@ const LinkScript := preload("res://scripts/interact/extracted_uterus_link.gd")
 const AdnexaChain := preload("res://scripts/surgery/adnexa_chain.gd")
 
 const DIAMETER_MIN := 0.012
-const DIAMETER_MAX := 0.032
+const DIAMETER_MAX := 0.044  # 0.4.39：32 → 44 mm
 const DIAMETER_DEFAULT := 0.020
 const SHAFT_RADIUS := 0.004
 const SHAFT_CLEARANCE := 0.0065  # 杆半径 + 2.5 mm，管壁始终包住杆
 const MAX_TILT_ANT := 0.9599310885968813  # 55°，向腹壁
 const MAX_TILT_POST := 0.17453292519943295  # 10°，向背部
 const MAX_TILT_LAT := 0.17453292519943295  # 10°，左右
+const INIT_TILT_AP := 0.3490658503988659  # 20°：刚插入 / 精确控制「复位」后的初始前倾（向腹壁）
 const MAX_SLIDE := 0.009  # 9 mm，支点/外口允许的侧向平移
 const LIFT_CONTACT_RAISE := 0.008  # 公式回退时再往宫底提 8 mm
 const BALL_FUNDUS_GAP := 0.0008  # 顶升时球前表面到可见宫底内壁的目标间隙
@@ -61,6 +62,7 @@ var _drag_screen_in := Vector2.ZERO
 var _drag_mpp := 0.0
 # 脱垂滞回：只有明确悬挂过再被顶回，才切回体内，避免刚触发就复位造成闪烁。
 var _prolapse_latch := false
+const PULL_SHIFT_K := 0.3  # 0.4.39：快脱开时球最多沿宫颈轴向外口挪动 0.3 个半径
 const PROLAPSE_LATCH := 0.018
 const PROLAPSE_RELEASE := 0.005
 
@@ -117,6 +119,7 @@ func activate() -> void:
 	_pivot_slide = Vector3.ZERO
 	_lat_applied = Vector3.ZERO
 	_tilts_from_input = false
+	_set_initial_pose()
 	dragging = false
 	_have_prev_tip = false
 	_stir_world = Vector3.ZERO
@@ -686,7 +689,7 @@ func debug_reset_gate() -> void:
 
 
 func cervix_threshold() -> float:
-	# 随球直径明显变高：12 mm 约 1.7 cm 被挡住的行程，32 mm 约 4.0 cm。
+	# 随球直径明显变高：12 mm 约 1.7 cm 被挡住的行程，44 mm 约 5.1 cm。
 	return 0.010 + 1.15 * radius()
 
 
@@ -964,14 +967,24 @@ func set_tilt_angles(ap: float, lr: float) -> void:
 	_apply_deform()
 
 
-## 0.4.38（t97u）：精确控制「复位」——前后/左右角度归 0°、插入点平移归 0 mm，深度不变。
-func reset_precision_pose() -> void:
-	_tilt_ap = 0.0
+## 初始姿态：前倾 20°（向腹壁）、左右 0°、插入点不平移。刚插入和「复位」共用。深度不变。
+func _set_initial_pose() -> void:
+	_tilt_ap = INIT_TILT_AP
 	_tilt_lr = 0.0
 	_pivot_slide = Vector3.ZERO
-	lateral = Vector3.ZERO
+	var rest := _inward_axis_world()
+	var axis := _axis_from_tilts(rest, _tilt_ap, _tilt_lr)
+	var dep := depth
+	if absf(dep) < 0.02:
+		dep = 0.02 if dep >= -1e-6 else -0.02
+	lateral = axis * dep - rest * dep
 	_tilts_from_input = true
 	_lat_applied = lateral
+
+
+## 0.4.38（t97u）：精确控制「复位」；0.4.39（t101u）起回到初始姿态：前倾 20°、左右 0°、平移 0 mm，深度不变。
+func reset_precision_pose() -> void:
+	_set_initial_pose()
 	_sync_pose(0.0)
 	_apply_deform()
 
@@ -1502,10 +1515,14 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 	_prev_tip = tip
 	_have_prev_tip = true
 	# 跟随速度：杆在动时组织被带着走；停下后目标为 0，弹簧回弹。
-	var target := vel * 0.035
-	if target.length() > 0.009:
-		target = target.normalized() * 0.009
-	var k := 1.0 - exp(-dt * 14.0)
+	# 0.4.39（t105u）：顶升时手抖 / 顶升位姿更新的速度噪声会被这条弹簧放大成阴道「自己蠕动」。
+	# 去掉 3 cm/s 以下的速度（死区），增益和上限减半，弹簧也慢一点（回弹更柔和）。
+	var vl := vel.length()
+	var vdead := maxf(vl - 0.03, 0.0)
+	var target := (vel / vl) * vdead * 0.02 if vl > 1e-6 else Vector3.ZERO
+	if target.length() > 0.005:
+		target = target.normalized() * 0.005
+	var k := 1.0 - exp(-dt * 9.0)
 	_stir_world = _stir_world.lerp(target, k)
 	var xf: Transform3D = organs.get("_frame") if organs.get("_frame") != null else Transform3D.IDENTITY
 	var stir_ab: Vector3 = xf.basis.inverse() * _stir_world
@@ -1720,6 +1737,7 @@ func _try_prolapse_trigger_ctx(ctx: Dictionary) -> bool:
 	if not bool(pc.call("try_trigger", "ball_rod", ctx)):
 		return false
 	caught = true
+	pc.call("set_ball_floor", radius(), radius() + 0.003, radius() * PULL_SHIFT_K)
 	prolapse_trigger_count += 1
 	cervix_pressure = 0.0
 	cervix_pulse = 1.0
@@ -1768,9 +1786,14 @@ func drive_caught_to(target: Vector3) -> void:
 	var over := float(pp.get("release_over_pull")) if pp else 0.03
 	if float(pc.get("descent")) >= dmax - 1e-4:
 		var c: Vector3 = pc.call("cervix_world")
-		if target.distance_to(c) > over:
+		var od := target.distance_to(c)
+		# 0.4.39（t106u）：过拉量 / 脱开阈值 → 宫口逐渐张开、球逐渐外移、宫颈端被扯长，到阈值才脱开。
+		pc.call("set_pull_progress", clampf(od / maxf(over, 1e-4), 0.0, 1.0))
+		if od > over:
 			_release_catch(true)
 			return
+	else:
+		pc.call("set_pull_progress", 0.0)
 	_update_prolapse_latch()
 	if _should_leave_caught_to_body():
 		_finish_prolapse_to_body()
@@ -1799,7 +1822,9 @@ func _follow_cervix() -> void:
 	if along.length_squared() < 1e-8:
 		along = _axis_world()
 	along = along.normalized()
-	var pos := c + along * (radius() + 0.003)
+	var pp := float(pc.call("pull_progress"))
+	var shift_k := pp * pp * (3.0 - 2.0 * pp)
+	var pos := c + along * (radius() + 0.003 - radius() * PULL_SHIFT_K * shift_k)
 	var z := din
 	var up := _up_world()
 	var x := up.cross(z)
@@ -1820,6 +1845,11 @@ func _release_catch(slipped: bool) -> void:
 	var pc := _prolapse()
 	if pc:
 		pc.call("end_drive")
+		if slipped:
+			pc.call("on_ball_released")
+		else:
+			pc.call("set_pull_progress", 0.0)
+			pc.call("clear_ball_floor")
 	if slipped:
 		through_cervix = false
 		cervix_pressure = 0.0
@@ -1836,7 +1866,8 @@ func _release_catch(slipped: bool) -> void:
 				x = Vector3.RIGHT.cross(z)
 			x = x.normalized()
 			_root.global_transform = Transform3D(Basis(x, z.cross(x).normalized(), z), _caught_target)
-		jolt = -_axis_world() * 0.012
+		# 0.4.39（t106u）：突破感——更大的一震（球弹出去），配合子宫回弹和宫口过冲。
+		jolt = -_axis_world() * 0.024
 		jolt_time = 0.14
 		breakthrough.emit(false)
 	prolapse_caught.emit(false)

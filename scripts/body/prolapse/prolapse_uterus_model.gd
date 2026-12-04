@@ -41,6 +41,10 @@ var _os_inner := 0.0
 var _wall := 0.0032
 var _os_pulse := 1.0
 var _applied_pulse := 1.0
+var _os_open := 0.0     # 0.4.39：宫口张开系数（相对 _os_ref）
+var _os_ref := 0.0
+var _applied_open := 0.0
+var _os_R0 := 0.012
 var _pulse_ms := 0
 var _rest_vin := PackedVector3Array()
 var _os_c := Vector3.ZERO
@@ -103,6 +107,16 @@ func set_os_pulse(p: float) -> void:
 	_os_pulse = clampf(p, 0.72, 1.28)
 	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * _os_pulse
 	# 真正变形放到 rebuild/_same_shape 里做，避免每帧 MeshDataTool 提交。
+
+
+## 0.4.39：宫口张开（t106u 拔出过渡 / t107u 拔出后过冲再缩回）。f 可大于 1，ref = 张开半径基准（米）。
+func set_os_open(f: float, ref: float) -> void:
+	_os_open = clampf(f, 0.0, 1.8)
+	_os_ref = maxf(ref, 0.0)
+
+
+func os_open_applied() -> float:
+	return _applied_open
 
 
 func os_is_open() -> bool:
@@ -338,7 +352,9 @@ func rebuild(frame: Transform3D, nodes_ab: PackedVector3Array, arcs: PackedFloat
 			_os_c = centers[0]
 			_os_out = -tans[0]
 			_os_Rmaj = 0.5 * (radii[0] + os_in)
+			_os_R0 = radii[0]
 			_applied_pulse = 1.0
+			_applied_open = 0.0
 	_commit_surfaces(_surf_bags)
 	_os_inner = os_in * _os_pulse
 	_morph_os_pulse()
@@ -523,17 +539,20 @@ func debug_force_os_pulse(p: float) -> Dictionary:
 func _morph_os_pulse() -> void:
 	if _rest_vin.is_empty() or _surf_bags.is_empty():
 		return
-	if absf(_os_pulse - _applied_pulse) < 0.012:
+	var open_r := _os_open * _os_ref
+	var d_open := absf(open_r - _applied_open) / maxf(_os_ref, 0.004)
+	if absf(_os_pulse - _applied_pulse) < 0.012 and d_open < 0.01:
 		return
 	# 最多约 20 Hz；只改宫口附近顶点，整网其它面原样提交。
 	var now := Time.get_ticks_msec()
-	if now - _pulse_ms < 50 and absf(_os_pulse - _applied_pulse) < 0.05:
+	if now - _pulse_ms < 50 and absf(_os_pulse - _applied_pulse) < 0.05 and d_open < 0.05:
 		return
 	_pulse_ms = now
 	var p := _os_pulse
 	var V := PackedVector3Array()
 	V.resize(_rest_vin.size())
 	var Rmaj := maxf(_os_Rmaj, 0.002)
+	var os_in0 := 0.5 * (OS_SLIT_RX + OS_SLIT_RY)
 	for i in _rest_vin.size():
 		var v := _rest_vin[i]
 		var rel := v - _os_c
@@ -545,6 +564,18 @@ func _morph_os_pulse() -> void:
 			w *= w
 			var s := 1.0 + (p - 1.0) * (0.28 + 0.72 * w)
 			v = _os_c + _os_out * along + inplane * s
+		if open_r > os_in0 + 0.0003:
+			# 宫口张开：在宫口平面附近把内圈半径推到 open_r（呼吸起伏按比例叠加），越靠外壁推得越少，向宫腔方向 12 mm 内渐弱。
+			var rel2 := v - _os_c
+			var al2 := rel2.dot(_os_out)
+			var ip2 := rel2 - _os_out * al2
+			var rd2 := ip2.length()
+			var R0e := maxf(_os_R0, open_r + 0.004)
+			var kk := clampf((R0e - rd2) / maxf(R0e - os_in0, 1e-4), 0.0, 1.0)
+			var aw := 1.0 - smoothstep(0.0, 0.012, al2)
+			if kk > 0.0 and aw > 0.0 and rd2 > 1e-6:
+				var delta := (open_r * (1.0 + (p - 1.0) * 0.6) - os_in0) * kk * aw
+				v = _os_c + _os_out * al2 + ip2 * ((rd2 + delta) / rd2)
 		V[i] = v
 	var bag0: Dictionary = _surf_bags[0]
 	var arr: Array = bag0["arr"]
@@ -555,7 +586,8 @@ func _morph_os_pulse() -> void:
 	arr[Mesh.ARRAY_VERTEX] = V
 	_commit_surfaces(_surf_bags)
 	_applied_pulse = p
-	_os_inner = 0.5 * (OS_SLIT_RX + OS_SLIT_RY) * p
+	_applied_open = open_r
+	_os_inner = maxf(0.5 * (OS_SLIT_RX + OS_SLIT_RY) * p, open_r)
 
 
 ## 悬挂网格是否把一圈顶点挤到几乎同一个点。min_ring = 最细环半径；min_edge = 相邻顶点最短边。

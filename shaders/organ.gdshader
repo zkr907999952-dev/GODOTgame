@@ -27,10 +27,12 @@ varying vec3 v_ab;
 varying float v_eat;
 varying float v_phys_hide;
 varying float v_deform;
+varying float v_smooth_n;
 
 void vertex() {
 	v_eat = 0.0;
 	v_phys_hide = 0.0;
+	v_smooth_n = 0.0;
 	float eat0 = 0.0;
 	VERTEX = organ_pre_vertex(VERTEX, CUSTOM0, eat0);
 	v_eat = eat0;
@@ -60,6 +62,30 @@ void vertex() {
 	v_deform = 0.0;
 	if (dilate_p.x > 0.001 || dilate_s01.y > dilate_s01.x + 1e-5 || uter_ball_p.x > 0.001 || fundus_lift > 0.001 || prol_o.w > 0.5) {
 		v_deform = 1.0;
+		// 0.4.39（t104u）：阴道被撑开 / 顶升时，旧法线在片段里靠 dFdx/dFdy 逐三角面求一次，看起来像多边形。
+		// 改成顶点级：在切平面取两个邻点，走同一条位移链，用位移后的叉积当平滑法线，交给光栅插值。
+		// 只对阴道类材质、只在形变时多算两次位移；脱垂外翻（prol_o.w>0.5）仍走旧路径。
+		if (!is_gut && !is_uterus && !rigid_follow && prol_o.w <= 0.5) {
+			vec3 nab = normalize(_shell_n + vec3(0.0, 1e-7, 0.0));
+			vec3 rf = abs(nab.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+			vec3 t1 = normalize(cross(nab, rf));
+			vec3 t2 = cross(nab, t1);
+			vec3 la = l + t1 * 0.003;
+			vec3 lb = l + t2 * 0.003;
+			vec3 na = NORMAL;
+			vec3 nb = NORMAL;
+			vec3 pa = la + organ_offsets(la, na);
+			vec3 pb = lb + organ_offsets(lb, nb);
+			vec3 dn = cross(pa - (l + off), pb - (l + off));
+			if (dot(dn, dn) > 1e-14) {
+				dn = normalize(dn);
+				if (dot(dn, nab) < 0.0) {
+					dn = -dn;
+				}
+				NORMAL = normalize(transpose(mat3(MODEL_MATRIX)) * ab_dir_to_world(dn));
+				v_smooth_n = 1.0;
+			}
+		}
 	}
 	v_ab = to_ab(wp);
 }
@@ -78,7 +104,9 @@ void fragment() {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
-	if (v_deform > 0.5) {
+	if (v_deform > 0.5 && v_smooth_n > 0.5) {
+		NORMAL_MAP_DEPTH = 0.0;
+	} else if (v_deform > 0.5) {
 		// 扩张/脱垂后用屏幕空间导数重算法线，避免原 NORMAL/NORMAL_MAP 和变形后的面打架、破面发黑。
 		vec3 ng = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		if (length(ng) > 1e-5) {

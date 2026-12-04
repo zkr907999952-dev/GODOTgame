@@ -422,6 +422,31 @@ vec3 dilate_offset(vec3 p) {
 	return rdir * push * mix_eff * along_w;
 }
 
+// 0.4.39（t105u）：杆 / 球的硬下限。阴道壁最后还要叠宫颈连接、顶升、蠕动跟随等位移，
+// 它们都在扩张推开之后，会把内壁又带回杆里。最后一步按杆 / 球的真实剖面（不含回缩滞后）
+// 把径向距离补到 ≥ 杆半径 + 壁厚 + 余量，保证内壁永远在杆（和球）外面。
+const float ROD_CLEAR_MARGIN = 0.0008;
+vec3 rod_clearance_offset(vec3 p) {
+	float R = dilate_d.w;
+	if (dilate_p.x <= 0.001 || R <= 1e-6) return vec3(0.0);
+	vec3 o = dilate_o.xyz;
+	vec3 ax = dilate_d.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	vec3 v = p - o;
+	float s = dot(v, ax);
+	if (s < -0.04 || s > dilate_o.w + R) return vec3(0.0);
+	vec3 radial = v - ax * s - dilate_lat;
+	float pr = length(radial);
+	float tr = dilate_instant_radius(s);
+	if (tr <= 1e-6) return vec3(0.0);
+	tr += vertex_shell(p, o, ax) + ROD_CLEAR_MARGIN;
+	if (pr >= tr) return vec3(0.0);
+	vec3 rdir = pr < 1e-6 ? normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0))) : radial / pr;
+	return rdir * (tr - pr);
+}
+
 // 子宫 / 宫腔被球撑开。uter_ball.xyz = 球心(ab)，w = 球半径（<=0 关闭）
 // uter_ball_p.x = mix，y = 额外壁厚（外膜），z = 最大允许膨胀半径
 uniform vec4 uter_ball = vec4(0.0);

@@ -236,6 +236,140 @@ func uterus_length() -> float:
 	return _U
 
 
+# ------------------------------------------------------------------ 0.4.39（t103u/t106u/t107u）钢球撑大 / 拔出过渡 / 回弹 / 宫口过冲回缩
+## 钢球卡在宫颈里时，宫体截面半径不能小于球的截面（球心离宫颈尖 c，向外口最多再移 slack），否则大球会露出来。
+var _ball_r := 0.0
+var _ball_c := 0.0
+var _ball_slack := 0.0
+## 拔出过渡：0..1 = 过拉量 / 脱开阈值（工具每帧给目标，这里平滑）。
+var _pull_target := 0.0
+var _pull_prog := 0.0
+## 宫口张开：参考半径（球在宫口平面的截面）；释放后按时间曲线先过冲再缓慢缩回默认。
+var _os_ref := 0.0
+var _os_rel_t := -1.0
+var _os_rel_f0 := 1.0
+const OS_PEAK := 1.4
+const OS_RISE := 0.18
+const OS_TAU := 2.0
+## 球弹出后的子宫回弹：沿路径的阻尼弹簧（descent 的偏移），撞到最大脱垂处会反弹。
+var _rec_on := false
+var _rec_x := 0.0
+var _rec_v := 0.0
+var _rec_base := 0.0
+const REC_K := 900.0
+const REC_C := 16.0
+const REC_KICK_V := 0.30
+const TUG_MAX := 0.012
+
+
+func set_ball_floor(r: float, c: float, slack: float) -> void:
+	if absf(r - _ball_r) < 1e-6 and absf(c - _ball_c) < 1e-6 and absf(slack - _ball_slack) < 1e-6:
+		return
+	_ball_r = maxf(r, 0.0)
+	_ball_c = c
+	_ball_slack = maxf(slack, 0.0)
+	var d0 := maxf(_ball_c - _ball_slack, 0.0)
+	var sec := sqrt(maxf(_ball_r * _ball_r - d0 * d0, 0.0))
+	_os_ref = maxf(0.9 * sec, 0.5 * _ball_r)
+	if _model and is_instance_valid(_model):
+		_model.call("invalidate")
+
+
+func clear_ball_floor() -> void:
+	if _ball_r <= 0.0:
+		return
+	_ball_r = 0.0
+	if _model and is_instance_valid(_model):
+		_model.call("invalidate")
+
+
+func ball_floor_radius() -> float:
+	return _ball_r
+
+
+func ball_slack() -> float:
+	return _ball_slack
+
+
+func set_pull_progress(p: float) -> void:
+	_pull_target = clampf(p, 0.0, 1.0)
+
+
+func pull_progress() -> float:
+	return _pull_prog
+
+
+## 球被强行拉出（slipped）：宫口先过冲再缓慢缩回默认；子宫弹一下，阻尼弹簧很快停下。
+func on_ball_released() -> void:
+	_os_rel_f0 = maxf(_pull_prog, 0.2)
+	_os_rel_t = 0.0
+	_pull_target = 0.0
+	_pull_prog = 0.0
+	clear_ball_floor()
+	_rec_on = true
+	_rec_x = 0.0
+	_rec_v = -REC_KICK_V
+	_rec_base = descent
+
+
+func is_recoiling() -> bool:
+	return _rec_on
+
+
+## 宫口张开系数（相对 _os_ref）：卡住时 = 过拉进度；释放后 0.18 s 升到 OS_PEAK，再按 OS_TAU 指数缩回 0。
+func os_open_value() -> float:
+	if _os_rel_t >= 0.0:
+		if _os_rel_t < OS_RISE:
+			var u := _os_rel_t / OS_RISE
+			u = u * u * (3.0 - 2.0 * u)
+			return lerpf(_os_rel_f0, OS_PEAK, u)
+		return OS_PEAK * exp(-(_os_rel_t - OS_RISE) / OS_TAU)
+	return _pull_prog
+
+
+func os_open_ref() -> float:
+	return _os_ref
+
+
+func _tick_pull_and_recoil(dt: float) -> void:
+	if _ball_r > 0.0 or _pull_target > 0.0 or _pull_prog > 1e-4:
+		_pull_prog = lerpf(_pull_prog, _pull_target, 1.0 - exp(-dt * 10.0))
+		if _pull_target <= 0.0 and _pull_prog < 1e-3:
+			_pull_prog = 0.0
+	if _os_rel_t >= 0.0:
+		_os_rel_t += dt
+		if _os_rel_t > OS_RISE and os_open_value() < 0.012:
+			_os_rel_t = -1.0
+	if _rec_on:
+		var acc := -REC_K * _rec_x - REC_C * _rec_v
+		_rec_v += acc * dt
+		var nx := _rec_x + _rec_v * dt
+		descent += nx - _rec_x
+		_rec_x = nx
+
+
+func _after_descent_clamp() -> void:
+	if not _rec_on:
+		return
+	_rec_x = descent - _rec_base
+	if descent >= descent_max() - 1e-6 and _rec_v > 0.0:
+		_rec_v *= -0.35
+	if absf(_rec_x) < 1e-4 and absf(_rec_v) < 2e-3:
+		_rec_on = false
+
+
+func _ball_floor_at(a: float) -> float:
+	var dlo := _ball_c - _ball_slack
+	var d := 0.0
+	if a < dlo:
+		d = dlo - a
+	elif a > _ball_c:
+		d = a - _ball_c
+	if d >= _ball_r:
+		return 0.0
+	return sqrt(maxf(_ball_r * _ball_r - d * d, 0.0)) + float(params.wall) + 0.0012
+
+
 ## 子宫截面半径（米），a = 从宫颈尖沿子宫轴往宫底的距离。a < 0 是宫颈前端的圆顶。
 func mass_radius_at(a: float) -> float:
 	if _prof.is_empty():
@@ -248,7 +382,10 @@ func mass_radius_at(a: float) -> float:
 		return 0.0
 	var f := a / _U * float(PROF_N - 1)
 	var i := clampi(int(floor(f)), 0, PROF_N - 2)
-	return lerpf(float(_prof[i]), float(_prof[i + 1]), clampf(f - float(i), 0.0, 1.0))
+	var base := lerpf(float(_prof[i]), float(_prof[i + 1]), clampf(f - float(i), 0.0, 1.0))
+	if _ball_r > 0.0:
+		base = maxf(base, _ball_floor_at(a))
+	return base
 
 
 
@@ -652,23 +789,26 @@ func _dup_mat(m: Material) -> Material:
 func _strip_deform_uniforms(sm: ShaderMaterial) -> void:
 	if sm == null:
 		return
+	# 0.4.39：模型材质是从阴道材质复制来的，复制那一刻阴道材质上的 canal_link（顶升时宫颈位移，
+	# 实测 38 mm）、uter_str（拉直）、内脏/腹壁跟随等位移还在，复制后再没人更新，
+	# 于是脱垂子宫在着色器里被整体拉歪，网格和球（按链节点放）对不上，球露出。
+	# 脱垂模型顶点已在腹部坐标里摆好：所有位移 uniform 一律还原为着色器默认（null），并关掉 canal_stretch / canal_link 分支。
 	for k in [
-		"prol_o", "dilate_p", "dilate_o", "dilate_d", "dilate_lat", "dilate_s01",
-		"follow_off", "follow_ax", "follow_o", "stir_off", "stir_p",
-		"canal_stretch_on", "fundus_lift", "fundus_lift_rigid", "uterus_live",
-		"cervix_os", "uter_ball", "organ_contain",
+		"prol_o", "prol_a", "prol_p", "prol_r0", "prol_r1",
+		"dilate_p", "dilate_o", "dilate_d", "dilate_lat", "dilate_s01",
+		"follow_off", "follow_ax", "follow_o", "follow_lat", "stir_off", "stir_p",
+		"canal_stretch_on", "canal_link", "canal_link_o", "canal_link_a", "canal_link_s",
+		"fundus_lift", "fundus_lift_rigid", "uterus_live",
+		"uter_str", "uter_str_pivot", "uter_str_from", "uter_str_to", "uter_pivot", "uter_off", "uter_rot", "uter_sq",
+		"cervix_os", "cervix_ax", "cervix_p", "uter_ball", "uter_ball_p", "soft_ball", "soft_shaft",
+		"spec_o", "spec_d", "spec_u", "spec_m",
+		"belly_follow", "belly_follow_lean", "viscera_u", "viscera_ax", "viscera_k", "fist_bulge", "fist_lean",
+		"uter_carry", "uter_carry_inv", "uter_cap_c", "uter_cap_a", "carry_k", "adnexa_lag",
+		"drag_grab", "drag_off", "dent", "dent_off", "jello_a", "jello_b", "jello_p",
+		"organ_contain",
 	]:
-		var cur = sm.get_shader_parameter(k)
-		if cur is Vector4:
-			sm.set_shader_parameter(k, Vector4.ZERO)
-		elif cur is Vector3:
-			sm.set_shader_parameter(k, Vector3.ZERO)
-		elif cur is Vector2:
-			sm.set_shader_parameter(k, Vector2.ZERO)
-		elif cur is int:
-			sm.set_shader_parameter(k, 0)
-		else:
-			sm.set_shader_parameter(k, 0.0)
+		sm.set_shader_parameter(k, null)
+	sm.set_shader_parameter("canal_stretch_k", 0.0)
 
 
 func _tint_mucosa(m: Material, cervix: bool) -> Material:
@@ -849,6 +989,11 @@ func _deactivate() -> void:
 			organs.vulva.call("set_inserter", null)
 	_owns_introitus = false
 	descent = 0.0
+	_ball_r = 0.0
+	_pull_target = 0.0
+	_pull_prog = 0.0
+	_os_rel_t = -1.0
+	_rec_on = false
 	_drive_active = false
 	drive_source = ""
 	_has_prev = false
@@ -902,6 +1047,7 @@ func step(dt: float) -> void:
 	_refresh_path()
 	rehide_sources()
 	var dmax := descent_max()
+	_tick_pull_and_recoil(dt)
 	# 1) 牵拉 → 下移 / 往回推 → 手法复位
 	if _drive_active and dt > 0.0:
 		var h := _drive_node
@@ -916,6 +1062,7 @@ func step(dt: float) -> void:
 		elif _drive_reduce and -e > float(params.reduce_deadband):
 			descent -= minf((-e - float(params.reduce_deadband)) * float(params.feed_gain) * dt, float(params.reduce_speed_max) * dt)
 	descent = clampf(descent, 0.0, dmax)
+	_after_descent_clamp()
 	var ts := Time.get_ticks_usec()
 	_simulate(dt)
 	t_sim = Time.get_ticks_usec() - ts
@@ -1475,6 +1622,15 @@ func _update_model() -> void:
 	for i in _n:
 		arcs.append(_arc_of(i))
 		nodes_ab.append(inv * _x[i])
+	# 0.4.39（t106u）：球快被拉出时宫颈端被球往外扯长（只改显示节点，宫颈端最多 TUG_MAX，向宫底逐渐变 0）。
+	if _pull_prog > 1e-3 and _n >= 2:
+		var out_ab := nodes_ab[0] - nodes_ab[1]
+		if out_ab.length_squared() > 1e-10:
+			out_ab = out_ab.normalized()
+			var tug := TUG_MAX * _pull_prog
+			for i2 in _n:
+				var w2 := clampf(1.0 - arcs[i2] / maxf(_U, 1e-4), 0.0, 1.0)
+				nodes_ab[i2] += out_ab * (tug * w2 * w2)
 	var neck := PackedVector3Array()
 	if float(_sigma[_n - 1]) - descent < 0.0:
 		neck.append(inv * _x[_n - 1])
@@ -1482,6 +1638,8 @@ func _update_model() -> void:
 		neck.append(inv * (_O + _Ain * 0.008))
 	if _model.has_method("set_os_pulse") and not _model.has_meta("pulse_lock"):
 		_model.call("set_os_pulse", 0.88 + 0.12 * sin(float(Time.get_ticks_msec()) * 0.0042))
+	if _model.has_method("set_os_open"):
+		_model.call("set_os_open", os_open_value(), _os_ref)
 	if _src_body_mat is ShaderMaterial:
 		_strip_deform_uniforms(_src_body_mat as ShaderMaterial)
 	if _src_cervix_mat is ShaderMaterial:

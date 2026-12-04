@@ -40,6 +40,7 @@ func _run() -> void:
 	await _check_section_viscera_and_perf()
 	await _check_caches_and_frame_cost()
 	await _check_cut_incision_fade_and_section()
+	await _check_prolapse_ball_enclosed()
 	print("v0452_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
 
@@ -530,9 +531,9 @@ func _check_precision_reset(org: Node, ctl: Node) -> void:
 	var ang := rad_to_deg(acos(clampf(rax.normalized().dot(rest_ax.normalized()), -1.0, 1.0)))
 	print("v0452 reset before ap=%.1f lr=%.1f slide=%s -> ap=%.2f lr=%.2f slide=%s depth %.1f->%.1f mm rod-rest angle=%.2f sliders=%s depth slider=%.1f" % [rad_to_deg(float(st0["ap"])), rad_to_deg(float(st0["lr"])), str(st0["slide_mm"]), rad_to_deg(float(st["ap"])), rad_to_deg(float(st["lr"])), str(sl), dep0 * 1000.0, float(st["depth"]) * 1000.0, ang, str(sliders), dsl])
 	_ok(absf(float(st0["ap"])) > 0.3 and (st0["slide_mm"] as Vector2).length() > 2.0, "pose was tilted and slid before reset")
-	_ok(absf(float(st["ap"])) < 1e-4 and absf(float(st["lr"])) < 1e-4 and sl.length() < 0.01 and ang < 0.2, "reset returns to 0 deg / 0 mm (rod on rest axis, %.2f deg)" % ang)
+	_ok(absf(rad_to_deg(float(st["ap"])) - 20.0) < 0.01 and absf(float(st["lr"])) < 1e-4 and sl.length() < 0.01 and absf(ang - 20.0) < 0.3, "reset returns to the initial 20 deg forward tilt / 0 deg left-right / 0 mm (rod %.2f deg off rest axis)" % ang)
 	_ok(absf(float(st["depth"]) - dep0) < 0.0005, "reset keeps the insertion depth")
-	_ok(absf(sliders[0]) < 0.01 and absf(sliders[1]) < 0.01 and absf(sliders[2]) < 0.01 and absf(sliders[3]) < 0.01 and absf(dsl - dep0 * 1000.0) < 1.0, "precision sliders refresh after reset")
+	_ok(absf(sliders[0] - 20.0) < 0.3 and absf(sliders[1]) < 0.01 and absf(sliders[2]) < 0.01 and absf(sliders[3]) < 0.01 and absf(dsl - dep0 * 1000.0) < 1.0, "precision sliders refresh after reset")
 	ctl.call("set_pivot_move_enabled", false)
 	btn.button_pressed = false
 	hud.call("_on_precision_toggled")
@@ -828,12 +829,15 @@ func _check_vagina_connects_at_angles() -> void:
 		_push(ctl, cerv + r + 0.004, 4)
 		await _frames(2)
 		var g1: Dictionary = _apex_gap(org)
+		var clr1 := _min_rod_clearance(org)
 		var contact := float(ctl.call("fundus_contact_depth"))
 		_push(ctl, contact + 0.030, 8)
 		ctl.call("set_tilt_angles", ap, lr)
 		_push(ctl, contact + 0.030, 4)
 		await _frames(2)
 		var g2: Dictionary = _apex_gap(org)
+		var clr2 := _min_rod_clearance(org)
+		_ok(minf(clr1, clr2) >= -0.0001, "vagina wall stays outside the rod / ball through the lift at ap=%s lr=%s (min clearance %.2f / %.2f mm)" % [a[0], a[1], clr1 * 1000.0, clr2 * 1000.0])
 		var lift := float(ctl.call("debug_fundus_lift"))
 		var enc: Dictionary = ctl.call("debug_ball_fundus_gap")
 		# 偏差 = 顶端相对宫颈的向量与静止时（模型本身就接着）相比的变化。
@@ -855,6 +859,34 @@ func _check_vagina_connects_at_angles() -> void:
 		var dp: Vector4 = _u(vmat, "dilate_p", Vector4.ZERO)
 		_ok(dd.length_squared() > 1e-8 and dd.normalized().dot(rod_ab) > 0.999 and dp.x > 0.5 and dd4.w >= r - 1e-4, "vagina dilation follows the rod axis at ap=%s lr=%s" % [a[0], a[1]])
 	print("v0452 worst apex deviation %.2f mm" % (worst * 1000.0))
+
+## 0.4.39（t105u）：阴道网格顶点按着色器同序的 CPU 镜像位移后，到杆 / 球真实剖面的最小净距（米，负 = 穿进杆里）。
+func _min_rod_clearance(org: Node) -> float:
+	var fr: Transform3D = org.get("_frame")
+	var o4: Vector4 = org.get("_dilate_o")
+	var d4: Vector4 = org.get("_dilate_d")
+	var lat: Vector3 = org.get("_dilate_lat")
+	var o := Vector3(o4.x, o4.y, o4.z)
+	var ax := Vector3(d4.x, d4.y, d4.z)
+	if ax.length_squared() < 1e-10:
+		return 1.0
+	ax = ax.normalized()
+	var worst := 1.0
+	for mi in org.call("viscera_meshes", "vagina"):
+		if mi == null or (mi as MeshInstance3D).mesh == null:
+			continue
+		var pts: PackedVector3Array = org.call("_posed_organ_world_step", mi, false, 3)
+		for pw in pts:
+			var q: Vector3 = fr.affine_inverse() * (pw + (org.call("deform_offset_world", pw, "vagina") as Vector3))
+			var v := q - o
+			var s := v.dot(ax)
+			if s < 0.0 or s > o4.w + d4.w * 0.8:
+				continue
+			var tr := float(org.call("_dilate_instant_radius_at", s))
+			if tr <= 1e-6:
+				continue
+			worst = minf(worst, (v - ax * s - lat).length() - tr)
+	return worst
 
 func _check_section_matches_main_view() -> void:
 	var pair := await _prepare_rod()
@@ -1160,3 +1192,145 @@ func _check_cut_incision_fade_and_section() -> void:
 		_ok(bool(sc2.get("ok", false)), "section stays in sync after the incision fade")
 		sec.call("set_visible_on", false)
 
+
+## 0.4.39（t100u/t102u）：脱垂过程中体内子宫模型不能被任何内脏 / 腹壁 / 顶升位移牵扯，钢球始终被模型包住。
+## 模型材质是从阴道材质复制的：顶升时阴道材质带着 canal_link（宫颈位移）、uter_str、内脏跟随等，
+## 旧版复制后一直残留，着色器把模型整体拉歪，球（按链节点放）就露出来。
+const _DEFORM_KEYS := ["canal_link", "canal_link_s", "uter_str", "uter_off", "uter_sq", "belly_follow", "belly_follow_lean", "viscera_u", "viscera_k", "fist_bulge", "fist_lean", "uter_carry", "carry_k", "adnexa_lag", "uter_ball_p", "spec_o", "drag_off", "dent", "jello_a", "soft_ball"]
+
+func _model_deform_leak(pc: Node) -> String:
+	var mdl := pc.call("model") as MeshInstance3D
+	if mdl == null or mdl.mesh == null:
+		return ""
+	for si in mdl.mesh.get_surface_count():
+		var sm := mdl.get_active_material(si) as ShaderMaterial
+		if sm == null:
+			continue
+		if float(sm.get_shader_parameter("canal_stretch_k")) > 0.5:
+			return "canal_stretch_k on surf %d" % si
+		for k in _DEFORM_KEYS:
+			var v = sm.get_shader_parameter(k)
+			if v == null:
+				continue
+			var mag := 0.0
+			if v is float or v is int:
+				mag = absf(float(v))
+			elif v is Vector4:
+				mag = maxf(maxf(absf(v.x), absf(v.y)), maxf(absf(v.z), absf(v.w)))
+			elif v is Vector3:
+				mag = maxf(maxf(absf(v.x), absf(v.y)), absf(v.z))
+			if k == "uter_sq" or k == "uter_rot":
+				continue
+			if mag > 1e-6:
+				return "%s=%s on surf %d" % [k, str(v), si]
+	return ""
+
+func _ball_outside_model(pc: Node, ctr: Vector3, rad: float) -> float:
+	var mdl: Node = pc.call("model")
+	var cs: PackedVector3Array = mdl.call("ring_centers_world")
+	var rs: PackedFloat32Array = mdl.call("ring_radii")
+	if cs.size() < 2:
+		return 99.0
+	var worst := -1e9
+	for k in 60:
+		var y := 1.0 - 2.0 * (float(k) + 0.5) / 60.0
+		var rr := sqrt(maxf(1.0 - y * y, 0.0))
+		var p := ctr + Vector3(cos(float(k) * 2.399963) * rr, y, sin(float(k) * 2.399963) * rr) * rad
+		var bd := 1e9
+		var br := 0.0
+		for i in cs.size() - 1:
+			var ab := cs[i + 1] - cs[i]
+			var u := clampf((p - cs[i]).dot(ab) / maxf(ab.length_squared(), 1e-10), 0.0, 1.0)
+			var d := p.distance_to(cs[i] + ab * u)
+			if d < bd:
+				bd = d
+				br = lerpf(rs[i], rs[i + 1], u)
+		worst = maxf(worst, bd - br)
+	return worst
+
+func _check_prolapse_ball_enclosed() -> void:
+	var org: Node = player.call("get_organs")
+	var ctl: Node = await _enter_ball_rod()
+	_ok(absf(rad_to_deg(float(ctl.call("rod_tilt_ap"))) - 20.0) < 0.01, "freshly inserted rod starts at the 20 deg forward tilt")
+	ctl.call("set_diameter", 1.0)  # 夹到最大直径（0.4.39：44 mm）
+	_ok(absf(float(ctl.call("radius")) * 2.0 - 0.044) < 1e-6, "max ball diameter is 44 mm")
+	var cerv := float(ctl.call("_cervix_depth"))
+	var r := float(ctl.call("radius"))
+	_place(ctl, cerv + r + 0.004, deg_to_rad(40.0), 0.0)
+	_push(ctl, cerv + r + 0.004, 8)
+	var want := float(ctl.call("fundus_contact_depth")) + 0.03
+	_place(ctl, want, deg_to_rad(40.0), 0.0)
+	_push(ctl, want, 8)
+	await _frames(3)
+	ctl.set("dragging", true)
+	var pc: Node = org.call("prolapse")
+	var d := want
+	var tgt := Vector3.ZERO
+	var out_dir: Vector3 = -(ctl.call("rod_axis_world") as Vector3)
+	var frames := 0
+	var worst := -1e9
+	var leak := ""
+	var os_pull: Array = []
+	var os_pre := 0.0
+	var ball_shift := 0.0
+	for f in 300:
+		var was_caught := bool(ctl.get("caught"))
+		if not was_caught:
+			d -= 0.004
+			ctl.call("apply_desired_depth", d, 0.016)
+			if bool(ctl.get("caught")):
+				tgt = ctl.call("tip_world")
+		else:
+			tgt += out_dir * 0.0025
+			ctl.call("drive_caught_to", tgt)
+		if was_caught and not bool(ctl.get("caught")):
+			break
+		await process_frame
+		if bool(ctl.get("caught")) and bool(org.call("has_prolapse")):
+			frames += 1
+			if leak == "":
+				leak = _model_deform_leak(pc)
+			worst = maxf(worst, _ball_outside_model(pc, ctl.call("tip_world"), float(ctl.call("radius"))))
+			if float(pc.call("pull_progress")) > 0.02:
+				os_pull.append(float(pc.call("model").call("os_inner_radius")))
+				os_pre = os_pull[os_pull.size() - 1]
+				ball_shift = maxf(ball_shift, float(ctl.call("radius")) + 0.003 - (pc.call("node_positions")[0] as Vector3).distance_to(ctl.call("tip_world")))
+	# 拔出之后：宫口先过冲再缓慢缩回默认；子宫弹一下后停住。
+	var base_desc := float(pc.get("_rec_base"))
+	var os_post: Array = []
+	var desc_post: Array = []
+	for f2 in 480:
+		await process_frame
+		os_post.append(float(pc.call("model").call("os_inner_radius")))
+		desc_post.append(float(pc.get("descent")))
+	print("v0452 prolapse enclosure frames=%d worst ball-out=%.1f mm leak='%s'" % [frames, worst * 1000.0, leak])
+	_ok(frames > 20, "prolapse engaged and driven (%d frames)" % frames)
+	_ok(leak == "", "prolapse uterus model carries no viscera / belly / link / lift displacement (%s)" % leak)
+	_ok(worst <= 0.0015, "ball stays inside the prolapse uterus/vagina through the pull-out (worst %.1f mm outside)" % (worst * 1000.0))
+	# t106u：快脱开时宫口逐渐张大（单调不降）、球逐渐外移；t107u：拔出瞬间过冲，再缓慢缩回默认。
+	var mono := true
+	for i in range(1, os_pull.size()):
+		if float(os_pull[i]) < float(os_pull[i - 1]) - 0.0003:
+			mono = false
+	var os_first := float(os_pull[0]) if os_pull.size() > 0 else 0.0
+	var os_peak := 0.0
+	for v in os_post:
+		os_peak = maxf(os_peak, float(v))
+	var os_end := float(os_post[os_post.size() - 1]) if os_post.size() > 0 else 1.0
+	var os_1s := float(os_post[59]) if os_post.size() > 120 else 1.0
+	var os_3s := float(os_post[179]) if os_post.size() > 180 else 1.0
+	print("v0452 os pull n=%d first=%.1f last=%.1f mm mono=%s ball shift=%.1f mm | post peak=%.1f 1s=%.1f 3s=%.1f end=%.1f mm" % [os_pull.size(), os_first * 1000.0, os_pre * 1000.0, str(mono), ball_shift * 1000.0, os_peak * 1000.0, os_1s * 1000.0, os_3s * 1000.0, os_end * 1000.0])
+	_ok(os_pull.size() >= 5 and mono and os_pre > os_first + 0.002, "cervical os widens monotonically as the pull nears the detach threshold (%.1f -> %.1f mm)" % [os_first * 1000.0, os_pre * 1000.0])
+	_ok(ball_shift > 0.001, "ball drifts outward before release (%.1f mm)" % (ball_shift * 1000.0))
+	_ok(os_peak > os_pre + 0.001, "os overshoots after the ball pops out (peak %.1f > pre-release %.1f mm)" % [os_peak * 1000.0, os_pre * 1000.0])
+	_ok(os_1s < os_peak - 0.001 and os_3s < os_1s and os_end < 0.0032 and os_end < os_peak * 0.5, "os then shrinks slowly back to the default opening (1s %.1f, 3s %.1f, 8s %.1f mm)" % [os_1s * 1000.0, os_3s * 1000.0, os_end * 1000.0])
+	var d_final := float(desc_post[desc_post.size() - 1]) if desc_post.size() > 0 else base_desc
+	var dip := 0.0
+	for i3 in 30:
+		dip = maxf(dip, absf(float(desc_post[i3]) - d_final))
+	var late := 0.0
+	for i4 in range(240, desc_post.size()):
+		late = maxf(late, absf(float(desc_post[i4]) - d_final))
+	print("v0452 recoil dip=%.1f mm late=%.2f mm" % [dip * 1000.0, late * 1000.0])
+	_ok(dip > 0.003 and late < 0.001 and late < dip * 0.2, "prolapsed uterus bounces after the ball pops out and the damped spring settles (dip %.1f mm, late %.2f mm)" % [dip * 1000.0, late * 1000.0])
+	ctl.set("dragging", false)
