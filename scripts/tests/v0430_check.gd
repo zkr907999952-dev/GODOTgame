@@ -131,17 +131,20 @@ func _run() -> void:
 	# 4) 断面图随子宫位移：切面拷贝带 fundus_lift / shell_wall，和主视图同一场。
 	sec.call("set_view_mode", "both")
 	await _frames(3)
+	# 0.4.30 起宫体顶升走实例变换，着色器 fundus_lift 在宫体材质上为 0；断面拷贝应带着同一个可见变换。
 	var seen_lift := false
 	var seen_shell := false
 	for rec in sec.get("_copies"):
 		var m = rec.get("cap")
-		if m is ShaderMaterial and str(rec.get("kind", "")) == "uterus":
-			var fl = m.get_shader_parameter("fundus_lift")
-			var sw = m.get_shader_parameter("shell_wall")
-			if fl != null and float(fl) > 0.05:
+		if str(rec.get("kind", "")) == "uterus":
+			var src: MeshInstance3D = rec.get("src")
+			var cp: MeshInstance3D = rec.get("copy")
+			if src and cp and cp.global_transform.is_equal_approx(src.global_transform) and lift > 0.05:
 				seen_lift = true
-			if sw != null and float(sw) > 0.003:
-				seen_shell = true
+			if m is ShaderMaterial:
+				var sw = m.get_shader_parameter("shell_wall")
+				if sw != null and float(sw) > 0.003:
+					seen_shell = true
 	_ok(seen_lift, "section copies of the uterus carry the fundus lift (cross-section shows the displaced uterus)")
 	_ok(seen_shell, "section copies of the outer uterus carry the shell wall")
 	# 5) 像素：体外黑、体腔暗红、裆部不填充（需要有显示的渲染器）。

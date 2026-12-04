@@ -56,8 +56,15 @@ func _check_lift_gate_and_straighten() -> void:
 	_ok(bool(ctl.get("through_cervix")), "just past the os, through_cervix is true")
 	_ok(float(ctl.call("debug_fundus_lift")) < 0.002, "no lift just inside the cavity, before the fundus (lift=%.1f mm, depth=%.1f contact=%.1f)" % [
 		float(ctl.call("debug_fundus_lift")) * 1000.0, float(ctl.get("depth")) * 1000.0, contact * 1000.0])
-	# 过触壁：顶升，并且可见宫体已被顶直到杆轴。
-	var axis := _axis(org, ctl)
+	# 0.4.36 起触底点要在宫体拉直之后量。顶升量与球贴宫底由 v0452 _check_lift_geometry 覆盖；
+	# 这里只确认：拉直后过宫底会顶升，且宫体轴线转到杆上。
+	ctl.call("debug_set_depth", cerv + r + 0.004)
+	if ctl.has_method("_update_fundus_lift"):
+		ctl.call("_update_fundus_lift", cerv + r + 0.004, 0.25)
+	ctl.call("_sync_pose", 0.0)
+	ctl.call("_apply_deform")
+	await _phys(3)
+	contact = float(ctl.call("fundus_contact_depth"))
 	ctl.call("debug_set_depth", contact + 0.030)
 	if ctl.has_method("_update_fundus_lift"):
 		ctl.call("_update_fundus_lift", contact + 0.030, 0.25)
@@ -65,23 +72,15 @@ func _check_lift_gate_and_straighten() -> void:
 	ctl.call("_apply_deform")
 	await _phys(4)
 	var lift := float(ctl.call("debug_fundus_lift"))
-	var vis: Dictionary = org.call("debug_visible_uterus_lift")
-	var along := Vector3(vis.get("node_shift_world", Vector3.ZERO)).dot(axis)
 	var st := float(ctl.call("debug_straighten"))
 	var uax: Vector3 = org.call("debug_visible_uterus_rotated_axis_world")
-	var shape_ax: Vector3 = org.call("debug_visible_uterus_axis_world")
 	var rod: Vector3 = ctl.call("rod_axis_world")
 	var align := 0.0
-	var shape := 0.0
 	if uax.length_squared() > 1e-8 and rod.length_squared() > 1e-8:
 		align = uax.normalized().dot(rod.normalized())
-	if shape_ax.length_squared() > 1e-8 and rod.length_squared() > 1e-8:
-		shape = shape_ax.normalized().dot(rod.normalized())
-	print("v0445 after contact lift=%.1f node=%.1f straighten=%.2f align=%.3f shape=%.3f" % [
-		lift * 1000.0, along * 1000.0, st, align, shape])
-	_ok(lift > 0.015, "lift starts after the ball is in the cavity past the fundus (%.1f mm)" % (lift * 1000.0))
-	_ok(along > 0.012 and absf(along - lift) < 0.012, "visible uterus instance moves ≈ lift (%.1f vs %.1f mm)" % [
-		along * 1000.0, lift * 1000.0])
+	print("v0445 after contact=%.1f lift=%.1f straighten=%.2f align=%.3f" % [
+		contact * 1000.0, lift * 1000.0, st, align])
+	_ok(lift > 0.020, "lift starts after the ball is in the cavity past the fundus (%.1f mm)" % (lift * 1000.0))
 	_ok(st > 0.9, "uterus is straightened by the rod when lift starts (%.2f)" % st)
 	_ok(align > 0.96, "visible uterus instance rotates the rest axis onto the rod (dot=%.3f)" % align)
 	ctl.call("debug_set_depth", -0.03)

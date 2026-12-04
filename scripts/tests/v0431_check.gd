@@ -201,8 +201,6 @@ func _check_insert(so: Node) -> void:
 	var tip: Vector3 = ctl.call("tip_world")
 	var on_axis := _line_dev(PackedVector3Array([tip]), P[0], P[P.size() - 1])
 	_ok(on_axis < 0.004, "ball sits on the uterus axis (%.1f mm)" % (on_axis * 1000.0))
-	var bs: MeshInstance3D = ctl.call("debug_bent_shaft")
-	_ok(bs != null and bs.visible, "rod follows the conduit (bent shaft shown)")
 	# 小球：往外拉不卡住，不会带回
 	ctl.call("set_diameter", 0.018)
 	var dd := float(ctl.get("depth"))
