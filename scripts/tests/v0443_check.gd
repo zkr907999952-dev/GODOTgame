@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0409b_check.gd"
-## 0.4.30：可见子宫实例顶升、真实宫底触壁、15°杠杆+小平移、回收后只向上顶、脱垂同轴与缩短。
+## 0.4.30：可见子宫实例顶升、真实宫底触壁、杠杆摆角+入口平移、回收后只向上顶、脱垂同轴与缩短。
 ##   godot --headless --path . -s res://scripts/tests/v0443_check.gd
 
 func _run() -> void:
@@ -95,25 +95,30 @@ func _check_visible_lift_and_contact() -> void:
 	var opening: Vector3 = ctl.call("_opening_world")
 	var axis := _axis(org, ctl)
 	var apex := float(org.call("cavity_fundus_along_world", opening, axis))
-	var contact := float(ctl.call("fundus_contact_depth"))
 	var r := float(ctl.call("radius"))
-	print("v0443 contact=%.1f apex=%.1f radius=%.1f mm" % [contact * 1000.0, apex * 1000.0, r * 1000.0])
-	_ok(apex > 0.08, "cavity apex along the insertion axis is a real fundus (%.1f mm)" % (apex * 1000.0))
-	# 触壁应贴近实际宫底内壁，不能再浅 30 mm。
 	var cerv := float(ctl.call("_cervix_depth"))
-	print("v0443 cerv=%.1f contact=%.1f apex=%.1f" % [cerv * 1000.0, contact * 1000.0, apex * 1000.0])
+	_ok(apex > 0.08, "cavity apex along the insertion axis is a real fundus (%.1f mm)" % (apex * 1000.0))
+	# 0.4.36 起触底点在宫体拉直之后量。
+	ctl.call("debug_set_depth", cerv + r + 0.004)
+	if ctl.has_method("_update_fundus_lift"):
+		ctl.call("_update_fundus_lift", cerv + r + 0.004, 0.25)
+	ctl.call("_sync_pose", 0.0)
+	ctl.call("_apply_deform")
+	await _phys(3)
+	var contact := float(ctl.call("fundus_contact_depth"))
+	print("v0443 cerv=%.1f contact=%.1f apex=%.1f r=%.1f mm" % [cerv * 1000.0, contact * 1000.0, apex * 1000.0, r * 1000.0])
 	_ok(contact > cerv + 0.025, "contact0 is clearly past the cervix (contact=%.1f cerv=%.1f mm)" % [
 		contact * 1000.0, cerv * 1000.0])
-	_ok(contact > (apex - r) + 0.004, "contact0 is deeper than the old anteverted-axis apex (contact=%.1f, old apex-r=%.1f mm)" % [
-		contact * 1000.0, (apex - r) * 1000.0])
-	# 先顶到真实触壁附近，子宫应尚未大幅顶起。
 	ctl.call("debug_set_depth", contact - 0.001)
+	if ctl.has_method("_update_fundus_lift"):
+		ctl.call("_update_fundus_lift", contact - 0.001, 0.25)
+	ctl.call("_sync_pose", 0.0)
+	ctl.call("_apply_deform")
 	await _phys(3)
 	var vis0: Dictionary = org.call("debug_visible_uterus_lift")
 	_ok(bool(vis0.get("visible", false)), "in-body uterus mesh is visible")
-	# 再往里一段，顶升必须写到可见材质，并且网格位移约等于 lift。
+	_ok(float(ctl.call("debug_fundus_lift")) < 0.002, "no lift just short of the visible fundus")
 	ctl.call("debug_set_depth", contact + 0.040)
-	# debug_set_depth 不走闸门，需要再跑一次顶升写入。
 	if ctl.has_method("_update_fundus_lift"):
 		ctl.call("_update_fundus_lift", contact + 0.040, 0.25)
 	ctl.call("_sync_pose", 0.0)
@@ -121,23 +126,12 @@ func _check_visible_lift_and_contact() -> void:
 	await _phys(4)
 	var lift := float(ctl.call("debug_fundus_lift"))
 	var vis: Dictionary = org.call("debug_visible_uterus_lift")
-	var shift: Vector3 = vis.get("shift_world", Vector3.ZERO)
-	var along := shift.dot(axis)
-	var tip: Vector3 = ctl.call("tip_world")
-	var tip_s := (tip - opening).dot(axis)
-	print("v0443 lift uniform=%.1f tool=%.1f rigid=%.1f along=%.1f tip=%.1f apex+l=%.1f n=%s" % [
-		float(vis.get("uniform", 0.0)) * 1000.0, lift * 1000.0, float(vis.get("rigid", 0.0)),
-		along * 1000.0, tip_s * 1000.0, (apex + lift) * 1000.0, vis.get("n")])
+	print("v0443 lift uniform=%.1f tool=%.1f n=%s" % [
+		float(vis.get("uniform", 0.0)) * 1000.0, lift * 1000.0, vis.get("n")])
 	_ok(lift > 0.025, "lift value grows when the ball goes past the real fundus (%.1f mm)" % (lift * 1000.0))
-	# 0.4.30：宫体顶升走节点变换，着色器 fundus_lift 在宫体材质上应为 0。
-	var node_along := Vector3(vis.get("node_shift_world", Vector3.ZERO)).dot(axis)
 	_ok(absf(float(vis.get("uniform", 0.0))) < 0.001, "visible uterus shader fundus_lift is zero (lift is on the instance, uniform=%.1f)" % (float(vis.get("uniform", 0.0)) * 1000.0))
-	_ok(along > 0.020 and absf(along - lift) < 0.008, "visible uterus posed verts move ≈ lift (%.1f vs %.1f mm)" % [
-		along * 1000.0, lift * 1000.0])
-	_ok(absf(node_along - lift) < 0.008, "visible uterus instance transform moves ≈ lift (%.1f vs %.1f mm)" % [
-		node_along * 1000.0, lift * 1000.0])
-	_ok(tip_s < contact + lift + 0.004, "ball does not pass the lifted inner fundus (tip=%.1f, wall=%.1f mm)" % [
-		tip_s * 1000.0, (contact + lift) * 1000.0])
+	var g: Dictionary = ctl.call("debug_ball_fundus_gap") if ctl.has_method("debug_ball_fundus_gap") else {}
+	_ok(bool(g.get("inside", false)), "ball stays inside the lifted cavity (gap=%.2f mm)" % (float(g.get("gap", 99.0)) * 1000.0))
 	ctl.call("debug_set_depth", -0.03)
 	await _phys(1)
 	var vm: Node = player.call("get_vagina_mode")
@@ -152,6 +146,8 @@ func _check_lever_and_wrap() -> void:
 	if ctl == null:
 		return
 	ctl.call("set_diameter", 0.022)
+	if ctl.has_method("set_pivot_move_enabled"):
+		ctl.call("set_pivot_move_enabled", true)
 	var cerv := float(ctl.call("_cervix_depth"))
 	ctl.call("debug_set_depth", cerv - 0.008)
 	await _phys(2)

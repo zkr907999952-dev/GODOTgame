@@ -568,6 +568,34 @@ func vertex_shell_at(p_ab: Vector3, origin_ab: Vector3, axis_ab: Vector3, n_ab: 
 	return maxf(w, 0.0035) if n_ab.dot(radial) > 0.0 else 0.0
 
 
+const ROD_CLEAR_MARGIN := 0.0008
+
+## 与 shader rod_clearance_offset 同一公式（0.4.39 t105u）：杆 / 球的硬下限，壁永远在杆外。
+func rod_clearance_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
+	var R := _dilate_d.w
+	if _dilate_p.x <= 0.001 or R <= 1e-6:
+		return Vector3.ZERO
+	var o := Vector3(_dilate_o.x, _dilate_o.y, _dilate_o.z)
+	var ax := Vector3(_dilate_d.x, _dilate_d.y, _dilate_d.z)
+	if ax.length_squared() < 1e-10:
+		return Vector3.ZERO
+	ax = ax.normalized()
+	var v := p - o
+	var s := v.dot(ax)
+	if s < -0.04 or s > _dilate_o.w + R:
+		return Vector3.ZERO
+	var radial := v - ax * s - _dilate_lat
+	var pr := radial.length()
+	var tr := _dilate_instant_radius_at(s)
+	if tr <= 1e-6:
+		return Vector3.ZERO
+	tr += shell_wall + ROD_CLEAR_MARGIN
+	if pr >= tr:
+		return Vector3.ZERO
+	var rdir := radial / pr if pr > 1e-6 else ax.cross(Vector3.RIGHT if absf(ax.x) < 0.9 else Vector3.UP).normalized()
+	return rdir * (tr - pr)
+
+
 func dilate_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
 	# 与 shader dilate_offset 同一公式，给穿模检测用。
 	var mixv := maxf(_dilate_p.x, 0.0)
@@ -4024,6 +4052,8 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	if kind == "vagina":
 		var po := prolapse_offset_ab(l + off)
 		off += Vector3(po.x, po.y, po.z)
+		off += canal_link_offset_ab(l)
+		off += rod_clearance_offset_at(l + off, wall)
 	return _frame.basis * off
 
 

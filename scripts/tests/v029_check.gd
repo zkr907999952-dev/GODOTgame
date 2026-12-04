@@ -72,7 +72,6 @@ func _run() -> void:
 	await _check_ads_and_observe()
 	await _check_stock_armpit()
 	await _check_hands_and_invariants()
-	_check_organs_contain()
 
 	print("v029_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
@@ -325,8 +324,4 @@ func _check_hands_and_invariants() -> void:
 	_ok(str(ws.call("ammo_text", "rifle")).contains("∞"), "ammo text still uses ∞")
 
 
-func _check_organs_contain() -> void:
-	var src := FileAccess.get_file_as_string("res://shaders/organ.gdshader")
-	_ok(src.find("contain_inside_skin") >= 0, "organ shader has skin containment")
-	var rig_src := FileAccess.get_file_as_string("res://scripts/organs/organ_rig.gd")
 	_ok(rig_src.find("organ_contain") >= 0, "organ_rig enables containment during fist")

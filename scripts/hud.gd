@@ -4892,7 +4892,7 @@ func _build_vagina_ui(root: Control) -> void:
 	_ball_box.add_child(brow)
 	_ball_slider = HSlider.new()
 	_ball_slider.min_value = 12.0
-	_ball_slider.max_value = 32.0
+	_ball_slider.max_value = 44.0
 	_ball_slider.step = 0.5
 	_ball_slider.value = 20.0
 	_ball_slider.custom_minimum_size = Vector2(240, 22)
@@ -5016,11 +5016,7 @@ func _on_precision_reset() -> void:
 	var ctl := _ball_rod_ctl()
 	if ctl and ctl.has_method("reset_precision_pose"):
 		ctl.call("reset_precision_pose")
-	_precision_syncing = true
-	for sl in [_precision_ap, _precision_lr, _precision_slide_ap, _precision_slide_lr]:
-		if sl:
-			(sl as HSlider).set_value_no_signal(0.0)
-	_precision_syncing = false
+	# 滑块按控制器真实姿态刷新（复位后前后角为初始 20°，其余为 0）。
 	_sync_precision_sliders()
 
 
