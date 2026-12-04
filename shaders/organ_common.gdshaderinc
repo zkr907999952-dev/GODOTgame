@@ -721,6 +721,46 @@ uniform vec3 stir_off = vec3(0.0);
 uniform vec4 stir_p = vec4(0.0);
 
 // 杆平移时组织沿杆持续跟随（不是速度搅拌）。follow_o.xyz = 外口，w = 球心沿轴深度。
+// 0.4.40（t108u）：阴道休息网格（随骨骼姿态）中心线相对「外口→宫颈口」直线的偏移（弓形），8 段采样。
+// 杆在里面时（dilate_p.x），先把通道各截面平移回直线上，再走跟随场/撑开——否则通道整体偏 17–25 mm，
+// 球在穹窿处从阴道侧面露出。canal_bow_o.xyz = 休息外口(ab)，w = 通道长；canal_bow_ax = 通道轴。
+uniform vec4 canal_bow[8];
+uniform vec4 canal_bow_o = vec4(0.0);
+uniform vec3 canal_bow_ax = vec3(0.0);
+uniform float canal_bow_k = 0.0;
+
+// 0.4.40：球顶到宫颈前（未过宫颈），阴道顶端 3 cm 沿杆轴拉长，顶环至少到宫颈口深度 + 13 mm（摆正后宫颈外口比宫颈管口深约 7 mm，再盖住宫颈 6 mm），
+// 和摆到杆轴上的宫颈接上（穹窿更宽敞、可拉伸，球不会从穹窿和宫颈之间的缝露出）。
+uniform float canal_reach_k = 0.0;
+const float CANAL_REACH_OVER = 0.013;
+
+vec3 canal_reach_offset(vec3 l_rest, vec3 p) {
+	if (canal_reach_k <= 1e-4 || canal_bow_o.w <= 0.01 || dilate_p.x <= 0.001) return vec3(0.0);
+	float s0 = dot(l_rest - canal_bow_o.xyz, canal_bow_ax);
+	float top = canal_bow[1].w;
+	float ft = smoothstep(top - 0.030, top, s0);
+	if (ft <= 1e-4) return vec3(0.0);
+	vec3 ax = normalize(dilate_d.xyz);
+	float s = dot(p - dilate_o.xyz, ax);
+	float want = dilate_p.w + CANAL_REACH_OVER + 0.5 * max(dilate_d.w - 0.0147, 0.0);
+	return ax * max(want - s, 0.0) * ft * ft * canal_reach_k;
+}
+
+vec3 canal_bow_offset(vec3 p) {
+	float k = canal_bow_k * clamp(dilate_p.x, 0.0, 1.0);
+	float L = canal_bow_o.w;
+	if (k <= 1e-4 || L <= 0.01) return vec3(0.0);
+	float s = dot(p - canal_bow_o.xyz, canal_bow_ax);
+	float f = (1.0 - smoothstep(0.0, 0.015, -s)) * (1.0 - smoothstep(L, L + 0.015, s));
+	if (f <= 1e-4) return vec3(0.0);
+	float x = clamp(s / L, 0.0, 1.0) * 7.0;
+	int i0 = min(int(floor(x)), 6);
+	vec3 b = mix(canal_bow[i0].xyz, canal_bow[i0 + 1].xyz, x - float(i0));
+	vec3 mid = canal_bow_o.xyz + canal_bow_ax * clamp(s, 0.0, L) + b;
+	float rw = 1.0 - smoothstep(0.035, 0.070, length(p - mid));
+	return -b * f * k * rw;
+}
+
 uniform vec4 follow_o = vec4(0.0);
 uniform vec3 follow_ax = vec3(0.0);
 uniform vec3 follow_off = vec3(0.0);

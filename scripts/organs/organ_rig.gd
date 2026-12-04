@@ -103,6 +103,13 @@ var _dilate_shown: PackedFloat32Array = PackedFloat32Array()
 var _dilate_s0: float = 0.0
 var _dilate_s1: float = 0.0
 var _stir_off: Vector3 = Vector3.ZERO
+## 0.4.40（t108u）：阴道休息网格中心线相对外口→宫颈口直线的弓形偏移（ab，8 段）。杆插入时把通道拉回直线。
+var _canal_bow := PackedVector3Array()
+var _canal_bow_frame := Transform3D()
+var _canal_bow_gap := 0.0
+var _canal_bow_top := 0.0
+var _canal_bow_dbg := {}
+var _canal_reach_k := 0.0
 var _stir_p: Vector4 = Vector4.ZERO
 var _follow_o: Vector4 = Vector4.ZERO
 var _follow_ax: Vector3 = Vector3.ZERO
@@ -429,6 +436,7 @@ func set_canal_dilate(origin_ab: Vector3, axis_ab: Vector3, depth: float, radius
 		clear_canal_dilate()
 		return
 	ax = ax.normalized()
+	refresh_canal_bow()
 	var o := Vector4(origin_ab.x, origin_ab.y, origin_ab.z, depth)
 	var d := Vector4(ax.x, ax.y, ax.z, maxf(radius, 0.001))
 	var pv := Vector4(clampf(mixv, 0.0, 1.0), maxf(shaft_r, 0.0), clampf(residual, 0.0, 1.0), cervix_depth)
@@ -594,6 +602,28 @@ func rod_clearance_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
 		return Vector3.ZERO
 	var rdir := radial / pr if pr > 1e-6 else ax.cross(Vector3.RIGHT if absf(ax.x) < 0.9 else Vector3.UP).normalized()
 	return rdir * (tr - pr)
+
+
+## 0.4.40：阴道顶点位移的 CPU 镜像，与 organ_vertex.gdshaderinc 阴道分支同序（含内外壁分类）。
+## l = 休息姿态顶点（腹部局部），n_ab = 休息法线（腹部局部）。自检与断面共用。
+func vagina_offset_ab(l: Vector3, n_ab: Vector3) -> Vector3:
+	var off := canal_bow_offset_at(l)
+	var stir := canal_stir_offset_at(l + off)
+	off += stir
+	off += canal_link_offset_ab(l)
+	off += speculum_offset_ab(l + off)
+	var o := Vector3(_dilate_o.x, _dilate_o.y, _dilate_o.z)
+	var ax := Vector3(_dilate_d.x, _dilate_d.y, _dilate_d.z)
+	var vw := vagina_shell_wall()
+	off += dilate_offset_at(l + off, vertex_shell_at(l + off, o, ax, n_ab, true, vw))
+	off += cervix_canal_offset_at(l + off, n_ab, true)
+	var po := prolapse_offset_ab(l + off)
+	off += Vector3(po.x, po.y, po.z)
+	off = canal_deform_ab(l + off) - l
+	off += fundus_lift_offset_at(l + off)
+	off += canal_reach_offset_at(l, l + off)
+	off += rod_clearance_offset_at(l + off, vertex_shell_at(l + off, o, ax, n_ab, true, vw))
+	return off
 
 
 func dilate_offset_at(p: Vector3, shell_wall: float = 0.0) -> Vector3:
@@ -848,6 +878,134 @@ static func follow_section_rotation(r: Vector3, ax: Vector3, tip: float, foff: V
 	var rr := r * cs + kx.cross(r) * sn + kx * kx.dot(r) * (1.0 - cs)
 	var rotw := smoothstep(0.0, 0.020, s) * (u if s >= tip else 1.0)
 	return (rr - r) * rotw
+
+
+## 0.4.40：按当前骨骼姿态量一次阴道各截面中心相对直线的偏移（只在插杆开始 / 体位变了时算，不逐帧）。
+func refresh_canal_bow(force := false) -> void:
+	if not force and not _canal_bow.is_empty() and _canal_bow_frame.origin.distance_to(_frame.origin) < 0.01 \
+			and _canal_bow_frame.basis.y.dot(_frame.basis.y) > 0.9995:
+		return
+	var rest := canal_rest()
+	_canal_bow = PackedVector3Array()
+	_canal_bow_frame = _frame
+	if rest.is_empty():
+		return
+	var o: Vector3 = rest["opening_ab"]
+	var ax: Vector3 = rest["axis_ab"]
+	var L := float(rest["length"])
+	var inv := _frame.affine_inverse()
+	var sums := []
+	var cnt := []
+	for _i in 8:
+		sums.append(Vector3.ZERO)
+		cnt.append(0)
+	for mi in viscera_meshes("vagina"):
+		var P: PackedVector3Array = _posed_organ_world_step(mi, true, 2)
+		for pw in P:
+			var v: Vector3 = inv * pw - o
+			var s := v.dot(ax)
+			var rad := v - ax * s
+			if rad.length() > 0.045:
+				continue
+			var x := s / L * 7.0
+			var i := int(round(x))
+			if i < 0 or i > 7 or absf(x - float(i)) > 0.6:
+				continue
+			sums[i] += rad
+			cnt[i] += 1
+	# 穹窿缺口：阴道顶环 s 与宫颈（子宫网格靠近通道轴的最低点）之间的轴向空隙。
+	var top_s := -1.0
+	for mi in viscera_meshes("vagina"):
+		for pw in _posed_organ_world_step(mi, true, 2):
+			var v2: Vector3 = inv * pw - o
+			var s2 := v2.dot(ax)
+			if (v2 - ax * s2).length() < 0.045:
+				top_s = maxf(top_s, s2)
+	var low_s := 9.0
+	var low_hist := {}
+	for mi in viscera_meshes("uterus"):
+		for pw in _posed_organ_world_step(mi, true, 2):
+			var v3: Vector3 = inv * pw - o
+			var s3 := v3.dot(ax)
+			var r3 := (v3 - ax * s3).length()
+			if r3 < 0.016:
+				low_s = minf(low_s, s3)
+				var key := int(s3 * 200.0)
+				low_hist[key] = int(low_hist.get(key, 0)) + 1
+	_canal_bow_dbg = {"low_s": low_s, "hist": low_hist}
+	_canal_bow_top = top_s
+	_canal_bow_gap = clampf(low_s - top_s + 0.004, 0.0, 0.03) if top_s > 0.0 and low_s < 1.0 else 0.0
+	var b := PackedVector3Array()
+	b.resize(8)
+	var any := false
+	for i in 8:
+		if int(cnt[i]) >= 6:
+			b[i] = sums[i] / float(cnt[i])
+			any = true
+		else:
+			b[i] = Vector3(INF, 0, 0)
+	if not any:
+		return
+	# 缺样本的段用相邻段补。
+	for _pass in 8:
+		for i in 8:
+			if is_inf(b[i].x):
+				if i > 0 and not is_inf(b[i - 1].x):
+					b[i] = b[i - 1]
+				elif i < 7 and not is_inf(b[i + 1].x):
+					b[i] = b[i + 1]
+	_canal_bow = b
+	_push_dilate_uniforms()
+
+
+func set_canal_reach(k: float) -> void:
+	k = clampf(k, 0.0, 1.0)
+	if absf(k - _canal_reach_k) < 1e-3 and not (k == 0.0 and _canal_reach_k != 0.0):
+		return
+	_canal_reach_k = k
+	_push_dilate_uniforms()
+
+
+func canal_reach_offset_at(l_rest: Vector3, p: Vector3) -> Vector3:
+	if _canal_reach_k <= 1e-4 or _canal_bow.size() != 8 or _dilate_p.x <= 0.001:
+		return Vector3.ZERO
+	var rest := canal_rest()
+	if rest.is_empty():
+		return Vector3.ZERO
+	var s0 := (l_rest - (rest["opening_ab"] as Vector3)).dot(rest["axis_ab"])
+	var ft := smoothstep(_canal_bow_top - 0.030, _canal_bow_top, s0)
+	if ft <= 1e-4:
+		return Vector3.ZERO
+	var ax := Vector3(_dilate_d.x, _dilate_d.y, _dilate_d.z).normalized()
+	var s := (p - Vector3(_dilate_o.x, _dilate_o.y, _dilate_o.z)).dot(ax)
+	var want := _dilate_p.w + 0.013 + 0.5 * maxf(_dilate_d.w - 0.0147, 0.0)  # 大球再多盖一些
+	return ax * maxf(want - s, 0.0) * ft * ft * _canal_reach_k
+
+
+func debug_canal_bow() -> Dictionary:
+	return {"gap": _canal_bow_gap, "top": _canal_bow_top, "dbg": _canal_bow_dbg}
+
+
+func canal_bow_offset_at(p_ab: Vector3) -> Vector3:
+	var k := clampf(_dilate_p.x, 0.0, 1.0)
+	if k <= 1e-4 or _canal_bow.size() != 8:
+		return Vector3.ZERO
+	var rest := canal_rest()
+	if rest.is_empty():
+		return Vector3.ZERO
+	var o: Vector3 = rest["opening_ab"]
+	var ax: Vector3 = rest["axis_ab"]
+	var L := float(rest["length"])
+	var s := (p_ab - o).dot(ax)
+	var f := (1.0 - smoothstep(0.0, 0.015, -s)) * (1.0 - smoothstep(L, L + 0.015, s))
+	if f <= 1e-4:
+		return Vector3.ZERO
+	var x := clampf(s / L, 0.0, 1.0) * 7.0
+	var i0 := mini(int(floor(x)), 6)
+	var b := _canal_bow[i0].lerp(_canal_bow[i0 + 1], x - float(i0))
+	var mid := o + ax * clampf(s, 0.0, L) + b
+	var rw := 1.0 - smoothstep(0.035, 0.070, p_ab.distance_to(mid))
+	return -b * f * k * rw
 
 
 func canal_stir_offset_at(p_ab: Vector3) -> Vector3:
@@ -3332,8 +3490,28 @@ func _dilate_snapshot() -> Array:
 		_follow_o, _follow_ax, _follow_off, _follow_lat, _cervix_os, _cervix_ax, _cervix_p,
 		_uter_str, _uter_str_pivot, _uter_str_from, _uter_str_to, _uter_str_len, _uter_ball, _uter_ball_axis,
 		_dilate_shown.duplicate(), _dilate_s0, _dilate_s1, _fundus_open_ab, _fundus_cerv_ab, _fundus_axis_ab, _uter_ball_p,
-		uterus_shell_wall(), vagina_shell_wall(),
+		uterus_shell_wall(), vagina_shell_wall(), _canal_bow, _canal_bow_gap, _canal_reach_k,
 	]
+
+
+func _flush_canal_bow(m: ShaderMaterial) -> void:
+	var arr: Array = []
+	for i in 8:
+		var b := _canal_bow[i] if _canal_bow.size() == 8 else Vector3.ZERO
+		var w := 0.0
+		if i == 0:
+			w = _canal_bow_gap
+		elif i == 1:
+			w = _canal_bow_top
+		arr.append(Vector4(b.x, b.y, b.z, w))
+	m.set_shader_parameter("canal_bow", arr)
+	var rest := canal_rest()
+	if not rest.is_empty() and _canal_bow.size() == 8:
+		var o: Vector3 = rest["opening_ab"]
+		m.set_shader_parameter("canal_bow_o", Vector4(o.x, o.y, o.z, float(rest["length"])))
+		m.set_shader_parameter("canal_bow_ax", rest["axis_ab"])
+	else:
+		m.set_shader_parameter("canal_bow_o", Vector4.ZERO)
 
 
 func _flush_dilate_uniforms_now() -> void:
@@ -3341,6 +3519,8 @@ func _flush_dilate_uniforms_now() -> void:
 		if m == null:
 			continue
 		m.set_shader_parameter("dilate_o", _dilate_o)
+		_flush_canal_bow(m)
+		m.set_shader_parameter("canal_reach_k", _canal_reach_k)
 		m.set_shader_parameter("dilate_d", _dilate_d)
 		m.set_shader_parameter("dilate_p", _dilate_p)
 		m.set_shader_parameter("dilate_lat", _dilate_lat)
@@ -3388,6 +3568,7 @@ func _flush_dilate_uniforms_now() -> void:
 		elif kind == "vagina":
 			wall_u = vagina_shell_wall()
 			classify = 1.0
+		mat.set_shader_parameter("canal_bow_k", 1.0 if kind == "vagina" else 0.0)
 		mat.set_shader_parameter("shell_wall", wall_u)
 		mat.set_shader_parameter("shell_classify", classify)
 		# 宫体/宫腔/附件：整块刚体顶升。前倾宫底不在休息通道轴上时，旧的轴向/径向衰减会让可见子宫几乎不动。
@@ -4036,7 +4217,11 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	if kind == "skin" or kind == "flaps" or kind == "rod" or kind == "prolapse_uterus" or kind == "sleeve":
 		return Vector3.ZERO
 	# 与 organ.gdshader 顺序接近：搅动 → 扩张 → 宫体胶囊 → 宫底顶起 → 脱垂撑开。
-	off += canal_stir_offset_at(l)
+	if kind == "vagina":
+		off += canal_bow_offset_at(l)
+	off += canal_stir_offset_at(l + off)
+	if kind == "vagina":
+		off += canal_link_offset_ab(l)  # 0.4.40：与着色器同序，先平移到宫颈再撑开
 	if has_method("speculum_offset_ab"):
 		off += speculum_offset_ab(l + off)
 	off += cervix_canal_offset_at(l + off)
@@ -4052,7 +4237,7 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	if kind == "vagina":
 		var po := prolapse_offset_ab(l + off)
 		off += Vector3(po.x, po.y, po.z)
-		off += canal_link_offset_ab(l)
+		off += canal_reach_offset_at(l, l + off)
 		off += rod_clearance_offset_at(l + off, wall)
 	return _frame.basis * off
 

@@ -39,6 +39,9 @@ var follow_ball := true
 ## 0.4.36：断面是否显示小肠/结肠/膀胱等其它内脏（测试期默认开）。只在开关或重建时建拷贝，不每帧重建。
 var show_viscera := true
 const VISCERA_KINDS := ["small_intestine", "colon", "bladder"]
+## 平扫专用：卵巢/输卵管不一定被切面切到，用加厚的切片厚度把它们摊到切面上（风格化可见）。
+const ADNEXA_KINDS := ["tube", "ovary"]
+const ADNEXA_CAP := 0.060
 var trans_depth := 0.0
 var last_step_usec := 0
 
@@ -385,6 +388,8 @@ func _rebuild_copies() -> void:
 		var kinds_list: Array = ["vagina", "uterus", "uterus_cavity"]
 		if show_viscera:
 			kinds_list.append_array(VISCERA_KINDS)
+		# 0.4.40（t108u）：平扫里风格化显示卵巢 / 输卵管（只进平扫拷贝，见 _add_copy 的 coronal_only）。
+		kinds_list.append_array(ADNEXA_KINDS)
 		for kind in kinds_list:
 			var arr: Array = organs.call("viscera_meshes", kind)
 			for mi in arr:
@@ -619,7 +624,7 @@ func _apply_prolapse_uniforms(rec: Dictionary) -> void:
 func _tissue_of(kind: String, mi: MeshInstance3D) -> int:
 	if kind == "uterus_cavity" or bool(mi.get_meta("is_cavity", false)):
 		return 5
-	if kind == "uterus":
+	if kind == "uterus" or kind in ADNEXA_KINDS:
 		return 4
 	if kind == "colon" or kind == "small_intestine" or kind == "bladder":
 		return 2
@@ -652,6 +657,8 @@ func _cap_thickness_for(tissue: int, kind: String) -> float:
 		base = 0.020
 	elif tissue == 5 or kind == "uterus_cavity":
 		base = 0.014
+	elif kind in ADNEXA_KINDS:
+		base = ADNEXA_CAP
 	elif kind == "skin":
 		base = 0.008
 	elif tissue == 3:
@@ -724,6 +731,8 @@ func _add_copy(src: MeshInstance3D, tissue: int, kind: String = "") -> void:
 		var sk := src.get_node_or_null(src.skeleton)
 		if sk:
 			copy.skeleton = copy.get_path_to(sk)
+	if kind in ADNEXA_KINDS:
+		copy.layers = 0  # 纵向不显示，只在平扫里出现
 	var rec_new := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": tissue, "kind": kind}
 	if kind == "rod" or kind == "prolapse_uterus" or kind == "sleeve":
 		rec_new["no_deform"] = true
@@ -1484,6 +1493,8 @@ func _ensure_trans_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab: V
 		if not is_instance_valid(srcv):
 			continue
 		var src: MeshInstance3D = srcv
+		if str(rec.get("kind", "")) in ADNEXA_KINDS:
+			continue
 		if str(rec.get("kind", "")) == "skinfill":
 			var frec := _make_fill_copy(src, SECTION_LAYER_TRANS, "trans", "SectionTF_")
 			extras.append(frec)

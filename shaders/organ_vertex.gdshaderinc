@@ -257,8 +257,17 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		}
 	} else {
 		// 阴道等：不加内脏胶囊排斥，以免宫颈端被挤扭。
+		if (shell_classify > 0.5) {
+			off += canal_bow_offset(l + off);
+		}
 		stir_v = canal_stir_offset(l + off);
 		off += stir_v;
+		// 0.4.40（t108u）：阴道顶端连到宫颈的平移放在撑开之前——先把通道整体移到宫颈（杆轴）上，
+		// 再按杆/球径向撑开；以前先撑开再平移，宫颈摆到杆轴时会把撑开的穹窿再推偏一次，球从侧面露出。
+		if (canal_stretch_k > 0.5) {
+			vec3 ref = mix(canal_link_s.xyz, stir_v, canal_link_apex(l));
+			off += (canal_link.xyz - ref) * canal_link_w(l);
+		}
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);
 		off += cervix_canal_offset(l + off);
@@ -271,9 +280,8 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 	if (!is_uterus && !rigid_follow) {
 		off += canal_stretch(l + off) * canal_stretch_k;
 		off += fundus_lift_offset(l + off);
-		if (!is_gut && canal_stretch_k > 0.5) {
-			vec3 ref = mix(canal_link_s.xyz, stir_v, canal_link_apex(l));
-			off += (canal_link.xyz - ref) * canal_link_w(l);
+		if (!is_gut && shell_classify > 0.5) {
+			off += canal_reach_offset(l, l + off);
 		}
 		if (!is_gut) {
 			off += rod_clearance_offset(l + off);

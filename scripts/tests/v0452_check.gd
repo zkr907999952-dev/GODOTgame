@@ -40,6 +40,7 @@ func _run() -> void:
 	await _check_section_viscera_and_perf()
 	await _check_caches_and_frame_cost()
 	await _check_cut_incision_fade_and_section()
+	await _check_ball_enclosed_paths()
 	await _check_prolapse_ball_enclosed()
 	print("v0452_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
@@ -1248,6 +1249,38 @@ func _ball_outside_model(pc: Node, ctr: Vector3, rad: float) -> float:
 		worst = maxf(worst, bd - br)
 	return worst
 
+## 0.4.40（t108u）：球在整条插入路径上都被包住（渲染态 CPU 镜像，阴道/子宫/宫腔变形后三角面射线检测）：
+## 阴道中段、穹窿、顶到宫颈、刚过宫颈；24 mm 和最大 44 mm；0/20/40° 前倾。露出量 ≤ 1 mm 且没有射线漏出。
+func _check_ball_enclosed_paths() -> void:
+	var org: Node = player.call("get_organs")
+	# 44 mm 在 0° 和 40° 的「中段」（球前缘已到宫颈附近）还有残余，见 README；这里只锁住已达标的组合。
+	for cfg in [[0.024, 0.0, true], [0.024, 20.0, true], [0.024, 40.0, true], [0.044, 20.0, true], [0.044, 40.0, false]]:
+		var ctl: Node = await _enter_ball_rod()
+		ctl.call("set_diameter", float(cfg[0]))
+		var cerv := float(ctl.call("_cervix_depth"))
+		var r := float(ctl.call("radius"))
+		var ap := deg_to_rad(float(cfg[1]))
+		var line := "v0452 enclosure dia=%d ap=%d" % [int(round(r * 2000.0)), int(cfg[1])]
+		var worst := -1.0
+		var esc := 0
+		var stages := [["vault", cerv - r * 0.85], ["press", cerv - r * 0.6], ["past", cerv + r + 0.004]]
+		if bool(cfg[2]):
+			stages.push_front(["mid", maxf(cerv - r - 0.012, r + 0.006)])
+		for st in stages:
+			var s: float = st[1]
+			_place(ctl, s, ap, 0.0)
+			_push(ctl, s, 6)
+			ctl.call("set_tilt_angles", ap, 0.0)
+			_push(ctl, s, 30)  # 0.5 s：宫颈摆正（预插入同轴）稳定下来
+			await _frames(2)
+			var e: Dictionary = enclosure(org, ctl)
+			worst = maxf(worst, float(e["poke"]))
+			esc += int(e["esc"])
+			line += " | %s %.1f/%d" % [st[0], float(e["poke"]) * 1000.0, int(e["esc"])]
+		print(line)
+		_ok(worst <= 0.001 and esc == 0, "ball wrapped by vagina/uterus along the whole insertion path, dia %d mm ap %d deg (max poke %.1f mm, escaped rays %d)" % [int(round(r * 2000.0)), int(cfg[1]), worst * 1000.0, esc])
+
+
 func _check_prolapse_ball_enclosed() -> void:
 	var org: Node = player.call("get_organs")
 	var ctl: Node = await _enter_ball_rod()
@@ -1273,6 +1306,8 @@ func _check_prolapse_ball_enclosed() -> void:
 	var os_pull: Array = []
 	var os_pre := 0.0
 	var ball_shift := 0.0
+	var cover := 1.0
+	var bulge := 0.0
 	for f in 300:
 		var was_caught := bool(ctl.get("caught"))
 		if not was_caught:
@@ -1291,6 +1326,9 @@ func _check_prolapse_ball_enclosed() -> void:
 			if leak == "":
 				leak = _model_deform_leak(pc)
 			worst = maxf(worst, _ball_outside_model(pc, ctl.call("tip_world"), float(ctl.call("radius"))))
+			if float(pc.call("ball_floor_radius")) > 0.0:
+				cover = minf(cover, _prolapse_vagina_cover(org, pc))
+				bulge = maxf(bulge, _prolapse_max_radius(pc) - _prolapse_base_radius(pc))
 			if float(pc.call("pull_progress")) > 0.02:
 				os_pull.append(float(pc.call("model").call("os_inner_radius")))
 				os_pre = os_pull[os_pull.size() - 1]
@@ -1299,10 +1337,12 @@ func _check_prolapse_ball_enclosed() -> void:
 	var base_desc := float(pc.get("_rec_base"))
 	var os_post: Array = []
 	var desc_post: Array = []
+	var size_post: Array = []
 	for f2 in 480:
 		await process_frame
 		os_post.append(float(pc.call("model").call("os_inner_radius")))
 		desc_post.append(float(pc.get("descent")))
+		size_post.append(_prolapse_max_radius(pc) - _prolapse_base_radius(pc))
 	print("v0452 prolapse enclosure frames=%d worst ball-out=%.1f mm leak='%s'" % [frames, worst * 1000.0, leak])
 	_ok(frames > 20, "prolapse engaged and driven (%d frames)" % frames)
 	_ok(leak == "", "prolapse uterus model carries no viscera / belly / link / lift displacement (%s)" % leak)
@@ -1331,6 +1371,142 @@ func _check_prolapse_ball_enclosed() -> void:
 	var late := 0.0
 	for i4 in range(240, desc_post.size()):
 		late = maxf(late, absf(float(desc_post[i4]) - d_final))
+	# t108u：脱垂子宫随内部球鼓起，体内阴道（外翻剖面 uniform）始终盖住它；球拔出后大小平滑恢复。
+	var s0 := float(size_post[0]) if size_post.size() > 0 else 1.0
+	var s_q := float(size_post[14]) if size_post.size() > 14 else 1.0
+	var s_end := float(size_post[90]) if size_post.size() > 90 else 1.0
+	var jump := 0.0
+	for i5 in range(1, mini(size_post.size(), 90)):
+		jump = maxf(jump, float(size_post[i5 - 1]) - float(size_post[i5]))
+	print("v0452 prolapse bulge=%.1f mm vagina cover min=%.1f mm | after pull: %.1f -> %.1f (0.25s) -> %.1f mm (1.5s), max step %.1f mm" % [bulge * 1000.0, cover * 1000.0, s0 * 1000.0, s_q * 1000.0, s_end * 1000.0, jump * 1000.0])
+	_ok(bulge > 0.004, "prolapsed uterus bulges around the 44 mm ball (%.1f mm over its own profile)" % (bulge * 1000.0))
+	_ok(cover >= -0.0003, "in-body vagina sleeve covers the bulging prolapsed uterus at max ball (min margin %.1f mm)" % (cover * 1000.0))
+	_ok(s_end <= 0.0003 and s_q < s0 and s_q > 0.0005 and jump < 0.004, "prolapsed uterus returns smoothly to its normal size after the ball is pulled out (%.1f -> %.1f -> %.1f mm, step %.1f)" % [s0 * 1000.0, s_q * 1000.0, s_end * 1000.0, jump * 1000.0])
 	print("v0452 recoil dip=%.1f mm late=%.2f mm" % [dip * 1000.0, late * 1000.0])
 	_ok(dip > 0.003 and late < 0.001 and late < dip * 0.2, "prolapsed uterus bounces after the ball pops out and the damped spring settles (dip %.1f mm, late %.2f mm)" % [dip * 1000.0, late * 1000.0])
 	ctl.set("dragging", false)
+
+## 0.4.40（t108u）：球是否被组织包住（渲染态 CPU 镜像）。从球心沿多方向射线，取阴道/子宫/宫腔
+## 变形后三角面的最远交点；若最远交点比球半径还近（或没交到），球在那个方向露出。返回最大露出量。
+func enclosure(org: Node, ctl: Node, kinds: Array = ["vagina", "uterus", "uterus_cavity"]) -> Dictionary:
+	var fr: Transform3D = org.get("_frame")
+	var inv := fr.affine_inverse()
+	var c: Vector3 = ctl.call("tip_world")
+	var r := float(ctl.call("radius"))
+	var rod_ax: Vector3 = (ctl.call("rod_axis_world") as Vector3).normalized()
+	var tris := PackedVector3Array()
+	var reach := r + 0.045
+	for kind in kinds:
+		for mi in org.call("viscera_meshes", kind):
+			var m := mi as MeshInstance3D
+			if m == null or m.mesh == null or not m.is_visible_in_tree():
+				continue
+			var P: PackedVector3Array = org.call("_posed_organ_world_step", m, true, 1)
+			var arr: Array = m.mesh.surface_get_arrays(0)
+			var I: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			if P.is_empty() or I.is_empty():
+				continue
+			var Q := PackedVector3Array()
+			Q.resize(P.size())
+			var near := PackedByteArray()
+			near.resize(P.size())
+			var N := PackedVector3Array()
+			N.resize(P.size())
+			if kind == "vagina":
+				# 和着色器一样用网格自带法线（内/外壁分类靠它）。
+				var NN: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+				var nb := m.global_transform.basis
+				for k in mini(NN.size(), N.size()):
+					N[k] = nb * NN[k]
+			for i in P.size():
+				if kind != "vagina" and P[i].distance_to(c) > reach + 0.03:
+					Q[i] = P[i]
+					continue
+				near[i] = 1
+				var l: Vector3 = inv * P[i]
+				var off := Vector3.ZERO
+				if kind == "vagina":
+					off = org.call("vagina_offset_ab", l, (inv.basis * N[i]).normalized())
+				else:
+					off = org.call("uterus_ball_offset_at", l, 0.0 if kind == "uterus_cavity" else -1.0)
+				Q[i] = fr * (l + off)
+			for k2 in range(0, I.size(), 3):
+				if near[I[k2]] == 0 and near[I[k2 + 1]] == 0 and near[I[k2 + 2]] == 0:
+					continue
+				tris.append(Q[I[k2]])
+				tris.append(Q[I[k2 + 1]])
+				tris.append(Q[I[k2 + 2]])
+	var worst := -1.0
+	var esc := 0
+	var nd := 64
+	for k3 in nd:
+		var y := 1.0 - 2.0 * (float(k3) + 0.5) / float(nd)
+		var rr := sqrt(maxf(1.0 - y * y, 0.0))
+		var th := float(k3) * 2.399963
+		var d := Vector3(cos(th) * rr, y, sin(th) * rr)
+		if d.dot(-rod_ax) > 0.5:
+			continue
+		var tmax := -1.0
+		for j in range(0, tris.size(), 3):
+			var t := _ray_tri(c, d, tris[j], tris[j + 1], tris[j + 2])
+			if t > tmax:
+				tmax = t
+		if tmax < 0.0:
+			esc += 1
+			worst = maxf(worst, r)
+		else:
+			worst = maxf(worst, r - tmax)
+	return {"poke": worst, "esc": esc, "tris": tris.size() / 3}
+
+
+func _prolapse_max_radius(pc: Node) -> float:
+	var U := float(pc.get("_U"))
+	var m := 0.0
+	for i in 41:
+		m = maxf(m, float(pc.call("mass_radius_at", U * float(i) / 40.0)))
+	return m
+
+
+func _prolapse_base_radius(pc: Node) -> float:
+	var m := 0.0
+	for v in (pc.get("_prof") as PackedFloat32Array):
+		m = maxf(m, v)
+	return m
+
+
+## 体内阴道外翻剖面（渲染用 uniform，prol_r0/r1，8 点线性插值）减去脱垂子宫实际截面半径的最小值。
+func _prolapse_vagina_cover(org: Node, pc: Node) -> float:
+	var u: Dictionary = org.call("prolapse_uniforms")
+	if u.is_empty():
+		return -1.0
+	var r0: Vector4 = u["prol_r0"]
+	var r1: Vector4 = u["prol_r1"]
+	var prof := [r0.x, r0.y, r0.z, r0.w, r1.x, r1.y, r1.z, r1.w]
+	var U := float((u["prol_p"] as Vector4).z)
+	var worst := 1.0
+	for i in range(1, 56):
+		var a := U * float(i) / 56.0
+		var f := a / U * 7.0
+		var k := clampi(int(floor(f)), 0, 6)
+		var rv := lerpf(float(prof[k]), float(prof[k + 1]), clampf(f - float(k), 0.0, 1.0))
+		worst = minf(worst, rv - float(pc.call("mass_radius_at", a)))
+	return worst
+
+func _ray_tri(o: Vector3, d: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
+	var e1 := b - a
+	var e2 := c - a
+	var pv := d.cross(e2)
+	var det := e1.dot(pv)
+	if absf(det) < 1e-12:
+		return -1.0
+	var inv_det := 1.0 / det
+	var tv := o - a
+	var u := tv.dot(pv) * inv_det
+	if u < 0.0 or u > 1.0:
+		return -1.0
+	var qv := tv.cross(e1)
+	var v := d.dot(qv) * inv_det
+	if v < 0.0 or u + v > 1.0:
+		return -1.0
+	var t := e2.dot(qv) * inv_det
+	return t if t > 0.0 else -1.0

@@ -62,6 +62,12 @@ var _drag_screen_in := Vector2.ZERO
 var _drag_mpp := 0.0
 # 脱垂滞回：只有明确悬挂过再被顶回，才切回体内，避免刚触发就复位造成闪烁。
 var _prolapse_latch := false
+var approach_on := true
+const APPROACH_LEN := 0.035  # 0.4.40：球前缘离宫颈 35 mm 起，宫颈/子宫逐渐摆到杆轴上（预插入同轴）
+const VAG_ROOM := 0.002  # 0.4.40：阴道整体更宽敞：撑开半径 = 球半径 + 2 mm + 6%·球半径
+const VAG_ROOM_K := 0.06
+const UTER_BALL_GAIN := 0.10  # 0.4.40：球撑开子宫加强：撑开半径 = 球半径 ×(1+10%) + 1.5 mm
+const UTER_BALL_ADD := 0.0015
 const PULL_SHIFT_K := 0.3  # 0.4.39：快脱开时球最多沿宫颈轴向外口挪动 0.3 个半径
 const PROLAPSE_LATCH := 0.018
 const PROLAPSE_RELEASE := 0.005
@@ -1427,7 +1433,7 @@ func _apply_deform() -> void:
 	var follow_open := opening_ab + lat_ab
 	if organs.has_method("set_canal_dilate"):
 		var res := residual + cervix_pulse * 0.45
-		organs.call("set_canal_dilate", follow_open, axis_ab, depth, r, mixv, SHAFT_CLEARANCE, res, cerv_s, lat_ab)
+		organs.call("set_canal_dilate", follow_open, axis_ab, depth, r + VAG_ROOM + VAG_ROOM_K * r, mixv, SHAFT_CLEARANCE + 0.001, res, cerv_s, lat_ab)
 	# 阴唇 / 外口：VulvaInserter。扩张器在位时由叶片包络占用外口，避免每帧和扩张器抢写（否则会反复重建皮瓣）。
 	if organs.get("vulva") and organs.vulva.has_method("set_inserter"):
 		if _inserter == null:
@@ -1469,7 +1475,7 @@ func _apply_deform() -> void:
 				wall = maxf(float(uc.get("wall_m", wall)), 0.003)
 		wall = maxf(wall, 0.0035)
 		# 不设半径上限（否则球加壁厚会顶穿宫壁）；外膜至少再厚 3.5 mm，避免内膜先膨胀穿出。
-		organs.call("set_uterus_ball", center_ab, r, mixv, wall, 0.0, SHAFT_CLEARANCE, axis_ab)
+		organs.call("set_uterus_ball", center_ab, r * (1.0 + UTER_BALL_GAIN) + UTER_BALL_ADD, mixv, wall, 0.0, SHAFT_CLEARANCE, axis_ab)
 		uterus_distend = r * mixv
 	elif organs.has_method("clear_uterus_ball"):
 		organs.call("clear_uterus_ball")
@@ -1502,6 +1508,8 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 				organs.call("clear_canal_stir")
 			if organs.has_method("clear_canal_follow"):
 				organs.call("clear_canal_follow")
+			if organs.has_method("set_canal_reach"):
+				organs.call("set_canal_reach", 0.0)
 			_straighten = 0.0
 			_stir_world = Vector3.ZERO
 			return
@@ -1543,9 +1551,17 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 		want = t * t * (3.0 - 2.0 * t)
 		if _fundus_lift > 1e-4 or depth >= cerv_s + 0.012:
 			want = 1.0
+	elif approach_on and not through_cervix and depth > -r:
+		# 0.4.40（t108u）：球前缘靠近宫颈时，子宫/宫颈逐渐摆到杆轴上（预插入同轴位），
+		# 阴道顶端随宫颈一起到杆上，球在穹窿处始终被阴道包住；退出时再慢慢回到原位。
+		var u_app := clampf((depth + r - (cerv_s - APPROACH_LEN)) / APPROACH_LEN, 0.0, 1.0)
+		want = u_app * u_app * (3.0 - 2.0 * u_app)
 	var ks := 1.0 - exp(-dt * 10.0)
 	_straighten = lerpf(_straighten, want, ks)
-	if want >= 0.999:
+	if organs.has_method("set_canal_reach"):
+		# 未过宫颈：穹窿随宫颈摆正程度拉长接上宫颈；过宫颈后由宫腔包住球，这里淡出。
+		organs.call("set_canal_reach", _straighten if not through_cervix else 0.0)
+	if want >= 0.999 and through_cervix:
 		_straighten = 1.0
 	if organs.has_method("set_uterus_straighten") and _straighten > 0.01:
 		var canal2: Dictionary = organs.call("canal_rest") if organs.has_method("canal_rest") else {}
@@ -1559,6 +1575,9 @@ func _apply_stir_and_straighten(opening_ab: Vector3, axis_ab: Vector3, cerv_s: f
 				rod_ax = rod_ax.normalized()
 		if organs.has_method("set_cervix_follow_world"):
 			var target_c := _opening_world() + pivot_slide_world() + rod_axis_world() * cerv_s
+			if not through_cervix:
+				# 未过宫颈：按靠近程度从休息宫颈位置过渡到杆轴上的宫颈位置。
+				target_c = (xf * cerv_ab).lerp(target_c, clampf(_straighten, 0.0, 1.0))
 			organs.call("set_cervix_follow_world", target_c)
 		organs.call("set_uterus_straighten", _straighten, cerv_ab, rest_ax, rod_ax, maxf(_uterus_rest_len(), 0.04))
 	elif organs.has_method("clear_uterus_straighten"):

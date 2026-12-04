@@ -241,6 +241,10 @@ func uterus_length() -> float:
 var _ball_r := 0.0
 var _ball_c := 0.0
 var _ball_slack := 0.0
+## 0.4.40：球撑大的权重（卡住时 1；球拔出后 BALL_FADE 秒内平滑回到 0，脱垂子宫恢复原大小）。
+var _ball_mix := 0.0
+var _ball_fading := false
+const BALL_FADE := 0.8
 ## 拔出过渡：0..1 = 过拉量 / 脱开阈值（工具每帧给目标，这里平滑）。
 var _pull_target := 0.0
 var _pull_prog := 0.0
@@ -268,6 +272,8 @@ func set_ball_floor(r: float, c: float, slack: float) -> void:
 	_ball_r = maxf(r, 0.0)
 	_ball_c = c
 	_ball_slack = maxf(slack, 0.0)
+	_ball_mix = 1.0
+	_ball_fading = false
 	var d0 := maxf(_ball_c - _ball_slack, 0.0)
 	var sec := sqrt(maxf(_ball_r * _ball_r - d0 * d0, 0.0))
 	_os_ref = maxf(0.9 * sec, 0.5 * _ball_r)
@@ -276,11 +282,14 @@ func set_ball_floor(r: float, c: float, slack: float) -> void:
 
 
 func clear_ball_floor() -> void:
+	# 不瞬间缩回：在 BALL_FADE 秒内平滑淡出（只在过渡期间重建）。
 	if _ball_r <= 0.0:
 		return
-	_ball_r = 0.0
-	if _model and is_instance_valid(_model):
-		_model.call("invalidate")
+	_ball_fading = true
+
+
+func ball_floor_mix() -> float:
+	return _ball_mix if _ball_r > 0.0 else 0.0
 
 
 func ball_floor_radius() -> float:
@@ -332,6 +341,13 @@ func os_open_ref() -> float:
 
 
 func _tick_pull_and_recoil(dt: float) -> void:
+	if _ball_fading and _ball_r > 0.0:
+		_ball_mix = maxf(_ball_mix - dt / BALL_FADE, 0.0)
+		if _ball_mix <= 0.0:
+			_ball_r = 0.0
+			_ball_fading = false
+		if _model and is_instance_valid(_model):
+			_model.call("invalidate")
 	if _ball_r > 0.0 or _pull_target > 0.0 or _pull_prog > 1e-4:
 		_pull_prog = lerpf(_pull_prog, _pull_target, 1.0 - exp(-dt * 10.0))
 		if _pull_target <= 0.0 and _pull_prog < 1e-3:
@@ -367,7 +383,8 @@ func _ball_floor_at(a: float) -> float:
 		d = a - _ball_c
 	if d >= _ball_r:
 		return 0.0
-	return sqrt(maxf(_ball_r * _ball_r - d * d, 0.0)) + float(params.wall) + 0.0012
+	# 0.4.40：撑大加强：外壁 = 球截面 + 壁厚 + 2 mm + 6%·球半径（壁被撑薄也盖得住大球）。
+	return sqrt(maxf(_ball_r * _ball_r - d * d, 0.0)) + float(params.wall) + 0.002 + 0.06 * _ball_r
 
 
 ## 子宫截面半径（米），a = 从宫颈尖沿子宫轴往宫底的距离。a < 0 是宫颈前端的圆顶。
@@ -384,8 +401,14 @@ func mass_radius_at(a: float) -> float:
 	var i := clampi(int(floor(f)), 0, PROF_N - 2)
 	var base := lerpf(float(_prof[i]), float(_prof[i + 1]), clampf(f - float(i), 0.0, 1.0))
 	if _ball_r > 0.0:
-		base = maxf(base, _ball_floor_at(a))
+		# 球拔出后按缓动权重从「撑大」平滑回到原剖面。
+		base = lerpf(base, maxf(base, _ball_floor_at(a)), _ball_w())
 	return base
+
+
+func _ball_w() -> float:
+	var m := clampf(_ball_mix, 0.0, 1.0)
+	return m * m * (3.0 - 2.0 * m)
 
 
 
@@ -990,6 +1013,8 @@ func _deactivate() -> void:
 	_owns_introitus = false
 	descent = 0.0
 	_ball_r = 0.0
+	_ball_mix = 0.0
+	_ball_fading = false
 	_pull_target = 0.0
 	_pull_prog = 0.0
 	_os_rel_t = -1.0
@@ -1717,12 +1742,26 @@ func _push_deform() -> void:
 	var a_ab := (inv.basis * _Ain).normalized()
 	var tip_sigma := float(_sigma[0]) - descent
 	# 参数在腹部坐标里：甩动 / 身体移动时不变，只有下移量或通道变了才重写（以前每帧遍历全部器官材质）。
-	var sig := Vector4(descent, o_ab.x + o_ab.y * 3.1 + o_ab.z * 7.3, a_ab.x + a_ab.y * 3.1 + a_ab.z * 7.3, _canal_L)
+	var sig := Vector4(descent + (_ball_r * _ball_mix if _ball_r > 0.0 else 0.0) * 3.7, o_ab.x + o_ab.y * 3.1 + o_ab.z * 7.3, a_ab.x + a_ab.y * 3.1 + a_ab.z * 7.3, _canal_L)
 	var dd := (sig - _deform_sig).abs()
 	if maxf(maxf(dd.x, dd.y), maxf(dd.z, dd.w)) < 0.00015:
 		return
 	_deform_sig = sig
-	organs.call("set_prolapse_deform", o_ab, a_ab, _canal_L, descent, tip_sigma, _U, float(params.wall), _prof)
+	organs.call("set_prolapse_deform", o_ab, a_ab, _canal_L, descent, tip_sigma, _U, float(params.wall), prolapse_profile())
+
+
+## 0.4.40（t108u）：阴道外翻包住脱垂子宫用的截面剖面——含钢球撑大（每个采样点取邻近半格内的最大值，
+## 8 点线性插值也不会切进球），所以任意大小的球撑大的脱垂子宫都被阴道包住。
+func prolapse_profile() -> PackedFloat32Array:
+	if _ball_r <= 0.0 or _prof.size() < 2:
+		return _prof
+	var out := _prof.duplicate()
+	var h := _U / float(PROF_N - 1) * 0.5
+	for i in out.size():
+		var a := _U * float(i) / float(PROF_N - 1)
+		var f := maxf(_ball_floor_at(a), maxf(_ball_floor_at(a - h), _ball_floor_at(a + h)))
+		out[i] = lerpf(out[i], maxf(out[i], f), _ball_w())
+	return out
 
 
 func _fundus_anterior() -> float:
