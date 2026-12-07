@@ -268,6 +268,7 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 			vec3 ref = mix(canal_link_s.xyz, stir_v, canal_link_apex(l));
 			off += (canal_link.xyz - ref) * canal_link_w(l);
 		}
+		off += spec_center_offset(l + off);
 		off += speculum_offset(l + off);
 		off += dilate_offset(l + off);
 		off += cervix_canal_offset(l + off);

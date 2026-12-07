@@ -182,6 +182,24 @@ static func slit_theta(x: float, y: float, yref: float = 0.012, side_sign: float
 	return lerpf(geom, theta, w)
 
 
+## 0.4.41：外口环 / 阴道截面是一圈闭合的小环（休息时约 6×11 mm），撑开后要摊满整个叶片外壳。
+## 参数角 = 环上顶点相对环中心的自然角（x / a, y / b 归一化的椭圆角），环上等间隔采样 → 外壳上也近似等间隔，
+## 左右 / 上下都有组织，也没有过极点的跳变。（旧做法按裂隙高度归一化，叶片张大后环只占 ±35°。）
+static func ring_dir(x: float, y: float, a: float, b: float) -> Vector2:
+	var u := x / maxf(a, 1e-4)
+	var v := y / maxf(b, 1e-4)
+	var l := sqrt(u * u + v * v)
+	if l < 1e-6:
+		return Vector2(0.0, 1.0)
+	return Vector2(u / l, v / l)
+
+
+## 环上一点（相对环中心的 x / y，环半轴 a / b）投到圆角矩形外壳上。
+static func stadium_project_ring(x: float, y: float, a: float, b: float, hx: float, hy: float, cr: float, margin: float = 1.0) -> Vector2:
+	var d := ring_dir(x, y, a, b)
+	return stadium_project(d.x * 0.01, d.y * 0.01, hx, hy, cr, margin)
+
+
 static func stadium_project_slit(x: float, y: float, hx: float, hy: float, cr: float, margin: float = 1.0, side_sign: float = 0.0) -> Vector2:
 	var th := slit_theta(x, y, maxf(hy, 0.008), side_sign)
 	return stadium_project(cos(th) * 0.01, sin(th) * 0.01, hx, hy, cr, margin)

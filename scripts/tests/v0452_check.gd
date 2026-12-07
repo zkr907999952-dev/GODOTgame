@@ -19,6 +19,7 @@ func _run() -> void:
 		print("v0452_check: fails=", fails)
 		quit(1)
 		return
+	await _check_speculum_no_tear()
 	await _check_lift_gate_and_straighten()
 	await _check_asymmetric_angles()
 	await _check_precision_mode()
@@ -44,6 +45,43 @@ func _run() -> void:
 	await _check_prolapse_ball_enclosed()
 	print("v0452_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
+
+## 0.4.41（t110u）：扩张器插入后阴唇 / 皮肤 / 阴道不撕裂、不穿叶片（渲染态：真实皮瓣顶点、身体皮肤顶点、蒙皮后阴道顶点）。
+## 以前：边被拉到休息长度的 20–30 倍（最大边比 29 / 32 / 20，285 / 273 / 157 条超过 3 倍），阴道顶点穿进叶片。
+func _check_speculum_no_tear() -> void:
+	s = player.call("get_surgery")
+	s.call("enter_surgery")
+	await _frames(4)
+	s.call("set_tool", "speculum")
+	if s.has_method("debug_finish_speculum_anim"):
+		s.call("debug_finish_speculum_anim")
+	await _frames(4)
+	var rig: Node = _rig()
+	_ok(rig != null and bool(s.call("is_speculum_inserted")), "speculum inserted for the tear check")
+	if rig == null:
+		return
+	var vf = rig.vulva
+	var line := ""
+	for ang in [0.0, 12.0, 24.0]:
+		s.call("set_speculum_angle", ang)
+		await _frames(6)
+		var m: Dictionary = vf.call("debug_tear_metrics", 3.0)
+		var clr: Dictionary = rig.call("debug_speculum_clearance")
+		var pen := float(vf.call("insert_penetration"))
+		var cover := int(vf.call("cover_verts_in_opening", 0.55))
+		line += " | %d deg: flap max edge x%.1f (%d over 3x) dress x%.1f jump %.1f, blade clearance %.2f mm (%d in), labia pen %.2f mm" % [ang, float(m["flap_max_ratio"]), int(m["flap_over"]), float(m["dress_max_ratio"]), float(m["flap_max_jump"]), float(clr["min_sdf"]) * 1000.0, int(clr["n_in"]), pen * 1000.0]
+		_ok(float(m["flap_max_ratio"]) <= 6.5 and int(m["flap_over"]) <= 120, "speculum %d deg: labia mesh edges stay smooth, no torn spikes (max x%.1f, %d edges over 3x)" % [ang, float(m["flap_max_ratio"]), int(m["flap_over"])])
+		_ok(float(m["dress_max_ratio"]) <= 2.5, "speculum %d deg: body skin around the vulva is not torn (max edge x%.1f)" % [ang, float(m["dress_max_ratio"])])
+		_ok(float(clr["min_sdf"]) >= -0.001 and int(clr["n_in"]) <= 2, "speculum %d deg: vagina wall stays outside the blades (deepest %.2f mm, %d verts in)" % [ang, float(clr["min_sdf"]) * 1000.0, int(clr["n_in"])])
+		_ok(pen < 0.001 and cover == 0, "speculum %d deg: labia / skin stay outside the blades (pen %.2f mm, covering %d)" % [ang, pen * 1000.0, cover])
+	print("v0452 speculum tear check" + line)
+	s.call("request_remove_speculum")
+	s.call("debug_finish_speculum_anim")
+	await _frames(8)
+	_ok(not bool(s.call("is_speculum_present")) and float(rig.vulva.call("insert_penetration")) < 1e-6, "speculum removed again, labia released")
+	s.call("exit_surgery")
+	await _frames(3)
+
 
 func _prepare_rod() -> Array:
 	var org: Node = player.call("get_organs")
@@ -1308,6 +1346,9 @@ func _check_prolapse_ball_enclosed() -> void:
 	var ball_shift := 0.0
 	var cover := 1.0
 	var bulge := 0.0
+	var intro_gap_max := -1.0
+	var intro_gap_min := 1.0
+	var intro_pen := 0.0
 	for f in 300:
 		var was_caught := bool(ctl.get("caught"))
 		if not was_caught:
@@ -1329,6 +1370,17 @@ func _check_prolapse_ball_enclosed() -> void:
 			if float(pc.call("ball_floor_radius")) > 0.0:
 				cover = minf(cover, _prolapse_vagina_cover(org, pc))
 				bulge = maxf(bulge, _prolapse_max_radius(pc) - _prolapse_base_radius(pc))
+			if bool(pc.call("owns_introitus")):
+				# 0.4.41：外口半径 − 此刻穿过外口的脱出物截面（含球撑大）= 可见的缝；外阴不应穿进脱出物。
+				var a_portal := float(pc.get("descent")) - float((pc.call("debug_state") as Dictionary)["sigma0"])
+				var uu := float(pc.get("_U"))
+				var sec_r := float(pc.call("mass_radius_at", a_portal))
+				if a_portal >= uu * 0.92:
+					sec_r = maxf(float((pc.get("params") as Resource).get("neck_r")), float(pc.call("mass_radius_at", uu * 0.92)))
+				var gap_now := float((pc.call("inserter") as RefCounted).call("radius")) - sec_r
+				intro_gap_max = maxf(intro_gap_max, gap_now)
+				intro_gap_min = minf(intro_gap_min, gap_now)
+				intro_pen = maxf(intro_pen, float(org.vulva.call("insert_penetration")))
 			if float(pc.call("pull_progress")) > 0.02:
 				os_pull.append(float(pc.call("model").call("os_inner_radius")))
 				os_pre = os_pull[os_pull.size() - 1]
@@ -1379,6 +1431,9 @@ func _check_prolapse_ball_enclosed() -> void:
 	for i5 in range(1, mini(size_post.size(), 90)):
 		jump = maxf(jump, float(size_post[i5 - 1]) - float(size_post[i5]))
 	print("v0452 prolapse bulge=%.1f mm vagina cover min=%.1f mm | after pull: %.1f -> %.1f (0.25s) -> %.1f mm (1.5s), max step %.1f mm" % [bulge * 1000.0, cover * 1000.0, s0 * 1000.0, s_q * 1000.0, s_end * 1000.0, jump * 1000.0])
+	print("v0452 prolapse introitus gap (opening radius - uterus section at the portal) %.1f .. %.1f mm, labia penetration %.2f mm" % [intro_gap_min * 1000.0, intro_gap_max * 1000.0, intro_pen * 1000.0])
+	_ok(intro_gap_max > -1.0 and intro_gap_min >= -0.0003 and intro_gap_max <= 0.006, "prolapse introitus hugs the uterus incl. the bulge (gap %.1f .. %.1f mm, was ~10 mm)" % [intro_gap_min * 1000.0, intro_gap_max * 1000.0])
+	_ok(intro_pen < 0.001, "labia do not penetrate the prolapsed uterus (%.2f mm)" % (intro_pen * 1000.0))
 	_ok(bulge > 0.004, "prolapsed uterus bulges around the 44 mm ball (%.1f mm over its own profile)" % (bulge * 1000.0))
 	_ok(cover >= -0.0003, "in-body vagina sleeve covers the bulging prolapsed uterus at max ball (min margin %.1f mm)" % (cover * 1000.0))
 	_ok(s_end <= 0.0003 and s_q < s0 and s_q > 0.0005 and jump < 0.004, "prolapsed uterus returns smoothly to its normal size after the ball is pulled out (%.1f -> %.1f -> %.1f mm, step %.1f)" % [s0 * 1000.0, s_q * 1000.0, s_end * 1000.0, jump * 1000.0])

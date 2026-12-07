@@ -219,16 +219,37 @@ float vertex_shell(vec3 p, vec3 origin, vec3 ax) {
 	return dot(_shell_n, radial) > 0.0 ? max(w, 0.0035) : 0.0;
 }
 
-// 休息阴道是左右壁贴在一起的纵缝。用几何角或 SDF 最近点，几乎所有顶点
-// 都会被推到叶片的上下极点，通道只剩中间一条竖条。按左右壁参数角摊到整圈。
-float slit_theta(float xu, float yu, float yref) {
-	float sx = xu;
-	if (abs(sx) < 1e-8) sx = 1e-6;
-	float t = clamp(yu / max(yref, 0.008), -1.0, 1.0);
-	float theta = sx >= 0.0 ? t * 1.57079632679 : (3.14159265359 - t * 1.57079632679);
-	float geom = atan(yu, sx);
-	float w = 1.0 - smoothstep(0.002, 0.012, abs(xu));
-	return mix(geom, theta, w);
+// 0.4.41：休息（蒙皮后）阴道各截面（8 段，沿轴 0..L）的中心相对扩张器轴的偏移（side/up 平面内）和半轴：
+// spec_ctr[i] = (中心 side, 中心 up, 半轴 a (side), 半轴 b (up))。spec_m.w = 通道长度（米）。
+// 先把各截面平移到轴上，再按「截面自然角」把这一圈组织摊到叶片外壳上，叶片张得再大上下左右也都有组织。
+uniform vec4 spec_ctr[8];
+
+vec4 spec_station(float s) {
+	float L = max(spec_m.w, 0.02);
+	float x = clamp(s / L, 0.0, 1.0) * 7.0;
+	int i0 = min(int(floor(x)), 6);
+	return mix(spec_ctr[i0], spec_ctr[i0 + 1], x - float(i0));
+}
+
+vec3 spec_center_offset(vec3 p) {
+	float depth = spec_o.w;
+	float L = spec_m.w;
+	if (depth <= 0.0 || L <= 0.01) return vec3(0.0);
+	vec3 ax = spec_d.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	vec3 up = spec_u.xyz;
+	up = up - ax * dot(up, ax);
+	float ul = length(up);
+	if (ul < 1e-5) return vec3(0.0);
+	up /= ul;
+	vec3 side = normalize(cross(ax, up));
+	float s = dot(p - spec_o.xyz, ax);
+	float f = (1.0 - smoothstep(0.0, 0.015, -s)) * (1.0 - smoothstep(L, L + 0.015, s));
+	if (f <= 1e-4) return vec3(0.0);
+	vec4 c = spec_station(s);
+	return -(side * c.x + up * c.y) * f * clamp(spec_m.x, 0.0, 1.0);
 }
 
 vec3 speculum_offset(vec3 p) {
@@ -273,7 +294,9 @@ vec3 speculum_offset(vec3 p) {
 	// 内膜推到 stadium 表面，外膜再向外加壁厚，避免内外壁被压到同一层而穿模撕裂。
 	float wall = vertex_shell(p, o, ax);
 	if (e >= wall) return vec3(0.0);
-	float th = slit_theta(xu, yu, max(ry, half_intro));
+	// 0.4.41：按截面自然角（x/a, y/b）摊到叶片外壳，a/b 是该深度阴道休息截面半轴（0..L 的 8 段采样）。
+	vec4 st = spec_station(s);
+	float th = atan(yu / max(st.w, 1e-4), xu / max(st.z, 1e-4));
 	vec2 hit = stadium_ray(vec2(cos(th), sin(th)), vec2(rx, ry), cr);
 	if (wall > 1e-6) {
 		vec2 gn = stadium_grad(hit, vec2(rx, ry), cr);
@@ -705,10 +728,10 @@ vec4 prolapse_offset4(vec3 p) {
 	if (r > 0.085) return vec4(0.0);
 	vec3 rdir = r > 1e-6 ? radial / r : normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
 	// t68u 简化：不再做双层内翻折叠（体外也没有套筒），阴道只被下移的脱出物沿径向撑开。
-	// t86u：管腔内径 = 子宫/宫颈截面半径 + 壁厚 + 4 mm 余量，避免脱垂子宫穿出阴道壁。
+	// 0.4.41：管腔内径 = 子宫/宫颈截面半径 + 壁厚（原为 2×壁厚 + 4 mm，外阴/阴道比子宫大一圈 ~10 mm）。
 	float mr = prol_radius(s - tip);
 	if (mr <= 1e-5) return vec4(0.0);
-	float tgt = mr + 2.0 * w + 0.004;
+	float tgt = mr + w;
 	if (tgt <= r) return vec4(0.0);
 	float near = 1.0 - smoothstep(tgt, tgt + 0.028, r);
 	near = near * near * (3.0 - 2.0 * near);

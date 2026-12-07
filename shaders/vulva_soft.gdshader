@@ -1,3 +1,4 @@
+// 0.4.41：扩张器的位移全部由 CPU（vulva_flaps 前庭行）算好，这里不再叠加 speculum_offset（以前双重位移，接缝处撕裂）。
 // 外阴前庭黏膜：跟皮肤 / 脏器同一套腹部柔体位移（拖拽、击腹、凹陷），避免拖腹时留在原地。
 // 外圈采样皮肤贴图与外阴皮瓣连续，向内过渡到黏膜色，避免接缝贴图异常。
 shader_type spatial;
@@ -19,7 +20,7 @@ void vertex() {
 		vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
 		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
 	}
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l);
+	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l);
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
 	v_row = COLOR.r;

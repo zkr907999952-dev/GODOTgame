@@ -470,14 +470,14 @@ func portal_radius() -> float:
 	if _sigma.is_empty() or descent <= 0.0:
 		return 0.0
 	var a := descent - float(_sigma[0])   # 外口处对应的子宫弧长
-	var w := float(params.wall)
-	# 与阴道撑开一致：截面半径 + 壁 + 4 mm 余量，外口不比管腔更紧。
-	var margin := 0.004
+	# 0.4.41（t110u）：外口 = 脱出物截面 + 阴道壁（wall ≈ 3.2 mm）+ 0.5 mm，和阴道套筒内径一致。
+	# 以前是截面 + 2×壁 + 4 mm（≈ 10 mm 一圈黑缝），子宫脱垂时外阴张得比子宫大一圈。
+	var gap := float(params.wall) + 0.0005
 	if _prof.is_empty() or a < -float(_prof[0]):
 		return 0.0
 	if a >= _U * 0.92:
-		return maxf(float(params.neck_r), mass_radius_at(_U * 0.92)) + w + margin
-	return mass_radius_at(a) + w * 2.0 + margin
+		return maxf(float(params.neck_r), mass_radius_at(_U * 0.92)) + gap
+	return mass_radius_at(a) + gap
 
 
 # ------------------------------------------------------------------ 触发源

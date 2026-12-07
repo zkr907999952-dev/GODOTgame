@@ -19,9 +19,6 @@ const Z0 := 0.030
 const Z1 := 0.080
 const MAX_ANGLE := deg_to_rad(55.0)
 const SUBDIV := 1
-const PBD_ITERS := 3
-const LAPLACE_ITERS := 4
-const MAX_EDGE_STRETCH := 1.85
 const ALONG_RANGE := 0.028
 const ALONG_OUT := 0.050  # 开口前方的阴唇 / 外阴皮肤也要被推出截面，不能挡在视野里
 const SKIN_FALLOFF := 0.050
@@ -66,13 +63,8 @@ var commits := 0
 var _commit_frame := -1
 var _vest_idx := PackedInt32Array()
 var _soft_C := [PackedVector3Array(), PackedVector3Array()]
-var _soft_D := [PackedVector3Array(), PackedVector3Array()]
-var _soft_hard := [PackedByteArray(), PackedByteArray()]
-var _soft_was := [PackedByteArray(), PackedByteArray()]
-var _soft_wa := [PackedFloat32Array(), PackedFloat32Array()]
-var _soft_marked := [PackedByteArray(), PackedByteArray()]
+var _kap := [PackedFloat32Array(), PackedFloat32Array()]
 var _dress_P := PackedVector3Array()
-var _dress_D := PackedVector3Array()
 var _dress_marked := PackedByteArray()
 var _skin_tex: Texture2D
 var _adj_off := [PackedInt32Array(), PackedInt32Array()]
@@ -493,7 +485,7 @@ func _inflated_mouth_point(p: Vector3) -> Vector3:
 	for q0 in _mouth_s:
 		acc += q0
 	var c := acc / float(_mouth_s.size())
-	var q := _envelope_point(p, c)
+	var q := _ring_point(p, c)
 	if _custom_ins:
 		# 自定义插入物：口缘贴在它自己的截面上（偏心 / 弯曲也对）。
 		if not _cf_ready:
@@ -739,6 +731,8 @@ func _commit() -> void:
 					T[i * 4 + 1] = tv.y
 					T[i * 4 + 2] = tv.z
 		a[Mesh.ARRAY_VERTEX] = P
+		if posed.size() == P.size() and N.size() == P.size() and (_intro_mix > 1e-4 or absf(ang) > 1e-4):
+			_follow_normals(si, a, P, N)
 		if N.size() > 0:
 			a[Mesh.ARRAY_NORMAL] = N
 		if T.size() > 0:
@@ -751,6 +745,46 @@ func _commit() -> void:
 	commits += 1
 	_commit_frame = Engine.get_process_frames()
 	last_commit_usec = int(Time.get_ticks_usec() - t_all)
+
+
+## 0.4.41：软体位移后法线跟着形变。以前保持休息法线，皮瓣绕叶片弯过去后光照仍按平面算（刻面 / 一条条暗斑）。
+## 做法：用同一套三角面分别累加「休息」与「当前」的面法线，当前 − 休息的差加到原法线上
+## （未形变处差为 0，原法线分毫不变，所以接缝 / 外缘不会出现明暗跳变）。
+var _rest_vn := [PackedVector3Array(), PackedVector3Array()]
+
+
+func _accum_vn(P: PackedVector3Array, idx: PackedInt32Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(P.size())
+	for f in idx.size() / 3:
+		var ia := idx[f * 3]
+		var ib := idx[f * 3 + 1]
+		var ic := idx[f * 3 + 2]
+		var fn := (P[ib] - P[ia]).cross(P[ic] - P[ia])
+		out[ia] += fn
+		out[ib] += fn
+		out[ic] += fn
+	return out
+
+
+func _follow_normals(si: int, a: Array, P: PackedVector3Array, N: PackedVector3Array) -> void:
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if idx.is_empty():
+		return
+	var rest_v: PackedVector3Array = (_arrays[si] as Array)[Mesh.ARRAY_VERTEX]
+	var rv: PackedVector3Array = _rest_vn[si]
+	if rv.size() != P.size():
+		rv = _accum_vn(rest_v, idx)
+		for i in rv.size():
+			rv[i] = rv[i].normalized()
+		_rest_vn[si] = rv
+	var cur := _accum_vn(P, idx)
+	for i in N.size():
+		var d := cur[i].normalized() - rv[i]
+		if d.is_finite() and d.length_squared() > 1e-10:
+			var n2 := (N[i] + d).normalized()
+			if n2.is_finite():
+				N[i] = n2
 
 
 # ------------------------------------------------------------------ 0.4.08 前庭（裂隙边缘 → 阴道外口）
@@ -1050,7 +1084,10 @@ func vestibule_positions() -> PackedVector3Array:
 			var rad := p - c - axis * (p - c).dot(axis)
 			p += rad * 0.12 * sin(PI * t)
 			if _intro_mix > 1e-4:
-				p = _project_out_of_insert(p, t > 0.72)
+				if _custom_ins:
+					p = _project_out_of_insert(p, t > 0.72)
+				else:
+					p = _radial_out_of_hull(p)
 				p = _pushed_out_of_opening(p, 0.0)
 			out.append(p)
 	return out
@@ -1676,6 +1713,42 @@ func _prepare_soft() -> void:
 			off[i2 + 1] = to.size()
 		_adj_off[si] = off
 		_adj_to[si] = to
+		_kap[si] = _build_kappa(si, n)
+
+
+## 0.4.41：共形（左右分开）与径向（不分裂）两种位移场的混合权重。接缝处 0（和身体皮肤的径向场一致），
+## 离接缝的网格最短距离超过 KAPPA_DIST 后为 1，中间 smoothstep。比直接用铰链权重 _w 平滑——_w 在细分后相邻顶点差一倍。
+const KAPPA_DIST := 0.017
+
+
+func _build_kappa(si: int, n: int) -> PackedFloat32Array:
+	var w: PackedFloat32Array = _w[si]
+	var d := PackedFloat32Array()
+	d.resize(n)
+	for i in n:
+		var seam := _is_pinned(si, i) or (i < w.size() and w[i] <= 1e-5)
+		d[i] = 0.0 if seam else 1e9
+	var edges: PackedInt32Array = _rest_edges[si]
+	var lens: PackedFloat32Array = _rest_len[si]
+	for _sweep in 400:
+		var changed := false
+		for e in lens.size():
+			var ia := edges[e * 2]
+			var ib := edges[e * 2 + 1]
+			var l := lens[e]
+			if d[ia] + l < d[ib]:
+				d[ib] = d[ia] + l
+				changed = true
+			if d[ib] + l < d[ia]:
+				d[ia] = d[ib] + l
+				changed = true
+		if not changed:
+			break
+	var k := PackedFloat32Array()
+	k.resize(n)
+	for i in n:
+		k[i] = smoothstep(0.0, KAPPA_DIST, d[i])
+	return k
 
 
 func _capture_dress_soft() -> void:
@@ -1896,26 +1969,16 @@ func _commit_dress_soft() -> void:
 			_write_dress_verts(P)
 			_dress_dirty = false
 		return
-	_dress_D = _ensure_vec3(_dress_D, _dress_rest.size())
-	var D := _dress_D
-	D.fill(Vector3.ZERO)
-	for k in _seam_pair_dress.size():
-		var di: int = _seam_pair_dress[k]
-		var si: int = _seam_pair_flap[k * 2]
-		var fi: int = _seam_pair_flap[k * 2 + 1]
-		var posed := _dress_rest[di]
-		if si < _soft_P.size() and fi < _soft_P[si].size():
-			posed = _soft_P[si][fi]
-		D[di] = posed - _dress_rest[di]
-	for ai in _dress_active.size():
-		var i: int = _dress_active[ai]
-		var w: float = _dress_inf[i]
-		if w >= 0.999:
-			P[i] = _dress_rest[i] + D[i]
-			continue
-		var nj: int = _dress_near[i]
-		var disp := D[nj] if nj >= 0 and nj < D.size() else Vector3.ZERO
-		P[i] = _dress_rest[i] + disp * w
+	# 0.4.41：身体皮肤与皮瓣用同一个解析位移场（不再按「最近接缝点」分配位移，那会在相邻顶点间产生不连续）。
+	if _intro_hx >= 1e-5 and _intro_hy >= 1e-5:
+		_prepare_warp()
+		for ai in _dress_active.size():
+			var i: int = _dress_active[ai]
+			var d := _open_warp(_dress_rest[i], 0.0, 0.0)
+			if _custom_ins:
+				d = _inserter.project_out(_dress_rest[i] + d, _cf_c, _cf_ax, _cf_up) - _dress_rest[i]
+			if d.is_finite():
+				P[i] = _dress_rest[i] + d
 	_repair_dress_flips(P)
 	_clear_opening_cover_dress(P)
 	_write_dress_verts(P)
@@ -2042,6 +2105,79 @@ func _envelope_point(p: Vector3, c: Vector3) -> Vector3:
 	return c + side * h.x + up * h.y + ax * along
 
 
+## 0.4.41：外口环（阴道入口一圈）撑到叶片截面上。参数角用环自己的休息半高归一化（5.5 mm），
+## 这样 5 mm 高的小缝能摊满整个 27 mm 高的叶片外壳；以前按包络半高 hy 归一化，环只占 ±35°，上下叶片处全是洞。
+func _ring_point(p: Vector3, c: Vector3) -> Vector3:
+	if _intro_sep < 1e-5:
+		return _envelope_point(p, c)
+	var b: Array = _intro_basis()
+	var ax: Vector3 = b[0]
+	var up: Vector3 = b[1]
+	var side: Vector3 = b[2]
+	var r := p - c
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var hx := maxf(_intro_hx, 1e-5)
+	var hy := maxf(_intro_hy, 1e-5)
+	var cr := clampf(hy - _intro_sep, 0.001, minf(hx, hy) * 0.95)
+	var h: Vector2 = Envelope.stadium_project_ring(r.dot(side), r.dot(up), _ring_a, _ring_b, hx, hy, cr, 1.0)
+	return c + side * h.x + up * h.y + ax * r.dot(ax)
+
+
+## 外口环（休息）在当前开口坐标系里的半轴（side / up），与阴道着色器第 0 段同源。
+var _ring_a := 0.003
+var _ring_b := 0.0055
+
+
+func _measure_ring() -> void:
+	if _mouth_s.is_empty():
+		return
+	var c := _mouth_center()
+	var b: Array = _intro_basis()
+	var ra := 0.0
+	var rb := 0.0
+	for q in _mouth_s:
+		ra = maxf(ra, absf((q - c).dot(b[2])))
+		rb = maxf(rb, absf((q - c).dot(b[1])))
+	_ring_a = maxf(ra, 0.0005)
+	_ring_b = maxf(rb, 0.0005)
+
+
+## 0.4.41：前庭中间行（外口缘 → 外口环的弦）若落进叶片，沿自己的方向角径向推到叶片外壳上。
+## 不重新按几何参数角映射：重映射会让相邻列落到不连续的位置（撕裂 / 折叠）。
+func _radial_out_of_hull(p: Vector3) -> Vector3:
+	if _intro_mix < 1e-4 or _intro_hx < 1e-5 or _intro_hy < 1e-5:
+		return p
+	if not _cf_ready:
+		_cache_intro_frame()
+	var r := p - _cf_c
+	var along := r.dot(_cf_ax)
+	if along > ALONG_RANGE or along < -ALONG_OUT:
+		return p
+	var x := r.dot(_cf_side)
+	var y := r.dot(_cf_up)
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var hx := maxf(_intro_hx, 1e-5)
+	var hy := maxf(_intro_hy, 1e-5)
+	var cy := maxf(_intro_sep, 0.0)
+	var d2 := Vector2(x, y)
+	var hit: Vector2
+	if cy < 1e-5:
+		if _ell_k(x, y, hx, hy) >= 1.0:
+			return p
+		if d2.length_squared() < 1e-10:
+			return p
+		hit = d2.normalized()
+		var kk := _ell_k(hit.x, hit.y, hx, hy)
+		hit /= sqrt(kk) / 1.016
+	else:
+		var cr := clampf(hy - cy, 0.001, minf(hx, hy) * 0.95)
+		if Envelope.stadium_sdf(x, y, hx, hy, cr) >= 0.0 or d2.length_squared() < 1e-10:
+			return p
+		var d := d2.normalized()
+		hit = Envelope.stadium_project(d.x * 0.01, d.y * 0.01, hx, hy, cr, 1.016)
+	return _cf_c + _cf_side * hit.x + _cf_up * hit.y + _cf_ax * along
+
+
 func _hull_2d(x: float, y: float) -> Vector2:
 	var hx := maxf(_intro_hx, 1e-5)
 	var hy := maxf(_intro_hy, 1e-5)
@@ -2087,28 +2223,9 @@ func _cache_intro_frame() -> void:
 	_cf_up = b[1]
 	_cf_side = b[2]
 	_cf_ready = true
+	_measure_ring()
 
 
-func _fast_inside_metal(p: Vector3) -> bool:
-	if _intro_mix < 1e-4 or _intro_hx < 1e-5 or _intro_hy < 1e-5:
-		return false
-	# 自定义插入物（无 configure，如脱垂物的弯胶囊）：用它自己的穿透量判断，不套椭圆柱。
-	if _custom_ins:
-		return _inserter.penetration(p, _cf_c, _cf_ax, _cf_up) > 1e-6
-	var r := p - _cf_c
-	var along := r.dot(_cf_ax)
-	if along > ALONG_RANGE or along < -ALONG_OUT:
-		return false
-	var x := r.dot(_cf_side)
-	var y := r.dot(_cf_up)
-	var cy := maxf(_intro_sep, 0.0)
-	var hx := maxf(_intro_hx, 1e-5)
-	var hy := maxf(_intro_hy, 1e-5)
-	if cy < 1e-5:
-		return _ell_k(x, y, hx, hy) < 1.0
-	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
-	var cr := clampf(hy - cy, 0.001, minf(hx, hy) * 0.95)
-	return Envelope.stadium_sdf(x, y, hx, hy, cr) < 0.0
 
 
 func _side_bias_x(x: float, side_sign: float) -> float:
@@ -2171,35 +2288,109 @@ func _project_out_of_insert(p: Vector3, is_inner: bool) -> Vector3:
 	return _fast_project(p, is_inner, 0.0)
 
 
-func _inside_hull(p: Vector3, c: Vector3) -> bool:
-	var b: Array = _intro_basis()
-	var r := p - c
-	var x := r.dot(b[2])
-	var y := r.dot(b[1])
-	var on := _hull_2d(x, y)
-	return Vector2(x, y).length_squared() + 1e-10 < on.length_squared()
 
 
-func _bone_posed(si: int, i: int) -> Vector3:
-	var src: PackedVector3Array = (_arrays[si] as Array)[Mesh.ARRAY_VERTEX]
-	var rest: Vector3 = src[i]
-	var ang := _spread * MAX_ANGLE
-	var sg := 1.0 if si == 0 else -1.0
-	var hw: float = float(_w[si][i]) if i < _w[si].size() else 0.0
-	var p := _rot(rest, si, ang * hw * sg)
-	if _intro_mix < 1e-4 or _is_pinned(si, i):
-		return p
-	var iw := _insert_w(si, i)
-	if iw <= 1e-5:
-		return p
-	var c := _mouth_center() if _custom_ins else (_mouth_center() + _intro_lat)
-	# 只把已经进到叶片包络里的顶点撑到截面上；外侧皮肤不被吸进去。
-	if not _inside_hull(p, c):
-		return p
-	var tgt: Vector3 = _inserter.project_out(p, _mouth_center(), _intro_axis, _intro_up) if _custom_ins else _envelope_point(p, c)
-	var ax := _intro_axis.normalized() if _intro_axis.length_squared() > 1e-8 else (opening - vulva).normalized()
-	var fa := clampf(1.0 - absf((p - c).dot(ax)) / 0.045, 0.0, 1.0)
-	return p.lerp(tgt, minf(1.0, iw * 1.15) * _intro_mix * fa)
+
+
+## 0.4.41（t110u）重做：插入物撑开外阴 = 一个解析的光滑位移场，皮瓣 / 身体皮肤 / 前庭用同一个场。
+## 以前：逐顶点硬投影 + 4 次拉普拉斯 + 3 次 PBD 边长夹紧 + 皮肤按「最近接缝点」分配位移，
+## 夹紧和最近点分配都会产生位移不连续，扩张器张开时边被拉到休息长度的 20–30 倍，碎片尖刺状撕裂。
+## 现在：外阴的裂隙（闭合的小阴唇缝）撑成插入物的外壳，用 Joukowski 共形映射 ζ = (a/2)(w + 1/w)：
+## 裂隙（长 2a 的缝）↔ 单位圆 |w| = 1，缝外的皮肤 ↔ |w| > 1。裂隙两边各自落到外壳的左 / 右半周，
+## 离裂隙越远撑得越少，到 RHO_FAR 处回到原位（平滑过渡），整个映射可逆、无折叠、无需任何迭代。
+## a = 外壳在裂隙方向的半高（缝在外壳之外的部分仍然闭合）。
+const RHO_FAR := 3.4
+var _warp_c := Vector3.ZERO
+var _warp_a := 0.01
+var _warp_cr := 0.0
+
+
+func _hull_radius(dx: float, dy: float) -> float:
+	## 外壳（椭圆 / 圆角矩形）沿平面内单位方向 (dx, dy) 的半径，含 1.6% 间隙（与旧投影同）。
+	var hx := maxf(_intro_hx, 1e-5)
+	var hy := maxf(_intro_hy, 1e-5)
+	if _warp_cr < 1e-5:
+		return 1.016 / sqrt(dx * dx / (hx * hx) + dy * dy / (hy * hy))
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var h: Vector2 = Envelope.stadium_project(dx * 0.01, dy * 0.01, hx, hy, _warp_cr, 1.016)
+	return h.length()
+
+
+func _prepare_warp() -> void:
+	_warp_c = _cf_c + (_intro_lat if _custom_ins else Vector3.ZERO)
+	var hx := maxf(_intro_hx, 1e-5)
+	var hy := maxf(_intro_hy, 1e-5)
+	_warp_cr = 0.0
+	if _intro_sep >= 1e-5:
+		_warp_cr = clampf(hy - _intro_sep, 0.001, minf(hx, hy) * 0.95)
+	_warp_a = maxf(_hull_radius(0.0, 1.0), 0.004)
+
+
+func _open_warp(p: Vector3, sg: float, kappa: float = 1.0) -> Vector3:
+	## kappa=1：裂隙共形映射（皮瓣中线附近，左右两瓣真的分开）；kappa=0：不分裂的径向推开（身体皮肤、
+	## 接缝和裂隙前后端——那里皮肤是连着的，不能撕开）。中间按 kappa 平滑混合。
+	var r := p - _warp_c
+	var along := r.dot(_cf_ax)
+	var fz := smoothstep(-ALONG_OUT, -ALONG_OUT + 0.015, along) * (1.0 - smoothstep(ALONG_RANGE - 0.010, ALONG_RANGE, along))
+	if fz <= 1e-4:
+		return Vector3.ZERO
+	var x := r.dot(_cf_side)
+	var y := r.dot(_cf_up)
+	# 径向场：rho(r) = r + Rh·exp(-(r/(0.7Rh))²) ≥ Rh（对 r<Rh 恒成立），单调，不分裂。
+	var rr := sqrt(x * x + y * y)
+	var rdx := x / rr if rr > 1e-6 else 0.0
+	var rdy := y / rr if rr > 1e-6 else 1.0
+	var Rh := _hull_radius(rdx, rdy)
+	var Lr := 0.7 * Rh
+	var rho_r := rr + Rh * exp(-(rr * rr) / (Lr * Lr))
+	var dxr := rdx * (rho_r - rr)
+	var dyr := rdy * (rho_r - rr)
+	if kappa <= 1e-3:
+		return (_cf_up * dyr + _cf_side * dxr) * (fz * _intro_mix)
+	var a := _warp_a
+	var xi := x
+	if absf(sg) > 0.5:
+		# 皮瓣顶点属于哪一瓣由网格决定（中线附近的顶点 x 可能差零点几毫米到另一侧），不能按 x 的符号判断。
+		xi = sg * maxf(absf(x), 1e-4)
+	elif absf(xi) < 1e-4:
+		xi = 1e-4
+	# ζ = y + i·x（缝沿 y 轴，左瓣 x>0 在上半平面）。
+	var zr := y
+	var zi := xi
+	var q0r := zr * zr - zi * zi - a * a
+	var q0i := 2.0 * zr * zi
+	var m := sqrt(q0r * q0r + q0i * q0i)
+	var sr := sqrt(maxf((m + q0r) * 0.5, 0.0))
+	var si := sqrt(maxf((m - q0r) * 0.5, 0.0)) * (-1.0 if q0i < 0.0 else 1.0)
+	var w1 := Vector2((zr + sr) / a, (zi + si) / a)
+	var w2 := Vector2((zr - sr) / a, (zi - si) / a)
+	var w := w1 if w1.length_squared() >= w2.length_squared() else w2
+	if w.y * xi < 0.0:
+		w = w2 if w == w1 else w1
+	var rho := maxf(w.length(), 1.0)
+	var phi := atan2(w.y, w.x)
+	var cp := cos(phi)
+	var sp := sin(phi)
+	var base := _hull_radius(sp, cp) + 0.5 * a * (rho - 1.0)
+	var lam := smoothstep(1.0, RHO_FAR, rho)
+	var tr := lerpf(base * cp, y, lam)
+	var ti := lerpf(base * sp, x, lam)
+	var kk := clampf(kappa, 0.0, 1.0)
+	kk = kk * kk * (3.0 - 2.0 * kk)
+	var dy := lerpf(dyr, tr - y, kk)
+	var dx := lerpf(dxr, ti - x, kk)
+	# 两个像都在外壳外时，按 kappa 线性混合的点仍可能落进外壳（弦在凸壳里面）：用光滑 max 把半径托到外壳半径之上。
+	var qx := x + dx
+	var qy := y + dy
+	var qr := sqrt(qx * qx + qy * qy)
+	if qr > 1e-6:
+		var Rq := _hull_radius(qx / qr, qy / qr)
+		var d2 := qr - Rq
+		if d2 < 0.004:
+			var nr := 0.5 * (qr + Rq + sqrt(d2 * d2 + 1e-6))
+			dx += qx / qr * (nr - qr)
+			dy += qy / qr * (nr - qr)
+	return (_cf_up * dy + _cf_side * dx) * (fz * _intro_mix)
 
 
 func _step_soft() -> void:
@@ -2209,132 +2400,33 @@ func _step_soft() -> void:
 		return
 	if not _cf_ready:
 		_cache_intro_frame()
-	var ang := _spread * MAX_ANGLE
+	var warp_on := _intro_mix >= 1e-4 and _intro_hx >= 1e-5 and _intro_hy >= 1e-5
+	if warp_on:
+		_prepare_warp()
+	# 插入物在位时由开口外壳承担拨开；手动「拨开小穴」的铰链转动随之淡出，免得两种拨开叠加。
+	var ang := _spread * MAX_ANGLE * (1.0 - clampf(_intro_mix, 0.0, 1.0) if warp_on else 1.0)
 	for si in 2:
 		var a: Array = _arrays[si]
 		if a.is_empty() or a[Mesh.ARRAY_VERTEX] == null:
 			continue
 		var rest: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 		var n := rest.size()
-		var pin: PackedByteArray = _pin[si]
-		var iw: PackedFloat32Array = _iw[si]
 		var w: PackedFloat32Array = _w[si]
 		var sg := 1.0 if si == 0 else -1.0
-		var C := _ensure_vec3(_soft_C[si], n)
+		var P := _ensure_vec3(_soft_C[si], n)
+		var kp: PackedFloat32Array = _kap[si]
 		for i in n:
 			var hw: float = float(w[i]) if i < w.size() else 0.0
-			C[i] = _rot(rest[i], si, ang * hw * sg)
-		var P := C.duplicate()
-		var sgx := 1.0 if si == 0 else -1.0
-		if _intro_mix >= 1e-4 and _rest_len[si].size() > 0:
-			var D := _ensure_vec3(_soft_D[si], n)
-			var hard := _ensure_bytes(_soft_hard[si], n)
-			var was_in := _ensure_bytes(_soft_was[si], n)
-			var wa_arr := _ensure_f32(_soft_wa[si], n)
-			var near := PackedInt32Array()
-			for i0 in n:
-				var is_pin := i0 < pin.size() and pin[i0] != 0
-				var iwv: float = iw[i0] if i0 < iw.size() else 0.0
-				var inside0 := _fast_inside_metal(C[i0])
-				was_in[i0] = 1 if inside0 else 0
-				if inside0:
-					# 进了叶片的点必须完全推出，接缝处也一样；按左右瓣参数角拨到叶片外侧。
-					P[i0] = _fast_project(C[i0], false, sgx)
-					D[i0] = P[i0] - C[i0]
-					hard[i0] = 1
-					near.append(i0)
-				elif (not is_pin) and iwv > 0.28:
-					var q0 := _fast_project(C[i0], true, sgx)
-					D[i0] = q0 - C[i0]
-					P[i0] = q0
-					hard[i0] = 1 if q0 != C[i0] else 0
-					near.append(i0)
-				else:
-					D[i0] = Vector3.ZERO
-					hard[i0] = 1 if is_pin else 0
-				if is_pin and not inside0:
-					wa_arr[i0] = 0.0
-				elif is_pin:
-					wa_arr[i0] = 0.22
-				else:
-					wa_arr[i0] = maxf(iwv, 0.15)
-			var off: PackedInt32Array = _adj_off[si]
-			var to: PackedInt32Array = _adj_to[si]
-			if off.size() == n + 1 and near.size() > 0:
-				var marked := _ensure_bytes(_soft_marked[si], n)
-				marked.fill(0)
-				var ring := PackedInt32Array()
-				for j0 in near.size():
-					var ni: int = near[j0]
-					if marked[ni] != 0:
-						continue
-					marked[ni] = 1
-					ring.append(ni)
-					var b0: int = off[ni]
-					var b1: int = off[ni + 1]
-					for k0 in range(b0, b1):
-						var nj: int = to[k0]
-						if marked[nj] == 0:
-							marked[nj] = 1
-							ring.append(nj)
-				near = ring
-			if off.size() == n + 1:
-				for _it in LAPLACE_ITERS:
-					var nxt := D.duplicate()
-					for i1 in n:
-						if hard[i1] != 0:
-							continue
-						var acc := Vector3.ZERO
-						var cnt := 0
-						var a0: int = off[i1]
-						var a1: int = off[i1 + 1]
-						for k in range(a0, a1):
-							acc += D[to[k]]
-							cnt += 1
-						if cnt > 0:
-							nxt[i1] = acc / float(cnt)
-					D = nxt
-			for i2 in n:
-				P[i2] = C[i2] + D[i2]
-			for jn in near.size():
-				var i2b: int = near[jn]
-				if _fast_inside_metal(P[i2b]):
-					P[i2b] = _fast_project(P[i2b], false, sgx)
-			var edges: PackedInt32Array = _rest_edges[si]
-			var lens: PackedFloat32Array = _rest_len[si]
-			for it in PBD_ITERS:
-				for e in lens.size():
-					var ia := edges[e * 2]
-					var ib := edges[e * 2 + 1]
-					var wa := wa_arr[ia]
-					var wb := wa_arr[ib]
-					if wa + wb < 1e-5:
-						continue
-					var d := P[ib] - P[ia]
-					var L := d.length()
-					if L < 1e-8:
-						continue
-					var restL: float = maxf(lens[e], 0.0005)
-					var target := clampf(L, restL * 0.42, restL * MAX_EDGE_STRETCH)
-					var corr := d * ((L - target) / L)
-					var inv := 1.0 / (wa + wb)
-					P[ia] += corr * (wa * inv)
-					P[ib] -= corr * (wb * inv)
-				for jn2 in near.size():
-					var i3: int = near[jn2]
-					if _fast_inside_metal(P[i3]):
-						P[i3] = _fast_project(P[i3], false, sgx)
-			for i4 in n:
-				if _fast_inside_metal(P[i4]):
-					P[i4] = _fast_project(P[i4], false, sgx)
-				if not P[i4].is_finite():
-					P[i4] = C[i4]
-		else:
-			for i5 in n:
-				if not P[i5].is_finite():
-					P[i5] = rest[i5]
-		_soft_P[si] = P
-	_clear_opening_cover_flaps()
+			var c := _rot(rest[i], si, ang * hw * sg)
+			if warp_on:
+				c += _open_warp(c, sg, float(kp[i]) if i < kp.size() else hw)
+				if _custom_ins:
+					c = _inserter.project_out(c, _cf_c, _cf_ax, _cf_up)
+			P[i] = c if c.is_finite() else rest[i]
+		_soft_C[si] = P
+		_soft_P[si] = P.duplicate()
+	if warp_on:
+		_clear_opening_cover_flaps()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 
@@ -2598,3 +2690,57 @@ func _count_loops(cnt: Dictionary) -> int:
 				loops += 1
 				break
 	return loops
+
+
+## 0.4.41：撕裂 / 尖刺度量（皮瓣 + 周围身体皮肤）。
+## edge_ratio = 当前边长 / 休息边长；strain_jump = 相邻顶点位移差 / 休息边长（位移场的不连续度）。
+## 位移场连续光滑时两者都不会出现孤立的大值；撕裂 / 碎片边缘会有几十倍的尖峰。
+func debug_tear_metrics(over: float = 3.0) -> Dictionary:
+	var out := {"flap_max_ratio": 0.0, "flap_over": 0, "flap_edges": 0, "dress_max_ratio": 0.0, "dress_over": 0, "dress_edges": 0, "flap_max_jump": 0.0, "dress_max_jump": 0.0}
+	for si in 2:
+		var rest: PackedVector3Array = (_arrays[si] as Array)[Mesh.ARRAY_VERTEX]
+		var cur := side_positions(si)
+		var edges: PackedInt32Array = _rest_edges[si]
+		var lens: PackedFloat32Array = _rest_len[si]
+		var ang := _spread * MAX_ANGLE
+		var sg := 1.0 if si == 0 else -1.0
+		for e in lens.size():
+			var ia := edges[e * 2]
+			var ib := edges[e * 2 + 1]
+			if ia >= cur.size() or ib >= cur.size():
+				continue
+			var L0 := maxf(lens[e], 0.0006)
+			var ratio := cur[ia].distance_to(cur[ib]) / L0
+			out["flap_edges"] = int(out["flap_edges"]) + 1
+			if ratio > float(out["flap_max_ratio"]):
+				var q := _cf_c
+				var ra := rest[ia] - q
+				var rb := rest[ib] - q
+				out["worst"] = [si, snappedf(ratio, 0.1), Vector3(ra.dot(_cf_side), ra.dot(_cf_up), ra.dot(_cf_ax)) * 1000.0, Vector3(rb.dot(_cf_side), rb.dot(_cf_up), rb.dot(_cf_ax)) * 1000.0, float(_kap[si][ia]), float(_kap[si][ib])]
+			out["flap_max_ratio"] = maxf(float(out["flap_max_ratio"]), ratio)
+			if ratio > over:
+				out["flap_over"] = int(out["flap_over"]) + 1
+			# 位移差：扣掉铰链转动，只看插入造成的位移场。
+			var ca := _rot(rest[ia], si, ang * float(_w[si][ia]) * sg)
+			var cb := _rot(rest[ib], si, ang * float(_w[si][ib]) * sg)
+			var jump := ((cur[ia] - ca) - (cur[ib] - cb)).length() / L0
+			out["flap_max_jump"] = maxf(float(out["flap_max_jump"]), jump)
+	if not _dress_P.is_empty() and _dress_P.size() == _dress_rest.size():
+		var seen := {}
+		for f in _dress_tris.size() / 3:
+			for k in 3:
+				var a := _dress_tris[f * 3 + k]
+				var b := _dress_tris[f * 3 + (k + 1) % 3]
+				var key := Vector2i(mini(a, b), maxi(a, b))
+				if seen.has(key):
+					continue
+				seen[key] = true
+				var L0 := maxf(_dress_rest[a].distance_to(_dress_rest[b]), 0.0006)
+				var ratio := _dress_P[a].distance_to(_dress_P[b]) / L0
+				out["dress_edges"] = int(out["dress_edges"]) + 1
+				out["dress_max_ratio"] = maxf(float(out["dress_max_ratio"]), ratio)
+				if ratio > over:
+					out["dress_over"] = int(out["dress_over"]) + 1
+				var jump := ((_dress_P[a] - _dress_rest[a]) - (_dress_P[b] - _dress_rest[b])).length() / L0
+				out["dress_max_jump"] = maxf(float(out["dress_max_jump"]), jump)
+	return out

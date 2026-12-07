@@ -98,7 +98,6 @@ var _uter_ball_axis: Vector3 = Vector3.ZERO
 ## 通道扩张延迟回缩：沿轴 32 档显示半径（瞬时扩张，~0.9s 指数回缩）。
 const DILATE_BINS := 32
 const DILATE_RECOIL_TAU := 0.9
-const PROLAPSE_VAGINA_MARGIN := 0.004
 var _dilate_shown: PackedFloat32Array = PackedFloat32Array()
 var _dilate_s0: float = 0.0
 var _dilate_s1: float = 0.0
@@ -370,7 +369,12 @@ func set_speculum_deform(origin_ab: Vector3, axis_ab: Vector3, up_ab: Vector3, d
 	_spec_o = Vector4(origin_ab.x, origin_ab.y, origin_ab.z, depth)
 	_spec_d = Vector4(ax.x, ax.y, ax.z, maxf(half_gap, 0.002))
 	_spec_u = Vector4(up.x, up.y, up.z, maxf(half_width, 0.006))
-	_spec_m = Vector4(clampf(mixv, 0.0, 1.0), maxf(half_closed, 0.002), maxf(corner, 0.001), 0.0)
+	var canal_len := 0.055
+	var cn: Dictionary = vagina_canal()
+	if not cn.is_empty():
+		canal_len = float(cn.get("length", canal_len))
+	_spec_m = Vector4(clampf(mixv, 0.0, 1.0), maxf(half_closed, 0.002), maxf(corner, 0.001), canal_len)
+	refresh_spec_center(origin_ab, ax, canal_len)
 
 
 func set_speculum_labia(mixv: float, half_x: float, half_y: float, axis_ab: Vector3, up_ab: Vector3, angle_deg: float = 0.0, blade_sep: float = 0.0) -> void:
@@ -3144,62 +3148,8 @@ func uterus_section_shape() -> Dictionary:
 
 
 func speculum_offset_ab(p_ab: Vector3) -> Vector3:
-	# 与 organ_common.speculum_offset 同一公式，供包络/位移自检。
-	var depth := _spec_o.w
-	if depth <= 0.0:
-		return Vector3.ZERO
-	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
-	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
-	if ax.length_squared() < 1e-10:
-		return Vector3.ZERO
-	ax = ax.normalized()
-	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
-	up = up - ax * up.dot(ax)
-	if up.length_squared() < 1e-10:
-		return Vector3.ZERO
-	up = up.normalized()
-	var side := ax.cross(up)
-	if side.length_squared() < 1e-10:
-		return Vector3.ZERO
-	side = side.normalized()
-	var half_tip := maxf(_spec_d.w, 0.002)
-	var half_side := maxf(_spec_u.w, 0.008)
-	var mixv := clampf(_spec_m.x, 0.0, 1.0)
-	var half_closed := maxf(_spec_m.y, 0.002)
-	var cr := _spec_m.z
-	if cr < 1e-5:
-		cr = 0.004
-	var v := p_ab - o
-	var s := v.dot(ax)
-	var smin := -0.045
-	var smax := depth + 0.014
-	if s < smin - 0.012 or s > smax + 0.025:
-		return Vector3.ZERO
-	var along_w := smoothstep(smin - 0.008, smin, s) * (1.0 - smoothstep(smax, smax + 0.02, s))
-	if along_w < 0.01:
-		return Vector3.ZERO
-	var along := clampf(s / maxf(depth, 1e-4), 0.0, 1.0)
-	var ry := lerpf(half_closed, half_tip, along)
-	var rx := half_side * lerpf(1.0, 0.85, along)
-	cr = minf(cr, minf(rx, ry) - 0.0004)
-	var xu := v.dot(side)
-	var yu := v.dot(up)
-	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
-	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
-	var wall := vertex_shell_at(p_ab, o, ax, Vector3.ZERO, false, 0.0)
-	# 调用方可先设 _spec_shell / 用法线；默认 0 表示按当前网格 shell。见 speculum_offset_ab_n。
-	if e >= wall:
-		return Vector3.ZERO
-	var hit: Vector2 = Envelope.stadium_project_slit(xu, yu, rx, ry, cr, 1.0)
-	if wall > 1e-6:
-		var L := hit.length()
-		if L > 1e-8:
-			hit *= (L + wall) / L
-	var g := hit - Vector2(xu, yu)
-	if g.length_squared() < 1e-12:
-		return Vector3.ZERO
-	return (side * g.x + up * g.y) * mixv * along_w
-
+	# 与 organ_common.speculum_offset 同一公式（含 0.4.41 的截面中心平移），供包络/位移自检。
+	return _speculum_offset_ab_wall(p_ab, 0.0)
 
 
 func speculum_offset_ab_n(p_ab: Vector3, n_ab: Vector3, classify: bool = true, wall: float = -1.0) -> Vector3:
@@ -3220,10 +3170,51 @@ func speculum_offset_ab_n(p_ab: Vector3, n_ab: Vector3, classify: bool = true, w
 	return _speculum_offset_ab_wall(p_ab, use)
 
 
+## 0.4.41：扩张器位移的 CPU 镜像（与着色器 spec_station / spec_center_offset / speculum_offset 同序同式）。
+func _spec_basis() -> Array:
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return []
+	ax = ax.normalized()
+	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
+	up = up - ax * up.dot(ax)
+	if up.length_squared() < 1e-10:
+		return []
+	up = up.normalized()
+	return [ax, up, ax.cross(up).normalized()]
+
+
+func spec_station_at(s: float) -> Vector4:
+	var L := maxf(_spec_m.w, 0.02)
+	if _spec_ctr.size() != 8:
+		return Vector4(0, 0, 0.004, 0.008)
+	var x := clampf(s / L, 0.0, 1.0) * 7.0
+	var i0 := mini(int(floor(x)), 6)
+	return _spec_ctr[i0].lerp(_spec_ctr[i0 + 1], x - float(i0))
+
+
+func spec_center_offset_at(p_ab: Vector3) -> Vector3:
+	var depth := _spec_o.w
+	var L := _spec_m.w
+	if depth <= 0.0 or L <= 0.01 or _spec_ctr.size() != 8:
+		return Vector3.ZERO
+	var bs := _spec_basis()
+	if bs.is_empty():
+		return Vector3.ZERO
+	var s := (p_ab - Vector3(_spec_o.x, _spec_o.y, _spec_o.z)).dot(bs[0])
+	var f := (1.0 - smoothstep(0.0, 0.015, -s)) * (1.0 - smoothstep(L, L + 0.015, s))
+	if f <= 1e-4:
+		return Vector3.ZERO
+	var c := spec_station_at(s)
+	return -((bs[2] as Vector3) * c.x + (bs[1] as Vector3) * c.y) * f * clampf(_spec_m.x, 0.0, 1.0)
+
+
 func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 	var depth := _spec_o.w
 	if depth <= 0.0:
 		return Vector3.ZERO
+	var ctr := spec_center_offset_at(p_ab)
+	var p := p_ab + ctr
 	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
 	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
 	if ax.length_squared() < 1e-10:
@@ -3245,16 +3236,16 @@ func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 	var cr := _spec_m.z
 	if cr < 1e-5:
 		cr = 0.004
-	var v := p_ab - o
-	var ss := v.dot(ax)
-	var smin := -0.045
+	var v := p - o
+	var s := v.dot(ax)
+	var smin := -0.012
 	var smax := depth + 0.014
-	if ss < smin - 0.012 or ss > smax + 0.025:
-		return Vector3.ZERO
-	var along_w := smoothstep(smin - 0.008, smin, ss) * (1.0 - smoothstep(smax, smax + 0.02, ss))
+	if s < smin - 0.012 or s > smax + 0.025:
+		return ctr
+	var along_w := smoothstep(smin - 0.010, smin, s) * (1.0 - smoothstep(smax, smax + 0.02, s))
 	if along_w < 0.01:
-		return Vector3.ZERO
-	var along := clampf(ss / maxf(depth, 1e-4), 0.0, 1.0)
+		return ctr
+	var along := clampf(s / maxf(depth, 1e-4), 0.0, 1.0)
 	var ry := lerpf(half_closed, half_tip, along)
 	var rx := half_side * lerpf(1.0, 0.85, along)
 	cr = minf(cr, minf(rx, ry) - 0.0004)
@@ -3263,16 +3254,140 @@ func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
 	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
 	if e >= wall:
-		return Vector3.ZERO
-	var hit: Vector2 = Envelope.stadium_project_slit(xu, yu, rx, ry, cr, 1.0)
+		return ctr
+	var st := spec_station_at(s)
+	var hit: Vector2 = Envelope.stadium_project_ring(xu, yu, st.z, st.w, rx, ry, cr, 1.0)
 	if wall > 1e-6:
-		var L := hit.length()
-		if L > 1e-8:
-			hit *= (L + wall) / L
+		var gn: Vector2 = Envelope.stadium_grad(hit.x, hit.y, rx, ry, cr)
+		if gn.length() > 1e-8:
+			hit += gn.normalized() * wall
 	var g := hit - Vector2(xu, yu)
 	if g.length_squared() < 1e-12:
-		return Vector3.ZERO
-	return (side * g.x + up * g.y) * mixv * along_w
+		return ctr
+	return ctr + (side * g.x + up * g.y) * mixv * along_w
+
+
+## 0.4.41 诊断：渲染态阴道（蒙皮 + 全部位移）里，已插入段（距外口 6 mm 到杆长）有多少顶点落进叶片外壳里。
+## 返回 {"min_sdf": 最深穿入(米, <0 = 穿进叶片), "n_in": 穿入 > 0.5 mm 的顶点数, "n": 统计顶点数}。
+func debug_speculum_clearance() -> Dictionary:
+	var out := {"min_sdf": 1.0, "n_in": 0, "n": 0}
+	var depth := _spec_o.w
+	if depth <= 0.0:
+		return out
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z).normalized()
+	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
+	up = (up - ax * up.dot(ax)).normalized()
+	var side := ax.cross(up).normalized()
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var inv := _frame.affine_inverse()
+	for mi in viscera_meshes("vagina"):
+		var mesh: Mesh = (mi as MeshInstance3D).mesh
+		var P: PackedVector3Array = _posed_organ_world_step(mi, true, 1)
+		var k := 0
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			var nor: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			for i in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+				var p: Vector3 = inv * P[k]
+				k += 1
+				p += vagina_offset_ab(p, _frame.basis.inverse() * nor[i])
+				var v := p - o
+				var sd := v.dot(ax)
+				if sd < 0.006 or sd > depth:
+					continue
+				var al := clampf(sd / maxf(depth, 1e-4), 0.0, 1.0)
+				var ry := lerpf(maxf(_spec_m.y, 0.002), maxf(_spec_d.w, 0.002), al)
+				var rx := maxf(_spec_u.w, 0.008) * lerpf(1.0, 0.85, al)
+				var cr := _spec_m.z if _spec_m.z > 1e-5 else 0.004
+				cr = minf(cr, minf(rx, ry) - 0.0004)
+				var e: float = Envelope.stadium_sdf(v.dot(side), v.dot(up), rx, ry, cr)
+				out["n"] = int(out["n"]) + 1
+				out["min_sdf"] = minf(float(out["min_sdf"]), e)
+				if e < -0.0005:
+					out["n_in"] = int(out["n_in"]) + 1
+	return out
+
+
+## 0.4.41：休息（蒙皮后）阴道各截面（8 段）相对扩张器轴的中心偏移和半轴，按姿态缓存。
+## 第 0 段的半轴取外口环（vulva.mouth_loop）的，保证外口环和阴道第一圈用同一个摊角。
+var _spec_ctr := PackedVector4Array()
+var _spec_ctr_frame := Transform3D()
+var _spec_ctr_ax := Vector3.ZERO
+
+
+func refresh_spec_center(origin_ab: Vector3, ax: Vector3, length: float) -> void:
+	if not _spec_ctr.is_empty() and _spec_ctr_frame.origin.distance_to(_frame.origin) < 0.01 \
+			and _spec_ctr_frame.basis.y.dot(_frame.basis.y) > 0.9995 and _spec_ctr_ax.dot(ax) > 0.9995:
+		return
+	_spec_ctr_frame = _frame
+	_spec_ctr_ax = ax
+	var bs := _spec_basis()
+	if bs.is_empty():
+		return
+	var up: Vector3 = bs[1]
+	var side: Vector3 = bs[2]
+	var inv := _frame.affine_inverse()
+	var pts: Array = []
+	for _i in 8:
+		pts.append(PackedVector2Array())
+	for mi in viscera_meshes("vagina"):
+		for pw in _posed_organ_world_step(mi, true, 2):
+			var v: Vector3 = inv * pw - origin_ab
+			var s := v.dot(ax)
+			var rad := v - ax * s
+			if rad.length() > 0.045:
+				continue
+			var x := s / length * 7.0
+			var i := int(round(x))
+			if i < 0 or i > 7 or absf(x - float(i)) > 0.6:
+				continue
+			(pts[i] as PackedVector2Array).append(Vector2(rad.dot(side), rad.dot(up)))
+	var b := PackedVector4Array()
+	b.resize(8)
+	for i in 8:
+		var q: PackedVector2Array = pts[i]
+		if q.size() < 6:
+			b[i] = Vector4(INF, 0, 0, 0)
+			continue
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p2 in q:
+			lo = Vector2(minf(lo.x, p2.x), minf(lo.y, p2.y))
+			hi = Vector2(maxf(hi.x, p2.x), maxf(hi.y, p2.y))
+		# 中心取包围盒中心（顶点密度不均，平均值会偏向密的一侧）；半轴留 0.5 mm 下限。
+		var c := (lo + hi) * 0.5
+		var hl := (hi - lo) * 0.5
+		var cl := c.length()
+		if cl > 0.012:
+			c = c * (0.012 / cl)
+		b[i] = Vector4(c.x, c.y, maxf(hl.x, 0.0005), maxf(hl.y, 0.0005))
+	for _pass in 8:
+		for i in 8:
+			if is_inf(b[i].x):
+				if i > 0 and not is_inf(b[i - 1].x):
+					b[i] = b[i - 1]
+				elif i < 7 and not is_inf(b[i + 1].x):
+					b[i] = b[i + 1]
+	for i in 8:
+		if is_inf(b[i].x):
+			b[i] = Vector4(0, 0, 0.004, 0.008)
+	# 外口环半轴。
+	if vulva != null and vulva.has_method("mouth_loop"):
+		var ml: PackedVector3Array = vulva.call("mouth_loop")
+		if ml.size() >= 6:
+			var mc := Vector3.ZERO
+			for q3 in ml:
+				mc += q3
+			mc /= float(ml.size())
+			var ra := 0.0
+			var rb := 0.0
+			for q4 in ml:
+				ra = maxf(ra, absf((q4 - mc).dot(side)))
+				rb = maxf(rb, absf((q4 - mc).dot(up)))
+			b[0] = Vector4(b[0].x, b[0].y, maxf(ra, 0.0005), maxf(rb, 0.0005))
+	_spec_ctr = b
+	_push_dilate_uniforms()
 
 
 func debug_speculum_channel(station: float = 0.010) -> Dictionary:
@@ -3490,8 +3605,15 @@ func _dilate_snapshot() -> Array:
 		_follow_o, _follow_ax, _follow_off, _follow_lat, _cervix_os, _cervix_ax, _cervix_p,
 		_uter_str, _uter_str_pivot, _uter_str_from, _uter_str_to, _uter_str_len, _uter_ball, _uter_ball_axis,
 		_dilate_shown.duplicate(), _dilate_s0, _dilate_s1, _fundus_open_ab, _fundus_cerv_ab, _fundus_axis_ab, _uter_ball_p,
-		uterus_shell_wall(), vagina_shell_wall(), _canal_bow, _canal_bow_gap, _canal_reach_k,
+		uterus_shell_wall(), vagina_shell_wall(), _canal_bow, _canal_bow_gap, _canal_reach_k, _spec_ctr,
 	]
+
+
+func _spec_ctr_uniform() -> Array:
+	var arr: Array = []
+	for i in 8:
+		arr.append(_spec_ctr[i] if _spec_ctr.size() == 8 else Vector4(0, 0, 0.004, 0.008))
+	return arr
 
 
 func _flush_canal_bow(m: ShaderMaterial) -> void:
@@ -3521,6 +3643,7 @@ func _flush_dilate_uniforms_now() -> void:
 		m.set_shader_parameter("dilate_o", _dilate_o)
 		_flush_canal_bow(m)
 		m.set_shader_parameter("canal_reach_k", _canal_reach_k)
+		m.set_shader_parameter("spec_ctr", _spec_ctr_uniform())
 		m.set_shader_parameter("dilate_d", _dilate_d)
 		m.set_shader_parameter("dilate_p", _dilate_p)
 		m.set_shader_parameter("dilate_lat", _dilate_lat)
@@ -3929,12 +4052,12 @@ func prolapse_offset_ab(p: Vector3) -> Vector4:
 		return Vector4.ZERO
 	var rdir := radial / r if r > 1e-6 else ax.cross(Vector3.RIGHT if absf(ax.x) < 0.9 else Vector3.UP).normalized()
 	# t68u：与着色器一样只做径向撑开，不再内翻折叠。
-	# t86u：内径 = 脱出物截面 + 双倍壁厚 + 4 mm 余量。
+	# 0.4.41：内径 = 脱出物截面 + 壁厚（与着色器同）。
 	var pc: Node = _prolapse
 	var mr := float(pc.call("mass_radius_at", s - tip)) if pc else 0.0
 	if mr <= 1e-5:
 		return Vector4.ZERO
-	var tgt := mr + 2.0 * w + PROLAPSE_VAGINA_MARGIN
+	var tgt := mr + w
 	if tgt <= r:
 		return Vector4.ZERO
 	var near := 1.0 - smoothstep(tgt, tgt + 0.028, r)
