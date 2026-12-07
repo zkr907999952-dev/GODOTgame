@@ -3254,7 +3254,10 @@ func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
 	var e: float = Envelope.stadium_sdf(xu, yu, rx, ry, cr)
 	if e >= wall:
-		return ctr
+		var retract0 := 0.0
+		if s < 0.0:
+			retract0 = -s * (1.0 - smoothstep(-0.003, 0.0, s))
+		return ctr + ax * retract0 * mixv * along_w
 	var st := spec_station_at(s)
 	var hit: Vector2 = Envelope.stadium_project_ring(xu, yu, st.z, st.w, rx, ry, cr, 1.0)
 	if wall > 1e-6:
@@ -3262,9 +3265,13 @@ func _speculum_offset_ab_wall(p_ab: Vector3, wall: float) -> Vector3:
 		if gn.length() > 1e-8:
 			hit += gn.normalized() * wall
 	var g := hit - Vector2(xu, yu)
+	# 0.4.42：开口前方的外膜袖口收回开口平面，避免挡在扩张器视野里。
+	var retract := 0.0
+	if s < 0.0:
+		retract = -s * (1.0 - smoothstep(-0.003, 0.0, s))
 	if g.length_squared() < 1e-12:
-		return ctr
-	return ctr + (side * g.x + up * g.y) * mixv * along_w
+		return ctr + ax * retract * mixv * along_w
+	return ctr + (side * g.x + up * g.y + ax * retract) * mixv * along_w
 
 
 ## 0.4.41 诊断：渲染态阴道（蒙皮 + 全部位移）里，已插入段（距外口 6 mm 到杆长）有多少顶点落进叶片外壳里。
@@ -3307,6 +3314,146 @@ func debug_speculum_clearance() -> Dictionary:
 				if e < -0.0005:
 					out["n_in"] = int(out["n_in"]) + 1
 	return out
+
+
+## 0.4.42：扩张器开口外沿轴向里打一组射线，跳过片元会丢掉的管腔弦面（sdf < -2 mm）。
+## 返回 n/n_clear/n_block/n_deep/center_s/center_kind。n_deep = 中心射线第一可见命中深入口 40 mm 以上，或打到宫体/宫腔。
+func debug_aperture_first_hits() -> Dictionary:
+	var out := {"n": 0, "n_clear": 0, "n_block": 0, "n_deep": 0, "center_s": -1.0, "center_kind": ""}
+	var depth := _spec_o.w
+	if depth <= 0.0:
+		return out
+	var o := Vector3(_spec_o.x, _spec_o.y, _spec_o.z)
+	var ax := Vector3(_spec_d.x, _spec_d.y, _spec_d.z)
+	if ax.length_squared() < 1e-10:
+		return out
+	ax = ax.normalized()
+	var up := Vector3(_spec_u.x, _spec_u.y, _spec_u.z)
+	up = (up - ax * up.dot(ax)).normalized()
+	var side := ax.cross(up).normalized()
+	var hy := maxf(_spec_m.y, 0.002)
+	var hx := maxf(_spec_u.w, 0.008)
+	var Envelope := preload("res://scripts/body/vulva/envelope_inserter.gd")
+	var inv := _frame.affine_inverse()
+	var tris: Array = []  # [a,b,c,kind]
+	var fr: Transform3D = _frame
+	for mi in viscera_meshes("vagina"):
+		var mesh: Mesh = (mi as MeshInstance3D).mesh
+		var Pw: PackedVector3Array = _posed_organ_world_step(mi, true, 1)
+		var k := 0
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			var src: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var nor: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			var W := PackedVector3Array()
+			W.resize(src.size())
+			for i in src.size():
+				var p: Vector3 = inv * Pw[k]
+				var nrm := Vector3.UP
+				if i < nor.size():
+					nrm = fr.basis.inverse() * ((mi as MeshInstance3D).global_transform.basis * nor[i])
+				p += vagina_offset_ab(p, nrm)
+				W[i] = p
+				k += 1
+			for t in idx.size() / 3:
+				tris.append([W[idx[t * 3]], W[idx[t * 3 + 1]], W[idx[t * 3 + 2]], "vagina"])
+	for kind in ["uterus", "uterus_cavity"]:
+		for mi2 in viscera_meshes(kind):
+			var mesh2: Mesh = (mi2 as MeshInstance3D).mesh
+			var P2: PackedVector3Array = _posed_organ_world_step(mi2, true, 1)
+			var k2 := 0
+			for si2 in mesh2.get_surface_count():
+				var arr2 := mesh2.surface_get_arrays(si2)
+				var src2: PackedVector3Array = arr2[Mesh.ARRAY_VERTEX]
+				var idx2: PackedInt32Array = arr2[Mesh.ARRAY_INDEX]
+				var W2 := PackedVector3Array()
+				W2.resize(src2.size())
+				for i2 in src2.size():
+					W2[i2] = inv * P2[k2]
+					k2 += 1
+				for t2 in idx2.size() / 3:
+					tris.append([W2[idx2[t2 * 3]], W2[idx2[t2 * 3 + 1]], W2[idx2[t2 * 3 + 2]], kind])
+	var orig := o - ax * 0.16
+	var frac := 0.55
+	for iy in range(-2, 3):
+		for ix in range(-2, 3):
+			var u := float(ix) / 2.0 * frac
+			var v := float(iy) / 2.0 * frac
+			if u * u + v * v > frac * frac + 1e-6:
+				continue
+			var target := o + side * (u * hx) + up * (v * hy)
+			var dir := (target - orig)
+			if dir.length_squared() < 1e-10:
+				continue
+			dir = dir.normalized()
+			var best_t := 1e6
+			var best_kind := ""
+			var best_p := orig
+			for tri in tris:
+				var tt := _ray_tri(orig, dir, tri[0], tri[1], tri[2])
+				if tt < 0.0 or tt >= best_t:
+					continue
+				var hp: Vector3 = orig + dir * tt
+				if String(tri[3]) == "vagina" and _speculum_lumen_sdf_ab(hp, Envelope, o, ax, up, side, depth) < -0.002:
+					continue
+				best_t = tt
+				best_kind = String(tri[3])
+				best_p = hp
+			out["n"] = int(out["n"]) + 1
+			var sm := (best_p - o).dot(ax) if best_kind != "" else 1.0
+			var is_c := (ix == 0 and iy == 0)
+			if is_c:
+				out["center_s"] = sm if best_kind != "" else 1.0
+				out["center_kind"] = best_kind if best_kind != "" else "none"
+			if best_kind == "":
+				out["n_clear"] = int(out["n_clear"]) + 1
+				out["n_deep"] = int(out["n_deep"]) + 1
+			elif best_kind == "vagina":
+				var e: float = _speculum_lumen_sdf_ab(best_p, Envelope, o, ax, up, side, depth)
+				if e < -0.002 and sm < 0.040:
+					out["n_block"] = int(out["n_block"]) + 1
+				else:
+					out["n_clear"] = int(out["n_clear"]) + 1
+					if sm >= 0.040:
+						out["n_deep"] = int(out["n_deep"]) + 1
+			else:
+				out["n_clear"] = int(out["n_clear"]) + 1
+				out["n_deep"] = int(out["n_deep"]) + 1
+	return out
+
+
+func _speculum_lumen_sdf_ab(p: Vector3, Envelope, o: Vector3, ax: Vector3, up: Vector3, side: Vector3, depth: float) -> float:
+	var v := p - o
+	var s := v.dot(ax)
+	if s < -0.008 or s > depth + 0.014:
+		return 1.0
+	var along := clampf(s / maxf(depth, 1e-4), 0.0, 1.0)
+	var ry := lerpf(maxf(_spec_m.y, 0.002), maxf(_spec_d.w, 0.002), along)
+	var rx := maxf(_spec_u.w, 0.008) * lerpf(1.0, 0.85, along)
+	var cr := _spec_m.z if _spec_m.z > 1e-5 else 0.004
+	cr = minf(cr, minf(rx, ry) - 0.0004)
+	return Envelope.stadium_sdf(v.dot(side), v.dot(up), rx, ry, cr)
+
+
+func _ray_tri(orig: Vector3, dir: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
+	var e1 := b - a
+	var e2 := c - a
+	var pvec := dir.cross(e2)
+	var det := e1.dot(pvec)
+	if absf(det) < 1e-12:
+		return -1.0
+	var inv_d := 1.0 / det
+	var tvec := orig - a
+	var u := tvec.dot(pvec) * inv_d
+	if u < 0.0 or u > 1.0:
+		return -1.0
+	var qvec := tvec.cross(e1)
+	var v := dir.dot(qvec) * inv_d
+	if v < 0.0 or u + v > 1.0:
+		return -1.0
+	var tt := e2.dot(qvec) * inv_d
+	return tt if tt > 1e-5 else -1.0
 
 
 ## 0.4.41：休息（蒙皮后）阴道各截面（8 段）相对扩张器轴的中心偏移和半轴，按姿态缓存。

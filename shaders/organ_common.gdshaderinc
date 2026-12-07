@@ -293,7 +293,11 @@ vec3 speculum_offset(vec3 p) {
 	float e = stadium_sdf(vec2(xu, yu), vec2(rx, ry), cr);
 	// 内膜推到 stadium 表面，外膜再向外加壁厚，避免内外壁被压到同一层而穿模撕裂。
 	float wall = vertex_shell(p, o, ax);
-	if (e >= wall) return vec3(0.0);
+	if (e >= wall) {
+		float retract0 = 0.0;
+		if (s < 0.0) retract0 = -s * (1.0 - smoothstep(-0.003, 0.0, s));
+		return ax * retract0 * mixv * along_w;
+	}
 	// 0.4.41：按截面自然角（x/a, y/b）摊到叶片外壳，a/b 是该深度阴道休息截面半轴（0..L 的 8 段采样）。
 	vec4 st = spec_station(s);
 	float th = atan(yu / max(st.w, 1e-4), xu / max(st.z, 1e-4));
@@ -304,8 +308,45 @@ vec3 speculum_offset(vec3 p) {
 		if (gln > 1e-8) hit += (gn / gln) * wall;
 	}
 	vec2 g = hit - vec2(xu, yu);
-	if (dot(g, g) < 1e-12) return vec3(0.0);
-	return (side * g.x + up * g.y) * mixv * along_w;
+	// 0.4.42：开口前方伸出的外膜袖口（约 10 mm）会在扩张器视野里摊成一块朝向镜头的檐，挡住阴道内壁。
+	// 沿轴把 s<0 的点收回开口平面（径向仍摊到叶片上），檐变成开口边缘一圈薄唇。
+	float retract = 0.0;
+	if (s < 0.0) {
+		retract = -s * (1.0 - smoothstep(-0.003, 0.0, s));
+	}
+	return (side * g.x + up * g.y + ax * retract) * mixv * along_w;
+}
+
+// 0.4.42：扩张器把阴道从细管撑成约 18×27 mm 的 stadium 后，入口附近稀疏的三角面
+// 会在叶片圆角上拉出弦（三个顶点都在外壳上，面的内部却切进管腔）。从开口看，这些弦
+// 就是挡在视野里的盖。片元位置若已经在叶片管腔里超过 2 mm，由 fragment 丢掉；
+// 真内壁贴在 e≈0，不会被丢掉。
+float speculum_lumen_sdf(vec3 p) {
+	float depth = spec_o.w;
+	if (depth <= 0.0 || spec_m.x < 0.5) return 1.0;
+	vec3 ax = spec_d.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return 1.0;
+	ax /= al;
+	vec3 up = spec_u.xyz;
+	up = up - ax * dot(up, ax);
+	float ul = length(up);
+	if (ul < 1e-5) return 1.0;
+	up /= ul;
+	vec3 side = cross(ax, up);
+	float sl = length(side);
+	if (sl < 1e-5) return 1.0;
+	side /= sl;
+	vec3 v = p - spec_o.xyz;
+	float s = dot(v, ax);
+	if (s < -0.008 || s > depth + 0.014) return 1.0;
+	float along = clamp(s / max(depth, 1e-4), 0.0, 1.0);
+	float ry = mix(max(spec_m.y, 0.002), max(spec_d.w, 0.002), along);
+	float rx = max(spec_u.w, 0.008) * mix(1.0, 0.85, along);
+	float cr = spec_m.z;
+	if (cr < 1e-5) cr = 0.004;
+	cr = min(cr, min(rx, ry) - 0.0004);
+	return stadium_sdf(vec2(dot(v, side), dot(v, up)), vec2(rx, ry), cr);
 }
 
 // 阴道扩张环：跟着金属球沿轴线走，弹性，球过后回缩到杆径。

@@ -97,6 +97,12 @@ void fragment() {
 	if (v_phys_hide > 0.62) {
 		discard;
 	}
+	// 0.4.42：丢掉扩张器管腔里的阴道弦面，镜头才能看到内壁。
+	if (!is_gut && !is_uterus && !rigid_follow && shell_classify > 0.5) {
+		if (speculum_lumen_sdf(v_ab) < -0.002) {
+			discard;
+		}
+	}
 	// 断面切片着色器会丢掉插入物占用的宫壁像素；主视图（含透视）必须保留包住球体的宫壁，否则会破面。
 	vec3 c = base_color.rgb;
 	if (use_tex) {

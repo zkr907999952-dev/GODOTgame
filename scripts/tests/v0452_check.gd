@@ -74,6 +74,10 @@ func _check_speculum_no_tear() -> void:
 		_ok(float(m["dress_max_ratio"]) <= 2.5, "speculum %d deg: body skin around the vulva is not torn (max edge x%.1f)" % [ang, float(m["dress_max_ratio"])])
 		_ok(float(clr["min_sdf"]) >= -0.001 and int(clr["n_in"]) <= 2, "speculum %d deg: vagina wall stays outside the blades (deepest %.2f mm, %d verts in)" % [ang, float(clr["min_sdf"]) * 1000.0, int(clr["n_in"])])
 		_ok(pen < 0.001 and cover == 0, "speculum %d deg: labia / skin stay outside the blades (pen %.2f mm, covering %d)" % [ang, pen * 1000.0, cover])
+		# 0.4.42：开口中心射线的第一可见命中必须是阴道内壁 / 宫体 / 宫腔（或更深处），不能是挡在管腔里的弦面。
+		var ap: Dictionary = rig.call("debug_aperture_first_hits")
+		line += "  aperture %d deg: n=%d clear=%d block=%d deep=%d center=%s s=%.1f mm" % [ang, int(ap["n"]), int(ap["n_clear"]), int(ap["n_block"]), int(ap["n_deep"]), String(ap["center_kind"]), float(ap["center_s"]) * 1000.0]
+		_ok(int(ap["n_block"]) == 0 and int(ap["n_deep"]) >= 3 and float(ap["center_s"]) >= 0.035, "speculum %d deg: first hit through the aperture is the inner wall or the cavity, not a covering face (block %d deep %d center %s s=%.1f mm)" % [ang, int(ap["n_block"]), int(ap["n_deep"]), String(ap["center_kind"]), float(ap["center_s"]) * 1000.0])
 	print("v0452 speculum tear check" + line)
 	s.call("request_remove_speculum")
 	s.call("debug_finish_speculum_anim")
