@@ -13,6 +13,12 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.49
+- 肠段分节框架（t128u）：新增 scripts/organs/gut_segments.gd（GutSegments），OrganRig.gut_segments() 懒建。按肠道路线切段，顺序 = 小肠入口 → 肛管：十二指肠球部 / 降部 / 水平部 / 升部 → 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管；段名 = 解剖名词 + 序号（每个名词内从 1 起，如 空肠7、横结肠2），route_seg 与 GutRoute 段名一一映射。小肠目标每节 3.5 cm（32 节）、大肠 7.5 cm（9 节）。
+- 每节属性：hp 生命值 0–100（默认 100）、pressure 压力 0–100、ruptured 断裂、perforated 穿孔、content 内容物（空 / 食糜 / 液体 / 气体 / 粪便 / 血液）、extra 预留字典；get_value / set_value / set_hp / set_extra / reset / describe / to_dict，读写带范围规整，修改发 changed(id) 并累加 revision；按弧长 / along 反查 id_at_arc / id_at_along。暂无真实损伤逻辑。
+- 互动面板新增「肠段状态」（开关「显示肠段状态」，默认关）：小肠、大肠各一个 4 列方块矩阵，方块带名称，颜色 = 生命值（100 绿 → 66 黄 → 33 橙 → 0 红）；断裂 / 穿孔的方块白边；点方块看详情。事件驱动（changed 信号），不逐帧刷新，切换互动目标会重绑。
+- 测试：新增 v0448_check（划分 / 命名 / 顺序 / 属性读写 / 配色 / 面板矩阵）。
+
 ## 0.4.48
 - 手术钳夹小肠优化（t127u）：①体外悬挂的肠袢现在接入肠道路线：绳上带一条与路线同色的细管（GutRope.route_show/route_color，随「透视显示肠道路线」开关），GutRoute.set_hanging 登记悬挂段，与体内路线在创口处衔接。②体内效果改为「逐渐被扯直」：夹点两侧的体内肠管沿拉出方向（绳的延长线）由着色器逐渐拉成直线（organ_vertex.gdshaderinc 的 gut_pull_*，强度随 fed_len 平滑增长，无瞬移，不重建网格），隐藏窗口改为以夹点为中心（gut_hide_window_c），两端渐隐，最后才闭合抽出，不再是单根抽出的「断了」观感。仅小肠；大肠沿用原逻辑。多点扯出时取最新一处做拉直。放回 / 恢复 / 清空时一并复位（clear_gut_eaten）。
 - 肠段解剖学名词（t129u）：模型里有十二指肠。路线分段改为：十二指肠（球部 / 降部 / 水平部 / 升部，同一色）→ 空肠 → 回肠（空:回 ≈ 2:3）→ 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。GutRoute.SEG_ORDER / SEG_LABEL / DUODENUM_COLOR；gut_route.json 重新分段；v0446 按新顺序自检。后续肠道分节沿用同一顺序与命名。

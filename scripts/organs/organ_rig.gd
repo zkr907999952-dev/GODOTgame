@@ -7663,6 +7663,22 @@ func gut_route():
 	return _gut_route
 
 
+# ---- 0.4.48 肠段分节框架（每节：生命值 / 压力 / 断裂 / 穿孔 / 内容物 / 预留），数据与查询见 gut_segments.gd
+const GutSegmentsScript := preload("res://scripts/organs/gut_segments.gd")
+var _gut_segments = null
+
+
+func gut_segments():
+	if _gut_segments == null:
+		var gs = GutSegmentsScript.new()
+		if _gut_route != null:
+			gs.build(_gut_route)
+		_gut_segments = gs
+	elif not bool(_gut_segments.ok) and _gut_route != null and bool(_gut_route.ok):
+		_gut_segments.build(_gut_route)
+	return _gut_segments
+
+
 func set_gut_route_enabled(on: bool) -> void:
 	gut_route_enabled = on
 	_tick_gut_route()
