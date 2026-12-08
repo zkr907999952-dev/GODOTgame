@@ -138,14 +138,27 @@ void fragment() {
 		NORMAL_MAP_DEPTH = 0.0;
 	} else if (v_deform > 0.5) {
 		// 扩张/脱垂后用屏幕空间导数重算法线，避免原 NORMAL/NORMAL_MAP 和变形后的面打架、破面发黑。
-		vec3 ng = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
-		if (length(ng) > 1e-5) {
+		vec3 ng = cross(dFdx(VERTEX), dFdy(VERTEX));
+		float ng2 = dot(ng, ng);
+		if (ng2 > 1e-10) {
+			ng *= inversesqrt(ng2);
 			if (dot(ng, NORMAL) < 0.0) {
 				ng = -ng;
 			}
 			NORMAL = ng;
 		}
 		NORMAL_MAP_DEPTH = 0.0;
+	}
+	// 0.4.57：真机 Mobile 半精度下蒙皮+法线贴图偶发 NORMAL 非有限/接近 0，
+	// GGX 高光算出 NaN → 片元纯黑斑（桌面/llvmpipe 复现不了）。比较式对 NaN 为假。
+	{
+		float n2 = dot(NORMAL, NORMAL);
+		if (!(n2 > 1e-8)) {
+			NORMAL = vec3(0.0, 0.0, 1.0);
+			NORMAL_MAP_DEPTH = 0.0;
+		} else {
+			NORMAL *= inversesqrt(n2);
+		}
 	}
 	float hurt = 0.0;
 	for (int i = 0; i < 12; i++) {
@@ -168,14 +181,22 @@ void fragment() {
 	if (v_hl > 0.5) {
 		c = mix(c, vec3(1.0, 0.86, 0.22), 0.5 * clamp(gut_hl.z, 0.0, 1.0));
 	}
+	// 0.4.57：掐掉可能的 NaN 颜色，避免写入纯黑。
+	c = max(c, vec3(0.0));
+	if (!(dot(c, c) >= 0.0)) {
+		c = base_color.rgb;
+	}
 	ALBEDO = c;
 	METALLIC = 0.0;
 	// Mobile 渲染器没有清漆层和皮下散射：写了那些内置输出会导致整段 shader 在真机上编译失败，
 	// 内脏回退成原来的不透明材质，透视窗口里什么也看不见。用粗糙度 + 微弱自发光近似湿润感。
 	ROUGHNESS = clamp(roughness * (1.0 - wet * 0.28), 0.18, 0.95);
 	SPECULAR = 0.55;
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fres = pow(1.0 - ndv, 3.0);
 	EMISSION = c * (fres * 0.06 + wet * 0.035);
+	// 底板自发光：即使光照路径在真机上算出 0/NaN，肠管/脏器也不会落到 RGB(0,0,0)。
+	EMISSION = max(EMISSION, c * 0.03);
 	if (v_hl > 0.5) {
 		EMISSION += vec3(1.0, 0.75, 0.12) * 0.42 * clamp(gut_hl.z, 0.0, 1.0);
 	}

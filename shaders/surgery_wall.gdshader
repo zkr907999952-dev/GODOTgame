@@ -28,10 +28,13 @@ void fragment() {
 	if (clip_low > 0.5 && v_ab.y < clip_low_y + 1.5 * max(abs(v_ab.x) - 0.06, 0.0)) {
 		discard;
 	}
-	ALBEDO = albedo_color.rgb;
-	ROUGHNESS = roughness;
+	vec3 c = max(albedo_color.rgb, vec3(0.0));
+	ALBEDO = c;
+	ROUGHNESS = clamp(roughness, 0.18, 0.95);
 	METALLIC = metallic;
 	SPECULAR = 0.28;
+	// 0.4.57：切口断面 / 腹腔袋底板自发光，避免真机上落到纯黑斑。
+	EMISSION = c * 0.035;
 	// 透视开着时整袋半透明。depth_draw_opaque 只在 ALPHA==1 时写深度，
 	// 因此 0.32 不会把袋里的内脏挡住。xray 用开关（>0 即开），不要按强度混回不透明。
 	if (xray > 0.001) {

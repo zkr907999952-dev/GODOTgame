@@ -1,5 +1,6 @@
 extends SceneTree
-## 0.4.54：安卓（Mobile 渲染器）室内皮肤层纹 = 主光阴影痤疮。移动端室内主光 bias / normal bias 加大，桌面不变，室外太阳不变。
+## 0.4.54：安卓（Mobile 渲染器）室内皮肤层纹 = 主光阴影痤疮。移动端室内主光 bias / normal bias 加大，桌面不变。
+## 0.4.57：室外太阳在移动端同样抬 bias（开腹切面黑斑）；桌面太阳仍为原值。
 ##   godot --headless --path . -s res://scripts/tests/v0454_check.gd
 
 const LightingRig = preload("res://scripts/lighting_rig.gd")
@@ -32,7 +33,11 @@ func _run() -> void:
 	_ok(is_equal_approx(key.shadow_bias, want_b) and is_equal_approx(key.shadow_normal_bias, want_n), "key bias follows platform (mobile=%s)" % str(mobile))
 	_ok(LightingRig.KEY_NORMAL_BIAS_MOBILE >= 2.0 and LightingRig.KEY_NORMAL_BIAS_MOBILE > LightingRig.KEY_NORMAL_BIAS, "mobile normal bias raised against shadow acne")
 	_ok(is_equal_approx(LightingRig.KEY_BIAS, 0.02) and is_equal_approx(LightingRig.KEY_NORMAL_BIAS, 0.6), "desktop values unchanged")
-	_ok(is_equal_approx(sun.shadow_bias, 0.03) and is_equal_approx(sun.shadow_normal_bias, 1.0), "outdoor sun unchanged")
+	var sun_b: float = LightingRig.SUN_BIAS_MOBILE if mobile else LightingRig.SUN_BIAS
+	var sun_n: float = LightingRig.SUN_NORMAL_BIAS_MOBILE if mobile else LightingRig.SUN_NORMAL_BIAS
+	_ok(is_equal_approx(sun.shadow_bias, sun_b) and is_equal_approx(sun.shadow_normal_bias, sun_n), "sun bias follows platform (mobile=%s)" % str(mobile))
+	_ok(is_equal_approx(LightingRig.SUN_BIAS, 0.03) and is_equal_approx(LightingRig.SUN_NORMAL_BIAS, 1.0), "desktop sun values unchanged")
+	_ok(LightingRig.SUN_NORMAL_BIAS_MOBILE >= 2.0 and LightingRig.SUN_NORMAL_BIAS_MOBILE > LightingRig.SUN_NORMAL_BIAS, "mobile sun normal bias raised")
 	_ok(key.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS and not key.shadow_blur < 1.0, "key shadow splits / blur unchanged (no extra cost)")
 	print("v0454: fails=", fails)
 	quit(1 if fails > 0 else 0)

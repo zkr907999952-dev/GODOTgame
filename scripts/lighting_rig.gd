@@ -21,6 +21,12 @@ const KEY_BIAS := 0.02
 const KEY_NORMAL_BIAS := 0.6
 const KEY_BIAS_MOBILE := 0.03
 const KEY_NORMAL_BIAS_MOBILE := 2.0
+## 0.4.57：室外太阳在 Mobile 上同样抬 bias（室内主光已在 0.4.54 抬过）。
+## 开腹近景时皮瓣 StandardMaterial3D / 伤口唇缘会收阴影；16 位硬阴影 + 强太阳易在切面挤出死黑斑。
+const SUN_BIAS := 0.03
+const SUN_NORMAL_BIAS := 1.0
+const SUN_BIAS_MOBILE := 0.05
+const SUN_NORMAL_BIAS_MOBILE := 2.5
 
 
 static func is_mobile_shadow() -> bool:
@@ -170,8 +176,8 @@ func _build_city_lights() -> Node3D:
 	# 网页 CityLights：太阳 (80,140,40) #fff4d6 1.35 + 天光 (-50,40,-30) #8eb4d8 0.28
 	var sun := _dir_light("Sun", Vector3(80, 140, 40), Vector3.ZERO, Color("#fff4d6"), 0.95)
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.0
+	sun.shadow_bias = SUN_BIAS_MOBILE if is_mobile_shadow() else SUN_BIAS
+	sun.shadow_normal_bias = SUN_NORMAL_BIAS_MOBILE if is_mobile_shadow() else SUN_NORMAL_BIAS
 	sun.shadow_blur = 1.3
 	sun.shadow_opacity = 0.78
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS

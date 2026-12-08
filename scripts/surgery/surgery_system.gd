@@ -4000,6 +4000,8 @@ func _flap_skin_material() -> Material:
 	var src: Material = _dress.get_active_material(0) if _dress else null
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 0.4.57：皮瓣用 StandardMaterial3D 会收太阳阴影；Mobile 硬阴影在近景切面挤出纯黑斑。
+	m.disable_receive_shadows = true
 	m.roughness = 0.62
 	m.metallic = 0.0
 	m.metallic_specular = 0.32
@@ -4021,6 +4023,7 @@ func _flap_skin_material() -> Material:
 	elif src is StandardMaterial3D:
 		var dup := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 		dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+		dup.disable_receive_shadows = true
 		_flap_skin_mat = dup
 		return dup
 	_flap_skin_mat = m
