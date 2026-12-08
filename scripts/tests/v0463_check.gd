@@ -33,20 +33,22 @@ func _run() -> void:
 	_ok(float(Curve.MULT) <= 1.6 and float(Curve.LT_MAX) <= 0.16, "pull curve tighter (MULT %.2f LT_MAX %.2f)" % [float(Curve.MULT), float(Curve.LT_MAX)])
 
 	# 小肠模式选项在设置面板顶部附近
-	var opt: OptionButton = hud.find_child("SiModeOption", true, false) as OptionButton
-	_ok(opt != null and opt.item_count == 2, "SiModeOption present with 2 items")
-	if opt != null:
-		_ok(str(opt.get_item_text(1)).find("经典") >= 0, "classic item labeled 经典")
-		# 父链上离「设置」标题不远：选项在滚动内容的前几个子节点里
-		var row: Control = opt.get_parent() as Control
-		var vbox: Node = row.get_parent() if row else null
+	var box: Node = hud.find_child("SiModeBox", true, false)
+	var br: Button = hud.find_child("SiModeRealistic", true, false) as Button
+	var bc: Button = hud.find_child("SiModeClassic", true, false) as Button
+	_ok(box != null and br != null and bc != null, "SiModeBox with Realistic/Classic buttons")
+	if br != null and bc != null:
+		_ok(str(br.text).find("真实") >= 0 and str(bc.text).find("经典") >= 0, "button labels 真实/经典")
+		var vbox: Node = box.get_parent()
 		var idx := -1
 		if vbox:
 			for i in vbox.get_child_count():
-				if vbox.get_child(i) == row:
+				if vbox.get_child(i) == box:
 					idx = i
 					break
-		_ok(idx >= 0 and idx <= 4, "SiModeOption near top of settings (child idx %d)" % idx)
+		_ok(idx >= 0 and idx <= 3, "SiModeBox near top of settings (child idx %d)" % idx)
+	var hint: Label = hud.find_child("SiModeHint", true, false) as Label
+	_ok(hint != null and str(hint.text).find("0.4.46") >= 0, "hint explains classic = pre-0.4.46 model")
 
 	# 经典切换仍可用
 	org.call("set_si_mode", "classic", false)

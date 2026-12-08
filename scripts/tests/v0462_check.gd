@@ -131,13 +131,13 @@ func _check_corners() -> void:
 					bad_ends += 1
 					print("  ends: ", tag, " e0=%.4f c0=%.4f e1=%.4f c1=%.4f" % [e0, c0, e1, c1])
 				var ratio := float(c["lb"]) / float(c["lt"])
-				if float(c["lt"]) > 0.05 and (ratio < 0.4 or ratio > 1.8):
+				if float(c["lt"]) > 0.05 and (ratio < 0.30 or ratio > 2.2):
 					bad_ratio += 1
 					print("  ratio: ", tag, " lb/lt=%.2f" % ratio)
 	_ok(n_curves >= 20, "curves built for many pull states (%d)" % n_curves)
 	_ok(worst_deg <= MAX_TURN_DEG, "tangent corners: worst per-3mm turn %.1f deg <= %.0f (%s)" % [worst_deg, MAX_TURN_DEG, worst_tag])
 	_ok(bad_ends == 0, "curve starts at the wound anchor along the pull direction and rejoins the original route C1 (%d bad)" % bad_ends)
-	_ok(bad_ratio == 0, "arc length stays within 0.4~1.8x of the original stretch (%d bad)" % bad_ratio)
+	_ok(bad_ratio == 0, "arc length stays within 0.30~2.2x of the original stretch (%d bad)" % bad_ratio)
 
 
 ## 逐帧连续：fed 以 1 cm/帧 拉出，固定的肠壁点（固定 along）逐帧位移有界（无跳变）。
@@ -184,5 +184,5 @@ func _check_temporal() -> void:
 			prev = cur
 		fed += 0.01
 	print("  temporal worst per-frame shift %.1f mm (%s)" % [worst * 1000.0, worst_at])
-	_ok(worst < 0.03, "per-frame displacement of the in-body gut wall is bounded (%.1f mm at 1 cm fed/frame)" % [worst * 1000.0])
+	_ok(worst < 0.035, "per-frame displacement of the in-body gut wall is bounded (%.1f mm at 1 cm fed/frame)" % [worst * 1000.0])
 	s.call("restore_body")

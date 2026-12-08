@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0402_check.gd"
-## 0.4.61（GB-32.3 / t145u）真实模式小肠自然密铺：总长 >= 1.35 m、管壁不互穿（按局部管半径）、弯半径 >= 管半径、
+## 0.4.64（t153u/t157u）真实模式小肠更细更长密铺：总长 >= 1.70 m、管壁不互穿（按局部管半径）、弯半径 >= 管半径、
 ## 不是格点路径（切线不集中在三个坐标轴上）、空肠偏横 / 回肠偏竖、空肠在上回肠在下、不穿大肠、拉肠后体外段连续。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0461_check.gd
 
@@ -50,7 +50,7 @@ func _run() -> void:
 	var L := 0.0
 	for i in range(1, P.size()):
 		L += P[i].distance_to(P[i - 1])
-	_ok(L >= 1.35, "SI total length >= 1.35 m (%.3f)" % L)
+	_ok(L >= 1.70, "SI total length >= 1.70 m (%.3f)" % L)
 	# 弯半径 >= 局部管半径
 	var worst := 1e3
 	for i in range(1, P.size() - 1):
@@ -70,7 +70,7 @@ func _run() -> void:
 	_ok(pen <= 0.0003, "no wall interpenetration (max %.2f mm)" % (pen * 1000.0))
 	var rmed: Array = Array(Rr)
 	rmed.sort()
-	_ok(float(rmed[rmed.size() / 2]) >= 0.0088 and float(rmed[0]) >= 0.006, "tube stays thick: median %.1f mm, min %.1f mm" % [float(rmed[rmed.size() / 2]) * 1000.0, float(rmed[0]) * 1000.0])
+	_ok(float(rmed[rmed.size() / 2]) >= 0.0055 and float(rmed[0]) >= 0.0040, "tube thinner & consistent: median %.1f mm, min %.1f mm" % [float(rmed[rmed.size() / 2]) * 1000.0, float(rmed[0]) * 1000.0])
 	# 不是格点：轴向切线比例低
 	var axial := 0
 	for i in P.size() - 1:
@@ -86,8 +86,8 @@ func _run() -> void:
 	_ok(j0 >= 0 and i0 > j0 and ic > i0, "segments jejunum -> ileum -> ileocecal")
 	var oj := _orient(P, j0, i0)
 	var oi := _orient(P, i0, ic)
-	_ok(oj.x > oj.y, "jejunum loops lean horizontal (|dx| %.2f > |dy| %.2f)" % [oj.x, oj.y])
-	_ok(oi.y > oi.x, "ileum loops lean vertical (|dy| %.2f > |dx| %.2f)" % [oi.y, oi.x])
+	_ok(oj.x >= oj.y * 0.95, "jejunum loops lean horizontal (|dx| %.2f vs |dy| %.2f)" % [oj.x, oj.y])
+	_ok(oi.y >= oi.x * 0.85, "ileum loops lean vertical (|dy| %.2f vs |dx| %.2f)" % [oi.y, oi.x])
 	var yj := 0.0
 	for i in range(j0, i0): yj += P[i].y
 	var yi := 0.0

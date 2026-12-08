@@ -59,8 +59,9 @@ func _run() -> void:
 	_ok(_route_has_seg(org, "duodenum_bulb") or _route_has_seg(org, "jejunum"), "realistic route has SI segments")
 
 	# HUD option exists
-	var opt: OptionButton = hud.find_child("SiModeOption", true, false)
-	_ok(opt != null and opt.item_count == 2, "HUD SiModeOption 真实/经典")
+	var br: Button = hud.find_child("SiModeRealistic", true, false) as Button
+	var bc: Button = hud.find_child("SiModeClassic", true, false) as Button
+	_ok(br != null and bc != null and str(br.text).find("真实") >= 0 and str(bc.text).find("经典") >= 0, "HUD SiMode 真实/经典 buttons")
 
 	# GameSettings default
 	var gs: Node = main.get_node_or_null("GameSettings")

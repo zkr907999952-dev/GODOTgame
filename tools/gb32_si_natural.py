@@ -27,8 +27,10 @@ _R0 = Path(__file__).resolve().parents[1]
 SRC_PACK = os.environ.get("GB323_SRC_PACK", str(_BAK if _BAK.exists() else _R0 / "assets/organs/organs_mesh.bin"))
 SRC_ROUTE = os.environ.get("GB323_SRC_ROUTE", str(_BAKR if _BAKR.exists() else _R0 / "assets/organs/gut_route.json"))
 
-R, GAP, STEP = g.SI_R, g.SI_GAP, g.SPACING
-H = float(os.environ.get("H", "0.012"))
+R = float(os.environ.get("SI_R", str(g.SI_R)))
+GAP = float(os.environ.get("SI_GAP", str(g.SI_GAP)))
+STEP = g.SPACING
+H = float(os.environ.get("H", "0.010"))
 THMAX = np.deg2rad(float(os.environ.get("TH", "52")))
 DUO = np.array([[-0.006,1.172,0.074],[-0.022,1.170,0.064],[-0.036,1.160,0.052],[-0.042,1.140,0.047],[-0.042,1.110,0.046],[-0.038,1.083,0.045],[-0.024,1.068,0.045],[-0.004,1.066,0.045],[0.012,1.074,0.046],[0.020,1.092,0.047],[0.024,1.110,0.052]])
 IC = np.array([-0.030, 0.992, 0.074])
@@ -83,7 +85,7 @@ def saw(rng, Lc, Cc, Rc, ob, duo, s0):
         tgt=root[int(ph*(len(root)-1))]+np.array([0,-0.012,0.022])*s0
         best=None;bs=-1e9
         for a in range(30):
-            kick=rng.normal(size=3)*np.array([1.1-0.8*ph,0.25+1.2*ph,0.7])
+            kick=rng.normal(size=3)*np.array([1.5-1.3*ph, 0.12+1.6*ph, 0.65])
             des=t+0.9*kick+(tgt-P[-1])*3.0; des/=np.linalg.norm(des)
             ang=np.arccos(np.clip(np.dot(t,des),-1,1))
             if ang>THMAX*0.8:
@@ -96,7 +98,7 @@ def saw(rng, Lc, Cc, Rc, ob, duo, s0):
             cd=np.linalg.norm(duos[:-12]-q,axis=1).min()
             if min(cl,cd)<NEED*1.02: continue
             cc=(np.linalg.norm(Ccs-q,axis=1)-Rcs).min()
-            if cc<R+GAP: continue
+            if cc<R+GAP*1.5: continue
             if np.linalg.norm(obs-q,axis=1).min()<R+0.003: continue
             sc=min(cl,0.04)*8+min(cc,0.03)*4-np.linalg.norm(tgt-q)*3+rng.normal()*0.03
             if sc>bs: bs=sc;best=q
@@ -134,9 +136,9 @@ def compact(Pc, Cc, Rc, ob, duo, s0, iters=6000):
         b=np.nonzero((dmd<NEED)&~fixed&(idx>3))[0]
         if len(b): C[b]+=Dd[b,jd[b]]/dmd[b][:,None]*(NEED-dmd[b])[:,None]
         Dc=C[:,None]-Ccs[None]; dc=np.sqrt((Dc**2).sum(-1))-Rcs[None]
-        j=dc.argmin(1); dm=dc[idx,j]; b=np.nonzero((dm<R+GAP)&~fixed&(idx<n-4))[0]
+        j=dc.argmin(1); dm=dc[idx,j]; b=np.nonzero((dm<R+GAP*2.5)&~fixed&(idx<n-4))[0]
         if len(b):
-            dv=Dc[b,j[b]]; dv/=np.linalg.norm(dv,axis=1,keepdims=True); C[b]+=dv*(R+GAP-dm[b])[:,None]
+            dv=Dc[b,j[b]]; dv/=np.linalg.norm(dv,axis=1,keepdims=True); C[b]+=dv*(R+GAP*2.5-dm[b])[:,None]
         Do=C[:,None]-obs[None]; do=np.sqrt((Do**2).sum(-1)); jo=do.argmin(1); dmo=do[idx,jo]
         b=np.nonzero((dmo<R+0.0025)&~fixed)[0]
         if len(b): C[b]+=Do[b,jo[b]]/dmo[b][:,None]*(R+0.0025-dmo[b])[:,None]
@@ -195,7 +197,7 @@ def clearance_radius(C, Rr, other, other_r, gap=0.025):
 
 
 SEED = int(os.environ.get("GB323_SEED", "22"))
-LC = 1.26
+LC = float(os.environ.get("LC", "1.55"))
 S0 = 1.5
 ITERS = 6000
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,16 +234,19 @@ def main():
     report(C, nd, Cc, Rc, "chain")
     raw, he, ms = load_pack(SRC_PACK)
     assert ms[13]["name"].startswith("Tunntarm")
-    sc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(Cc, axis=0), axis=1))])
-    cand = np.where((sc > 0.025) & (sc < 0.12))[0]
-    j_ic = int(cand[np.argmin(np.linalg.norm(Cc[cand] - C[-1], axis=1))])
-    tip = C[-1] - C[-4]; tip /= np.linalg.norm(tip) + 1e-9
-    bridge = g.catmull(np.vstack([C[-7], C[-1], C[-1] + tip * 0.008, Cc[j_ic]]), 16)[16:]
-    Cs2, Rs2 = g.resample(np.vstack([C[:-1], bridge]), np.concatenate([np.full(len(C) - 1, R), np.full(len(bridge), R * 1.1)]), STEP)
-    jn = int(np.argmin(np.linalg.norm(Cs2 - C[-1], axis=1)))
-    a0, a1 = max(1, jn - 12), min(len(Cs2) - 2, jn + 12)
-    for _ in range(25):
-        Cs2[a0:a1] = 0.5 * Cs2[a0:a1] + 0.25 * (Cs2[a0 - 1:a1 - 1] + Cs2[a0 + 1:a1 + 1])
+    # 0.4.64：不再硬接 bridge（易出尖角）；控制链已钉在 IC，只做局部尖角平滑 + 收细
+    Cs2, _ = g.resample(C, np.full(len(C), R), STEP)
+    for _ in range(30):
+        br = bend_radii(Cs2)
+        sharp = np.where(br < R * 1.05)[0]
+        if len(sharp) == 0:
+            break
+        for i0 in sharp:
+            i = i0 + 1
+            if 1 <= i < len(Cs2) - 1:
+                Cs2[i] = 0.5 * Cs2[i] + 0.25 * (Cs2[i - 1] + Cs2[i + 1])
+        if len(sharp) > 3:
+            Cs2, _ = g.resample(Cs2, np.full(len(Cs2), R), STEP)
     Rs2 = clearance_radius(Cs2, np.full(len(Cs2), R), Cc, Rc)
     L2 = arc_len(Cs2); br2 = bend_radii(Cs2)
     print(f"final L={L2:.3f} bend_min={br2.min()*1000:.1f}mm r_min={Rs2.min()*1000:.1f} r_med={np.median(Rs2)*1000:.1f}", flush=True)
@@ -252,7 +257,7 @@ def main():
     g.fill_mesh(ms[13], spos, sctr, suv, ssv / Ls, sidx, ref_s, ref_sb, ref_sw, stv)
     write_pack(raw, he, ms, pack_out)
     s_si = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(Cs2, axis=0), axis=1))])
-    i_ic = int(np.argmin(np.abs(s_si - (s_si[-1] - arc_len(bridge)))))
+    i_ic = int(np.argmin(np.linalg.norm(Cs2 - IC, axis=1)))
     jdj = int(np.argmin(np.linalg.norm(Cs2[:len(duo) + 10] - DUO[-1], axis=1))) + 1
     names = si_names(Cs2, s_si, i_ic, jdj)
     nn = g.nearest(ref_s, Cs2)
@@ -269,7 +274,7 @@ def main():
         out.append(n)
     old["nodes"] = out
     old["si_len"] = Ls
-    old["note"] = "GB-32.3 natural SI packing (rope compaction + B-spline, no lattice); upper GI / colon unchanged"
+    old["note"] = "0.4.64 thinner coherent SI packing (rope compaction + B-spline, no lattice); upper GI / colon unchanged"
     route_out.write_text(json.dumps(old, separators=(",", ":")))
     print("DONE si_nodes", len(si_nodes), "si_len", round(Ls, 3), flush=True)
 

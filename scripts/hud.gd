@@ -102,7 +102,9 @@ var _interact_status: Label
 var _mode_buttons: Dictionary = {}  # id -> Button
 var _chk_xray: CheckButton
 var _chk_gut_route: CheckButton
-var _opt_si_mode: OptionButton
+var _opt_si_mode: OptionButton  # 0.4.64 起不用，改用下面两个按钮
+var _btn_si_realistic: Button
+var _btn_si_classic: Button
 var _xray_slider: HSlider
 var _xray_value: Label
 var _chk_organs: CheckButton
@@ -1613,22 +1615,45 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
 	v.add_child(_chk_touch)
 
-	# 0.4.60（GB-32.2）/ 0.4.63：小肠模式置顶，方便在手机设置里找到。真实=重建密铺，经典=0.4.46 前原模型。
-	var si_row := HBoxContainer.new()
+	# 0.4.60 / 0.4.63 / 0.4.64：小肠模式置顶，两个大按钮（真机第一屏必见）。
+	var si_box := VBoxContainer.new()
+	si_box.name = "SiModeBox"
+	si_box.add_theme_constant_override("separation", 4)
 	var si_l := Label.new()
 	si_l.text = "小肠模式"
-	si_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	si_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	si_row.add_child(si_l)
-	_opt_si_mode = OptionButton.new()
-	_opt_si_mode.name = "SiModeOption"
-	_opt_si_mode.custom_minimum_size = Vector2(120, 30)
-	_opt_si_mode.add_item("真实（密铺）", 0)
-	_opt_si_mode.add_item("经典", 1)
-	_opt_si_mode.select(0)
-	_opt_si_mode.item_selected.connect(_on_si_mode_selected)
-	si_row.add_child(_opt_si_mode)
-	v.add_child(si_row)
+	si_l.add_theme_font_size_override("font_size", 15)
+	si_l.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	si_box.add_child(si_l)
+	var si_row := HBoxContainer.new()
+	si_row.add_theme_constant_override("separation", 8)
+	si_row.name = "SiModeOption"  # 测试仍按此名找
+	_btn_si_realistic = Button.new()
+	_btn_si_realistic.name = "SiModeRealistic"
+	_btn_si_realistic.text = "真实（密铺）"
+	_btn_si_realistic.toggle_mode = true
+	_btn_si_realistic.button_pressed = true
+	_btn_si_realistic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_si_realistic.custom_minimum_size = Vector2(0, 40)
+	_btn_si_realistic.pressed.connect(func(): _on_si_mode_selected(0))
+	si_row.add_child(_btn_si_realistic)
+	_btn_si_classic = Button.new()
+	_btn_si_classic.name = "SiModeClassic"
+	_btn_si_classic.text = "经典"
+	_btn_si_classic.toggle_mode = true
+	_btn_si_classic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_si_classic.custom_minimum_size = Vector2(0, 40)
+	_btn_si_classic.pressed.connect(func(): _on_si_mode_selected(1))
+	si_row.add_child(_btn_si_classic)
+	si_box.add_child(si_row)
+	var si_hint := Label.new()
+	si_hint.name = "SiModeHint"
+	si_hint.text = "经典 = 0.4.46 前原小肠模型（约 1.72 m）"
+	si_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	si_hint.add_theme_font_size_override("font_size", 11)
+	si_hint.add_theme_color_override("font_color", Color(0.70, 0.74, 0.80))
+	si_box.add_child(si_hint)
+	v.add_child(si_box)
+	_opt_si_mode = null  # 改用两个按钮；保留变量以免旧引用崩
 
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
 	_flight_mode_row = VBoxContainer.new()
@@ -2710,6 +2735,13 @@ func _toggle_panel(id: PanelId) -> void:
 	_panel_weapon.visible = id == PanelId.WEAPON
 	if _panel_vehicle:
 		_panel_vehicle.visible = id == PanelId.VEHICLE
+	if id == PanelId.SETTINGS:
+		# 0.4.64：打开设置时滚到顶部，保证「小肠模式」在第一屏
+		var sc := _panel_scroll(_panel_settings)
+		if sc:
+			sc.scroll_vertical = 0
+		_touchify(_panel_settings, touch_ui)
+		_sync_si_mode_ui()
 	if id == PanelId.WEAPON:
 		_wui.call("rebuild")
 		_touchify(_panel_weapon, touch_ui)
@@ -2962,7 +2994,7 @@ func _sync_xray_chrome() -> void:
 
 
 func _sync_si_mode_ui() -> void:
-	if _opt_si_mode == null:
+	if _btn_si_realistic == null or _btn_si_classic == null:
 		return
 	var mode := "realistic"
 	var gs = _settings()
@@ -2972,10 +3004,11 @@ func _sync_si_mode_ui() -> void:
 		var o := _org()
 		if o and o.has_method("get_si_mode"):
 			mode = str(o.call("get_si_mode"))
-	var idx := 1 if mode in ["classic", "经典"] else 0
-	_opt_si_mode.set_block_signals(true)
-	_opt_si_mode.select(idx)
-	_opt_si_mode.set_block_signals(false)
+	var classic := mode in ["classic", "经典"]
+	_btn_si_realistic.set_pressed_no_signal(not classic)
+	_btn_si_classic.set_pressed_no_signal(classic)
+	_style_button(_btn_si_realistic, not classic)
+	_style_button(_btn_si_classic, classic)
 
 
 func _on_si_mode_selected(idx: int) -> void:
