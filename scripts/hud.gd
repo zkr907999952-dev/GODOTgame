@@ -101,6 +101,7 @@ var _btn_play_mode: Button
 var _interact_status: Label
 var _mode_buttons: Dictionary = {}  # id -> Button
 var _chk_xray: CheckButton
+var _chk_gut_route: CheckButton
 var _xray_slider: HSlider
 var _xray_value: Label
 var _chk_organs: CheckButton
@@ -2392,6 +2393,14 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_xray.toggled.connect(_on_xray_toggled)
 	v.add_child(_chk_xray)
 
+	# 0.4.47：肠道中心路线（透视时显示，按段着色 + 段标），默认开
+	_chk_gut_route = CheckButton.new()
+	_chk_gut_route.name = "GutRouteToggle"
+	_chk_gut_route.text = "透视显示肠道路线"
+	_chk_gut_route.button_pressed = true
+	_chk_gut_route.toggled.connect(_on_gut_route_toggled)
+	v.add_child(_chk_gut_route)
+
 	var xr_row := HBoxContainer.new()
 	var xr_l := Label.new()
 	xr_l.text = "腹部半透明"
@@ -2701,6 +2710,12 @@ func _sync_xray_chrome() -> void:
 		on = bool(o.get("xray_enabled"))
 	_btn_xray.set_pressed_no_signal(on)
 	_style_button(_btn_xray, on)
+
+
+func _on_gut_route_toggled(on: bool) -> void:
+	var o := _org()
+	if o and o.has_method("set_gut_route_enabled"):
+		o.call("set_gut_route_enabled", on)
 
 
 func _on_xray_toggled(on: bool) -> void:

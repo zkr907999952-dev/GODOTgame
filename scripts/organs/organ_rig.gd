@@ -6590,6 +6590,7 @@ func step(delta: float) -> void:
 		_push_uniforms()
 		_update_fx()
 		_update_props()
+		_tick_gut_route()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
 		return
 	_time += dt
@@ -6611,6 +6612,7 @@ func step(delta: float) -> void:
 	_push_uniforms()
 	_update_fx()
 	_update_props()
+	_tick_gut_route()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 
@@ -7577,7 +7579,44 @@ func _build_organs() -> bool:
 		mi.skeleton = mi.get_path_to(_skel)
 		organ_meshes.append(mi)
 		_set_profile_params(mat)
+	_build_gut_route()
 	return organ_meshes.size() > 0
+
+
+# ---- 0.4.47 肠道中心路线（肠镜路径前置）：透视时显示，开关默认开
+const GutRouteScript := preload("res://scripts/organs/gut_route.gd")
+var gut_route_enabled: bool = true
+var _gut_route = null
+
+
+func _build_gut_route() -> void:
+	if _gut_route != null:
+		for mi in _gut_route.display_meshes():
+			if is_instance_valid(mi):
+				mi.queue_free()
+	_gut_route = GutRouteScript.new()
+	if _gut_route.load_data():
+		_gut_route.build_display(self, _skel)
+
+
+func gut_route():
+	return _gut_route
+
+
+func set_gut_route_enabled(on: bool) -> void:
+	gut_route_enabled = on
+	_tick_gut_route()
+
+
+## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏。
+func gut_route_should_show() -> bool:
+	return gut_route_enabled and xray_enabled and xray_amount > 0.05 and show_organs
+
+
+func _tick_gut_route() -> void:
+	if _gut_route == null or not _gut_route.ok:
+		return
+	_gut_route.update_display(gut_route_should_show())
 
 
 # ------------------------------------------------------------------ 拳交 / 刺刀
