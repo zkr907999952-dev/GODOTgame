@@ -1,6 +1,8 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
-Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [rouchangmoniqi3](https://github.com/zkr907999952-dev/rouchangmoniqi3)。
+> **接手的机器人 / 新开发者请先读 [`docs/HANDOFF.md`](docs/HANDOFF.md)**（目录地图、环境、测试、发布流程、铁律、消化道与渲染陷阱、已知老失败）。下面的版本记录按倒序，只在查某版改了什么时翻。
+
+Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器**）。角色与地图来自网页原型 [rouchangmoniqi3](https://github.com/zkr907999952-dev/rouchangmoniqi3)。
 
 ## 环境
 
@@ -37,13 +39,13 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 - **设置里「小肠模式」第一屏必见（t158u / t161u）**：打开设置自动滚到顶部；「触屏操作」正下方是两大按钮「真实（密铺）」/「经典」，并有说明「经典 = 0.4.46 前原小肠模型」。
 - 含 0.4.63：内脏黑斑兜底（手动 TBN、真机关法线贴图）、扯肠圆角收紧。
 
-## 0.4.63
+## 0.4.63（其中「扯肠圆角收紧」随 0.4.67 回退一并去掉，其余仍有效）
 
 - **内脏黑斑（t153u）**：着色器不再写 NORMAL_MAP（引擎内置路径会 normalize 插值后的 TANGENT/BINORMAL，切线在接缝处插值到 0 时得 NaN，光照算出纯黑）。改为手动 TBN，切线/副切线退化就保留几何法线；真机 Mobile 直接关掉内脏法线贴图（nmap_on=false），桌面保留。
 - **扯肠圆角收紧**：Bezier 影响长度 MULT 3.0→1.4、LT_MAX 0.30→0.14，并在「长度×句柄」网格里偏好更短过渡；v0462 最坏单步折角仍 ≤36°。
 - **小肠模式置顶（t158u）**：设置面板顶部即可切换「真实（密铺）/ 经典」，不再埋在透视分区里。
 
-## 0.4.62
+## 0.4.62（⚠ 已在 0.4.67 回退：Bezier 扯肠曲线与 gut_pull_curve.gd / v0462 已删除，仅作历史记录）
 
 - **扯肠时体内肠管的位移过渡改为平滑曲线（t146u）**：旧公式（直线段 + smoothstep 混合）在体内扯肠处弯曲半径低至 0.2~5 mm、单步折角可达 100°，且管被压缩（plen 取 24 段质心链长 0.87 m，比真实路线 1.42 m 短）。
   现在每侧在 CPU 上算一条三次 Bezier 中心线（`scripts/organs/gut_pull_curve.gd`）：起点 = 创口锚点、起始切线 = 拉出方向，终点 = 原路线上离断端 Lt 处的点、终点切线 = 原路线切线（C1 接回，无折角）；
@@ -622,7 +624,7 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 | F | 视觉中心循环：面部 → 胸部 → 腹部 → 阴部（同网页 CAM_FOCUS 按钮） |
 | R | 复位视角（网页 ORBIT_HOME：正面略偏右、略俯视、看向腹部）并清除腹部互动形变 |
 | T | 循环互动模式（拖拽 / 打击 / 拳交 / 刺刀 / 长刺刀 / 肚脐） |
-| X | 腹部透视开 / 关（默认开，强度 0.38） |
+| X | 透视四态循环：透视+路径 → 不透视 → 透视不显示路径 → 内脏模式（0.4.58；手术透视仍沿用 0.4.19 行为） |
 | B | 呼吸开 / 关 |
 | H | 隐藏 / 显示界面 |
 | HUD「摄像机」 | 视觉中心按钮、缩放滑条、平移方向键（◀▲▼▶/近）、**自动旋转**、4 个**视角预设**（右键保存 / 左键调用） |
@@ -668,7 +670,7 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 - 「地图」面板：选择出生点直接传送（保持当前游玩模式，方便在城市里用角色控制测试物理）；打开地图菜单时不显示武器 / 弹药 UI。「俯视地图」= 网页 CityMapPanel 的移植：鼠标拖动平移、滚轮缩放（36–1600m 高度），手机双指捏合缩放、中点平移，单击放置标记，「传送」到标记处落地，「回家」回城市出生点，「清除」去掉标记。
 - 城市有天空色 #7eafd0 + 雾 220–3400m（网页 WorldClip）；房间保持原光照。
 | HUD「设置」 | 呼吸 / 眨眼 / 头发物理 / **乳摇物理**开关、**乳摇强度**滑条、鼠标灵敏度、**无限备弹**（默认开，备弹显示 ∞，仍需换弹） |
-| HUD「互动」 | 拖拽 / 打击 / 拳交 / 刺刀 / 长刺刀 已接入（参数面板 + 分身：创建分身 / 清除所有分身）；肚脐 仍为占位 |
+| HUD「互动」 | 拖拽 / 打击 / 拳交 / 刺刀 / 长刺刀 已接入（参数面板 + 分身：创建分身 / 清除所有分身） + 肚脐互动 |
 
 ### 腹部透视与体内脏器（移植自网页 figure.tsx）
 
@@ -718,7 +720,7 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 `scenes/ui/hud.tscn` + `scripts/hud.gd`，挂在主场景 CanvasLayer：
 
 - **设置（左上）**：开关 `SoftSecondary` 的呼吸 / 眨眼 / 头发物理；鼠标灵敏度滑条；面板说明显隐。打开面板时释放鼠标便于点击。
-- **互动（右侧）**：五种模式按钮，写入 `OrganRig.interact_mode`。拖拽 / 打击 / 拳交 / 刺刀 / 长刺刀 已接入（见 `docs/insert_tools_clones.md`）；肚脐 仍占位。下方「分身」：创建分身（站在视线所指处，可互动，第一人称也可）/ 清除所有分身（上限 8）。
+- **互动（右侧）**：五种模式按钮，写入 `OrganRig.interact_mode`。拖拽 / 打击 / 拳交 / 刺刀 / 长刺刀 已接入（见 `docs/insert_tools_clones.md`）；肚脐互动已实现。下方「分身」：创建分身（站在视线所指处，可互动，第一人称也可）/ 清除所有分身（上限 8）。
 - **地图（左上，设置右侧）**：地图菜单（见上）。
 - **摄像机**：重置视角；**透视**（腹部透视开关 / 腹部半透明滑条 / 显示脏器 / 肠蠕动 / 4 个蠕动参数滑条 + 复位）；**游玩模式**（展示互动 / 角色控制，等同 Tab）；灵敏度（与设置共用）。**展示**：第三人称、锁移动、头+眼 `set_gaze_target` 看向相机，头/发/眼可见。**控制**：第一人称；身体 yaw **不**瞬时跟相机（静止时约 ±60° 死区 / 共约 120° 自由看，移动时朝向移动方向）；颈/头 `setBodyLook`；隐藏头/发/眼/嘴防裁切；眼高网页 `stanceEye`（站 1.52 / 蹲 1.06 / 匍 0.3，蹲↔站身体 **0.7s** 过渡，眼位 0.3s ease-out 先到位、起身时前后分量跟身体同速，过渡中近裁球 0.13m）；颈/头看向按当前姿态（蹲/趴时脊柱前倾、脖子弯曲）重新解算，始终看向视线方向；近裁剪 ≈0.06；俯仰 ≈±89°；滚轮拉近 / 拉远，不改变 FOV。
 
@@ -808,56 +810,15 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 项目结构
 
-```
-project.godot
-scenes/main.tscn
-scenes/characters/tifa.tscn
-scenes/maps/room.tscn
-scenes/maps/city.tscn
-scripts/player_controller.gd
-scripts/soft_loco.gd
-scripts/soft_secondary.gd
-scripts/map_collision.gd（城市 trimesh）
-scripts/room_collision.gd（房间盒体碰撞）
-scripts/map_view.gd（俯视地图相机 / 标记）
-scripts/game_root.gd（地图切换 + 按键路由 KEYMAP）
-scripts/hud.gd
-scripts/weapons/weapon_system.gd（武器状态机 / 开火 / 换弹 / 后坐 / 枪口火焰 / 手部 IK）
-scripts/weapons/weapon_def.gd（WeaponDef 资源）, arm_clips.gd（烘焙手部动作采样）, ballistics.gd（弹头飞行）, casing_system.gd（物理弹壳）, bullet_cam.gd（弹道特写）
-scripts/game_settings.gd（设置持久化，含弹道特写开关 / 概率）
-scripts/ui/weapon_wheel.gd（Q 轮盘）, weapon_ui.gd（武器菜单 + 弹药 HUD）
-scripts/tests/weapons_check.gd（武器自检，headless）
-scripts/tests/ballistics_check.gd（弹壳 / 弹道 / 毁伤 / 特写自检，headless）
-assets/weapons/<id>/（网格 .scn、贴图、剪影图标、烘焙手部动作 _arms.res、定义 .tres）, assets/weapons/shared/（枪口火焰、弹壳）
-scripts/validate_headless.gd
-scripts/room_mirror.gd
-scripts/organs/organ_rig.gd
-scripts/breast_physics.gd（乳摇弹簧）
-scripts/character_look.gd（头发 / 头皮材质）
-scripts/tests/fix_check.gd（内脏 / 头发 / 相机 / 乳摇 渲染自检）
-scripts/tests/fix_check3.gd（透视正面 / 光照 / 城市击腹+拖拽 / 第一人称跑跳 渲染自检）
-scripts/tests/fix_check4.gd（上半身高光 / 蹲姿头部朝向（镜子）/ 下蹲过渡 / 影子带头 / 城市面部 渲染自检）
-scripts/lighting_rig.gd（房间 / 城市 光照与环境）
-tools/fix_hair_skin.py（头发头皮权重修正，已烘进 GLB）
-shaders/organ.gdshader, skin_xray*.gdshader, *.gdshaderinc, fx_ring.gdshader
-assets/organs/organs_mesh.bin（gzip，2.8MB）+ organs_meta.json + 4×JPG
-tools/bake_organs.py
-scenes/ui/hud.tscn
-scenes/maps/room_mirror.tscn
-assets/characters/tifa/Tifa_Web_Skinned.glb
-assets/characters/tifa/loco-clips.json
-assets/maps/room.glb
-assets/maps/city.glb
-tools/bake_tifa_skinned.py
-```
+完整的目录与关键文件地图见 [`docs/HANDOFF.md`](docs/HANDOFF.md) 第 2 节（旧的手写目录树已过时，已删除）。入口场景 `scenes/main.tscn`，根脚本 `scripts/game_root.gd`。
 
 `.godot/` 已被 `.gitignore` 忽略，请勿提交导入缓存。
 
 ## 已知限制
 
 - 城市首次进入会为大量网格生成 trimesh，加载稍慢；树叶无碰撞。城市里走/跑速度与房间相同（网页城市里是 5.8× / 11×，未移植）。
-- 蠕动参数不保存（项目目前所有设置都不持久化）。
-- 动画为关键帧程序化驱动；已移植头发 Verlet / 眨眼 / 呼吸、腹部透视与脏器（拖拽 / 打击 / 蠕动）。拳头、刺刀、肚脐互动和网页的肠道血量变色、彭腹仍未移植。
+- 蠕动参数不保存（设置里只有部分项持久化，见 `scripts/game_settings.gd`）。
+- 动画为关键帧程序化驱动；已移植头发 Verlet / 眨眼 / 呼吸、腹部透视与脏器（拖拽 / 打击 / 蠕动）。网页的肠道血量变色、彭腹仍未移植（拳交 / 刺刀 / 肚脐互动已移植）。
 - 脏器网格是运行时从 `assets/organs/organs_mesh.bin` 读取的（非 Godot 资源）。导出预设的「要导出的非资源文件」已包含 `assets/organs/*.bin, assets/organs/*.json`，否则安卓包里没有内脏数据。重新烘焙：`/workspace/tools/blender/blender --background --python tools/bake_organs.py`。
 - 第一人称低头时胸部会挡住大部分腹部，透视效果在镜子里或第三人称更容易看到。
 - 网页的腹部软笼没有完整移植：拖拽 / 打击在着色器里做顶点位移（皮肤 + 脏器），法线不重算。
