@@ -1064,10 +1064,13 @@ func _section_sync_fingerprint(pl: Dictionary) -> String:
 		pa = float(pc.call("amount"))
 	# 0.4.45：肠蠕动时钟也进指纹（显示其他内脏时），否则肠子在断面里定格、和主视图不同步。
 	var peri := ""
+	# 0.4.46：肛门扩张也进指纹，断面跟着撑开 / 回缩。
+	if organs != null and organs.has_method("anus_open_radius"):
+		peri += "|a%.4f|%.4f|%.3f" % [float(organs.get("anus_depth")), float(organs.call("anus_open_radius")), float(organs.get("anus_mix"))]
 	if show_viscera and organs != null:
 		var pcl = organs.get("_peri_clock")
 		if pcl is Vector3:
-			peri = "|%.1f|%.1f|%.1f" % [(pcl as Vector3).x * 4.0, (pcl as Vector3).y, (pcl as Vector3).z]
+			peri += "|%.1f|%.1f|%.1f" % [(pcl as Vector3).x * 4.0, (pcl as Vector3).y, (pcl as Vector3).z]
 	return peri + "|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%s" % [
 		long_p.x, long_p.y, long_p.z, trans_p.x, trans_p.y, trans_p.z,
 		cor_p.x, cor_p.y, cor_p.z, axis.x, axis.y, axis.z,
@@ -1242,6 +1245,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		return ["drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 				"fist_bulge", "fist_lean", "fist_par",
 				"belly_follow", "belly_follow_lean", "belly_follow_par",
+				"anus_o", "anus_d", "anus_p",
 				"ab_navel", "ab_right", "ab_up", "ab_fwd"]
 	return [
 		"spec_o", "spec_d", "spec_u", "spec_m",
@@ -1259,6 +1263,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"belly_follow", "belly_follow_lean", "belly_follow_par",
 		"viscera_u", "viscera_ax", "viscera_k",
 		"rod_a", "rod_d", "rod_m",
+		"anus_o", "anus_d", "anus_p",
 		"ab_navel", "ab_right", "ab_up", "ab_fwd",
 	]
 
