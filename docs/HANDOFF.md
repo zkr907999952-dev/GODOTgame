@@ -208,3 +208,43 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **胃小弯（角切迹）有棱面**：从极近处看内壁有少量折面。
 - 请用户真机确认：室内层纹是否消失（0.4.54）、内脏黑斑是否消失（0.4.65）、小肠两侧是否收成弧（0.4.66）。
 - 已知残余：床上 24 mm 球 20° / 40° 前倾、深约 5 cm 处阴道壁可能露出球边（0.4.50）。
+
+## 11. 接手补充（2026-12-09，游戏开发助手重新克隆后核对；以本页前文为准，这里只记差异与新增）
+
+### 11.1 本机（当前这台 box）的实际路径
+- 本地仓库：`/home/box/GODOTgame`（第 1 行写的 `/workspace/projects/GODOTgame` 是另一台机器的路径，换机器要自己确认）。旧检出备份在 `/home/box/GODOTgame-backup-20261209`（含 0.4.16 前的未提交实验，别删）。
+- Godot：`/home/box/godot/Godot_v4.7.2-stable_linux.x86_64`（**没有** `/opt/godot`，`godot` 也不在 PATH；用法：`G=/home/box/godot/Godot_v4.7.2-stable_linux.x86_64; $G --headless --path . ...`）。
+- JDK：`/home/box/jdk-21`（**不是** 17；导出脚本会自动找 `/home/box/jdk-21`），Android SDK：`/home/box/android-sdk`。`/home/box/.godot-dev-env.sh` 在本机不存在，脚本里 source 它是带 `-f` 判断的，可忽略。
+- GitHub：本机 `gh` 已登录 `zkr907999952-dev`（第 4 节说 gh 没登录、PAT 在 `~/.git-credentials` 是另一台机器的情况）；`git push` 直接可用，发 Release 可用 `gh release create`，或沿用第 4 节的 API 写法。无论哪种，**不要回显任何 token / 密码**。
+- 新克隆后第一次必须 `godot --headless --path . --import`（约 45 秒，会生成被 `.gitignore` 忽略的 glTF 贴图旁文件，之后 `git status` 应保持干净）。
+
+### 11.2 阴道互动 / 手术 / 分身 / 断面图 / UI 缩放：文件地图
+| 主题 | 文件 | 说明 |
+|---|---|---|
+| 阴道互动入口 | `scripts/interact/vagina_mode.gd`、`vagina_tool.gd`、`vagina_tool_registry.gd` | 控制器按「当前受控身体」取对象（`GameRoot.vagina_mode_of(body)`），不要缓存最初那具身体（分身附身 bug 的根源，a83593e 修过） |
+| 球杆 / 扩张器 | `scripts/interact/ball_rod_tool.gd`、`scripts/surgery/speculum_tool.gd`、`speculum_mesh.gd`、`scripts/organs/insert_tools.gd` | 球杆刚性杠杆；顶宫底后整只子宫沿轴上推（上限 200 mm，9e509cb）；内外壁同步移动保持壁厚 |
+| 外阴 / 阴唇 | `scripts/body/vulva_flaps.gd`、`scripts/body/vulva/*` | 阴唇按插入物实际截面做带滞后的动态撑开；**它每帧会写 Dress 身体网格**，所以手术换网格要避让（见 11.4 的 v0426 失败） |
+| 子宫脱垂 | `scripts/body/prolapse/*`（控制器 `prolapse_controller.gd`） | 状态机 none / driven / hanging / reducing，设计见 `docs/uterine_prolapse.md` |
+| 手术扯出子宫 | `scripts/surgery/soft_organ.gd`、`hang_grab.gd`、`surgery_system.gd`、`scripts/interact/extracted_uterus_link.gd` | 悬挂阴道管从体内阴道顶端穿创口接到宫颈（61d6650、c809d51）；钢球插入联动由 `extracted_uterus_link.gd`（0.4.17）负责 |
+| 断面图 | `scripts/interact/cross_section_view.gd`、`shaders/section_*.gdshader`（含 `section_cavity.gdshader`） | 现行方案：GPU 实心切片 + 体腔着色器（ed511a3 起，0.4.16 改为按体表网格判定体腔）。`scripts/interact/section_contour_fill.gd`（CPU 轮廓填充）**当前没有任何引用，是死代码**，要用先确认再恢复 |
+| 分身 / 附身 | `scripts/possession.gd`、`scripts/clone_doll.gd` | 附身 = 把 Body / SoftLoco / OrganRig / SurgerySystem / Ragdoll 整体在 Player 与分身间换挂；血量按身份（主角 1000、分身 100）不跟身体走；描边高亮只在附身切换菜单打开时显示（0f28ea7） |
+| UI 缩放 | `scripts/game_settings.gd`（`ui_scale`，0=按平台默认：手机 80%、电脑 100%，范围 50–150%）、`scripts/hud.gd` 设置面板滑块、测试 `v0429_ui_scale_check` | 通过 Window.content_scale_factor 生效，不影响 3D 分辨率 |
+| 拉钩 | `surgery_system.gd` 的拉钩拖动、测试 `v0427_retractor_grab_check` | 拿取工具 / 互动工具 / 手术空手都能拖已放置的拉钩（25b6c81） |
+
+### 11.3 提交与发布补充（用户明确的规则，叠加在第 4、5 节上）
+- 只在 `/home/box/GODOTgame` 里改；每次提交只 `git add` 自己改的路径（多个执行者并行时**禁止** `git add -A`、禁止 stash / reset / checkout 别人的改动）；推送前 `git pull --rebase`，**永不 force-push**。
+- 不要提交：Godot 乱出的 `.uid` 噪声（但新脚本自己的 `.uid` 要提交）、`organs_mesh.pre_*.bin`、`tools/__pycache__`。
+- **只有用户明确说「打包」才打 APK 并发 Release**，一次许可只管一批；只打 arm64。安卓包名固定 `com.zkr907999952.rouchang`（不要改）。
+- Release 资产文件名 `TifaYufuSandbox-X.Y.Z-android-arm64.apk`，资产标签 `蒂法玉腹沙盒-X.Y.Z-android-arm64.apk`，Release 标题「蒂法玉腹沙盒 X.Y.Z」，正文中文。正式官方名只写「蒂法玉腹沙盒」，不要再用旧简称「玉腹模拟器」。
+- 证书 SHA-256 必须是 `1c0810c2c165f37f429e05910abf797880de2516a9d5afcc297e1b72c70cba3d`；`export_presets.cfg` 里签名密钥字段保持为空，密码只通过环境变量（`credentials.env`）传入，**绝不打印**。导出脚本带 apksigner 校验：v2 必须通过、META-INF 必须有 RSA/DSA/EC 文件、证书指纹必须一致（minSdk 24 下 `v1: false` 是正常的）。
+- 开发时不发截图验证；用无头测试，必要时 Xvfb 读回像素，但不把截图发给用户。成人内容允许。
+- Android 渲染器：现在是 Godot 默认 Mobile，不要重新加 `forward_plus` 设置，也不要重做 HUD 布局提交 d49c3c6，除非用户要求。
+- **每次更新都要同步更新文档**（本页、README 版本小节、相关 `docs/*.md`），让下一个机器人能直接接手。
+
+### 11.4 已知问题 / 老失败（2026-12-09 在 0cda22a 上实测）
+- ⚠ **`v0426_possess_independence_check` 失败 1 条**：「entering it closes B's surgery but keeps the incision」——即用户报告的「子宫扯出 / 手术后再进阴道互动，剖开的腹壁又还原了」（t106u）。原因：外阴软体每帧重写 Dress 网格，把手术换上的「去掉腹部的网格」盖回完整腹壁。旧检出备份里有未提交的修法（手术改为让 `vulva_flaps` 做 `set_body_index_filter` 过滤三角，而不换网格；`restore_body` 清除过滤；`is_body_pristine` 同步），见 `/home/box/old-checkout-uncommitted-20261209.patch`。**这是下一步该优先修的 bug。**
+- `v0452_check` 的「ball-out frame under 8 ms」是耗时断言，机器负载高时 10–12 ms 会失败，单独跑也偏慢（本机约 10.8 ms）；不是逻辑回归。
+- 第 8 节列出的老失败（v0403 / v0405 / v0411 / v0413 / v0414 / validate_headless 的 camera panel）本次未重跑；`validate_headless` 本次无 FAIL 行。
+- 本次通过：`v0465`、`v0466`、`surgery_check`、`v0427_retractor_grab`、`v0429_ui_scale`、`validate_headless`。`import` 无脚本解析错误。
+- ⚠ **安全风险（需要用户决定）**：`android/signing/credentials.env` 和 `tifa-yufu-release.keystore` 从 0.2.22（de68a30）起**被提交进了公开仓库**。第 4 节「别碰密钥」的前提其实已经不成立：仓库是 PUBLIC，任何人都能拿到签名密钥。若要换密钥，会换证书指纹，已装旧版本的用户需先卸载；这是用户的决定，机器人不要擅自轮换，也不要在文档 / 日志 / 回复里写出密码。
+- 钢球联动「钢球拉出时悬挂子宫收回体内并接上脱垂」等 t106u 其余需求，0.4.17（`extracted_uterus_link.gd`）已有一版实现，是否满足以用户真机反馈为准。
