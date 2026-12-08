@@ -626,8 +626,13 @@ func _tissue_of(kind: String, mi: MeshInstance3D) -> int:
 		return 5
 	if kind == "uterus" or kind in ADNEXA_KINDS:
 		return 4
-	if kind == "colon" or kind == "small_intestine" or kind == "bladder":
-		return 2
+	# 0.4.45：肠 / 膀胱断面各用自己的组织色（原先肌壁红和腹腔暗红底色几乎一样，断面里像没有肠子）。
+	if kind == "small_intestine":
+		return 7
+	if kind == "colon":
+		return 8
+	if kind == "bladder":
+		return 9
 	if kind == "vagina":
 		return 3
 	return 3
@@ -1057,7 +1062,13 @@ func _section_sync_fingerprint(pl: Dictionary) -> String:
 	var pa := 0.0
 	if pc and pc.has_method("amount"):
 		pa = float(pc.call("amount"))
-	return "%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%s" % [
+	# 0.4.45：肠蠕动时钟也进指纹（显示其他内脏时），否则肠子在断面里定格、和主视图不同步。
+	var peri := ""
+	if show_viscera and organs != null:
+		var pcl = organs.get("_peri_clock")
+		if pcl is Vector3:
+			peri = "|%.1f|%.1f|%.1f" % [(pcl as Vector3).x * 4.0, (pcl as Vector3).y, (pcl as Vector3).z]
+	return peri + "|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%s" % [
 		long_p.x, long_p.y, long_p.z, trans_p.x, trans_p.y, trans_p.z,
 		cor_p.x, cor_p.y, cor_p.z, axis.x, axis.y, axis.z,
 		ub.x, ub.y, ub.z, ub.w, dil.x, dil.y, dil.z, dil.w, pa, view_mode,

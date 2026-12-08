@@ -815,6 +815,13 @@ func _check_section_viscera_and_perf() -> void:
 	var vc: Dictionary = sec.call("debug_viscera_copies")
 	print("v0452 section viscera copies=%s" % str(vc))
 	_ok(vc.has("small_intestine") and vc.has("colon") and vc.has("bladder"), "section has small intestine / colon / bladder copies")
+	# 0.4.45：肠/膀胱断面不能用肌壁红(2)，否则和腹腔底色混在一起像没有肠子。
+	var tis := {}
+	for k in ["small_intestine", "colon", "bladder"]:
+		var dummy := MeshInstance3D.new()
+		tis[int(sec.call("_tissue_of", k, dummy))] = true
+		dummy.free()
+	_ok(tis.size() == 3 and not tis.has(2), "section gut/bladder use distinct tissue colors (not muscle red)")
 	var tg := sec.find_child("SectionVisceraToggle", true, false)
 	if tg == null and sec.get("_btn_viscera") != null:
 		tg = sec.get("_btn_viscera")

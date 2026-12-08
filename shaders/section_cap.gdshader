@@ -92,6 +92,10 @@ vec3 tissue_color(int id) {
 	if (id == 4) return vec3(0.84, 0.44, 0.41);
 	if (id == 5) return vec3(0.45, 0.16, 0.22);
 	if (id == 6) return vec3(0.78, 0.82, 0.86);
+	// 0.4.45：小肠 / 大肠 / 膀胱用接近主视图的组织色（原先用肌壁红，和腹腔暗红底色几乎一样，断面里看起来像没有肠子）。
+	if (id == 7) return vec3(0.95, 0.70, 0.58);
+	if (id == 8) return vec3(0.86, 0.56, 0.42);
+	if (id == 9) return vec3(0.90, 0.82, 0.80);
 	return cap_color.rgb;
 }
 
