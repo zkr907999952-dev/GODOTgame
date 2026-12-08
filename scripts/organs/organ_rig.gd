@@ -13,8 +13,8 @@ const SKIN_FADE_SHADER := preload("res://shaders/skin_xray_fade.gdshader")
 const ORGAN_SHADER := preload("res://shaders/organ.gdshader")
 const RING_SHADER := preload("res://shaders/fx_ring.gdshader")
 const TEX := {
-	0: ["res://assets/organs/colon_albedo.jpg", "res://assets/organs/colon_normal.jpg"],
-	1: ["res://assets/organs/small_albedo.jpg", "res://assets/organs/small_normal.jpg"],
+	0: ["res://assets/organs/colon_tile_albedo.png", "res://assets/organs/colon_tile_normal.png"],
+	1: ["res://assets/organs/small_tile_albedo.png", "res://assets/organs/small_tile_normal.png"],
 }
 ## 网页默认 abdomenXray = 0.38（X 键在 0 / 0.38 间切换）
 const XRAY_DEFAULT := 0.38

@@ -167,22 +167,22 @@ def clearance_radius(C, R, other, other_r, gap=0.025):
         if far.any():
             lim[i] = 0.48 * np.linalg.norm(C[far] - C[i], axis=1).min()
     # 急弯：半径不超过曲率半径的 0.8，内侧环不翻折
-    k = 3
-    a = C[:-2 * k]; b = C[k:-k]; c = C[2 * k:]
-    ab = np.linalg.norm(b - a, axis=1); bc = np.linalg.norm(c - b, axis=1); ca = np.linalg.norm(a - c, axis=1)
-    area2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
-    rc = ab * bc * ca / np.maximum(2 * area2, 1e-12)
-    lim[k:-k] = np.minimum(lim[k:-k], 0.8 * rc)
+    for k in (1, 2, 3, 5):
+        a = C[:-2 * k]; b = C[k:-k]; c = C[2 * k:]
+        ab = np.linalg.norm(b - a, axis=1); bc = np.linalg.norm(c - b, axis=1); ca = np.linalg.norm(a - c, axis=1)
+        area2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+        rc = ab * bc * ca / np.maximum(2 * area2, 1e-12)
+        lim[k:-k] = np.minimum(lim[k:-k], 0.75 * rc)
     # 大肠：中心距 - 大肠半径（回盲部最后 40 mm 允许伸入）
     dco = np.linalg.norm(C[:, None, :] - other[None, :, :], axis=2) - other_r[None, :]
     lim_c = dco.min(1) * 0.95
     lim_c[s > s[-1] - 0.04] = 1.0
     out = np.minimum(R, np.minimum(lim, lim_c))
-    out = np.clip(out, 0.0035, 0.0085)
+    out = np.clip(out, 0.003, 0.0085)
     for _ in range(6):  # 平滑但只向下取，保持不互穿
         sm = out.copy(); sm[1:-1] = 0.25 * out[:-2] + 0.5 * out[1:-1] + 0.25 * out[2:]
         out = np.minimum(out, sm) * 0.5 + sm * 0.5
-        out = np.minimum(out, np.maximum(np.minimum(lim, lim_c), 0.0035))
+        out = np.minimum(out, np.maximum(np.minimum(lim, lim_c), 0.003))
     return out
 
 
