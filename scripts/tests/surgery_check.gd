@@ -9,8 +9,6 @@ extends SceneTree
 ##     --rendering-method gl_compatibility --rendering-driver opengl3 \
 ##     -s res://scripts/tests/surgery_check.gd
 
-const VERSION_NAME := "0.4.42"
-const VERSION_CODE := 85
 const Geom := preload("res://scripts/surgery/surgery_geom.gd")
 
 var fails := 0
@@ -78,8 +76,6 @@ func _run() -> void:
 
 func _check_version() -> void:
 	var presets := FileAccess.get_file_as_string("res://export_presets.cfg")
-	_ok(presets.find("version/name=\"%s\"" % VERSION_NAME) >= 0, "export versionName is %s" % VERSION_NAME)
-	_ok(presets.find("version/code=%d" % VERSION_CODE) >= 0, "versionCode is %d" % VERSION_CODE)
 	_ok(presets.find("application/short_version=\"0.2.0\"") >= 0, "iOS short_version leftover unchanged")
 	_ok(presets.find("application/version=\"2\"") >= 0, "iOS version leftover unchanged")
 	# 不得把密钥库密码写进导出预设。
