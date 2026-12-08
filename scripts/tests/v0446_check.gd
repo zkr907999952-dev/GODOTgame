@@ -96,6 +96,14 @@ func _check_route_data(org: Node) -> void:
 		_ok(mono, "%s route along increases monotonically" % kind)
 	print("v0446 route centre: nearest-wall/r off-centre nodes=%d/%d, along mismatch max=%.3f" % [bad, tot, worst_a])
 	_ok(float(bad) / float(maxi(tot, 1)) < 0.08, "route runs through the lumen centre (%d/%d nodes near a wall)" % [bad, tot])
+	# 0.4.47：小肠加粗（半径中位数 ≈ 9.5 mm，原 4.8 mm），腹腔不再显空
+	var rs: Array = []
+	for i in n:
+		if gr.K[i] == "small_intestine":
+			rs.append(gr.R[i])
+	rs.sort()
+	var rmed: float = float(rs[rs.size() / 2]) if not rs.is_empty() else 0.0
+	_ok(rmed > 0.0085 and rmed < 0.0105, "small intestine route radius thickened (median %.1f mm)" % (rmed * 1000.0))
 	# 手术拉肠按 along 区间隐藏体内肠管：along 必须就是沿肠子的位置，隐藏才是一段连续肠管
 	_ok(worst_a < 0.04, "mesh along matches route position (hide windows follow the gut, max Δ=%.3f)" % worst_a)
 	var plen_c := float(org.call("gut_path_length", "colon"))

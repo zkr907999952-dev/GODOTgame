@@ -9,7 +9,7 @@ extends MeshInstance3D
 ## - 材质：小肠 organ 材质（无缝平铺贴图），CUSTOM0 = 沿管坐标 + 径向，与体内同一蠕动时钟。
 
 const SIDES := 10
-const RADIUS := 0.0076
+const RADIUS := 0.0085   # 0.4.47：随体内小肠加粗（0.0076 → 0.0085；静止峰值 ×1.25 ≈ 10.6 mm，两端收细到 ×0.75）
 const ITER := 6
 const GRAVITY := Vector3(0, -9.8, 0)
 const DAMP := 0.96             # 0.4.05：加阻尼（原 0.985），防抖动
