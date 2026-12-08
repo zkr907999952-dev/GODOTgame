@@ -28,6 +28,8 @@ static func apply(body: Node) -> void:
 			continue
 		if is_hair_mesh(mi):
 			_polish_hair(mi)
+			# 0.4.43 性能：头发（约 5.4 万三角、双 pass）不进阴影图；主视角渲染不变。
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif is_head_mesh(mi):
 			_tint_scalp(mi)
 		elif is_eye_mesh(mi):

@@ -990,6 +990,12 @@ func _planes() -> Dictionary:
 
 
 var _sec_tick := 0
+# 0.4.43：剖面同步缓存（同帧复用 + 脏标记）。
+var _limb_caps_cache: Array = []
+var _limb_caps_frame := -1
+var _wall_bulge_cache := {}
+var _wall_bulge_frame := -1
+var _sec_sync_fp := ""
 
 
 func _process(_delta: float) -> void:
@@ -1012,19 +1018,50 @@ func _process(_delta: float) -> void:
 	var heavy := _test_render or need_rebuild or (_sec_tick % 2 == 0)
 	if need_rebuild:
 		_rebuild_copies()
+		_sec_sync_fp = ""
 	if heavy:
-		_sync_source_meshes()
 		var pl := _planes()
-		_sync_materials(pl)
-		_set_copies_visible(true)
-		_place_cameras(pl)
-		# 相机位姿落定后再铺腹膜四边形，法线与切片一致、面向相机。
-		_sync_cavity(pl)
-		_set_live(true)
+		var fp := _section_sync_fingerprint(pl)
+		var dirty := fp != _sec_sync_fp or _test_render or need_rebuild
+		if dirty:
+			_sec_sync_fp = fp
+			_sync_source_meshes()
+			_sync_materials(pl)
+			_set_copies_visible(true)
+			_place_cameras(pl)
+			# 相机位姿落定后再铺腹膜四边形，法线与切片一致、面向相机。
+			_sync_cavity(pl)
+		_set_live(dirty or _test_render)
 	else:
 		_set_live(false)
 	_place_panel()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+
+
+func _section_sync_fingerprint(pl: Dictionary) -> String:
+	# 剖面几何 + 主视图关键变形参数；不变则跳过材质/相机重写（与主视图仍同帧，因源未变）。
+	var long_p: Vector3 = pl.get("long_p", Vector3.ZERO)
+	var trans_p: Vector3 = pl.get("trans_p", Vector3.ZERO)
+	var cor_p: Vector3 = pl.get("coronal_p", Vector3.ZERO)
+	var axis: Vector3 = pl.get("axis", Vector3.ZERO)
+	var ub := Vector4.ZERO
+	var dil := Vector4.ZERO
+	if organs != null:
+		var u = organs.get("_uter_belly")
+		if u is Vector4:
+			ub = u
+		var d = organs.get("_dilate_p")
+		if d is Vector4:
+			dil = d
+	var pc := _prolapse_ctl()
+	var pa := 0.0
+	if pc and pc.has_method("amount"):
+		pa = float(pc.call("amount"))
+	return "%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%s" % [
+		long_p.x, long_p.y, long_p.z, trans_p.x, trans_p.y, trans_p.z,
+		cor_p.x, cor_p.y, cor_p.z, axis.x, axis.y, axis.z,
+		ub.x, ub.y, ub.z, ub.w, dil.x, dil.y, dil.z, dil.w, pa, view_mode,
+	]
 
 
 func _copies_alive() -> bool:
@@ -1230,9 +1267,14 @@ func _mat_vec2(mat: ShaderMaterial, key: String) -> Vector2:
 
 
 func _canonical_wall_bulge() -> Dictionary:
+	var f := Engine.get_process_frames()
+	if f == _wall_bulge_frame and not _wall_bulge_cache.is_empty():
+		return _wall_bulge_cache
 	# 主视图腹壁鼓包：子宫顶起写在 organ_rig._uter_belly / _skin_mats，拳交写在 fist_bulge_params。
 	var out := {"bulge": Vector4.ZERO, "lean": Vector2.ZERO, "par": Vector4(1.4, 0.70, 0.7, 1.0)}
 	if organs == null:
+		_wall_bulge_frame = f
+		_wall_bulge_cache = out
 		return out
 	var ub = organs.get("_uter_belly")
 	if ub is Vector4 and (ub as Vector4).w > 0.5 and (ub as Vector4).z > 0.0:
@@ -1243,6 +1285,8 @@ func _canonical_wall_bulge() -> Dictionary:
 		var pr = organs.get("_uter_belly_par")
 		if pr is Vector4 and pr != Vector4.ZERO:
 			out["par"] = pr
+		_wall_bulge_frame = Engine.get_process_frames()
+		_wall_bulge_cache = out
 		return out
 	var tools = organs.get("tools")
 	if tools and bool(tools.get("fist_enabled")) and tools.has_method("fist_bulge_params"):
@@ -1252,6 +1296,8 @@ func _canonical_wall_bulge() -> Dictionary:
 			if (fb as Array).size() > 1 and (fb as Array)[1] is Vector2:
 				out["lean"] = (fb as Array)[1]
 			out["par"] = Vector4(float(tools.get("fist_bulge")), float(tools.get("fist_spread")), float(tools.get("fist_rise")), float(tools.get("fist_lever")))
+			_wall_bulge_frame = Engine.get_process_frames()
+			_wall_bulge_cache = out
 			return out
 	var mats = organs.get("_skin_mats")
 	if mats is Array:
@@ -1265,7 +1311,11 @@ func _canonical_wall_bulge() -> Dictionary:
 				var p := _mat_vec4(m as ShaderMaterial, "fist_par")
 				if p != Vector4.ZERO:
 					out["par"] = p
+				_wall_bulge_frame = Engine.get_process_frames()
+				_wall_bulge_cache = out
 				return out
+	_wall_bulge_frame = Engine.get_process_frames()
+	_wall_bulge_cache = out
 	return out
 
 
@@ -1732,10 +1782,19 @@ func _is_excluded_skin(mi: MeshInstance3D) -> bool:
 	return false
 
 
+func _limb_capsules_cached() -> Array:
+	var f := Engine.get_process_frames()
+	if f == _limb_caps_frame:
+		return _limb_caps_cache
+	_limb_caps_frame = f
+	_limb_caps_cache = organs.call("limb_exclusion_capsules_world") if organs and organs.has_method("limb_exclusion_capsules_world") else []
+	return _limb_caps_cache
+
+
 func _write_limb_exclusion(cut: ShaderMaterial, cap: ShaderMaterial, rec: Dictionary) -> void:
 	if str(rec.get("kind", "")) != "skin" and str(rec.get("kind", "")) != "skinfill":
 		return
-	var caps: Array = organs.call("limb_exclusion_capsules_world") if organs and organs.has_method("limb_exclusion_capsules_world") else []
+	var caps: Array = _limb_capsules_cached()
 	var n := mini(caps.size(), 8)
 	var a := PackedVector3Array()
 	var b := PackedVector3Array()

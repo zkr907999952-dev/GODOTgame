@@ -10,6 +10,8 @@ const ENTER_RADIUS := 2.6
 const MODEL_PATH := "res://assets/vehicles/exam_bed/exam_bed.glb"
 const RAW_SIZE := Vector3(27.43, 50.476, 58.818)
 const TARGET_LENGTH := 1.72
+## 0.4.43：凸包预烘焙（scripts/vehicles/bake_hulls.gd 生成）。缺文件时回退运行时计算。
+const BAKED_HULLS_PATH := "res://assets/vehicles/collision/exam_bed_hulls.res"
 
 signal occupied_changed(on: bool)
 
@@ -35,6 +37,8 @@ var half_w: float = 0.47
 var height: float = 1.7
 var _armrest_geom: Dictionary = {}
 var _stirrup_geom: Dictionary = {}
+## 烘焙脚本置 false 以强制重新计算。
+var use_baked_hulls: bool = true
 
 
 func _ready() -> void:
@@ -159,7 +163,7 @@ func _build_collision() -> void:
 	# Accurate static collision: convex hulls of compact parts, plus solid
 	# support boxes so the character is held on the seat / backrest.
 	# No concave trimesh (keeps tests and Jolt behaviour simple).
-	var added := VehicleCommon.add_convexes_from_visual(self, wrap, "", 0.04, 2.4)
+	var added := VehicleCommon.add_convexes_from_visual(self, wrap, "", 0.04, 2.4, _baked_hull_points())
 	var seat := seat_local()
 	VehicleCommon.add_box_shape(self, "seat_support", Vector3(0.0, seat.y * 0.5, seat.z), Vector3(0.55, maxf(seat.y, 0.12), 0.32))
 	var head := head_local()
@@ -173,6 +177,18 @@ func _build_collision() -> void:
 	VehicleCommon.add_box_shape(self, "base", Vector3(0.0, 0.22, 0.15), Vector3(0.55, 0.44, 0.8))
 	if added < 1:
 		push_warning("ExamBed: no convex hulls from meshes, using support boxes only")
+
+
+func _baked_hull_points() -> Dictionary:
+	var out := {}
+	if not use_baked_hulls or not ResourceLoader.exists(BAKED_HULLS_PATH):
+		return out
+	var baked = load(BAKED_HULLS_PATH)
+	if baked == null or not (baked is BakedHulls):
+		return out
+	for i in mini(baked.hull_names.size(), baked.hull_points.size()):
+		out[str(baked.hull_names[i])] = baked.hull_points[i]
+	return out
 
 
 func seat_local() -> Vector3:

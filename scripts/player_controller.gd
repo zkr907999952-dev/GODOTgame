@@ -2018,6 +2018,9 @@ func debug_head_shadow_state() -> Dictionary:
 		var m := mi as MeshInstance3D
 		if m == null or not _fp_should_hide_mesh(m) or m.name.ends_with("_ShadowProxy"):
 			continue
+		# 0.4.43：头发按设计不投影（性能），不计入。
+		if CharacterLookScript.is_hair_mesh(m):
+			continue
 		heads += 1
 		var ok := m.visible and m.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and (m.layers & _camera.cull_mask) != 0
 		if not ok:

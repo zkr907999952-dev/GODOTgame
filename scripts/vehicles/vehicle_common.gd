@@ -532,8 +532,23 @@ static func add_mesh_convex(body: CollisionObject3D, mi: MeshInstance3D, name: S
 	return cs
 
 
-static func add_convexes_from_visual(body: CollisionObject3D, root: Node, exclude_re: String = "", min_size: float = 0.04, max_extent: float = 0.0) -> int:
+static func _add_baked_convex(body: CollisionObject3D, mi: MeshInstance3D, name: String, pts: PackedVector3Array) -> CollisionShape3D:
+	if pts.is_empty():
+		return null
+	var poly := ConvexPolygonShape3D.new()
+	poly.points = pts
+	var cs := CollisionShape3D.new()
+	cs.name = name
+	cs.shape = poly
+	body.add_child(cs)
+	cs.global_transform = mi.global_transform
+	return cs
+
+
+static func add_convexes_from_visual(body: CollisionObject3D, root: Node, exclude_re: String = "", min_size: float = 0.04, max_extent: float = 0.0, baked_points: Dictionary = {}) -> int:
 	## Per-mesh convex hulls. Never a concave trimesh. Skips wheel-like meshes.
+	## 0.4.43：baked_points（hull 名 -> 预烘焙点集，空数组 = 该网格不出 hull）命中时直接用，
+	## 与运行时 create_convex_shape(true, true) 的结果逐点相同，省掉启动时的凸包计算。
 	var n := 0
 	var i := 0
 	for mi in mesh_instances(root):
@@ -553,7 +568,12 @@ static func add_convexes_from_visual(body: CollisionObject3D, root: Node, exclud
 			continue
 		if max_extent > 0.0 and maxf(ext.x, maxf(ext.y, ext.z)) > max_extent:
 			continue
-		var cs := add_mesh_convex(body, mi, "hull_%d_%s" % [i, mi.name])
+		var hull_name := "hull_%d_%s" % [i, mi.name]
+		var cs: CollisionShape3D = null
+		if baked_points.has(hull_name):
+			cs = _add_baked_convex(body, mi, hull_name, baked_points[hull_name])
+		else:
+			cs = add_mesh_convex(body, mi, hull_name)
 		i += 1
 		if cs:
 			n += 1
