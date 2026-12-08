@@ -86,6 +86,7 @@ func build(route) -> bool:
 			name_count[base_name] = idx
 			var rec := {
 				"id": segs.size(), "name": "%s%d" % [base_name, idx], "kind": kind, "route_seg": sg2, "index": idx,
+				"group": "duodenum" if str(sg2).begins_with("duodenum") else kind,
 				"s0": a0, "s1": a1,
 				"along0": _along_at(route, a0), "along1": _along_at(route, a1),
 				"hp": HP_MAX, "pressure": 0.0, "ruptured": false, "perforated": false, "content": CONTENT_EMPTY, "extra": {},
@@ -113,6 +114,23 @@ func count(kind: String = "") -> int:
 		if r["kind"] == kind:
 			c += 1
 	return c
+
+
+## 矩阵分组：duodenum（十二指肠）/ small_intestine（空肠、回肠、回盲部）/ colon（大肠）
+func count_group(group: String) -> int:
+	var c := 0
+	for r in segs:
+		if r["group"] == group:
+			c += 1
+	return c
+
+
+func ids_group(group: String) -> Array:
+	var out: Array = []
+	for r in segs:
+		if r["group"] == group:
+			out.append(int(r["id"]))
+	return out
 
 
 func ids(kind: String = "") -> Array:

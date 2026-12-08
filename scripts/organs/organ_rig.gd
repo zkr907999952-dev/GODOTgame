@@ -5802,6 +5802,50 @@ func gut_along_near_uncached(kind: String, world_pt: Vector3) -> float:
 	return clampf(best_a, 0.0, 1.0)
 
 
+## 0.4.51 肠段高亮（along 区间 + shader uniform，不重建网格）：kind = small_intestine / colon。
+var _gut_hl := {}
+
+
+func set_gut_highlight(kind: String, along_lo: float, along_hi: float) -> void:
+	_gut_hl = {"kind": kind, "lo": minf(along_lo, along_hi), "hi": maxf(along_lo, along_hi)}
+	_push_gut_hl()
+
+
+func clear_gut_highlight() -> void:
+	if _gut_hl.is_empty():
+		return
+	_gut_hl = {}
+	_push_gut_hl()
+
+
+func gut_highlight_state() -> Dictionary:
+	return _gut_hl
+
+
+func _push_gut_hl() -> void:
+	var kind_hl := str(_gut_hl.get("kind", ""))
+	var v := Vector4.ZERO
+	if not _gut_hl.is_empty():
+		v = Vector4(float(_gut_hl["lo"]), float(_gut_hl["hi"]), 1.0, 0.0)
+	var done := {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		if kind == "colon" or kind == "small_intestine":
+			mat.set_shader_parameter("gut_hl", v if kind == kind_hl else Vector4.ZERO)
+			done[mat] = true
+	# 悬挂肠绳共用的小肠材质（可能是副本）：按贴图名判断小肠 / 大肠
+	for m in _organ_mats:
+		var sm := m as ShaderMaterial
+		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
+			continue
+		var tex = sm.get_shader_parameter("albedo_tex")
+		var is_small := tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0
+		sm.set_shader_parameter("gut_hl", v if ((kind_hl == "small_intestine") == is_small) else Vector4.ZERO)
+
+
 func _apply_gut_eat() -> void:
 	var empty := PackedVector4Array()
 	empty.resize(4)

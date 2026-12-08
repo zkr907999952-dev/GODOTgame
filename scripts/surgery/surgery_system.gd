@@ -5091,6 +5091,14 @@ func _update_gut_pull_fx() -> void:
 			hang.append({"kind": kind, "along": along, "rope": rope})
 		rope.set("route_color", col)
 		rope.set("route_show", show)
+		# 0.4.51：矩阵点选的肠段与本绳扯出的区间重叠 → 体外环一起亮
+		var hl_on := false
+		if _organs.has_method("gut_highlight_state"):
+			var hs: Dictionary = _organs.call("gut_highlight_state")
+			if not hs.is_empty() and str(hs.get("kind", "")) == kind:
+				var iv_h: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(along, along)
+				hl_on = float(hs["lo"]) <= iv_h.y + 1e-4 and float(hs["hi"]) >= iv_h.x - 1e-4
+		rope.set("highlight", hl_on)
 		if chosen.is_empty() and kind == "small_intestine":
 			chosen = g
 	if gr != null and bool(gr.ok):

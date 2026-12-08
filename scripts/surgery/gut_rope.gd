@@ -112,6 +112,13 @@ var _shrink_side := 0
 var last_max_stretch := 1.0
 ## 0.4.47：体外悬挂的肠袢并入肠道路线——透视显示路线时，沿绳画一条与体内路线同样细的彩色线，
 ## 起点在创口处，和体内被扯直的路线连成一条。
+## 0.4.51：肠段矩阵点选高亮：本绳对应的体内肠段被选中时，绳的顶点色 g = 0（着色器据此高亮，不看 along）。
+var highlight := false:
+	set(v):
+		if highlight != v:
+			highlight = v
+			_asleep = false
+
 var route_show := false:
 	set(v):
 		if v != route_show:
@@ -781,6 +788,10 @@ func _build_mesh() -> void:
 	arrays[Mesh.ARRAY_TANGENT] = tans
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_CUSTOM0] = cust
+	var cols := PackedColorArray()
+	cols.resize(verts.size())
+	cols.fill(Color(1.0, 0.0 if highlight else 1.0, 0.0, 1.0))
+	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)

@@ -28,11 +28,22 @@ varying float v_eat;
 varying float v_phys_hide;
 varying float v_deform;
 varying float v_smooth_n;
+// 0.4.51 肠段高亮：gut_hl = (along 下界, 上界, 强度, 0)；体内网格按 CUSTOM0.x 判断，悬挂肠绳（顶点色 b = 0）按顶点色 g。
+uniform vec4 gut_hl = vec4(0.0);
+varying float v_hl;
 
 void vertex() {
 	v_eat = 0.0;
 	v_phys_hide = 0.0;
 	v_smooth_n = 0.0;
+	v_hl = 0.0;
+	if (is_gut && gut_hl.z > 0.0) {
+		if (COLOR.b < 0.5) {
+			v_hl = COLOR.g < 0.5 ? 1.0 : 0.0;
+		} else {
+			v_hl = step(gut_hl.x, CUSTOM0.x) * step(CUSTOM0.x, gut_hl.y);
+		}
+	}
 	float eat0 = 0.0;
 	VERTEX = organ_pre_vertex_ax(VERTEX, CUSTOM0, is_gut ? cross(NORMAL, TANGENT) : vec3(0.0), eat0);
 	v_eat = eat0;
@@ -152,6 +163,9 @@ void fragment() {
 		c = mix(c, c * vec3(0.78, 0.48, 0.50), veins * clamp(vessel_amp, 0.0, 1.0));
 	}
 	if (!FRONT_FACING) c *= 0.55;
+	if (v_hl > 0.5) {
+		c = mix(c, vec3(1.0, 0.86, 0.22), 0.5 * clamp(gut_hl.z, 0.0, 1.0));
+	}
 	ALBEDO = c;
 	METALLIC = 0.0;
 	// Mobile 渲染器没有清漆层和皮下散射：写了那些内置输出会导致整段 shader 在真机上编译失败，
@@ -160,4 +174,7 @@ void fragment() {
 	SPECULAR = 0.55;
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	EMISSION = c * (fres * 0.06 + wet * 0.035);
+	if (v_hl > 0.5) {
+		EMISSION += vec3(1.0, 0.75, 0.12) * 0.42 * clamp(gut_hl.z, 0.0, 1.0);
+	}
 }

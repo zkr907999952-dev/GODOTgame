@@ -140,7 +140,10 @@ func _check_panel(org: Node, gs) -> void:
 	_ok(gsm != null and gco != null and gsm != gco, "small and large intestine have separate grids")
 	if gsm == null or gco == null:
 		return
-	_ok(gsm.get_child_count() == gs.count("small_intestine") and gco.get_child_count() == gs.count("colon"), "one square per segment (%d + %d)" % [gsm.get_child_count(), gco.get_child_count()])
+	var gdu := hud.find_child("GutSegGridDuo", true, false) as GridContainer
+	_ok(gdu != null and gdu != gsm and gdu.get_child_count() == gs.count_group("duodenum") and gdu.get_child_count() >= 4, "duodenum has its own group (%d squares)" % (gdu.get_child_count() if gdu else -1))
+	_ok(gsm.get_child_count() == gs.count_group("small_intestine") and gco.get_child_count() == gs.count("colon"), "one square per segment (%d + %d)" % [gsm.get_child_count(), gco.get_child_count()])
+	_ok(gdu != null and gdu.get_child_count() + gsm.get_child_count() == gs.count("small_intestine"), "duodenum + jejunum/ileum groups add up to the whole small intestine")
 	_ok(gsm.columns >= 3 and gco.columns >= 3, "squares are laid out as a matrix (%d / %d columns)" % [gsm.columns, gco.columns])
 	var id: int = gs.id_of("回肠2")
 	var cell := hud.find_child("Seg_%d" % id, true, false) as Button

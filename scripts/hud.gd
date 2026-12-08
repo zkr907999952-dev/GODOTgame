@@ -1954,6 +1954,8 @@ func _build_interact_panel() -> PanelContainer:
 const GutSegCols := 4
 var _gut_seg_toggle: CheckButton
 var _gut_seg_panel: VBoxContainer
+var _gut_seg_grid_duo: GridContainer
+var _gut_seg_sel := -1
 var _gut_seg_grid_small: GridContainer
 var _gut_seg_grid_colon: GridContainer
 var _gut_seg_info: Label
@@ -1974,8 +1976,19 @@ func _build_gut_seg_box(v: VBoxContainer) -> void:
 	_gut_seg_panel.visible = false
 	_gut_seg_panel.add_theme_constant_override("separation", 4)
 	v.add_child(_gut_seg_panel)
+	var l0 := Label.new()
+	l0.text = "十二指肠（球部 → 升部）"
+	l0.add_theme_font_size_override("font_size", 13)
+	l0.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_gut_seg_panel.add_child(l0)
+	_gut_seg_grid_duo = GridContainer.new()
+	_gut_seg_grid_duo.name = "GutSegGridDuo"
+	_gut_seg_grid_duo.columns = GutSegCols
+	_gut_seg_grid_duo.add_theme_constant_override("h_separation", 3)
+	_gut_seg_grid_duo.add_theme_constant_override("v_separation", 3)
+	_gut_seg_panel.add_child(_gut_seg_grid_duo)
 	var l1 := Label.new()
-	l1.text = "小肠（入口 → 回盲部）"
+	l1.text = "小肠（空肠 → 回肠 → 回盲部）"
 	l1.add_theme_font_size_override("font_size", 13)
 	l1.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
 	_gut_seg_panel.add_child(l1)
@@ -2012,13 +2025,16 @@ func _on_gut_seg_toggled(on: bool) -> void:
 	_gut_seg_panel.visible = on
 	if on:
 		_rebuild_gut_seg_cells()
-	elif _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
+	else:
+		_gut_seg_select(-1)
+	if not on and _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
 		_gut_seg_src.changed.disconnect(_on_gut_seg_changed)
 		_gut_seg_src = null
 
 
 func _rebuild_gut_seg_cells() -> void:
-	for g in [_gut_seg_grid_small, _gut_seg_grid_colon]:
+	_gut_seg_select(-1)
+	for g in [_gut_seg_grid_duo, _gut_seg_grid_small, _gut_seg_grid_colon]:
 		for c in (g as Node).get_children():
 			(g as Node).remove_child(c)
 			c.queue_free()
@@ -2046,7 +2062,7 @@ func _rebuild_gut_seg_cells() -> void:
 		b.add_theme_color_override("font_pressed_color", Color(0, 0, 0))
 		b.tooltip_text = str(r["name"])
 		b.pressed.connect(_on_gut_seg_pressed.bind(id))
-		(_gut_seg_grid_small if r["kind"] == "small_intestine" else _gut_seg_grid_colon).add_child(b)
+		(_gut_seg_grid_duo if r["group"] == "duodenum" else (_gut_seg_grid_small if r["group"] == "small_intestine" else _gut_seg_grid_colon)).add_child(b)
 		_gut_seg_cells[id] = b
 		_paint_gut_seg_cell(id)
 
@@ -2060,8 +2076,9 @@ func _paint_gut_seg_cell(id: int) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = col
 	sb.set_corner_radius_all(4)
-	sb.set_border_width_all(2 if (r["ruptured"] or r["perforated"]) else 1)
-	sb.border_color = Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0)
+	var sel := id == _gut_seg_sel
+	sb.set_border_width_all(3 if sel else (2 if (r["ruptured"] or r["perforated"]) else 1))
+	sb.border_color = Color(1.0, 0.95, 0.3) if sel else (Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0))
 	b.add_theme_stylebox_override("normal", sb)
 	var hv := sb.duplicate() as StyleBoxFlat
 	hv.bg_color = col.lightened(0.18)
@@ -2085,6 +2102,26 @@ func _on_gut_seg_changed(id: int) -> void:
 func _on_gut_seg_pressed(id: int) -> void:
 	if _gut_seg_src != null and _gut_seg_info != null:
 		_gut_seg_info.text = _gut_seg_src.describe(id)
+	# 0.4.51：点方块 → 模型上对应肠段高亮（along 区间 + shader uniform）；再点同一块 / 点别的块取消 / 切换
+	_gut_seg_select(-1 if id == _gut_seg_sel else id)
+
+
+func _gut_seg_select(id: int) -> void:
+	var prev := _gut_seg_sel
+	_gut_seg_sel = id
+	var o := _target_org()
+	if id < 0 or _gut_seg_src == null:
+		_gut_seg_sel = -1
+		if o and o.has_method("clear_gut_highlight"):
+			o.call("clear_gut_highlight")
+	else:
+		var r: Dictionary = _gut_seg_src.record(id)
+		if o and o.has_method("set_gut_highlight") and not r.is_empty():
+			o.call("set_gut_highlight", str(r["kind"]), float(r["along0"]), float(r["along1"]))
+	if prev >= 0:
+		_paint_gut_seg_cell(prev)
+	if _gut_seg_sel >= 0:
+		_paint_gut_seg_cell(_gut_seg_sel)
 
 
 ## 当前互动目标的 OrganRig（最近点过的本体 / 分身）；参数类设置一律写本体（分身每帧同步）。
@@ -2835,8 +2872,24 @@ func _org() -> Node:
 	return null
 
 
-func _on_chrome_xray(on: bool) -> void:
-	_on_xray_toggled(on)
+func _on_chrome_xray(_on: bool) -> void:
+	# 0.4.51：三态循环（透视无路径 → 透视有路径 → 不透视）
+	var g := _game()
+	if g and g.has_method("cycle_xray_mode"):
+		g.call("cycle_xray_mode")
+	else:
+		_on_xray_toggled(_on)
+	_sync_xray_chrome()
+
+
+## 外部（game_root）改了透视 / 路径状态后同步所有相关 UI。
+func sync_xray_ui() -> void:
+	var o := _org()
+	if o:
+		if _chk_xray:
+			_chk_xray.set_pressed_no_signal(bool(o.get("xray_enabled")))
+		if _chk_gut_route:
+			_chk_gut_route.set_pressed_no_signal(bool(o.get("gut_route_enabled")))
 	_sync_xray_chrome()
 
 
@@ -2849,12 +2902,22 @@ func _sync_xray_chrome() -> void:
 		on = bool(o.get("xray_enabled"))
 	_btn_xray.set_pressed_no_signal(on)
 	_style_button(_btn_xray, on)
+	# 三态文字：透视 / 透视+路径 / 透视关
+	var route := on and o != null and bool(o.get("gut_route_enabled"))
+	_btn_xray.text = ("透视+路径" if route else "透视") if on else "透视关"
 
 
 func _on_gut_route_toggled(on: bool) -> void:
-	var o := _org()
-	if o and o.has_method("set_gut_route_enabled"):
-		o.call("set_gut_route_enabled", on)
+	var g := _game()
+	if g and g.has_method("all_organ_rigs"):
+		for r in g.call("all_organ_rigs"):
+			if r and r.has_method("set_gut_route_enabled"):
+				r.call("set_gut_route_enabled", on)
+	else:
+		var o := _org()
+		if o and o.has_method("set_gut_route_enabled"):
+			o.call("set_gut_route_enabled", on)
+	_sync_xray_chrome()
 
 
 func _on_xray_toggled(on: bool) -> void:

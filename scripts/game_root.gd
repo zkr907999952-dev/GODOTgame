@@ -293,7 +293,7 @@ func run_action(action: String, key: int = 0) -> void:
 		"hide_ui":
 			_hud.call("toggle_ui_hidden")
 		"xray":
-			toggle_xray()
+			cycle_xray_mode()
 		"breath":
 			var sec: RefCounted = _player.call("get_secondary")
 			if sec:
@@ -652,6 +652,36 @@ func apply_show_organs(on: bool) -> void:
 	for o in all_organ_rigs():
 		if o and o.has_method("set_show_organs"):
 			o.call("set_show_organs", on)
+
+
+## 0.4.51：X 键 / 透视按钮三态循环：0 透视·不显示肠道路径 → 1 透视·显示路径 → 2 不透视·不显示路径 → 0 …
+## 状态由 xray_enabled + gut_route_enabled 推出（设置里的「腹部透视」和「透视显示肠道路线」开关随之同步）。
+func xray_mode_of(org: Node) -> int:
+	if org == null or not bool(org.get("xray_enabled")):
+		return 2
+	return 1 if bool(org.get("gut_route_enabled")) else 0
+
+
+func apply_xray_mode(mode: int) -> void:
+	mode = posmod(mode, 3)
+	var on := mode != 2
+	for o in all_organ_rigs():
+		if o and o.has_method("set_xray_enabled"):
+			o.call("set_xray_enabled", on)
+		if o and o.has_method("set_gut_route_enabled") and mode != 2:
+			o.call("set_gut_route_enabled", mode == 1)
+	if _hud and _hud.has_method("sync_xray_ui"):
+		_hud.call("sync_xray_ui")
+
+
+func cycle_xray_mode() -> void:
+	var org: Node = _player.call("get_organs") if _player and _player.has_method("get_organs") else null
+	if org == null:
+		return
+	apply_xray_mode(xray_mode_of(org) + 1)
+	apply_xray_amount(float(org.get("xray_amount")))
+	if org.get("show_organs") != null:
+		apply_show_organs(bool(org.get("show_organs")))
 
 
 func toggle_xray() -> void:
