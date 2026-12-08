@@ -100,7 +100,10 @@ func _run() -> void:
 		if str(gr.K[i]) == "colon":
 			col.append(gr.P[i]); colr.append(float(gr.R[i]))
 	var cpen := 0.0
+	# 0.4.66：回盲→升结肠接缝已补路线点，末端几厘米与升结肠起点本就相接，不算穿模。
 	for i in ic:
+		if acc[i] > acc[maxi(ic - 1, 0)] - 0.04:
+			continue
 		for j in col.size():
 			cpen = maxf(cpen, Rr[i] + colr[j] - P[i].distance_to(col[j]))
 	_ok(cpen <= 0.0005, "SI does not cut into colon (max %.2f mm)" % (cpen * 1000.0))
