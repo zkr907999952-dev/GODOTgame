@@ -129,9 +129,6 @@ func _run() -> void:
 	await _frames(20)
 	player = main.get_node("Player")
 	var org: Node = player.call("get_organs")
-	# 0.4.63 迁来：真机关法线贴图；扯肠曲线保持收紧
-	var Curve = load("res://scripts/organs/gut_pull_curve.gd")
-	_ok(float(Curve.MULT) <= 1.6 and float(Curve.LT_MAX) <= 0.16, "pull curve tight (MULT %.2f LT_MAX %.2f)" % [float(Curve.MULT), float(Curve.LT_MAX)])
 	var checked := 0
 	for mi in org.get("organ_meshes"):
 		if mi == null:

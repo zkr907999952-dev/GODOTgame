@@ -5535,20 +5535,10 @@ func set_gut_eaten(kind: String, windows: Array) -> void:
 	_apply_gut_eat()
 
 
-## 0.4.47 手术钳拉小肠：体内肠管被扯向创口（着色器 gut_pull*）。p 为空 = 关闭。
-## 0.4.62：位移曲线改为 CPU 上的平滑 Bezier（gut_pull_curve.gd），按 16 点位置 + 切线表上传，着色器 Hermite 取值。
-## p: lo / hi = 隐藏窗口两侧的 along 起点（<0 / >1 表示该侧不处理），strength，
-##    a_m / a_p = 两侧锚点（世界），d_m / d_p = 两侧初始拉出方向（世界单位向量）。
-## 状态额外含：tail_m / tail_p（受影响的 along 长度）、curve_m / curve_p（曲线表，世界坐标，见 GutPullCurve.build）。
-const GutPullCurveScript := preload("res://scripts/organs/gut_pull_curve.gd")
+## 0.4.47 手术钳拉小肠：体内肠管被扯直（着色器 gut_pull*）。p 为空 = 关闭。
+## p: lo / hi = 隐藏窗口两侧的 along 起点（<0 / >1 表示该侧不处理），tail = 直线段长度（along），strength，plen（m / along），
+##    a_m / a_p = 两侧锚点（世界），d_m / d_p = 两侧拉直方向（世界单位向量）。
 var _gut_pull_state: Dictionary = {}
-var _gut_pull_prev := {"m": {}, "p": {}}
-
-
-func _gut_pull_zero_tab() -> PackedVector4Array:
-	var z := PackedVector4Array()
-	z.resize(GutPullCurveScript.N)
-	return z
 
 
 func set_gut_pull(p: Dictionary) -> void:
@@ -5562,66 +5552,22 @@ func set_gut_pull(p: Dictionary) -> void:
 	var v0 := Vector4(0.0, 0.0, 0.0, 0.0)
 	var vam := Vector4(0.0, 0.0, 0.0, 0.0)
 	var vap := Vector4(0.0, 0.0, 0.0, 0.0)
-	var qm := _gut_pull_zero_tab()
-	var tm := _gut_pull_zero_tab()
-	var qp := _gut_pull_zero_tab()
-	var tp := _gut_pull_zero_tab()
-	var st: Dictionary = {}
+	var vdm := Vector4(0.0, 1.0, 0.0, 0.0)
+	var vdp := Vector4(0.0, 1.0, 0.0, 0.0)
 	if on:
-		var gr = _gut_route
-		var ls := 1.0
-		if gr != null and bool(gr.ok):
-			ls = GutPullCurveScript.route_len(gr, "small_intestine")
-		var dt := float(p["dt"]) if p.has("dt") else get_process_delta_time()
-		var fr := Engine.get_process_frames()
-		var lo := float(p["lo"])
-		var hi := float(p["hi"])
-		var cm: Dictionary = {}
-		var cp: Dictionary = {}
-		if gr != null and bool(gr.ok):
-			if lo >= 0.0:
-				cm = GutPullCurveScript.build(gr, "small_intestine", ls, p["a_m"], p["d_m"], -1, lo, _gut_pull_prev["m"], dt, fr)
-			if hi <= 1.0:
-				cp = GutPullCurveScript.build(gr, "small_intestine", ls, p["a_p"], p["d_p"], 1, hi, _gut_pull_prev["p"], dt, fr)
-		_gut_pull_prev = {"m": cm, "p": cp}
-		var lo_e := lo if not cm.is_empty() else -1.0
-		var hi_e := hi if not cp.is_empty() else 2.0
-		var tail_m := float(cm["tail"]) if not cm.is_empty() else 0.0
-		var tail_p := float(cp["tail"]) if not cp.is_empty() else 0.0
-		v0 = Vector4(lo_e, hi_e, maxf(tail_m, tail_p), float(p["strength"]))
+		var plen := float(p.get("plen", 1.0))
+		v0 = Vector4(float(p["lo"]), float(p["hi"]), float(p["tail"]), float(p["strength"]))
 		var am: Vector3 = xf * (p["a_m"] as Vector3)
 		var ap: Vector3 = xf * (p["a_p"] as Vector3)
-		vam = Vector4(am.x, am.y, am.z, maxf(tail_m, 1e-4))
-		vap = Vector4(ap.x, ap.y, ap.z, maxf(tail_p, 1e-4))
-		for side in 2:
-			var c: Dictionary = cm if side == 0 else cp
-			if c.is_empty():
-				continue
-			var qa := PackedVector4Array()
-			var ta := PackedVector4Array()
-			var cpos: PackedVector3Array = c["pos"]
-			var ctan: PackedVector3Array = c["tan"]
-			for i in cpos.size():
-				var lp: Vector3 = xf * cpos[i]
-				var lt: Vector3 = (xf.basis * ctan[i]).normalized()
-				qa.append(Vector4(lp.x, lp.y, lp.z, 0.0))
-				ta.append(Vector4(lt.x, lt.y, lt.z, 0.0))
-			if side == 0:
-				qm = qa
-				tm = ta
-			else:
-				qp = qa
-				tp = ta
-		st = p.duplicate()
-		st["tail_m"] = tail_m
-		st["tail_p"] = tail_p
-		st["tail"] = maxf(tail_m, tail_p)
-		st["curve_m"] = cm
-		st["curve_p"] = cp
-		st["ls"] = ls
+		var dm: Vector3 = (xf.basis * (p["d_m"] as Vector3)).normalized()
+		var dp: Vector3 = (xf.basis * (p["d_p"] as Vector3)).normalized()
+		vam = Vector4(am.x, am.y, am.z, plen)
+		vap = Vector4(ap.x, ap.y, ap.z, plen)
+		vdm = Vector4(dm.x, dm.y, dm.z, 0.0)
+		vdp = Vector4(dp.x, dp.y, dp.z, 0.0)
+		_gut_pull_state = p.duplicate()
 	else:
-		_gut_pull_prev = {"m": {}, "p": {}}
-	_gut_pull_state = st
+		_gut_pull_state = {}
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null or str(mi.get_meta("organ_kind", "")) != "small_intestine":
@@ -5629,10 +5575,8 @@ func set_gut_pull(p: Dictionary) -> void:
 		mat.set_shader_parameter("gut_pull0", v0)
 		mat.set_shader_parameter("gut_pull_am", vam)
 		mat.set_shader_parameter("gut_pull_ap", vap)
-		mat.set_shader_parameter("gut_pull_qm", qm)
-		mat.set_shader_parameter("gut_pull_tm", tm)
-		mat.set_shader_parameter("gut_pull_qp", qp)
-		mat.set_shader_parameter("gut_pull_tp", tp)
+		mat.set_shader_parameter("gut_pull_dm", vdm)
+		mat.set_shader_parameter("gut_pull_dp", vdp)
 
 
 func gut_pull_state() -> Dictionary:

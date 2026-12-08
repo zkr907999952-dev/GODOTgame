@@ -5069,7 +5069,8 @@ const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len（= 夹住时
 const GUT_PULL_STRAIGHT_FULL := 0.08     # 0.4.53：扯直强度满的 fed_len（0.15 → 0.08：体内断端更快贴到创口，接上体外肠段）
 const GUT_SI_HARD_FADE := 0.004          # 0.4.53：小肠隐藏窗口硬边宽度（along，约 5 mm），断端整管径、不收尖
 const GUT_SEAM_OVERLAP := 0.003          # 0.4.53：体内断端越过锚点伸进体外肠段的长度（m），接缝无空隙
-const GUT_PULL_DIR_LOOK := 0.07          # 0.4.62：初始拉出方向参考「断端往肠管深处 0.07 along」的点
+const GUT_PULL_TAIL_MIN := 0.04          # 直线段长度（m）随 fed 由此增长到 MAX
+const GUT_PULL_TAIL_MAX := 0.14
 var _gut_pull_fx_on := false
 
 
@@ -5130,9 +5131,12 @@ func _update_gut_pull_fx() -> void:
 			_organs.call("set_gut_pull", {})
 			_gut_pull_fx_on = false
 		return
+	var plen := maxf(float(_organs.call("gut_path_length", "small_intestine")), 0.08)
 	# 0.4.53：断端 = 隐藏窗口边界本身（硬边），扯直后整管径的断端正好落在锚点，与体外肠段相接。
 	var lo_e := iv.x if iv.x > 0.001 else -1.0
 	var hi_e := iv.y if iv.y < 0.999 else 2.0
+	var prog := clampf((fed - GUT_PULL_STRAIGHT_FED0) / 0.5, 0.0, 1.0)
+	var tail := lerpf(GUT_PULL_TAIL_MIN, GUT_PULL_TAIL_MAX, prog) / plen
 	var aa: Vector3 = rope2.get("anchor_a")
 	var ab: Vector3 = rope2.get("anchor_b")
 	var ea: Vector3 = rope2.get("exit_a")
@@ -5152,14 +5156,14 @@ func _update_gut_pull_fx() -> void:
 		a_p = aa
 		e_m = eb
 		e_p = ea
-	var tm: Dictionary = gr.call("sample_along", "small_intestine", maxf(lo_e - GUT_PULL_DIR_LOOK, 0.0), true)
-	var tp: Dictionary = gr.call("sample_along", "small_intestine", minf(hi_e + GUT_PULL_DIR_LOOK, 1.0), true)
+	var tm: Dictionary = gr.call("sample_along", "small_intestine", maxf(lo_e - tail, 0.0), true)
+	var tp: Dictionary = gr.call("sample_along", "small_intestine", minf(hi_e + tail, 1.0), true)
 	var d_m := _gut_pull_dir(a_m, e_m, tm["pos"] if not tm.is_empty() else a_m + Vector3.DOWN)
 	var d_p := _gut_pull_dir(a_p, e_p, tp["pos"] if not tp.is_empty() else a_p + Vector3.DOWN)
 	# 断端沿拉直方向往外多伸 GUT_SEAM_OVERLAP，套进体外肠段的端口（两者同管径），接缝处不留空隙。
 	var am2 := a_m - d_m * GUT_SEAM_OVERLAP
 	var ap2 := a_p - d_p * GUT_SEAM_OVERLAP
-	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "strength": st,
+	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
 		"a_m": am2, "a_p": ap2, "d_m": d_m, "d_p": d_p})
 	_gut_pull_fx_on = true
 

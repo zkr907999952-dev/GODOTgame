@@ -55,11 +55,11 @@ func _check_straighten() -> void:
 	var st2: Dictionary = rig.call("gut_pull_state")
 	var str2 := float(st2.get("strength", 0.0))
 	_ok(str2 >= str1 and str2 > 0.99, "straightening grows with the pulled length (%.2f -> %.2f)" % [str1, str2])
+	var tail1 := float(st1.get("tail", 0.0))
 	rope.set("fed_len", 0.45)
 	s.call("_update_guts", 1.0 / 60.0)
 	var st3: Dictionary = rig.call("gut_pull_state")
-	# 0.4.62：位移曲线（Bezier 表）长度由几何决定（锚点到断端的距离），不再随 fed 单调增长；这里只查表存在且有长度
-	_ok(float(st3.get("tail", 0.0)) > 0.01, "the displaced stretch has a length (%.3f along)" % float(st3.get("tail", 0.0)))
+	_ok(float(st3.get("tail", 0.0)) > tail1, "the straightened stretch gets longer (%.3f -> %.3f along)" % [tail1, float(st3.get("tail", 0.0))])
 	# 窗口以夹点为中心：lo/hi 两侧都在夹点 along 附近（窗口 = 隐藏区间，扣掉淡出）
 	var along := float((s.get("_gut_pulls")[0] as Dictionary).get("along", 0.5))
 	var lo := float(st3["lo"])
@@ -71,9 +71,8 @@ func _check_straighten() -> void:
 	if mat != null:
 		var v0: Vector4 = mat.get_shader_parameter("gut_pull0")
 		_ok(v0.w > 0.99 and absf(v0.x - lo) < 1e-4, "shader uniform gut_pull0 carries the straightening (%s)" % str(v0))
-		var qm: PackedVector4Array = mat.get_shader_parameter("gut_pull_qm")
-		var tm: PackedVector4Array = mat.get_shader_parameter("gut_pull_tm")
-		_ok(qm.size() == 16 and tm.size() == 16 and absf(Vector3(tm[0].x, tm[0].y, tm[0].z).length() - 1.0) < 1e-3, "pull curve table uploaded (16 points, unit tangents)")
+		var dm: Vector4 = mat.get_shader_parameter("gut_pull_dm")
+		_ok(absf(Vector3(dm.x, dm.y, dm.z).length() - 1.0) < 1e-3, "straighten direction is a unit vector")
 	# 体外悬挂并入路线：路线开着时绳上有路线线，路线登记了悬挂肠袢
 	var gr = rig.call("gut_route")
 	if gr != null and gr.ok:

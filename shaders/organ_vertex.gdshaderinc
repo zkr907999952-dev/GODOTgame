@@ -150,18 +150,15 @@ float gut_eat_k(float along) {
 }
 
 
-// 0.4.47 手术钳拉小肠：被夹点两侧的体内肠管被扯向创口。
-// 0.4.62：位移曲线由 CPU 算成平滑 Bezier（起点 = 锚点、起始切线 = 拉出方向，终点 C1 接回原路线），
-// 按 16 个等弧长点（位置 + 单位切线）上传；这里按 along 到窗口边缘的距离取三次 Hermite，管截面绕最小旋转转到新切线。
-// 窗口 [gut_pull0.x, gut_pull0.y]（along）之外：minus 侧 a < x，plus 侧 a > y，受影响长度 = gut_pull_am.w / gut_pull_ap.w（along）。
+// 0.4.47 手术钳拉小肠：被夹点两侧的体内肠管沿拉出方向被「扯直」（逐段、越靠近创口越直），
+// 窗口 [gut_pull0.x, gut_pull0.y]（along）之外：minus 侧 a < x，plus 侧 a > y，按弧长落在以锚点为起点、
+// 沿 dir 的直线上（直线上的管截面绕最小旋转转到新切线），离窗口 Lt（along）处混回原盘曲位置。
 // 全部是 uniform + 顶点着色器，不重建网格。strength = gut_pull0.w（0 = 关闭）。
-uniform vec4 gut_pull0 = vec4(0.0);     // x = minus 侧起点 along（<0 关闭），y = plus 侧起点 along（>1 关闭），z = 备用，w = 强度
-uniform vec4 gut_pull_am = vec4(0.0, 0.0, 0.0, 1.0);   // xyz = minus 侧锚点（网格局部），w = minus 侧受影响长度（along）
-uniform vec4 gut_pull_ap = vec4(0.0, 0.0, 0.0, 1.0);
-uniform vec4 gut_pull_qm[16];           // minus 侧曲线点（网格局部），t = 0 在断端，t = 1 回到原路线
-uniform vec4 gut_pull_tm[16];           // 对应单位切线（沿 t 增大方向）
-uniform vec4 gut_pull_qp[16];
-uniform vec4 gut_pull_tp[16];
+uniform vec4 gut_pull0 = vec4(0.0);     // x = minus 侧起点 along（<0 关闭），y = plus 侧起点 along（>1 关闭），z = 直线段长度 Lt（along），w = 强度
+uniform vec4 gut_pull_am = vec4(0.0);   // xyz = minus 侧锚点（网格局部），w = 路径长度 plen（m / along）
+uniform vec4 gut_pull_ap = vec4(0.0);   // xyz = plus 侧锚点
+uniform vec4 gut_pull_dm = vec4(0.0, 1.0, 0.0, 0.0);   // xyz = minus 侧拉直方向（单位）
+uniform vec4 gut_pull_dp = vec4(0.0, 1.0, 0.0, 0.0);
 
 vec3 gut_pull_rot1(vec3 ax, vec3 tn, vec3 o) {
 	float c = dot(ax, tn);
@@ -186,49 +183,30 @@ vec3 gut_pull_rot(vec3 ax, vec3 tn, vec3 o) {
 	return o2;
 }
 
-// 返回 k（0 = 不变形）；s_c = 曲线上的新中心，tn = 新切线（沿 along 增加方向）。
+// 返回 k（0 = 不变形）；s_c = 直线上的新中心，tn = 新切线（沿 along 增加方向）。
 float gut_pull_eval(vec4 c0, vec3 axis, out vec3 s_c, out vec3 tn) {
 	s_c = vec3(0.0);
 	tn = vec3(0.0, 1.0, 0.0);
 	float a = c0.x;
+	float lt = max(gut_pull0.z, 1e-4);
 	float side = 0.0;
 	float t = 2.0;
 	if (gut_pull0.x >= 0.0 && a < gut_pull0.x) {
 		side = -1.0;
-		t = (gut_pull0.x - a) / max(gut_pull_am.w, 1e-4);
+		t = (gut_pull0.x - a) / lt;
 	} else if (gut_pull0.y <= 1.0 && a > gut_pull0.y) {
 		side = 1.0;
-		t = (a - gut_pull0.y) / max(gut_pull_ap.w, 1e-4);
+		t = (a - gut_pull0.y) / lt;
 	}
 	if (side == 0.0 || t >= 1.0 || dot(axis, axis) < 0.25) {
 		return 0.0;
 	}
-	float f = t * 15.0;
-	int i = min(int(f), 14);
-	float h = f - float(i);
-	vec3 p0;
-	vec3 p1;
-	vec3 t0;
-	vec3 t1;
-	if (side < 0.0) {
-		p0 = gut_pull_qm[i].xyz;
-		p1 = gut_pull_qm[i + 1].xyz;
-		t0 = gut_pull_tm[i].xyz;
-		t1 = gut_pull_tm[i + 1].xyz;
-	} else {
-		p0 = gut_pull_qp[i].xyz;
-		p1 = gut_pull_qp[i + 1].xyz;
-		t0 = gut_pull_tp[i].xyz;
-		t1 = gut_pull_tp[i + 1].xyz;
-	}
-	float l = distance(p0, p1);
-	float h2 = h * h;
-	float h3 = h2 * h;
-	s_c = p0 * (2.0 * h3 - 3.0 * h2 + 1.0) + t0 * (l * (h3 - 2.0 * h2 + h)) + p1 * (-2.0 * h3 + 3.0 * h2) + t1 * (l * (h3 - h2));
-	vec3 tt = normalize(mix(t0, t1, h));
-	tn = side < 0.0 ? -tt : tt;
-	// 曲线终点已与原路线 C1 重合；末段 15% 再淡出，吃掉网格中线与路线之间的亚毫米偏差
-	return gut_pull0.w * (1.0 - smoothstep(0.85, 1.0, t));
+	float k = gut_pull0.w * (1.0 - smoothstep(0.45, 1.0, t));
+	vec3 anc = side < 0.0 ? gut_pull_am.xyz : gut_pull_ap.xyz;
+	vec3 dir = side < 0.0 ? gut_pull_dm.xyz : gut_pull_dp.xyz;
+	s_c = anc + dir * (t * lt * gut_pull_am.w);
+	tn = side < 0.0 ? -dir : dir;
+	return k;
 }
 
 vec3 gut_pull_deform(vec3 v, vec4 c0, vec3 axis, out vec3 rad) {
