@@ -47,3 +47,4 @@ assets/vehicles/exam_bed/*_*.webp
 assets/vehicles/exam_bed/*_*.webp.import
 assets/vehicles/exam_bed/*_*.jpg
 assets/vehicles/exam_bed/*_*.jpg.import
+__pycache__/
