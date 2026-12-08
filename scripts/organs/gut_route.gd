@@ -128,6 +128,36 @@ func sample(s: float, posed := true) -> Dictionary:
 		"along": lerpf(A[i], A[j], t) if K[i] == K[j] else A[i], "radius": lerpf(R[i], R[j], t), "index": i}
 
 
+## 按所在肠管（"small_intestine" / "colon"）的 along（0..1，沿肠管弧长比例）取点，同 sample()。
+func sample_along(kind: String, along: float, posed := true) -> Dictionary:
+	if not ok:
+		return {}
+	var i0 := -1
+	var i1 := -1
+	for i in K.size():
+		if K[i] == kind:
+			if i0 < 0:
+				i0 = i
+			i1 = i
+	if i0 < 0:
+		return {}
+	var s0 := S[i0]
+	var s1 := S[i1]
+	return sample(lerpf(s0, s1, clampf(along, 0.0, 1.0)), posed)
+
+
+## 0.4.47 体外悬挂的肠袢并入路线：每根 {kind, along, points(世界)}，与体内路线在创口处衔接（由手术系统每帧登记）。
+var hanging: Array = []
+
+
+func set_hanging(list: Array) -> void:
+	hanging = list
+
+
+func hanging_count() -> int:
+	return hanging.size()
+
+
 ## 当前帧世界坐标（蒙皮），每帧最多算一次。
 func posed_points() -> PackedVector3Array:
 	var f := Engine.get_process_frames()
@@ -242,6 +272,7 @@ func _tube_mesh(kind: String) -> ArrayMesh:
 		return null
 	var V := PackedVector3Array()
 	var N := PackedVector3Array()
+	var TG := PackedFloat32Array()
 	var C := PackedColorArray()
 	var CU := PackedFloat32Array()
 	var BB := PackedInt32Array()
@@ -265,6 +296,9 @@ func _tube_mesh(kind: String) -> ArrayMesh:
 			var d := n * cos(th) + bn * sin(th)
 			V.append(P[i] + d * TUBE_R)
 			N.append(d)
+			# 切线 = t × d，使 d × 切线 = t（着色器里 cross(NORMAL, TANGENT) 得到沿管轴方向，与肠壁一致）
+			var tg := t.cross(d)
+			TG.append(tg.x); TG.append(tg.y); TG.append(tg.z); TG.append(1.0)
 			C.append(col)
 			CU.append(al)
 			CU.append(d.x * TUBE_R)
@@ -285,6 +319,7 @@ func _tube_mesh(kind: String) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = V
 	arrays[Mesh.ARRAY_NORMAL] = N
+	arrays[Mesh.ARRAY_TANGENT] = TG
 	arrays[Mesh.ARRAY_COLOR] = C
 	arrays[Mesh.ARRAY_BONES] = BB
 	arrays[Mesh.ARRAY_WEIGHTS] = WW

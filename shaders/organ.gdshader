@@ -34,8 +34,19 @@ void vertex() {
 	v_phys_hide = 0.0;
 	v_smooth_n = 0.0;
 	float eat0 = 0.0;
-	VERTEX = organ_pre_vertex(VERTEX, CUSTOM0, eat0);
+	VERTEX = organ_pre_vertex_ax(VERTEX, CUSTOM0, is_gut ? cross(NORMAL, TANGENT) : vec3(0.0), eat0);
 	v_eat = eat0;
+	if (is_gut && gut_pull0.w > 0.0) {
+		vec3 ax_g = cross(NORMAL, TANGENT);
+		vec3 s_g;
+		vec3 tn_g;
+		float kg = gut_pull_eval(CUSTOM0, ax_g, s_g, tn_g);
+		if (kg > 0.0) {
+			vec3 axn = normalize(ax_g);
+			NORMAL = normalize(mix(NORMAL, gut_pull_rot(axn, tn_g, NORMAL), kg));
+			TANGENT = normalize(mix(TANGENT, gut_pull_rot(axn, tn_g, TANGENT), kg));
+		}
+	}
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 l = to_ab(wp);
 	v_l0 = l;

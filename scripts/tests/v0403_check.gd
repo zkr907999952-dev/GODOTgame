@@ -295,6 +295,10 @@ func _check_forceps() -> void:
 	var bestd := -1.0
 	for q in rim:
 		var cand := q.lerp(hc, 0.45)
+		# 0.4.47：体内被扯出的那段（夹点两侧）已隐藏，只瞄准仍可见的小肠
+		var vp: Dictionary = organs.call("ray_pick_viscera", cand + Vector3(0, 0.3, 0), Vector3.DOWN)
+		if str(vp.get("kind", "")) != "small_intestine":
+			continue
 		var dmin := 1e9
 		for pp in pts:
 			dmin = minf(dmin, Vector2(pp.x - cand.x, pp.z - cand.z).length())
