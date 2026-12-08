@@ -9,7 +9,7 @@ extends MeshInstance3D
 ## - 材质：小肠 organ 材质（无缝平铺贴图），CUSTOM0 = 沿管坐标 + 径向，与体内同一蠕动时钟。
 
 const SIDES := 10
-const RADIUS := 0.0076
+const RADIUS := 0.0085   # 0.4.47：随体内小肠加粗（0.0076 → 0.0085；静止峰值 ×1.25 ≈ 10.6 mm，两端收细到 ×0.75）
 const ITER := 6
 const GRAVITY := Vector3(0, -9.8, 0)
 const DAMP := 0.96             # 0.4.05：加阻尼（原 0.985），防抖动
@@ -110,6 +110,22 @@ var retracting := false
 var _retract_rate := 0.0
 var _shrink_side := 0
 var last_max_stretch := 1.0
+## 0.4.47：体外悬挂的肠袢并入肠道路线——透视显示路线时，沿绳画一条与体内路线同样细的彩色线，
+## 起点在创口处，和体内被扯直的路线连成一条。
+var route_show := false:
+	set(v):
+		if v != route_show:
+			route_show = v
+			_asleep = false
+var route_color := Color.WHITE:
+	set(v):
+		if v != route_color:
+			route_color = v
+			_asleep = false
+var _route_mi: MeshInstance3D
+var _route_am: ArrayMesh
+const ROUTE_R := 0.0013
+const ROUTE_SIDES := 6
 const RETRACT_END_LEN := 0.05
 
 
@@ -700,6 +716,7 @@ func _collide() -> void:
 
 func _build_mesh() -> void:
 	_am.clear_surfaces()
+	_build_route_line()
 	var n := _p.size()
 	if n < 2:
 		return
@@ -819,3 +836,62 @@ func ray_pick(origin: Vector3, dir: Vector3) -> Array:
 			best = dist
 			bi = i
 	return [bi, best]
+
+
+func _build_route_line() -> void:
+	if not route_show or _p.size() < 2:
+		if _route_mi != null and _route_mi.visible:
+			_route_mi.visible = false
+		return
+	if _route_mi == null:
+		_route_mi = MeshInstance3D.new()
+		_route_mi.name = "RouteLine"
+		_route_am = ArrayMesh.new()
+		_route_mi.mesh = _route_am
+		_route_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_route_mi.extra_cull_margin = 1.0
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo = true
+		m.no_depth_test = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.render_priority = 10
+		_route_mi.material_override = m
+		add_child(_route_mi)
+	_route_mi.visible = true
+	_route_am.clear_surfaces()
+	var n := _p.size()
+	var V := PackedVector3Array()
+	var C := PackedColorArray()
+	var idx := PackedInt32Array()
+	V.resize(n * ROUTE_SIDES)
+	C.resize(n * ROUTE_SIDES)
+	var prev_n := Vector3.ZERO
+	for i in n:
+		var t := _p[mini(i + 1, n - 1)] - _p[maxi(i - 1, 0)]
+		t = t.normalized() if t.length_squared() > 1e-12 else Vector3.UP
+		var nref := prev_n if prev_n != Vector3.ZERO else (Vector3.UP if absf(t.y) < 0.9 else Vector3.RIGHT)
+		var nn := nref - t * nref.dot(t)
+		if nn.length_squared() < 1e-10:
+			nn = t.cross(Vector3.RIGHT)
+		nn = nn.normalized()
+		prev_n = nn
+		var bn := t.cross(nn)
+		for k in ROUTE_SIDES:
+			var ang := TAU * float(k) / float(ROUTE_SIDES)
+			V[i * ROUTE_SIDES + k] = _p[i] + (nn * cos(ang) + bn * sin(ang)) * ROUTE_R
+			C[i * ROUTE_SIDES + k] = route_color
+	for i in n - 1:
+		for k in ROUTE_SIDES:
+			var k2 := (k + 1) % ROUTE_SIDES
+			var a0 := i * ROUTE_SIDES + k
+			var a1 := i * ROUTE_SIDES + k2
+			var b0 := a0 + ROUTE_SIDES
+			var b1 := a1 + ROUTE_SIDES
+			idx.append_array([a0, b0, a1, a1, b0, b1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = V
+	arrays[Mesh.ARRAY_COLOR] = C
+	arrays[Mesh.ARRAY_INDEX] = idx
+	_route_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

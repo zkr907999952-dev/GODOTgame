@@ -4,6 +4,7 @@ extends "res://scripts/tests/v0452_check.gd"
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0446_check.gd
 
 const ANUS_END := Vector3(0.0005, 0.9045, -0.002)
+const GutRouteScript := preload("res://scripts/organs/gut_route.gd")
 
 
 func _run() -> void:
@@ -57,7 +58,7 @@ func _check_route_data(org: Node) -> void:
 	print("v0446 route n=%d len=%.3f m step %.2f..%.2f mm segs=%s" % [n, L, smin * 1000.0, smax * 1000.0, str(gr.segment_names())])
 	_ok(L > 1.5 and L < 2.6, "route length plausible (%.2f m)" % L)
 	_ok(smax < 0.004 and smin > 0.0005, "route steps even, no jumps (%.2f..%.2f mm)" % [smin * 1000.0, smax * 1000.0])
-	_ok(gr.segment_names() == ["jejunum", "ileum", "ileocecal", "ascending", "transverse", "descending", "sigmoid", "rectum", "anus"], "route segments in anatomical order")
+	_ok(gr.segment_names() == GutRouteScript.SEG_ORDER, "route segments in anatomical order")
 	_ok(gr.P[n - 1].distance_to(ANUS_END) < 0.003, "route ends at the (unchanged) anus attachment")
 	# 居中 + along 一致：每 8 个节点，找本段肠管最近顶点（静止空间）
 	var worst_c := 0.0
@@ -96,6 +97,14 @@ func _check_route_data(org: Node) -> void:
 		_ok(mono, "%s route along increases monotonically" % kind)
 	print("v0446 route centre: nearest-wall/r off-centre nodes=%d/%d, along mismatch max=%.3f" % [bad, tot, worst_a])
 	_ok(float(bad) / float(maxi(tot, 1)) < 0.08, "route runs through the lumen centre (%d/%d nodes near a wall)" % [bad, tot])
+	# 0.4.47：小肠加粗（半径中位数 ≈ 9.5 mm，原 4.8 mm），腹腔不再显空
+	var rs: Array = []
+	for i in n:
+		if gr.K[i] == "small_intestine":
+			rs.append(gr.R[i])
+	rs.sort()
+	var rmed: float = float(rs[rs.size() / 2]) if not rs.is_empty() else 0.0
+	_ok(rmed > 0.0085 and rmed < 0.0105, "small intestine route radius thickened (median %.1f mm)" % (rmed * 1000.0))
 	# 手术拉肠按 along 区间隐藏体内肠管：along 必须就是沿肠子的位置，隐藏才是一段连续肠管
 	_ok(worst_a < 0.04, "mesh along matches route position (hide windows follow the gut, max Δ=%.3f)" % worst_a)
 	var plen_c := float(org.call("gut_path_length", "colon"))

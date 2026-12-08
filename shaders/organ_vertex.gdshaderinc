@@ -149,22 +149,103 @@ float gut_eat_k(float along) {
 }
 
 
-vec3 organ_pre_vertex(vec3 v, vec4 c0, out float eat) {
+// 0.4.47 手术钳拉小肠：被夹点两侧的体内肠管沿拉出方向被「扯直」（逐段、越靠近创口越直），
+// 窗口 [gut_pull0.x, gut_pull0.y]（along）之外：minus 侧 a < x，plus 侧 a > y，按弧长落在以锚点为起点、
+// 沿 dir 的直线上（直线上的管截面绕最小旋转转到新切线），离窗口 Lt（along）处混回原盘曲位置。
+// 全部是 uniform + 顶点着色器，不重建网格。strength = gut_pull0.w（0 = 关闭）。
+uniform vec4 gut_pull0 = vec4(0.0);     // x = minus 侧起点 along（<0 关闭），y = plus 侧起点 along（>1 关闭），z = 直线段长度 Lt（along），w = 强度
+uniform vec4 gut_pull_am = vec4(0.0);   // xyz = minus 侧锚点（网格局部），w = 路径长度 plen（m / along）
+uniform vec4 gut_pull_ap = vec4(0.0);   // xyz = plus 侧锚点
+uniform vec4 gut_pull_dm = vec4(0.0, 1.0, 0.0, 0.0);   // xyz = minus 侧拉直方向（单位）
+uniform vec4 gut_pull_dp = vec4(0.0, 1.0, 0.0, 0.0);
+
+vec3 gut_pull_rot1(vec3 ax, vec3 tn, vec3 o) {
+	float c = dot(ax, tn);
+	vec3 vv = cross(ax, tn);
+	return o * c + cross(vv, o) + vv * (dot(vv, o) / (1.0 + c));
+}
+
+// 把管轴 ax 转到 tn（最小旋转）；两者接近反向时改走「先转 90° 再转到 tn」，避免旋转轴不定造成的翻转撕裂。
+vec3 gut_pull_rot(vec3 ax, vec3 tn, vec3 o) {
+	float c = dot(ax, tn);
+	if (c > -0.2) {
+		return gut_pull_rot1(ax, tn, o);
+	}
+	vec3 rf = abs(ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 m = normalize(cross(ax, rf));
+	vec3 o1 = gut_pull_rot1(ax, m, o);
+	float c2 = dot(m, tn);
+	vec3 o2 = c2 < -0.95 ? o1 : gut_pull_rot1(m, tn, o1);
+	if (c > -0.5) {
+		return mix(gut_pull_rot1(ax, tn, o), o2, (-0.2 - c) / 0.3);
+	}
+	return o2;
+}
+
+// 返回 k（0 = 不变形）；s_c = 直线上的新中心，tn = 新切线（沿 along 增加方向）。
+float gut_pull_eval(vec4 c0, vec3 axis, out vec3 s_c, out vec3 tn) {
+	s_c = vec3(0.0);
+	tn = vec3(0.0, 1.0, 0.0);
+	float a = c0.x;
+	float lt = max(gut_pull0.z, 1e-4);
+	float side = 0.0;
+	float t = 2.0;
+	if (gut_pull0.x >= 0.0 && a < gut_pull0.x) {
+		side = -1.0;
+		t = (gut_pull0.x - a) / lt;
+	} else if (gut_pull0.y <= 1.0 && a > gut_pull0.y) {
+		side = 1.0;
+		t = (a - gut_pull0.y) / lt;
+	}
+	if (side == 0.0 || t >= 1.0 || dot(axis, axis) < 0.25) {
+		return 0.0;
+	}
+	float k = gut_pull0.w * (1.0 - smoothstep(0.45, 1.0, t));
+	vec3 anc = side < 0.0 ? gut_pull_am.xyz : gut_pull_ap.xyz;
+	vec3 dir = side < 0.0 ? gut_pull_dm.xyz : gut_pull_dp.xyz;
+	s_c = anc + dir * (t * lt * gut_pull_am.w);
+	tn = side < 0.0 ? -dir : dir;
+	return k;
+}
+
+vec3 gut_pull_deform(vec3 v, vec4 c0, vec3 axis, out vec3 rad) {
+	rad = c0.yzw;
+	vec3 s_c;
+	vec3 tn;
+	float k = gut_pull_eval(c0, axis, s_c, tn);
+	if (k <= 0.0) {
+		return v;
+	}
+	vec3 o = c0.yzw;
+	vec3 o2 = gut_pull_rot(normalize(axis), tn, o);
+	rad = mix(o, o2, k);
+	return mix(v, s_c + o2, k);
+}
+
+vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 	eat = 0.0;
+	vec3 rad = c0.yzw;
+	if (is_gut && gut_pull0.w > 0.0) {
+		v = gut_pull_deform(v, c0, axis, rad);
+	}
 	if (is_gut && peri_on > 0.0) {
 		float k = pulse(c0.x, peri_clock, peri_amp) * peri_on;
-		v -= c0.yzw * k;
+		v -= rad * k;
 	}
 	if (is_gut) {
 		eat = gut_eat_k(c0.x);
 		// 半径收到中线，被扯出的那段从体内模型上消失。
-		v -= c0.yzw * eat;
+		v -= rad * eat;
 	}
 	// 宫体/宫腔/附件只走实例变换，不被软球撑开。
 	if (!is_uterus && !rigid_follow) {
 		v = soft_ball_push(v);
 	}
 	return v;
+}
+
+vec3 organ_pre_vertex(vec3 v, vec4 c0, out float eat) {
+	return organ_pre_vertex_ax(v, c0, vec3(0.0), eat);
 }
 
 // 0.4.37：阴道顶端连到宫颈。canal_link.xyz = 宫颈位移(ab)，w = 开关；

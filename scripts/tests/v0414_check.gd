@@ -103,7 +103,7 @@ func _check_guts_and_hide() -> void:
 	_ok(not ropes.is_empty(), "SI rope exists")
 	if not ropes.is_empty():
 		var r0: Node = ropes[0]
-		_ok(float(r0.get("radius")) <= 0.0082 and float(r0.get("radius")) >= 0.0060, "pulled small intestine is thinner (radius=%.4f)" % float(r0.get("radius")))
+		_ok(float(r0.get("radius")) <= 0.0092 and float(r0.get("radius")) >= 0.0078, "pulled small intestine matches thickened in-body SI (radius=%.4f)" % float(r0.get("radius")))
 	s.call("restore_body")
 	s.call("enter_surgery")
 	await _frames(2)

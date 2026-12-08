@@ -4779,6 +4779,7 @@ func _update_guts(dt: float) -> void:
 			_gut_rebind_pull(gp as Dictionary)
 	if _gut_pulls.is_empty():
 		_sync_gut_hide()
+		_update_gut_pull_fx()
 		_update_soft_organs(dt)
 		return
 	var fr: Transform3D = _ab_frame() if _organs and _organs.has_method("abdomen_frame") else Transform3D.IDENTITY
@@ -4843,6 +4844,7 @@ func _update_guts(dt: float) -> void:
 			_remove_gut_pull(i)
 			gut_putbacks_done += 1
 	_sync_gut_hide()
+	_update_gut_pull_fx()
 	_update_soft_organs(dt)
 
 
@@ -5002,7 +5004,7 @@ func _sync_gut_hide() -> void:
 			g["along"] = float(_organs.call("gut_along_near", k, hit)) if _organs.has_method("gut_along_near") else 0.5
 		var along := float(g["along"])
 		var rate := SI_HIDE_RATE if k == "small_intestine" else 1.0
-		var win: Vector4 = _organs.call("gut_hide_window", along, fed, plen, rate) if _organs.has_method("gut_hide_window") else Vector4(along, clampf(fed * rate / maxf(plen, 0.08) * 0.5, 0.0, 0.5), 1.0, 0.0)
+		var win: Vector4 = _organs.call("gut_hide_window_c", along, fed, plen, rate) if k == "small_intestine" and _organs.has_method("gut_hide_window_c") else _organs.call("gut_hide_window", along, fed, plen, rate) if _organs.has_method("gut_hide_window") else Vector4(along, clampf(fed * rate / maxf(plen, 0.08) * 0.5, 0.0, 0.5), 1.0, 0.0)
 		var cur_iv: Vector2 = _organs.call("gut_hide_interval", win) if _organs.has_method("gut_hide_interval") else Vector2(clampf(win.x - win.y, 0.0, 1.0), clampf(win.x + win.y, 0.0, 1.0))
 		var prev_iv: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(1.0, 0.0)
 		# 小肠多点扯出：在已有隐藏上累加，未放回时绝不把已藏的肠段重新显示。
@@ -5056,6 +5058,101 @@ func _sync_gut_hide() -> void:
 	_organs.call("set_gut_eaten", "colon", by["colon"])
 	_organs.call("set_gut_eaten", "small_intestine", by["small_intestine"])
 	gut_hide_usec = Time.get_ticks_usec() - t0
+
+
+## 0.4.47 钳夹拉小肠的体内效果：夹点两侧的体内肠管沿拉出方向逐渐被扯直（着色器），随 fed_len 加长；
+## 同时把体外悬挂的肠袢登记进肠道路线（路线细管跟着绳走，与体内路线在创口处衔接）。
+const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len
+const GUT_PULL_STRAIGHT_FULL := 0.15     # 扯直强度满的 fed_len
+const GUT_PULL_TAIL_MIN := 0.04          # 直线段长度（m）随 fed 由此增长到 MAX
+const GUT_PULL_TAIL_MAX := 0.14
+var _gut_pull_fx_on := false
+
+
+func _update_gut_pull_fx() -> void:
+	if _organs == null or not _organs.has_method("set_gut_pull"):
+		return
+	var gr = _organs.call("gut_route") if _organs.has_method("gut_route") else null
+	var hang: Array = []
+	var chosen: Dictionary = {}
+	for i in range(_gut_pulls.size() - 1, -1, -1):
+		var g: Dictionary = _gut_pulls[i]
+		var rope: Node = g.get("rope")
+		if rope == null or not is_instance_valid(rope):
+			continue
+		var kind := "colon" if str(g.get("kind", "")) == "colon" else "small_intestine"
+		var along := float(g.get("along", 0.5)) if g.get("along") is float else 0.5
+		var show := gr != null and bool(gr.ok) and bool(gr.call("is_shown"))
+		var col := Color.WHITE
+		if gr != null and bool(gr.ok):
+			var sm: Dictionary = gr.call("sample_along", kind, along, false)
+			if not sm.is_empty():
+				col = (gr.SEG_COLOR as Dictionary).get(str(sm.get("seg", "")), Color.WHITE)
+			hang.append({"kind": kind, "along": along, "rope": rope})
+		rope.set("route_color", col)
+		rope.set("route_show", show)
+		if chosen.is_empty() and kind == "small_intestine":
+			chosen = g
+	if gr != null and bool(gr.ok):
+		gr.call("set_hanging", hang)
+	if chosen.is_empty() or gr == null or not bool(gr.ok) or not _organs.has_method("gut_path_length"):
+		if _gut_pull_fx_on:
+			_organs.call("set_gut_pull", {})
+			_gut_pull_fx_on = false
+		return
+	var rope2: Node = chosen["rope"]
+	var fed := float(rope2.get("fed_len"))
+	var st := clampf((fed - GUT_PULL_STRAIGHT_FED0) / (GUT_PULL_STRAIGHT_FULL - GUT_PULL_STRAIGHT_FED0), 0.0, 1.0)
+	st = st * st * (3.0 - 2.0 * st)
+	var iv: Vector2 = chosen["hide_iv"] if chosen.get("hide_iv") is Vector2 else Vector2(1.0, 0.0)
+	if st <= 0.0 or iv.y <= iv.x:
+		if _gut_pull_fx_on:
+			_organs.call("set_gut_pull", {})
+			_gut_pull_fx_on = false
+		return
+	var plen := maxf(float(_organs.call("gut_path_length", "small_intestine")), 0.08)
+	var width := iv.y - iv.x
+	var fade := maxf(width * 0.16, 0.012)
+	var lo_e := iv.x + fade if iv.x > 0.001 else -1.0
+	var hi_e := iv.y - fade if iv.y < 0.999 else 2.0
+	var prog := clampf((fed - GUT_PULL_STRAIGHT_FED0) / 0.5, 0.0, 1.0)
+	var tail := lerpf(GUT_PULL_TAIL_MIN, GUT_PULL_TAIL_MAX, prog) / plen
+	var aa: Vector3 = rope2.get("anchor_a")
+	var ab: Vector3 = rope2.get("anchor_b")
+	var ea: Vector3 = rope2.get("exit_a")
+	var eb: Vector3 = rope2.get("exit_b")
+	var pm: Dictionary = gr.call("sample_along", "small_intestine", maxf(iv.x, 0.0), true)
+	var pp: Dictionary = gr.call("sample_along", "small_intestine", minf(iv.y, 1.0), true)
+	if pm.is_empty() or pp.is_empty():
+		return
+	var cm: Vector3 = pm["pos"]
+	var cp: Vector3 = pp["pos"]
+	var a_m := aa
+	var a_p := ab
+	var e_m := ea
+	var e_p := eb
+	if aa.distance_to(cm) + ab.distance_to(cp) > ab.distance_to(cm) + aa.distance_to(cp):
+		a_m = ab
+		a_p = aa
+		e_m = eb
+		e_p = ea
+	var tm: Dictionary = gr.call("sample_along", "small_intestine", maxf(lo_e - tail, 0.0), true)
+	var tp: Dictionary = gr.call("sample_along", "small_intestine", minf(hi_e + tail, 1.0), true)
+	var d_m := _gut_pull_dir(a_m, e_m, tm["pos"] if not tm.is_empty() else a_m + Vector3.DOWN)
+	var d_p := _gut_pull_dir(a_p, e_p, tp["pos"] if not tp.is_empty() else a_p + Vector3.DOWN)
+	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
+		"a_m": a_m, "a_p": a_p, "d_m": d_m, "d_p": d_p})
+	_gut_pull_fx_on = true
+
+
+## 拉直方向：沿「创口出口 → 锚点」继续往体内（绳的延长线），略偏向该侧肠管原来盘去的方向（免得穿出体外）。
+func _gut_pull_dir(anchor: Vector3, exit_p: Vector3, target: Vector3) -> Vector3:
+	var d1 := anchor - exit_p
+	var d2 := target - anchor
+	d1 = d1.normalized() if d1.length_squared() > 1e-10 else Vector3.DOWN
+	d2 = d2.normalized() if d2.length_squared() > 1e-10 else d1
+	var d := d1 * 0.6 + d2 * 0.4
+	return d.normalized() if d.length_squared() > 1e-10 else d1
 
 
 func _clear_guts() -> void:

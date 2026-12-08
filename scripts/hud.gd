@@ -1943,9 +1943,148 @@ func _build_interact_panel() -> PanelContainer:
 	v.add_child(_interact_status)
 	_build_tool_boxes(v)
 	_build_clone_box(v)
+	_build_gut_seg_box(v)
 	_build_interact_action_bar(v)
 	_refresh_interact_status()
 	return p
+
+
+## 0.4.48 肠段状态：小肠 / 大肠各一个方块矩阵（按小肠入口 → 肛管顺序），方块带名称，颜色 = 生命值（绿 100 → 黄 → 橙 → 红 0）。
+## 数据来自 OrganRig.gut_segments()；事件驱动（changed 信号），不逐帧刷新。后面可整体移到别处：只依赖 _build_gut_seg_box。
+const GutSegCols := 4
+var _gut_seg_toggle: CheckButton
+var _gut_seg_panel: VBoxContainer
+var _gut_seg_grid_small: GridContainer
+var _gut_seg_grid_colon: GridContainer
+var _gut_seg_info: Label
+var _gut_seg_src = null
+var _gut_seg_cells: Dictionary = {}
+
+
+func _build_gut_seg_box(v: VBoxContainer) -> void:
+	_section(v, "肠段状态")
+	_gut_seg_toggle = CheckButton.new()
+	_gut_seg_toggle.name = "GutSegToggle"
+	_gut_seg_toggle.text = "显示肠段状态"
+	_gut_seg_toggle.button_pressed = false
+	_gut_seg_toggle.toggled.connect(_on_gut_seg_toggled)
+	v.add_child(_gut_seg_toggle)
+	_gut_seg_panel = VBoxContainer.new()
+	_gut_seg_panel.name = "GutSegPanel"
+	_gut_seg_panel.visible = false
+	_gut_seg_panel.add_theme_constant_override("separation", 4)
+	v.add_child(_gut_seg_panel)
+	var l1 := Label.new()
+	l1.text = "小肠（入口 → 回盲部）"
+	l1.add_theme_font_size_override("font_size", 13)
+	l1.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_gut_seg_panel.add_child(l1)
+	_gut_seg_grid_small = GridContainer.new()
+	_gut_seg_grid_small.name = "GutSegGridSmall"
+	_gut_seg_grid_small.columns = GutSegCols
+	_gut_seg_grid_small.add_theme_constant_override("h_separation", 3)
+	_gut_seg_grid_small.add_theme_constant_override("v_separation", 3)
+	_gut_seg_panel.add_child(_gut_seg_grid_small)
+	var l2 := Label.new()
+	l2.text = "大肠（盲肠 → 肛管）"
+	l2.add_theme_font_size_override("font_size", 13)
+	l2.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_gut_seg_panel.add_child(l2)
+	_gut_seg_grid_colon = GridContainer.new()
+	_gut_seg_grid_colon.name = "GutSegGridColon"
+	_gut_seg_grid_colon.columns = GutSegCols
+	_gut_seg_grid_colon.add_theme_constant_override("h_separation", 3)
+	_gut_seg_grid_colon.add_theme_constant_override("v_separation", 3)
+	_gut_seg_panel.add_child(_gut_seg_grid_colon)
+	_gut_seg_info = Label.new()
+	_gut_seg_info.name = "GutSegInfo"
+	_gut_seg_info.text = "点方块查看详情"
+	_gut_seg_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gut_seg_info.custom_minimum_size = Vector2(210, 0)
+	_gut_seg_info.add_theme_font_size_override("font_size", 12)
+	_gut_seg_info.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
+	_gut_seg_panel.add_child(_gut_seg_info)
+
+
+func _on_gut_seg_toggled(on: bool) -> void:
+	if _gut_seg_panel == null:
+		return
+	_gut_seg_panel.visible = on
+	if on:
+		_rebuild_gut_seg_cells()
+	elif _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
+		_gut_seg_src.changed.disconnect(_on_gut_seg_changed)
+		_gut_seg_src = null
+
+
+func _rebuild_gut_seg_cells() -> void:
+	for g in [_gut_seg_grid_small, _gut_seg_grid_colon]:
+		for c in (g as Node).get_children():
+			(g as Node).remove_child(c)
+			c.queue_free()
+	_gut_seg_cells.clear()
+	if _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
+		_gut_seg_src.changed.disconnect(_on_gut_seg_changed)
+	_gut_seg_src = null
+	var o := _target_org()
+	var gs = o.call("gut_segments") if o and o.has_method("gut_segments") else null
+	if gs == null or not bool(gs.ok):
+		_gut_seg_info.text = "肠段数据不可用"
+		return
+	_gut_seg_src = gs
+	gs.changed.connect(_on_gut_seg_changed)
+	for r in gs.segs:
+		var id := int(r["id"])
+		var b := Button.new()
+		b.name = "Seg_%d" % id
+		b.text = str(r["name"])
+		b.clip_text = true
+		b.custom_minimum_size = Vector2(50, 34)
+		b.add_theme_font_size_override("font_size", 11)
+		b.add_theme_color_override("font_color", Color(0.06, 0.07, 0.09))
+		b.add_theme_color_override("font_hover_color", Color(0, 0, 0))
+		b.add_theme_color_override("font_pressed_color", Color(0, 0, 0))
+		b.tooltip_text = str(r["name"])
+		b.pressed.connect(_on_gut_seg_pressed.bind(id))
+		(_gut_seg_grid_small if r["kind"] == "small_intestine" else _gut_seg_grid_colon).add_child(b)
+		_gut_seg_cells[id] = b
+		_paint_gut_seg_cell(id)
+
+
+func _paint_gut_seg_cell(id: int) -> void:
+	var b := _gut_seg_cells.get(id) as Button
+	if b == null or _gut_seg_src == null:
+		return
+	var r: Dictionary = _gut_seg_src.record(id)
+	var col: Color = _gut_seg_src.hp_color(float(r["hp"]))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(4)
+	sb.set_border_width_all(2 if (r["ruptured"] or r["perforated"]) else 1)
+	sb.border_color = Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0)
+	b.add_theme_stylebox_override("normal", sb)
+	var hv := sb.duplicate() as StyleBoxFlat
+	hv.bg_color = col.lightened(0.18)
+	b.add_theme_stylebox_override("hover", hv)
+	var pr := sb.duplicate() as StyleBoxFlat
+	pr.bg_color = col.darkened(0.15)
+	b.add_theme_stylebox_override("pressed", pr)
+	b.tooltip_text = _gut_seg_src.describe(id)
+
+
+func _on_gut_seg_changed(id: int) -> void:
+	if _gut_seg_panel == null or not _gut_seg_panel.visible or _gut_seg_src == null:
+		return
+	if id < 0:
+		for k in _gut_seg_cells.keys():
+			_paint_gut_seg_cell(int(k))
+	else:
+		_paint_gut_seg_cell(id)
+
+
+func _on_gut_seg_pressed(id: int) -> void:
+	if _gut_seg_src != null and _gut_seg_info != null:
+		_gut_seg_info.text = _gut_seg_src.describe(id)
 
 
 ## 当前互动目标的 OrganRig（最近点过的本体 / 分身）；参数类设置一律写本体（分身每帧同步）。
@@ -3094,6 +3233,10 @@ func _on_mode_pressed(mode_id: String) -> void:
 func _refresh_interact_status() -> void:
 	if _interact_status == null:
 		return
+	if _gut_seg_panel != null and _gut_seg_panel.visible:
+		var tg := _target_org()
+		if tg != null and tg.has_method("gut_segments") and tg.call("gut_segments") != _gut_seg_src:
+			_rebuild_gut_seg_cells()
 	var label := _interact_mode
 	for m in INTERACT_MODES:
 		if str(m["id"]) == _interact_mode:

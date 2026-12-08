@@ -5370,9 +5370,58 @@ func set_gut_eaten(kind: String, windows: Array) -> void:
 	_apply_gut_eat()
 
 
+## 0.4.47 手术钳拉小肠：体内肠管被扯直（着色器 gut_pull*）。p 为空 = 关闭。
+## p: lo / hi = 隐藏窗口两侧的 along 起点（<0 / >1 表示该侧不处理），tail = 直线段长度（along），strength，plen（m / along），
+##    a_m / a_p = 两侧锚点（世界），d_m / d_p = 两侧拉直方向（世界单位向量）。
+var _gut_pull_state: Dictionary = {}
+
+
+func set_gut_pull(p: Dictionary) -> void:
+	var on := not p.is_empty() and float(p.get("strength", 0.0)) > 1e-4
+	if not on and _gut_pull_state.is_empty():
+		return
+	var arr: Array = viscera_meshes("small_intestine")
+	var xf := Transform3D.IDENTITY
+	if not arr.is_empty() and arr[0] != null:
+		xf = ((arr[0] as MeshInstance3D).global_transform).affine_inverse()
+	var v0 := Vector4(0.0, 0.0, 0.0, 0.0)
+	var vam := Vector4(0.0, 0.0, 0.0, 0.0)
+	var vap := Vector4(0.0, 0.0, 0.0, 0.0)
+	var vdm := Vector4(0.0, 1.0, 0.0, 0.0)
+	var vdp := Vector4(0.0, 1.0, 0.0, 0.0)
+	if on:
+		var plen := float(p.get("plen", 1.0))
+		v0 = Vector4(float(p["lo"]), float(p["hi"]), float(p["tail"]), float(p["strength"]))
+		var am: Vector3 = xf * (p["a_m"] as Vector3)
+		var ap: Vector3 = xf * (p["a_p"] as Vector3)
+		var dm: Vector3 = (xf.basis * (p["d_m"] as Vector3)).normalized()
+		var dp: Vector3 = (xf.basis * (p["d_p"] as Vector3)).normalized()
+		vam = Vector4(am.x, am.y, am.z, plen)
+		vap = Vector4(ap.x, ap.y, ap.z, plen)
+		vdm = Vector4(dm.x, dm.y, dm.z, 0.0)
+		vdp = Vector4(dp.x, dp.y, dp.z, 0.0)
+		_gut_pull_state = p.duplicate()
+	else:
+		_gut_pull_state = {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null or str(mi.get_meta("organ_kind", "")) != "small_intestine":
+			continue
+		mat.set_shader_parameter("gut_pull0", v0)
+		mat.set_shader_parameter("gut_pull_am", vam)
+		mat.set_shader_parameter("gut_pull_ap", vap)
+		mat.set_shader_parameter("gut_pull_dm", vdm)
+		mat.set_shader_parameter("gut_pull_dp", vdp)
+
+
+func gut_pull_state() -> Dictionary:
+	return _gut_pull_state
+
+
 func clear_gut_eaten(kind: String = "") -> void:
 	if kind == "":
 		_gut_eat.clear()
+		set_gut_pull({})
 	else:
 		_gut_eat.erase(kind)
 	_apply_gut_eat()
@@ -5471,6 +5520,17 @@ func gut_hide_window(along_hit: float, fed_len: float, path_len: float, rate: fl
 	else:
 		center = half
 	return Vector4(center, half, 1.0, 0.0)
+
+
+## 0.4.47：小肠被夹点为中心的隐藏窗口（体内被扯出的那段就是夹点两侧，和体外的肠袢接上），
+## 贴到路径端点时整体平移保持宽度。返回 Vector4(center, half_width, strength, 0)。
+func gut_hide_window_c(along_hit: float, fed_len: float, path_len: float, rate: float = 1.0) -> Vector4:
+	var plen := maxf(path_len, 0.08)
+	var w := clampf(fed_len * maxf(rate, 0.01) / plen, 0.0, 1.0)
+	if w <= 1e-5:
+		return Vector4(0.0, 0.0, 0.0, 0.0)
+	var half := w * 0.5
+	return Vector4(clampf(along_hit, half, 1.0 - half), half, 1.0, 0.0)
 
 
 func gut_hide_interval(win: Vector4) -> Vector2:
@@ -7601,6 +7661,22 @@ func _build_gut_route() -> void:
 
 func gut_route():
 	return _gut_route
+
+
+# ---- 0.4.48 肠段分节框架（每节：生命值 / 压力 / 断裂 / 穿孔 / 内容物 / 预留），数据与查询见 gut_segments.gd
+const GutSegmentsScript := preload("res://scripts/organs/gut_segments.gd")
+var _gut_segments = null
+
+
+func gut_segments():
+	if _gut_segments == null:
+		var gs = GutSegmentsScript.new()
+		if _gut_route != null:
+			gs.build(_gut_route)
+		_gut_segments = gs
+	elif not bool(_gut_segments.ok) and _gut_route != null and bool(_gut_route.ok):
+		_gut_segments.build(_gut_route)
+	return _gut_segments
 
 
 func set_gut_route_enabled(on: bool) -> void:

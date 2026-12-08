@@ -13,7 +13,7 @@ varying vec3 v_col;
 
 void vertex() {
 	float eat0 = 0.0;
-	VERTEX = organ_pre_vertex(VERTEX, CUSTOM0, eat0);
+	VERTEX = organ_pre_vertex_ax(VERTEX, CUSTOM0, cross(NORMAL, TANGENT), eat0);
 	v_eat = eat0;
 	v_col = COLOR.rgb;
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
