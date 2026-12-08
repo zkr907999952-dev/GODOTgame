@@ -12,6 +12,8 @@ uniform bool use_tex = false;
 uniform vec4 base_color : source_color = vec4(0.77, 0.47, 0.42, 1.0);
 uniform float roughness = 0.48;
 uniform float normal_scale = 0.9;
+// 0.4.63：法线贴图开关。真机 Mobile 默认关（organ_rig 按平台设），桌面开。
+uniform bool nmap_on = true;
 uniform float wet = 0.45;
 // 0.4.56（GB-29）：胃 / 食管内壁（UV.x ≥ 50）乘黏膜色；其它器官 UV.x < 50，不受影响。
 uniform vec3 inner_tint : source_color = vec3(1.0);
@@ -131,11 +133,9 @@ void fragment() {
 		if (UV.x > 50.0) {
 			c *= inner_tint;
 		}
-		NORMAL_MAP = texture(normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = normal_scale;
 	}
+	bool nmap_ok = use_tex && nmap_on && v_deform < 0.5;
 	if (v_deform > 0.5 && v_smooth_n > 0.5) {
-		NORMAL_MAP_DEPTH = 0.0;
 	} else if (v_deform > 0.5) {
 		// 扩张/脱垂后用屏幕空间导数重算法线，避免原 NORMAL/NORMAL_MAP 和变形后的面打架、破面发黑。
 		vec3 ng = cross(dFdx(VERTEX), dFdy(VERTEX));
@@ -147,7 +147,6 @@ void fragment() {
 			}
 			NORMAL = ng;
 		}
-		NORMAL_MAP_DEPTH = 0.0;
 	}
 	// 0.4.57：真机 Mobile 半精度下蒙皮+法线贴图偶发 NORMAL 非有限/接近 0，
 	// GGX 高光算出 NaN → 片元纯黑斑（桌面/llvmpipe 复现不了）。比较式对 NaN 为假。
@@ -155,9 +154,29 @@ void fragment() {
 		float n2 = dot(NORMAL, NORMAL);
 		if (!(n2 > 1e-8)) {
 			NORMAL = vec3(0.0, 0.0, 1.0);
-			NORMAL_MAP_DEPTH = 0.0;
+			nmap_ok = false;
 		} else {
 			NORMAL *= inversesqrt(n2);
+		}
+	}
+	// 0.4.63（t153u 黑斑）：不再写 NORMAL_MAP。引擎内置的法线贴图路径会 normalize(插值 TANGENT/BINORMAL)，
+	// 切线在接缝 / 变形处插值到 0 时得 NaN，即使 NORMAL_MAP_DEPTH = 0 也会 0×NaN = NaN → 光照 NaN → 纯黑 (0,0,0)。
+	// 这里手动做 TBN，切线 / 副切线 / 结果任何一个退化或非有限就保留几何法线。
+	if (nmap_ok) {
+		vec3 nm = texture(normal_tex, UV).rgb * 2.0 - 1.0;
+		nm.z = sqrt(max(0.0, 1.0 - dot(nm.xy, nm.xy)));
+		float t2 = dot(TANGENT, TANGENT);
+		float b2 = dot(BINORMAL, BINORMAL);
+		if (t2 > 1e-6 && b2 > 1e-6) {
+			vec3 pn = TANGENT * (inversesqrt(t2) * nm.x) + BINORMAL * (inversesqrt(b2) * nm.y) + NORMAL * nm.z;
+			pn = mix(NORMAL, pn, clamp(normal_scale, 0.0, 1.5));
+			float p2 = dot(pn, pn);
+			if (p2 > 1e-6 && p2 < 1e6) {
+				pn *= inversesqrt(p2);
+				if (dot(pn, NORMAL) > 0.05) {
+					NORMAL = pn;
+				}
+			}
 		}
 	}
 	float hurt = 0.0;

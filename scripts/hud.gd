@@ -1613,6 +1613,23 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
 	v.add_child(_chk_touch)
 
+	# 0.4.60（GB-32.2）/ 0.4.63：小肠模式置顶，方便在手机设置里找到。真实=重建密铺，经典=0.4.46 前原模型。
+	var si_row := HBoxContainer.new()
+	var si_l := Label.new()
+	si_l.text = "小肠模式"
+	si_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	si_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	si_row.add_child(si_l)
+	_opt_si_mode = OptionButton.new()
+	_opt_si_mode.name = "SiModeOption"
+	_opt_si_mode.custom_minimum_size = Vector2(120, 30)
+	_opt_si_mode.add_item("真实（密铺）", 0)
+	_opt_si_mode.add_item("经典", 1)
+	_opt_si_mode.select(0)
+	_opt_si_mode.item_selected.connect(_on_si_mode_selected)
+	si_row.add_child(_opt_si_mode)
+	v.add_child(si_row)
+
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
 	_flight_mode_row = VBoxContainer.new()
 	_flight_mode_row.add_theme_constant_override("separation", 4)
@@ -2606,22 +2623,6 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_gut_route.button_pressed = true
 	_chk_gut_route.toggled.connect(_on_gut_route_toggled)
 	v.add_child(_chk_gut_route)
-
-	# 0.4.60（GB-32.2）：小肠模式 真实 / 经典
-	var si_row := HBoxContainer.new()
-	var si_l := Label.new()
-	si_l.text = "小肠模式"
-	si_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	si_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	si_row.add_child(si_l)
-	_opt_si_mode = OptionButton.new()
-	_opt_si_mode.name = "SiModeOption"
-	_opt_si_mode.add_item("真实", 0)
-	_opt_si_mode.add_item("经典", 1)
-	_opt_si_mode.select(0)
-	_opt_si_mode.item_selected.connect(_on_si_mode_selected)
-	si_row.add_child(_opt_si_mode)
-	v.add_child(si_row)
 
 	var xr_row := HBoxContainer.new()
 	var xr_l := Label.new()

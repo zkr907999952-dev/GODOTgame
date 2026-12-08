@@ -8168,6 +8168,8 @@ func _build_organs() -> bool:
 			mat.set_shader_parameter("use_tex", true)
 			mat.set_shader_parameter("albedo_tex", tex_cache[tex_id][0])
 			mat.set_shader_parameter("normal_tex", tex_cache[tex_id][1])
+			# 0.4.63（t153u）：真机 Mobile 关掉内脏法线贴图（黑斑兜底），桌面保留（着色器里已改为手动、带退化保护的 TBN）。
+			mat.set_shader_parameter("nmap_on", not OS.has_feature("mobile"))
 			var bc := Color(1, 1, 1, 1)
 			var ln0 := (str(matname) + " " + str(mname)).to_lower()
 			if ln0.find("vagin") >= 0 or ln0.find("vulva") >= 0 or ln0.find("labia") >= 0 or ln0.find("endometr") >= 0:

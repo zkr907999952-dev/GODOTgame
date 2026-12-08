@@ -7,10 +7,12 @@ extends RefCounted
 ## 结果按等弧长取 N 个点（位置 + 单位切线）上传为 uniform 数组，着色器用三次 Hermite 取值（不重建网格）。
 
 const N := 16
-const MULT := 3.0       # Lt = MULT * |锚点 - 断端原位置|
-const LT_MIN := 0.09
-const LT_MAX := 0.30
-const HS := [0.15, 0.3, 0.5, 0.75, 1.0, 1.4]
+const MULT := 1.4       # Lt = MULT * |锚点 - 断端原位置|（0.4.63：3.0 → 1.6，过渡更紧贴）
+const LT_MIN := 0.045
+const LT_MAX := 0.14
+const HS := [0.1, 0.2, 0.35, 0.5, 0.7, 1.0]
+const MS := [1.0, 1.35, 1.8]   # 长度倍数候选
+const M_PENALTY := 25.0         # 每多 1 倍长度的代价（1/m 曲率当量），偏好紧贴
 const SEARCH_EVERY := 5
 const H_RESPONSE := 0.12   # 句柄低通时间常数（秒）
 const LT_RESPONSE := 0.15  # 受影响长度低通时间常数（秒）：弧长拉伸比逐帧连续
@@ -84,7 +86,39 @@ static func build(gr, kind: String, ls: float, anchor: Vector3, dir: Vector3, si
 		return {}
 	var c_edge: Vector3 = sc["pos"]
 	var room := (edge if side < 0 else 1.0 - edge) * ls
-	var lt := clampf(MULT * anchor.distance_to(c_edge), LT_MIN, LT_MAX)
+	var lt_base := clampf(MULT * anchor.distance_to(c_edge), LT_MIN, LT_MAX)
+	var d0 := dir.normalized()
+	# 0.4.63：每 SEARCH_EVERY 帧在「长度倍数 × 两端句柄」网格里重搜最优（偏好短 = 紧贴），其余帧沿用；
+	# 实际使用的长度与句柄都低通跟随，逐帧连续。
+	var h_best := Vector2(0.4, 0.4)
+	var m_best := 1.0
+	var cnt := 0
+	if not prev.is_empty():
+		h_best = prev["h_best"]
+		m_best = float(prev.get("m_best", 1.0))
+		cnt = int(prev["cnt"])
+	if prev.is_empty() or (cnt + (0 if side < 0 else 2)) % SEARCH_EVERY == 0:
+		var best_cost := INF
+		for m in MS:
+			var ltc := maxf(minf(lt_base * float(m), room), 0.012)
+			var aec := clampf(edge + float(side) * ltc / ls, 0.0, 1.0)
+			ltc = absf(aec - edge) * ls
+			if ltc < 1e-3:
+				continue
+			var sec: Dictionary = gr.call("sample_along", kind, aec, true)
+			if sec.is_empty():
+				continue
+			var pec: Vector3 = sec["pos"]
+			var t3c: Vector3 = -(sec["tangent"] as Vector3) if side < 0 else sec["tangent"]
+			for h0 in HS:
+				for h3 in HS:
+					var p := [anchor, anchor + d0 * (h0 * ltc), pec - t3c * (h3 * ltc), pec]
+					var c: float = _cost(p, ltc) + M_PENALTY * (float(m) - 1.0)
+					if c < best_cost:
+						best_cost = c
+						h_best = Vector2(h0, h3)
+						m_best = float(m)
+	var lt := lt_base * m_best
 	if not prev.is_empty():
 		lt = lerpf(float(prev["lt_f"]), lt, 1.0 - exp(-maxf(dt, 0.0) / LT_RESPONSE))
 	var lt_f := lt
@@ -99,22 +133,6 @@ static func build(gr, kind: String, ls: float, anchor: Vector3, dir: Vector3, si
 	var pe: Vector3 = se["pos"]
 	var tan_e: Vector3 = se["tangent"]
 	var t3 := -tan_e if side < 0 else tan_e   # 沿 t 增大（远离断端）的方向
-	var d0 := dir.normalized()
-	# 句柄：每 SEARCH_EVERY 帧重搜一次最优，其余帧沿用；实际使用的句柄低通跟随。
-	var h_best := Vector2(0.4, 0.4)
-	var cnt := 0
-	if not prev.is_empty():
-		h_best = prev["h_best"]
-		cnt = int(prev["cnt"])
-	if prev.is_empty() or (cnt + (0 if side < 0 else 2)) % SEARCH_EVERY == 0:
-		var best_cost := INF
-		for h0 in HS:
-			for h3 in HS:
-				var p := [anchor, anchor + d0 * (h0 * lt), pe - t3 * (h3 * lt), pe]
-				var c := _cost(p, lt)
-				if c < best_cost:
-					best_cost = c
-					h_best = Vector2(h0, h3)
 	var h := h_best
 	if not prev.is_empty():
 		var k := 1.0 - exp(-maxf(dt, 0.0) / H_RESPONSE)
@@ -146,7 +164,7 @@ static func build(gr, kind: String, ls: float, anchor: Vector3, dir: Vector3, si
 		pos.append(bezier(ctrl, uu))
 		var dd := bezier_d(ctrl, uu)
 		tans.append(dd.normalized() if dd.length_squared() > 1e-12 else d0)
-	return {"pos": pos, "tan": tans, "h": h, "h_best": h_best, "cnt": cnt + 1, "lt_f": lt_f, "lt": lt, "lb": acc, "tail": lt / ls, "ae": ae, "edge": edge, "side": side}
+	return {"pos": pos, "tan": tans, "h": h, "h_best": h_best, "m_best": m_best, "cnt": cnt + 1, "lt_f": lt_f, "lt": lt, "lb": acc, "tail": lt / ls, "ae": ae, "edge": edge, "side": side}
 
 
 ## 着色器同一套取值：三次 Hermite（位置）+ 切线线性插值再归一（t ∈ [0,1]，沿 t 增大 = 远离断端）。返回 {pos, tan}。
