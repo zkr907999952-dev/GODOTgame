@@ -2586,6 +2586,23 @@ func _update_vagina_cervix_link_now() -> void:
 		if not rest.is_empty():
 			var open_ab: Vector3 = rest.get("opening_ab", Vector3.ZERO)
 			var cerv_ab: Vector3 = rest.get("cervix_ab", Vector3.ZERO)
+			var tool_len := float(rest.get("length", 0.0))
+			# GB-28b：球还在阴道中段（杆尖离修正通道顶端 > 2.6 cm）或已明显过宫颈（球前缘 = 杆尖，超出修正通道长度 0–1.2 cm 渐入）时，link 的区间（顶端 1 cm 一圈）改按阴道网格自己的通道量，
+			# 否则顶端一圈落在区间外，跟随场（床上轴差 ~10°）和宫颈位移差 7–18 mm，顶端离开宫颈。球还在穹窿 / 顶着宫颈时仍用修正通道（顶端按跟随场包住球）。
+			var mk_past := smoothstep(0.0, 0.012, _follow_o.w - tool_len)
+			var mk_far := 1.0 - smoothstep(tool_len - 0.026, tool_len - 0.014, _follow_o.w)  # 球还在阴道中段：离顶端远，不用包球
+			var mk := maxf(mk_past, mk_far)
+			var ball_past := mk_past > 0.0 and rod_pelvis_fix_active()  # 只影响检查床上的球杆，床外行为不变
+			if mk > 0.0 and rod_pelvis_fix_active():
+				var rm := canal_rest_mesh()
+				if not rm.is_empty():
+					var om: Vector3 = rm["opening_ab"]
+					open_ab = open_ab.lerp(om, mk)
+					var axm: Vector3 = (rm["cervix_ab"] as Vector3) - om
+					var lm := axm.length()
+					var lf := (cerv_ab - (rest["opening_ab"] as Vector3)).length()
+					var ax_mix: Vector3 = ((cerv_ab - (rest["opening_ab"] as Vector3)) / maxf(lf, 1e-6)).lerp(axm / maxf(lm, 1e-6), mk)
+					open_ab = cerv_ab - ax_mix.normalized() * lerpf(lf, lm, mk)
 			var ax: Vector3 = cerv_ab - open_ab
 			var L := ax.length()
 			if L >= 0.01:
@@ -2597,7 +2614,8 @@ func _update_vagina_cervix_link_now() -> void:
 					delta_w += _frame.basis * _fundus_axis_ab.normalized() * _fundus_lift
 				var delta_ab: Vector3 = _frame.basis.inverse() * delta_w
 				var field := canal_stir_offset_at(cerv_ab)
-				if (delta_ab - field).length_squared() > 1e-10:
+				# 球已明显过宫颈时，宫颈点上的跟随场正好等于宫颈位移也要开 link（顶端一圈顶点的跟随场不等于宫颈位移）。
+				if (delta_ab - field).length_squared() > 1e-10 or (ball_past and delta_ab.length_squared() > 1e-10):
 					var start_s := 0.0
 					var tip := _follow_o.w
 					if tip > 1e-5:
@@ -4215,6 +4233,13 @@ func prolapse_offset_ab(p: Vector3) -> Vector4:
 
 ## 阴道开口 / 宫颈 / 轴（朝宫颈），同时给腹部局部和世界坐标。
 ## 外口优先用 mouth_loop 中心，宫颈端对齐 UterusCavity 的 os_center，与内腔拉链和阴道拉伸兼容。
+## GB-28b：阴道网格自身的静止通道（不含床上骨盆修正，canal_rest() 在床上球杆激活时会改成对齐阴唇口的通道）。
+func canal_rest_mesh() -> Dictionary:
+	if _canal_rest.is_empty():
+		_canal_rest = _fit_vagina_canal_rest()
+	return _canal_rest
+
+
 func canal_rest() -> Dictionary:
 	if _canal_rest.is_empty():
 		_canal_rest = _fit_vagina_canal_rest()

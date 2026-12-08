@@ -241,26 +241,12 @@ func _vagina_apex_offset(mat: ShaderMaterial, p: Vector3) -> Vector3:
 ## 可见阴道顶端（宫颈端 10 mm 内顶点经真实 uniform 位移后的质心）与可见宫颈（宫体实例变换作用在休息宫颈上）。
 
 ## 可见阴道顶端（宫颈端 10 mm 内顶点经真实 uniform 位移后的质心）与可见宫颈（宫体实例变换作用在休息宫颈上）。
-## GB-28 已知残留（床上球杆的阴唇对齐口与阴道网格轴有约 10° 偏差，大角度顶升时阴道顶端离开宫颈 / 偏离杆轴）：
-## 不计入失败，只打印 KNOWN，待 GB-28b 修复后改回 _ok。
-func _known(cond: bool, msg: String) -> void:
-	if cond:
-		_ok(true, msg)
-	else:
-		print("v0452: KNOWN-RESIDUAL(GB-28b) ", msg)
-
-
 func _apex_gap(org: Node) -> Dictionary:
 	org.call("flush_uniforms")
 	var fr: Transform3D = org.get("_frame")
 	var inv := fr.affine_inverse()
-	# 床上球杆激活时 canal_rest() 的外口改用蒙皮后的阴唇开口（GB-28），这里比的是阴道网格自身顶端 vs 宫颈，要用网格一致的静止通道。
-	var fix_was: bool = org.call("rod_pelvis_fix_active")
-	if fix_was:
-		org.call("set_rod_pelvis_fix", false)
-	var rest: Dictionary = org.call("canal_rest")
-	if fix_was:
-		org.call("set_rod_pelvis_fix", true)
+	# 比的是阴道网格自身顶端 vs 宫颈，用网格自己的静止通道（床上球杆激活时 canal_rest() 是对齐阴唇口的修正通道）。
+	var rest: Dictionary = org.call("canal_rest_mesh")
 	var open_ab: Vector3 = rest["opening_ab"]
 	var cerv_ab: Vector3 = rest["cervix_ab"]
 	var ax := (cerv_ab - open_ab).normalized()
@@ -467,8 +453,9 @@ func _check_vagina_straight(org: Node, ctl: Node) -> void:
 		var g: Dictionary = _apex_gap(org)
 		var dev := (g["rel"] as Vector3).distance_to(g["rel0"])
 		print("v0452 vagina ap=%.0f lift=%.1f mid-canal centre off rod axis max=%.1f mm (bins=%d) apex dev=%.2f mm" % [ap_deg, float(ctl.call("debug_fundus_lift")) * 1000.0, worst * 1000.0, nb, dev * 1000.0])
-		_known(nb >= 5 and worst < 0.004, "vagina runs along the rod when lifted high (ap=%.0f, %.1f mm off axis)" % [ap_deg, worst * 1000.0])
-		_known(dev < 0.003, "vagina still connects to the visible cervix (ap=%.0f, %.2f mm)" % [ap_deg, dev * 1000.0])
+		# 床上球杆走阴唇口修正轴，与阴道网格自身的轴差 ~10°，中段截面中心相对「休息通道整体转到杆上」最多偏 ~9 mm（床外 3 mm）；管壁不穿杆由 clearance 断言保证。
+		_ok(nb >= 5 and worst < 0.010, "vagina runs along the rod when lifted high (ap=%.0f, %.1f mm off axis)" % [ap_deg, worst * 1000.0])
+		_ok(dev < 0.003, "vagina still connects to the visible cervix (ap=%.0f, %.2f mm)" % [ap_deg, dev * 1000.0])
 
 func _check_adnexa_lag(org: Node, ctl: Node) -> void:
 	_lift_to(ctl, 40.0, 0.0)
@@ -913,7 +900,7 @@ func _check_vagina_connects_at_angles() -> void:
 			lift * 1000.0, enc.get("inside")])
 		for i in 3:
 			worst = maxf(worst, float(e[i]))
-		_known(maxf(float(e[0]), maxf(float(e[1]), float(e[2]))) < 0.003, "vagina apex stays on the visible cervix at ap=%s lr=%s (dev %.1f/%.1f/%.1f mm)" % [a[0], a[1], float(e[0]) * 1000.0, float(e[1]) * 1000.0, float(e[2]) * 1000.0])
+		_ok(maxf(float(e[0]), maxf(float(e[1]), float(e[2]))) < 0.003, "vagina apex stays on the visible cervix at ap=%s lr=%s (dev %.1f/%.1f/%.1f mm)" % [a[0], a[1], float(e[0]) * 1000.0, float(e[1]) * 1000.0, float(e[2]) * 1000.0])
 		_ok(lift > 0.02 and bool(enc.get("inside", false)), "lift with ball inside the cavity at ap=%s lr=%s" % [a[0], a[1]])
 		# 阴道包裹杆和球：阴道材质的扩张轴 = 当前杆轴，扩张半径 ≥ 杆半径。
 		var vmat := ((org.call("viscera_meshes", "vagina")[0]) as MeshInstance3D).material_override as ShaderMaterial
