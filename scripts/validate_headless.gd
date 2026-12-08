@@ -668,6 +668,9 @@ func _run() -> void:
 	var out_win := 0
 	var gut_top := -1e9
 	for omi in organs.get("organ_meshes"):
+		# 0.4.56：胃 / 食管本来就在上腹 / 胸颈部，不算进腹腔器官布局检查
+		if str((omi as MeshInstance3D).get_meta("organ_kind", "")) in ["stomach", "esophagus"]:
+			continue
 		var arr: Array = (omi as MeshInstance3D).mesh.surface_get_arrays(0)
 		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		for vi in range(0, vs.size(), 3):

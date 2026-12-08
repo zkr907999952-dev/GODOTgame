@@ -7738,6 +7738,13 @@ func _build_organs() -> bool:
 			if idx >= 0:
 				pose = _skel.get_bone_global_rest(idx).affine_inverse()
 		skin.add_named_bind(bn, pose)
+	# 0.4.56：骨骼表末尾追加的颈 / 头骨只给胃 / 食管用；其它器官仍用只含髋 / 脊柱骨的蒙皮（与以前完全一样）。
+	var skin_full := skin
+	var n_base := _organ_bones.find("C_Neck_a")
+	if n_base > 0:
+		skin = Skin.new()
+		for bi2 in n_base:
+			skin.add_named_bind(skin_full.get_bind_name(bi2), skin_full.get_bind_pose(bi2))
 	var tex_cache := {}
 	for e in _organ_cache:
 		var mname: String = e["name"]
@@ -7806,7 +7813,7 @@ func _build_organs() -> bool:
 		mi.name = ("Gut_" if is_gut else "Pelvis_") + mname.validate_node_name().replace(" ", "_")
 		mi.mesh = e["mesh"]
 		mi.material_override = mat
-		mi.skin = skin
+		mi.skin = skin_full if (str(matname) + " " + str(mname)).to_lower().find("stomach") >= 0 or (str(matname) + " " + str(mname)).to_lower().find("esophag") >= 0 else skin
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.layers = 1 | ORGAN_LIGHT_LAYER
 		mi.extra_cull_margin = 0.5

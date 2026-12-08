@@ -179,7 +179,8 @@ func posed_points() -> PackedVector3Array:
 func _skin_points() -> PackedVector3Array:
 	var out := PackedVector3Array()
 	out.resize(P.size())
-	var mi: MeshInstance3D = _src.get("colon", null)
+	# 0.4.56：食管 / 胃的蒙皮含颈 / 头骨（骨骼表的超集），整条路线都按它算；没有时回退到结肠
+	var mi: MeshInstance3D = _src.get("esophagus", _src.get("colon", null))
 	if mi == null or _skel == null or mi.skin == null:
 		for i in P.size():
 			out[i] = P[i] if mi == null else mi.global_transform * P[i]
