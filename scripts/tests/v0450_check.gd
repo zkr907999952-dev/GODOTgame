@@ -1,5 +1,6 @@
 extends "res://scripts/tests/v0452_check.gd"
 ## 0.4.51：X 键 / 透视按钮三态循环 + 肠段矩阵点选高亮（along 区间 + shader uniform）。
+## 0.4.58（GB-33）：三态 → 四态（新增内脏模式）。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0450_check.gd
 
 func _run() -> void:
@@ -40,19 +41,31 @@ func _check_tristate(org: Node) -> void:
 	await _frames(2)
 	_ok(bool(org.get("xray_enabled")) and not bool(org.get("gut_route_enabled")) and not bool(org.call("gut_route_should_show")), "X from state 2 -> xray on, route hidden (" + _state(org) + ")")
 	_ok(btn != null and btn.text == "透视", "button label in state 0 (" + (btn.text if btn else "") + ")")
-	# 0 → 1
+	var chk := hud.find_child("GutRouteToggle", true, false) as CheckButton
+	# 0.4.58 四态：0 → 3（内脏模式，默认不显示路线）
 	if btn != null:
 		btn.emit_signal("toggled", true)
 	await _frames(2)
-	_ok(bool(org.get("xray_enabled")) and bool(org.get("gut_route_enabled")) and bool(org.call("gut_route_should_show")), "xray button cycles 0 -> 1 (" + _state(org) + ")")
+	_ok(gr.call("xray_mode_of", org) == 3 and bool(org.get("viscera_only")), "xray button cycles 0 -> 3 viscera-only (" + _state(org) + ")")
+	_ok(btn != null and btn.text == "内脏", "button label in viscera mode (" + (btn.text if btn else "") + ")")
+	_ok(not bool(org.call("gut_route_should_show")), "viscera mode: route hidden by default")
+	# 3 → 1（透视+路径）
+	if btn != null:
+		btn.emit_signal("toggled", true)
+	await _frames(2)
+	_ok(gr.call("xray_mode_of", org) == 1 and not bool(org.get("viscera_only")) and bool(org.call("gut_route_should_show")), "xray button cycles 3 -> 1 (" + _state(org) + ")")
 	_ok(btn != null and btn.text == "透视+路径", "button label in state 1 (" + (btn.text if btn else "") + ")")
-	var chk := hud.find_child("GutRouteToggle", true, false) as CheckButton
-	_ok(chk != null and chk.button_pressed, "settings route toggle follows the tri-state")
+	_ok(chk != null and chk.button_pressed, "settings route toggle follows the four-state")
+	# 1 → 2
 	if btn != null:
 		btn.emit_signal("toggled", true)
 	await _frames(2)
 	_ok(not bool(org.get("xray_enabled")) and btn != null and btn.text == "透视关", "xray button cycles 1 -> 2 (off)")
 	_ok(chk != null and chk.button_pressed, "route toggle keeps its own value while x-ray is off")
+	# 2 → 0
+	gr.call("cycle_xray_mode")
+	await _frames(2)
+	_ok(gr.call("xray_mode_of", org) == 0 and bool(org.get("xray_enabled")) and not bool(org.get("gut_route_enabled")), "X from state 2 -> 0 (xray, no route)")
 	gr.call("apply_xray_mode", 1)
 	await _frames(2)
 

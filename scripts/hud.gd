@@ -2931,7 +2931,12 @@ func _sync_xray_chrome() -> void:
 		on = bool(o.get("xray_enabled"))
 	_btn_xray.set_pressed_no_signal(on)
 	_style_button(_btn_xray, on)
-	# 三态文字：透视 / 透视+路径 / 透视关
+	# 0.4.58 四态文字：透视+路径 / 透视关 / 透视 / 内脏
+	if o != null and "viscera_only" in o and bool(o.get("viscera_only")):
+		_btn_xray.set_pressed_no_signal(true)
+		_style_button(_btn_xray, true)
+		_btn_xray.text = "内脏"
+		return
 	var route := on and o != null and bool(o.get("gut_route_enabled"))
 	_btn_xray.text = ("透视+路径" if route else "透视") if on else "透视关"
 

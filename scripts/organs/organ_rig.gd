@@ -40,6 +40,15 @@ var _xray_sphere_ab: Vector3 = Vector3.ZERO
 var _xray_sphere_r: float = 0.0
 var _xray_sphere_k: float = 1.0
 var show_organs: bool = true
+## 0.4.58（GB-33）内脏模式：隐藏皮肤 / 头发 / 衣物 / 手术腹网 / 腹腔袋 / 断面壁 / 皮瓣等身体表层，
+## 只显示内脏（不透明正常材质，照常蒙皮跟随骨骼）。用渲染层实现：身体表层网格临时只放到
+## VISCERA_BODY_LAYER，主视图相机与灯光阴影投射掩码去掉这一层；断面相机只看自己的断面层，不受影响。
+const VISCERA_BODY_LAYER := 1 << 2
+var viscera_only: bool = false
+var _vb_saved_layers: Dictionary = {}   # instance id -> 原 layers
+var _vb_saved_nodes: Dictionary = {}    # instance id -> WeakRef
+var _vb_cam_saved: Dictionary = {}
+var _vb_light_saved: Dictionary = {}
 var interact_mode: String = "drag"
 var strike_force: float = 0.52
 var strike_range: float = 0.32
@@ -5936,6 +5945,161 @@ func debug_skin_xray() -> float:
 	return -1.0
 
 
+## ---- 0.4.58（GB-33）内脏模式 ----
+func set_viscera_only(on: bool) -> void:
+	if viscera_only == on:
+		if on:
+			_sync_viscera_only()
+		return
+	viscera_only = on
+	if on:
+		_sync_viscera_only()
+	else:
+		_restore_viscera_only()
+	_tick_gut_route()
+
+
+func is_viscera_only() -> bool:
+	return viscera_only
+
+
+func _vb_shader_path(m: Material) -> String:
+	if m is ShaderMaterial and (m as ShaderMaterial).shader:
+		return (m as ShaderMaterial).shader.resource_path.get_file()
+	return ""
+
+
+## 身体表层（要在内脏模式隐藏）：皮肤 / 头发 / 头 / 眼 / 嘴 / 饰品 / 外阴 / 手术腹网 / 腹腔袋 / 断面壁 / 皮瓣 / 第一人称只投影副本。
+## 内脏（organ.gdshader）、肠道路线、扯出的肠绳、工具、断面拷贝不算。
+func _vb_is_body_surface(vi: VisualInstance3D) -> bool:
+	var n := String(vi.name)
+	if n.begins_with("Section"):
+		return false
+	if vi is Decal:
+		return true
+	var mi := vi as MeshInstance3D
+	if mi == null:
+		return false
+	if mi in organ_meshes:
+		return false
+	var low := n.to_lower()
+	if n.begins_with("GutRoute") or n.begins_with("Gut_") or n.begins_with("Pelvis_"):
+		return false
+	var shaders: Array[String] = []
+	shaders.append(_vb_shader_path(mi.material_override))
+	if mi.mesh:
+		for i in mi.mesh.get_surface_count():
+			shaders.append(_vb_shader_path(mi.get_active_material(i)))
+	for s in shaders:
+		if s == "organ.gdshader" or s == "gut_route.gdshader":
+			return false
+	for s2 in shaders:
+		if s2 == "skin_xray.gdshader" or s2 == "skin_xray_fade.gdshader" or s2 == "surgery_wall.gdshader" or s2 == "vulva_soft.gdshader":
+			return true
+	if n.ends_with("_ShadowProxy") or n == "FlapMesh" or low.begins_with("incision"):
+		return true
+	if "hair" in low or "_007_" in n or "_eye" in low or "mouth" in low or "head" in low or "charm" in low:
+		return true
+	if "purpledress" in low or "_skin_" in low or "vulva" in low:
+		return true
+	return false
+
+
+func _vb_roots() -> Array:
+	var roots: Array = []
+	if _skel:
+		roots.append(_skel)
+	var host := get_parent()
+	if host:
+		var par := host.get_parent()
+		if par:
+			for c in par.get_children():
+				if c != host and (String(c.name).begins_with("SurgeryFlap") or c is RigidBody3D and String(c.name).findn("flap") >= 0):
+					roots.append(c)
+	var surg := _surgery()
+	if surg:
+		var fn = surg.get("flap_node")
+		if fn is Node and is_instance_valid(fn) and fn not in roots:
+			roots.append(fn)
+	return roots
+
+
+func _vb_collect() -> Array:
+	var out: Array = []
+	var seen := {}
+	for r in _vb_roots():
+		var list: Array = (r as Node).find_children("*", "VisualInstance3D", true, false)
+		if r is VisualInstance3D:
+			list.append(r)
+		for n in list:
+			var vi := n as VisualInstance3D
+			if vi == null or seen.has(vi.get_instance_id()):
+				continue
+			seen[vi.get_instance_id()] = true
+			if _vb_is_body_surface(vi):
+				out.append(vi)
+	return out
+
+
+func _vb_is_section_camera(cam: Camera3D) -> bool:
+	var sec := SECTION_LAYER_BITS
+	return (int(cam.cull_mask) & ~sec) == 0
+
+
+const SECTION_LAYER_BITS := (1 << 15) | (1 << 16) | (1 << 13)
+
+
+func _sync_viscera_only() -> void:
+	if not viscera_only:
+		return
+	for vi in _vb_collect():
+		var id: int = vi.get_instance_id()
+		if vi.layers == VISCERA_BODY_LAYER:
+			continue
+		_vb_saved_layers[id] = int(vi.layers)
+		_vb_saved_nodes[id] = weakref(vi)
+		vi.layers = VISCERA_BODY_LAYER
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	for c in tree.root.find_children("*", "Camera3D", true, false):
+		var cam := c as Camera3D
+		if cam == null or _vb_is_section_camera(cam):
+			continue
+		if (int(cam.cull_mask) & VISCERA_BODY_LAYER) != 0:
+			_vb_cam_saved[cam.get_instance_id()] = weakref(cam)
+			cam.cull_mask = int(cam.cull_mask) & ~VISCERA_BODY_LAYER
+	for l in tree.root.find_children("*", "Light3D", true, false):
+		var li := l as Light3D
+		if li == null:
+			continue
+		if (int(li.shadow_caster_mask) & VISCERA_BODY_LAYER) != 0:
+			_vb_light_saved[li.get_instance_id()] = weakref(li)
+			li.shadow_caster_mask = int(li.shadow_caster_mask) & ~VISCERA_BODY_LAYER
+
+
+func _restore_viscera_only() -> void:
+	for id in _vb_saved_nodes.keys():
+		var w: WeakRef = _vb_saved_nodes[id]
+		var vi = w.get_ref() if w else null
+		if vi is VisualInstance3D and is_instance_valid(vi):
+			(vi as VisualInstance3D).layers = int(_vb_saved_layers[id])
+	_vb_saved_nodes.clear()
+	_vb_saved_layers.clear()
+	for id2 in _vb_cam_saved.keys():
+		var w2: WeakRef = _vb_cam_saved[id2]
+		var cam = w2.get_ref() if w2 else null
+		if cam is Camera3D and is_instance_valid(cam):
+			(cam as Camera3D).cull_mask = int((cam as Camera3D).cull_mask) | VISCERA_BODY_LAYER
+	_vb_cam_saved.clear()
+	for id3 in _vb_light_saved.keys():
+		var w3: WeakRef = _vb_light_saved[id3]
+		var li = w3.get_ref() if w3 else null
+		if li is Light3D and is_instance_valid(li):
+			(li as Light3D).shadow_caster_mask = int((li as Light3D).shadow_caster_mask) | VISCERA_BODY_LAYER
+	_vb_light_saved.clear()
+
+
 func set_xray_enabled(on: bool) -> void:
 	xray_enabled = on
 	_notify_xray_changed()
@@ -6839,6 +7003,8 @@ func step(delta: float) -> void:
 		_update_fx()
 		_update_props()
 		_tick_gut_route()
+		if viscera_only:
+			_sync_viscera_only()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
 		return
 	_time += dt
@@ -6861,6 +7027,8 @@ func step(delta: float) -> void:
 	_update_fx()
 	_update_props()
 	_tick_gut_route()
+	if viscera_only:
+		_sync_viscera_only()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 
@@ -7886,6 +8054,9 @@ func set_gut_route_enabled(on: bool) -> void:
 
 ## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏。
 func gut_route_should_show() -> bool:
+	# 0.4.58：内脏模式默认不显示路线（从「透视不显示路径」进入）；设置里的路线开关仍可在内脏模式下打开。
+	if viscera_only:
+		return gut_route_enabled and show_organs
 	return gut_route_enabled and xray_enabled and xray_amount > 0.05 and show_organs
 
 
