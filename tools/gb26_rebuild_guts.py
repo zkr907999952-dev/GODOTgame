@@ -29,6 +29,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SPACING = 0.003
 COLON_SIDES = 24
 SI_SIDES = 16
+SI_R = 0.0095          # 0.4.47 小肠目标半径（直径 19 mm，约为大肠的 0.73）
+SI_R_MIN = 0.0070
+SI_R_MAX = 0.0105
+SI_EXPAND = np.array([1.3, 1.25, 1.6])
+SI_GAP = 0.0012        # 管壁之间 / 与其他器官保留的间隙
+# 小肠活动空间（绑定空间，中心点范围；半径另扣）：腹腔后壁到前腹壁、膈下到盆腔入口
 # 0.4.45 直肠控制点（x, y, z, 半径），终点 = 肛门（不动）
 RECTUM = [
     (0.030, 0.999, 0.071, 0.0135),
@@ -132,7 +138,7 @@ def colon_centerline(ms):
     return C2, R2
 
 
-def si_centerline(ms):
+def si_centerline(ms, Cc=None, Rc=None, obst=None):
     m = ms[13]
     wid, wp = weld(m['pos']); n = len(wp)
     F, u, c, roots = topo(wid[m['idx']], n)
@@ -152,10 +158,109 @@ def si_centerline(ms):
         f = 0.5 * f + 0.5 * np.bincount(src, weights=f[dst], minlength=n) / deg
         f[fixed] = fv
     C, R = field_centerline(wp, mv, f * L, win=0.006, step=0.003)
-    C = smooth_curve(C, 25)
-    R = np.clip(smooth1(R, 20), 0.0055, 0.0085)
+    C = smooth_curve(C, 12)
     C, R = resample(C, R, SPACING)
+    if Cc is not None:
+        ctr = C[:-60].mean(0); wgt = np.clip((len(C) - 1 - np.arange(len(C))) / 80.0, 0, 1)[:, None]
+        C = C + (ctr + (C - ctr) * SI_EXPAND - C) * wgt          # 先整体向腹腔外围撑开，再松弛
+        C = relax_si(C, Cc, Rc, obst)
+        C = smooth_curve(C, 8)                      # 去掉碰撞推挤留下的毫米级锯齿
+        C, _ = resample(C, np.full(len(C), SI_R), SPACING)
+        C = push_out(C, obst, SI_R + 0.0018)
+    R = np.full(len(C), SI_R)
     return C, R
+
+
+def relax_si(C, Cc, Rc, obst, iters=700, R_end=None, w=3, el_min=0.85, dw=5, dgain=1.4):
+    """位置法松弛小肠中心线：半径从当前逐渐放大到 SI_R，肠袢互相 / 与大肠 / 与盆腔器官 / 与腹腔壁保持间隙；
+    平滑窗口 ±w 点（抑制急弯 / 折叠）；边长只允许缩短到 el_min*原长（不拉伸）。终点（回盲部）固定。"""
+    R_end = SI_R if R_end is None else R_end
+    C = C.copy(); n = len(C)
+    seg0 = np.linalg.norm(np.diff(C, axis=0), axis=1).mean()
+    idx = np.arange(n)
+    sep = np.abs(idx[:, None] - idx[None, :]) * seg0
+    fixed = np.zeros(n, bool); fixed[-10:] = True
+    near_ic = np.zeros(n, bool); near_ic[-18:] = True
+    rng = np.random.default_rng(1)
+    for it in range(iters):
+        r = 0.005 + (R_end - 0.005) * min(1.0, it / (iters * 0.6))
+        far = sep > (np.pi * r * 1.6)
+        lo = np.array([-0.082 + r, 0.975 + r * 0.5, 0.034 + r])
+        hi = np.array([0.066 - r, 1.19 - r, 0.1018 - 0.0025 - r])
+        # 1) 平滑（窗口 ±w）
+        P = np.concatenate([np.repeat(C[:1], w, 0), C, np.repeat(C[-1:], w, 0)])
+        sm = sum(P[j:j + n] for j in range(2 * w + 1)) / (2 * w + 1)
+        k = 0.25 if it < iters * 0.6 else 0.10
+        mv = (sm - C) * k; mv[fixed] = 0; C += mv
+        if it == 0:
+            C += rng.normal(0, 2e-4, C.shape)
+        C0_ = C.copy()
+        # 2) 自碰撞
+        D = C[:, None, :] - C[None, :, :]
+        d = np.maximum(np.linalg.norm(D, axis=2) + np.eye(n) * 1e3, 1e-5)
+        need = 2 * r + SI_GAP
+        viol = far & (d < need)
+        ii, jj = np.where(viol)
+        m = ii < jj
+        ii, jj = ii[m], jj[m]
+        if len(ii):
+            dv = D[ii, jj] / d[ii, jj][:, None]
+            pen = (need - d[ii, jj])[:, None] * 0.5 * 0.5
+            np.add.at(C, ii, dv * pen)
+            np.add.at(C, jj, -dv * pen)
+        # 3) 大肠
+        Dc = C[:, None, :] - Cc[None, :, :]
+        dc = np.linalg.norm(Dc, axis=2) - Rc[None, :]
+        needc = r + SI_GAP
+        jmin = dc.argmin(1); dm = dc[idx, jmin]
+        b = np.where((dm < needc) & ~near_ic)[0]
+        if len(b):
+            dv = Dc[b, jmin[b]]; dv /= np.linalg.norm(dv, axis=1, keepdims=True)
+            C[b] += dv * (needc - dm[b])[:, None] * 0.7
+        # 4) 其他器官
+        if obst is not None and len(obst):
+            Do = C[:, None, :] - obst[None, :, :]
+            do = np.linalg.norm(Do, axis=2)
+            jo = do.argmin(1); dmo = do[idx, jo]; neo = r + 0.0028
+            b = np.where(dmo < neo)[0]
+            if len(b):
+                dv = Do[b, jo[b]] / dmo[b][:, None]
+                C[b] += dv * (neo - dmo[b])[:, None] * 0.8
+        dC = C - C0_
+        if dw > 0:
+            P = np.concatenate([np.repeat(dC[:1], dw, 0), dC, np.repeat(dC[-1:], dw, 0)])
+            dS = sum(P[j:j + n] for j in range(2 * dw + 1)) / (2 * dw + 1)
+            C = C0_ + dS * dgain
+        # 5) 边长约束：不拉伸，最短 el_min
+        for _ in range(4):
+            e = C[1:] - C[:-1]; el = np.linalg.norm(e, axis=1, keepdims=True)
+            tgt = np.clip(el, el_min * seg0, seg0)
+            corr = e / np.maximum(el, 1e-9) * (el - tgt) * 0.5
+            wa = np.where(fixed[:-1], 0.0, 1.0)[:, None]; wb = np.where(fixed[1:], 0.0, 1.0)[:, None]
+            tot = np.maximum(wa + wb, 1e-9)
+            C[:-1] += corr * wa / tot
+            C[1:] -= corr * wb / tot
+        C = np.clip(C, lo, hi)
+    return C
+
+
+def push_out(C, obst, need, iters=40):
+    """平滑之后的收尾：把离其他器官太近的中心线点推开（局部、带平滑），不引入锯齿。"""
+    C = C.copy(); n = len(C)
+    for _ in range(iters):
+        Do = C[:, None, :] - obst[None, :, :]
+        do = np.linalg.norm(Do, axis=2); jo = do.argmin(1); dm = do[np.arange(n), jo]
+        b = dm < need
+        if not b.any():
+            break
+        mv = np.zeros_like(C)
+        mv[b] = Do[b, jo[b]] / dm[b][:, None] * (need - dm[b])[:, None]
+        mv[-40:] = 0
+        for _k in range(3):
+            P = np.concatenate([mv[:1], mv, mv[-1:]]); mv = (P[:-2] + P[1:-1] + P[2:]) / 3 * 1.2
+        mv[-14:] = 0
+        nm = np.linalg.norm(mv, axis=1, keepdims=True); mv = mv * np.minimum(1.0, 0.0008 / np.maximum(nm, 1e-9)); C += mv
+    return C
 
 
 def clearance_radius(C, R, other, other_r, gap=0.025):
@@ -178,7 +283,7 @@ def clearance_radius(C, R, other, other_r, gap=0.025):
     lim_c = dco.min(1) * 0.95
     lim_c[s > s[-1] - 0.04] = 1.0
     out = np.minimum(R, np.minimum(lim, lim_c))
-    out = np.clip(out, 0.003, 0.0085)
+    out = np.clip(out, 0.003, SI_R_MAX)
     for _ in range(6):  # 平滑但只向下取，保持不互穿
         sm = out.copy(); sm[1:-1] = 0.25 * out[:-2] + 0.5 * out[1:-1] + 0.25 * out[2:]
         out = np.minimum(out, sm) * 0.5 + sm * 0.5
@@ -292,7 +397,8 @@ def main():
     ref_cb = np.concatenate([ms[11]['bone'], ms[12]['bone']]); ref_cw = np.concatenate([ms[11]['wt'], ms[12]['wt']])
     ref_s = ms[13]['pos']; ref_sb = ms[13]['bone']; ref_sw = ms[13]['wt']
     Cc, Rc = colon_centerline(ms)
-    Cs, Rs = si_centerline(ms)
+    obst = np.concatenate([m['pos'][::3] for m in ms if m['group'] != 0]).astype(float)
+    Cs, Rs = si_centerline(ms, Cc, Rc, obst)
     # 小肠方向：起点 = 远离盲肠的一端
     if np.linalg.norm(Cs[0] - Cc[0]) < np.linalg.norm(Cs[-1] - Cc[0]):
         Cs = Cs[::-1].copy(); Rs = Rs[::-1].copy()
