@@ -1990,7 +1990,9 @@ func _sync_fp_shadow_proxies() -> void:
 			var src := mi as MeshInstance3D
 			if src == null or not _fp_should_hide_mesh(src) or src.name.ends_with("_ShadowProxy"):
 				continue
-			if src.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			# 0.4.59（GB-34 / t148u）：头发本体仍不投影（0.4.43 性能），但第一人称也给它一个只投影副本，
+			# 否则影子里没有头发。副本只在第一人称可见 → 只有第一人称多一次头发阴影绘制，第三人称不变。
+			if src.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and not CharacterLookScript.is_hair_mesh(src):
 				continue
 			var px := MeshInstance3D.new()
 			px.name = String(src.name) + "_ShadowProxy"
