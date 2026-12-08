@@ -5048,7 +5048,7 @@ func _sync_gut_hide() -> void:
 			merged = _organs.call("merge_hide_intervals", both) if _organs.has_method("merge_hide_intervals") else merged
 		_gut_hide_acc[kind2] = merged
 		if _organs.has_method("intervals_to_eat_windows"):
-			by[kind2] = _organs.call("intervals_to_eat_windows", merged)
+			by[kind2] = _organs.call("intervals_to_eat_windows", merged, GUT_SI_HARD_FADE if kind2 == "small_intestine" else 0.0)
 		else:
 			by[kind2] = merged
 	if sig == _gut_hide_sig:
@@ -5062,8 +5062,10 @@ func _sync_gut_hide() -> void:
 
 ## 0.4.47 钳夹拉小肠的体内效果：夹点两侧的体内肠管沿拉出方向逐渐被扯直（着色器），随 fed_len 加长；
 ## 同时把体外悬挂的肠袢登记进肠道路线（路线细管跟着绳走，与体内路线在创口处衔接）。
-const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len
-const GUT_PULL_STRAIGHT_FULL := 0.15     # 扯直强度满的 fed_len
+const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len（= 夹住时的初始长度）
+const GUT_PULL_STRAIGHT_FULL := 0.08     # 0.4.53：扯直强度满的 fed_len（0.15 → 0.08：体内断端更快贴到创口，接上体外肠段）
+const GUT_SI_HARD_FADE := 0.004          # 0.4.53：小肠隐藏窗口硬边宽度（along，约 5 mm），断端整管径、不收尖
+const GUT_SEAM_OVERLAP := 0.003          # 0.4.53：体内断端越过锚点伸进体外肠段的长度（m），接缝无空隙
 const GUT_PULL_TAIL_MIN := 0.04          # 直线段长度（m）随 fed 由此增长到 MAX
 const GUT_PULL_TAIL_MAX := 0.14
 var _gut_pull_fx_on := false
@@ -5091,14 +5093,22 @@ func _update_gut_pull_fx() -> void:
 			hang.append({"kind": kind, "along": along, "rope": rope})
 		rope.set("route_color", col)
 		rope.set("route_show", show)
-		# 0.4.51：矩阵点选的肠段与本绳扯出的区间重叠 → 体外环一起亮
-		var hl_on := false
-		if _organs.has_method("gut_highlight_state"):
-			var hs: Dictionary = _organs.call("gut_highlight_state")
-			if not hs.is_empty() and str(hs.get("kind", "")) == kind:
-				var iv_h: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(along, along)
-				hl_on = float(hs["lo"]) <= iv_h.y + 1e-4 and float(hs["hi"]) >= iv_h.x - 1e-4
-		rope.set("highlight", hl_on)
+		# 0.4.53：体外肠段 = 体内被扯出的那段（同一 along / 肠段名 / 状态）：绳两端对应隐藏窗口两端，中间按弧长线性。
+		var iv_r: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(along, along)
+		if iv_r.y < iv_r.x:
+			iv_r = Vector2(along, along)
+		var al_a := iv_r.x
+		var al_b := iv_r.y
+		if gr != null and bool(gr.ok):
+			var s_lo: Dictionary = gr.call("sample_along", kind, iv_r.x, true)
+			var s_hi: Dictionary = gr.call("sample_along", kind, iv_r.y, true)
+			if not s_lo.is_empty() and not s_hi.is_empty():
+				var raa: Vector3 = rope.get("anchor_a")
+				var rab: Vector3 = rope.get("anchor_b")
+				if raa.distance_to(s_lo["pos"]) + rab.distance_to(s_hi["pos"]) > rab.distance_to(s_lo["pos"]) + raa.distance_to(s_hi["pos"]):
+					al_a = iv_r.y
+					al_b = iv_r.x
+		rope.call("set_along_span", al_a, al_b)
 		if chosen.is_empty() and kind == "small_intestine":
 			chosen = g
 	if gr != null and bool(gr.ok):
@@ -5119,10 +5129,9 @@ func _update_gut_pull_fx() -> void:
 			_gut_pull_fx_on = false
 		return
 	var plen := maxf(float(_organs.call("gut_path_length", "small_intestine")), 0.08)
-	var width := iv.y - iv.x
-	var fade := maxf(width * 0.16, 0.012)
-	var lo_e := iv.x + fade if iv.x > 0.001 else -1.0
-	var hi_e := iv.y - fade if iv.y < 0.999 else 2.0
+	# 0.4.53：断端 = 隐藏窗口边界本身（硬边），扯直后整管径的断端正好落在锚点，与体外肠段相接。
+	var lo_e := iv.x if iv.x > 0.001 else -1.0
+	var hi_e := iv.y if iv.y < 0.999 else 2.0
 	var prog := clampf((fed - GUT_PULL_STRAIGHT_FED0) / 0.5, 0.0, 1.0)
 	var tail := lerpf(GUT_PULL_TAIL_MIN, GUT_PULL_TAIL_MAX, prog) / plen
 	var aa: Vector3 = rope2.get("anchor_a")
@@ -5148,8 +5157,11 @@ func _update_gut_pull_fx() -> void:
 	var tp: Dictionary = gr.call("sample_along", "small_intestine", minf(hi_e + tail, 1.0), true)
 	var d_m := _gut_pull_dir(a_m, e_m, tm["pos"] if not tm.is_empty() else a_m + Vector3.DOWN)
 	var d_p := _gut_pull_dir(a_p, e_p, tp["pos"] if not tp.is_empty() else a_p + Vector3.DOWN)
+	# 断端沿拉直方向往外多伸 GUT_SEAM_OVERLAP，套进体外肠段的端口（两者同管径），接缝处不留空隙。
+	var am2 := a_m - d_m * GUT_SEAM_OVERLAP
+	var ap2 := a_p - d_p * GUT_SEAM_OVERLAP
 	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
-		"a_m": a_m, "a_p": a_p, "d_m": d_m, "d_p": d_p})
+		"a_m": am2, "a_p": ap2, "d_m": d_m, "d_p": d_p})
 	_gut_pull_fx_on = true
 
 
@@ -5159,7 +5171,7 @@ func _gut_pull_dir(anchor: Vector3, exit_p: Vector3, target: Vector3) -> Vector3
 	var d2 := target - anchor
 	d1 = d1.normalized() if d1.length_squared() > 1e-10 else Vector3.DOWN
 	d2 = d2.normalized() if d2.length_squared() > 1e-10 else d1
-	var d := d1 * 0.6 + d2 * 0.4
+	var d := d1 * 0.85 + d2 * 0.15   # 0.4.53：0.6/0.4 → 0.85/0.15，断端切线与体外肠段的第一段（锚点 → 出口）基本同向
 	return d.normalized() if d.length_squared() > 1e-10 else d1
 
 

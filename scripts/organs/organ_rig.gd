@@ -5707,12 +5707,12 @@ func merge_hide_intervals(ivs: Array) -> Array:
 	return out
 
 
-func intervals_to_eat_windows(ivs: Array) -> Array:
+func intervals_to_eat_windows(ivs: Array, hard_fade: float = 0.0) -> Array:
 	var wins: Array = []
 	for it in merge_hide_intervals(ivs):
 		var v: Vector2 = it
-		# xy = [lo, hi]，与着色器单侧淡出一致。
-		wins.append(Vector4(v.x, v.y, 1.0, 0.0))
+		# xy = [lo, hi]，与着色器单侧淡出一致；w > 0 = 硬边淡出宽度（along）。
+		wins.append(Vector4(v.x, v.y, 1.0, maxf(hard_fade, 0.0)))
 	return wins
 
 
@@ -5737,7 +5737,7 @@ func gut_hide_mask(kind: String, steps: int = 48) -> PackedFloat32Array:
 		var eat := 0.0
 		for w in wins:
 			if w.z > 0.0 and w.y - w.x > 1e-6:
-				var fade := maxf((w.y - w.x) * 0.16, 0.012)
+				var fade := w.w if w.w > 0.0 else maxf((w.y - w.x) * 0.16, 0.012)
 				var k_lo := 1.0 if w.x <= 0.001 else smoothstep(w.x, w.x + fade, along)
 				var k_hi := 1.0 if w.y >= 0.999 else (1.0 - smoothstep(w.y - fade, w.y, along))
 				eat = maxf(eat, k_lo * k_hi * clampf(w.z, 0.0, 1.0))
@@ -5763,7 +5763,7 @@ func is_gut_along_hidden(kind: String, along: float, thresh: float = 0.50) -> bo
 	for w in wins:
 		if w.z <= 0.0 or w.y - w.x <= 1e-6:
 			continue
-		var fade := maxf((w.y - w.x) * 0.16, 0.012)
+		var fade := w.w if w.w > 0.0 else maxf((w.y - w.x) * 0.16, 0.012)
 		var k_lo := 1.0 if w.x <= 0.001 else smoothstep(w.x, w.x + fade, along)
 		var k_hi := 1.0 if w.y >= 0.999 else (1.0 - smoothstep(w.y - fade, w.y, along))
 		eat = maxf(eat, k_lo * k_hi * clampf(w.z, 0.0, 1.0))

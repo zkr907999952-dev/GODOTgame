@@ -139,7 +139,8 @@ float gut_eat_k(float along) {
 		float hi = gut_eat[i].y;
 		float s = gut_eat[i].z;
 		if (s > 0.0 && hi - lo > 1e-6) {
-			float fade = max((hi - lo) * 0.16, 0.012);
+			// w > 0：硬边（0.4.53 手术扯出的小肠：切口两端整管径到头，接体外肠段，不再收成尖头）
+			float fade = gut_eat[i].w > 0.0 ? gut_eat[i].w : max((hi - lo) * 0.16, 0.012);
 			float k_lo = lo <= 0.001 ? 1.0 : smoothstep(lo, lo + fade, along);
 			float k_hi = hi >= 0.999 ? 1.0 : (1.0 - smoothstep(hi - fade, hi, along));
 			eat = max(eat, k_lo * k_hi * clamp(s, 0.0, 1.0));

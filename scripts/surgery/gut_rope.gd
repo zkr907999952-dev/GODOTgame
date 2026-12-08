@@ -9,7 +9,7 @@ extends MeshInstance3D
 ## - 材质：小肠 organ 材质（无缝平铺贴图），CUSTOM0 = 沿管坐标 + 径向，与体内同一蠕动时钟。
 
 const SIDES := 10
-const RADIUS := 0.0085   # 0.4.47：随体内小肠加粗（0.0076 → 0.0085；静止峰值 ×1.25 ≈ 10.6 mm，两端收细到 ×0.75）
+const RADIUS := 0.0080   # 0.4.53：与重排后的体内小肠（9.5 mm）在接缝处同径：0.0080 × 1.25 × 0.94 ≈ 9.4 mm；   # 0.4.47：随体内小肠加粗（0.0076 → 0.0085；静止峰值 ×1.25 ≈ 10.6 mm，两端收细到 ×0.75）
 const ITER := 6
 const GRAVITY := Vector3(0, -9.8, 0)
 const DAMP := 0.96             # 0.4.05：加阻尼（原 0.985），防抖动
@@ -112,12 +112,23 @@ var _shrink_side := 0
 var last_max_stretch := 1.0
 ## 0.4.47：体外悬挂的肠袢并入肠道路线——透视显示路线时，沿绳画一条与体内路线同样细的彩色线，
 ## 起点在创口处，和体内被扯直的路线连成一条。
-## 0.4.51：肠段矩阵点选高亮：本绳对应的体内肠段被选中时，绳的顶点色 g = 0（着色器据此高亮，不看 along）。
-var highlight := false:
-	set(v):
-		if highlight != v:
-			highlight = v
-			_asleep = false
+## 0.4.53：体外肠段对应的体内 along（anchor_a 端 → anchor_b 端）。CUSTOM0.x 与蠕动相位都按它算，
+## 所以体外这段与体内同一肠段同名、同状态、同蠕动，矩阵点选高亮按 along 精确落到体外段。
+var along_a := -1.0
+var along_b := -1.0
+
+
+func set_along_span(a: float, b: float) -> void:
+	if absf(a - along_a) > 1e-5 or absf(b - along_b) > 1e-5:
+		along_a = a
+		along_b = b
+		_asleep = false
+
+
+func _along_at(s: float, total: float) -> float:
+	if along_a < 0.0 or along_b < 0.0:
+		return s / ALONG_UNIT
+	return lerpf(along_a, along_b, clampf(s / maxf(total, 1e-5), 0.0, 1.0))
 
 var route_show := false:
 	set(v):
@@ -515,14 +526,21 @@ func _update_radii() -> void:
 	for i in n:
 		if i > 0:
 			s += _p[i].distance_to(_p[i - 1])
-		var k := pulse(s / ALONG_UNIT, clk, amp, waves, segk) * on if _mat_is_organ else 0.0
+		var k := pulse(_along_at(s, _total_len()), clk, amp, waves, segk) * on if _mat_is_organ else 0.0
 		_kk[i] = k
 		_rad[i] = _base_rad(i, n) * maxf(0.15, 1.0 + PERI_BULGE - PERI_GAIN * k)
 
 
+func _total_len() -> float:
+	var tot := 0.0
+	for i in range(1, _p.size()):
+		tot += _p[i].distance_to(_p[i - 1])
+	return tot
+
+
 func _base_rad(i: int, n: int) -> float:
 	var u := float(i) / float(maxi(n - 1, 1))
-	return radius * (0.75 + 0.25 * minf(1.0, sin(PI * u) * 4.0))
+	return radius * (0.94 + 0.06 * minf(1.0, sin(PI * u) * 4.0))   # 0.4.53：两端只收 6%（原 25%），接体内断端不缩口
 
 
 static func _lobe(frac: float, width: float) -> float:
@@ -741,6 +759,7 @@ func _build_mesh() -> void:
 	var prev_n := Vector3.ZERO
 	var s := 0.0
 	var circ := TAU * radius
+	var total_s := _total_len()
 	for i in n:
 		if i > 0:
 			s += _p[i].distance_to(_p[i - 1])
@@ -771,7 +790,7 @@ func _build_mesh() -> void:
 			tans[vi * 4 + 3] = 1.0
 			# 无缝平铺：绕管一周 = 贴图 1 个周期；沿管按周长等比例（方形纹素），连续弧长。
 			uvs[vi] = Vector2(s / circ, float(k) / float(SIDES))
-			cust[vi * 4] = s / ALONG_UNIT
+			cust[vi * 4] = _along_at(s, total_s)
 			cust[vi * 4 + 1] = dir.x * rad_c
 			cust[vi * 4 + 2] = dir.y * rad_c
 			cust[vi * 4 + 3] = dir.z * rad_c
@@ -790,7 +809,7 @@ func _build_mesh() -> void:
 	arrays[Mesh.ARRAY_CUSTOM0] = cust
 	var cols := PackedColorArray()
 	cols.resize(verts.size())
-	cols.fill(Color(1.0, 0.0 if highlight else 1.0, 0.0, 1.0))
+	cols.fill(Color(1.0, 1.0, 0.0, 1.0))
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
