@@ -244,6 +244,7 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		}
 		off += fol;
 		off += rod_offset(l + off);
+		off += anus_dilate_offset(l + off, 0.0015);
 	} else if (is_uterus || rigid_follow) {
 		// 顶升宫体/附件只走刚体实例变换；宫体/宫腔只保留被球（和杆）撑开。
 		if (is_uterus) {

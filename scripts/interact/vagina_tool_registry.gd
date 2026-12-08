@@ -16,7 +16,10 @@ func setup_defaults() -> void:
 	ball.inserter_script = "res://scripts/body/vulva/sphere_inserter.gd"
 	ball.controller_script = "res://scripts/interact/ball_rod_tool.gd"
 	register(ball)
-	register(_make("reserved_2", "预留", true, ""))
+	# 0.4.46：肛门金属球（直杆沿直肠下段插入肛门，球径滑条共用）
+	var anal = _make("anal_ball", "肛门金属球", false, "ball_diameter")
+	anal.controller_script = "res://scripts/interact/anal_ball_tool.gd"
+	register(anal)
 	register(_make("reserved_3", "预留", true, ""))
 
 

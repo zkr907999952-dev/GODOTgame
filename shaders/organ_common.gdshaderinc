@@ -486,6 +486,50 @@ vec3 dilate_offset(vec3 p) {
 	return rdir * push * mix_eff * along_w;
 }
 
+// 0.4.46：肛门 / 直肠扩张（与阴道 dilate 同一套 smooth_push 径向下限）。ab-local。
+// anus_o.xyz = 肛门口，w = 球心沿轴深度；anus_d.xyz = 朝直肠单位轴，w = 球半径
+// anus_p.x = mix，y = 杆半径，z = 弹性张开半径（CPU 弹簧：先跟球张开，球走后带一点回弹慢慢收回），w = 管长
+uniform vec4 anus_o = vec4(0.0);
+uniform vec4 anus_d = vec4(0.0);
+uniform vec4 anus_p = vec4(0.0);
+
+float anus_target_radius(float s) {
+	float R = anus_d.w;
+	float ball_s = anus_o.w;
+	float t = 0.0;
+	if (anus_p.x > 0.001 && R > 1e-6) {
+		float ds = s - ball_s;
+		if (abs(ds) <= R) t = sqrt(max(R * R - ds * ds, 0.0));
+		if (s < ball_s && s > -0.02) t = max(t, anus_p.y);
+		t *= anus_p.x;
+	}
+	// 弹性张开：肛门口最大，沿直肠向里衰减
+	float op = anus_p.z * exp(-max(s, 0.0) / 0.02);
+	return max(t, op);
+}
+
+vec3 anus_dilate_offset(vec3 p, float wall) {
+	if (anus_p.x <= 0.001 && anus_p.z <= 1e-5) return vec3(0.0);
+	vec3 ax = anus_d.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return vec3(0.0);
+	ax /= al;
+	vec3 v = p - anus_o.xyz;
+	float s = dot(v, ax);
+	float smax = max(anus_o.w + anus_d.w, 0.0) + 0.03;
+	if (s < -0.03 || s > smax + 0.03) return vec3(0.0);
+	float along_w = smoothstep(-0.022, -0.004, s) * (1.0 - smoothstep(smax - 0.01, smax + 0.03, s));
+	if (along_w < 0.01) return vec3(0.0);
+	vec3 radial = v - ax * s;
+	float pr = length(radial);
+	if (pr > 0.06) return vec3(0.0);
+	vec3 rdir = pr < 1e-6 ? normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0))) : radial / pr;
+	float target = anus_target_radius(s);
+	if (target <= 1e-6) return vec3(0.0);
+	float push = smooth_push(pr, target + wall, 0.010);
+	return rdir * push * along_w;
+}
+
 // 0.4.39（t105u）：杆 / 球的硬下限。阴道壁最后还要叠宫颈连接、顶升、蠕动跟随等位移，
 // 它们都在扩张推开之后，会把内壁又带回杆里。最后一步按杆 / 球的真实剖面（不含回缩滞后）
 // 把径向距离补到 ≥ 杆半径 + 壁厚 + 余量，保证内壁永远在杆（和球）外面。

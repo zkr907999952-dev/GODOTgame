@@ -215,6 +215,7 @@ void vertex() {
 	float m = belly_mask(l);
 	vec3 pull = surgery_pull_offset(l);
 	vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;
+	off += anus_dilate_offset(l + off, 0.0);
 	l += off;
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;

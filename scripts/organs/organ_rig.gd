@@ -4710,6 +4710,93 @@ func anus_world() -> Vector3:
 	return _frame * (ANUS_REST - _navel_rest)
 
 
+# ---- 0.4.46 肛门 / 直肠扩张（复用阴道 dilate 的 smooth_push 径向下限；着色器 anus_dilate_offset）
+## 直肠下段方向（绑定空间）：肛门口 → 直肠中心线 6 cm 处（gut_route.json 的直肠段）。
+const ANUS_AXIS_TO := Vector3(0.001, 0.960, 0.003)
+const ANUS_CANAL_LEN := 0.075
+var anus_depth: float = 0.0      # 球心沿轴深度（m，<0 = 在体外）
+var anus_ball_r: float = 0.0
+var anus_shaft_r: float = 0.0
+var anus_mix: float = 0.0
+var _anus_open: float = 0.0      # 肛门口弹性张开半径
+var _anus_open_v: float = 0.0
+var _anus_pushed := false
+
+
+func anus_axis_ab() -> Vector3:
+	return (ANUS_AXIS_TO - ANUS_REST).normalized()
+
+
+func anus_origin_ab() -> Vector3:
+	return ANUS_REST - _navel_rest
+
+
+func anus_axis_world() -> Vector3:
+	_update_frame()
+	return (_frame.basis * anus_axis_ab()).normalized()
+
+
+## 工具每帧调用：球心深度、球半径、杆半径、mix（0 = 拔出 / 不在）。
+func set_anus_insert(depth: float, ball_r: float, shaft_r: float, mixv: float) -> void:
+	anus_depth = clampf(depth, -0.05, ANUS_CANAL_LEN)
+	anus_ball_r = maxf(ball_r, 0.0)
+	anus_shaft_r = maxf(shaft_r, 0.0)
+	anus_mix = clampf(mixv, 0.0, 1.0)
+
+
+func clear_anus_insert() -> void:
+	anus_mix = 0.0
+
+
+## 当前物体在肛门口（s≈4 mm）撑开的半径。
+func anus_instant_radius(s: float = 0.004) -> float:
+	if anus_mix <= 0.001:
+		return 0.0
+	var t := 0.0
+	var ds := s - anus_depth
+	if absf(ds) <= anus_ball_r:
+		t = sqrt(maxf(anus_ball_r * anus_ball_r - ds * ds, 0.0))
+	if s < anus_depth:
+		t = maxf(t, anus_shaft_r)
+	return t * anus_mix
+
+
+func anus_open_radius() -> float:
+	return _anus_open
+
+
+func _tick_anus(dt: float) -> void:
+	# 弹性：被撑开时快速跟上；物体变细 / 拔出后欠阻尼弹簧回到闭合（带一点回弹），像阴道的延迟回缩。
+	var inst := anus_instant_radius()
+	if inst > _anus_open:
+		_anus_open = lerpf(_anus_open, inst, 1.0 - exp(-30.0 * dt))
+		_anus_open_v = 0.0
+	else:
+		var k := 26.0
+		var c := 6.0
+		_anus_open_v += (-(_anus_open - inst) * k - _anus_open_v * c) * dt
+		_anus_open += _anus_open_v * dt
+		_anus_open = maxf(_anus_open, inst * 0.0)
+		if _anus_open < 0.0:
+			_anus_open = 0.0
+	var active := anus_mix > 0.001 or _anus_open > 2e-5
+	if not active and not _anus_pushed:
+		return
+	_anus_pushed = active
+	var o := anus_origin_ab()
+	var ax := anus_axis_ab()
+	var uo := Vector4(o.x, o.y, o.z, anus_depth)
+	var ud := Vector4(ax.x, ax.y, ax.z, anus_ball_r)
+	var up := Vector4(anus_mix, anus_shaft_r, maxf(_anus_open, 0.0) if active else 0.0, ANUS_CANAL_LEN)
+	if not active:
+		up = Vector4.ZERO
+	for m in _all_mats:
+		if m is ShaderMaterial:
+			m.set_shader_parameter("anus_o", uo)
+			m.set_shader_parameter("anus_d", ud)
+			m.set_shader_parameter("anus_p", up)
+
+
 ## 玩家看见的阴道外口（世界坐标）：通道外口偏前中心，不是外阴最低点。
 func visible_introitus_world() -> Vector3:
 	_update_frame()
@@ -6495,6 +6582,7 @@ func step(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_tick_dilate_recoil(dt)
+	_tick_anus(dt)
 	sync_cervix_canal()
 	if frozen:
 		_apply_organ_visibility()

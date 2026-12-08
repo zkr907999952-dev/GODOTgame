@@ -4866,7 +4866,14 @@ func _build_vagina_ui(root: Control) -> void:
 	ball.pressed.connect(func(): _on_vagina_tool_picked("ball_rod"))
 	_vagina_bar.add_child(ball)
 	_vagina_tool_btns["ball_rod"] = ball
-	for rec in [["reserved_2", "预留"], ["reserved_3", "预留"]]:
+	# 0.4.46：肛门金属球（占用原预留位 2）
+	var anal := _make_chrome_button("肛门金属球")
+	anal.name = "VaginaTool_anal_ball"
+	anal.toggle_mode = true
+	anal.pressed.connect(func(): _on_vagina_tool_picked("anal_ball"))
+	_vagina_bar.add_child(anal)
+	_vagina_tool_btns["anal_ball"] = anal
+	for rec in [["reserved_3", "预留"]]:
 		var slot := _make_chrome_button(rec[1])
 		slot.name = "VaginaTool_%s" % rec[0]
 		slot.disabled = true
@@ -5250,6 +5257,11 @@ func _refresh_vagina_ui() -> void:
 		_btn_tool_speculum.disabled = false
 		_btn_tool_speculum.set_pressed_no_signal(tool == "speculum")
 		_style_button(_btn_tool_speculum, tool == "speculum")
+	if _vagina_tool_btns.has("anal_ball"):
+		var ab: Button = _vagina_tool_btns["anal_ball"]
+		if ab:
+			ab.set_pressed_no_signal(tool == "anal_ball")
+			_style_button(ab, tool == "anal_ball")
 	if _vagina_tool_btns.has("ball_rod"):
 		var bb: Button = _vagina_tool_btns["ball_rod"]
 		if bb:
@@ -5287,7 +5299,7 @@ func _refresh_vagina_ui() -> void:
 			_style_button(_btn_spec_depth, depth_on)
 
 	if _ball_box:
-		_ball_box.visible = tool == "ball_rod"
+		_ball_box.visible = tool == "ball_rod" or tool == "anal_ball"
 		var bar_yb := st + (104.0 if touch_ui else 92.0)
 		if _speculum_box and _speculum_box.visible:
 			bar_yb += 96.0
