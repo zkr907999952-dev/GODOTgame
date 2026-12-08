@@ -431,10 +431,16 @@ def main():
     cand = np.where((sc > 0.025) & (sc < 0.12))[0]
     j_ic = cand[np.argmin(np.linalg.norm(Cc[cand] - Cs[-1], axis=1))]
     tail = Cs[-1] + (Cs[-1] - Cs[-4]) / max(1e-6, np.linalg.norm(Cs[-1] - Cs[-4])) * 0.008
-    bridge = catmull(np.vstack([Cs[-7], Cs[-1], tail * 0.5 + Cc[j_ic] * 0.5, Cc[j_ic]]), 16)
+    # 0.4.53：Cs[-7] 只用来定切线，去掉 Cs[-7]→Cs[-1] 那一段（原来会和 Cs[:-1] 重复走一遍，末端打结）
+    bridge = catmull(np.vstack([Cs[-7], Cs[-1], tail * 0.5 + Cc[j_ic] * 0.5, Cc[j_ic]]), 16)[16:]
     br_r = np.linspace(Rs[-1], Rs[-1] * 1.15, len(bridge))
     n_si = len(Cs)
     Cs2, Rs2 = resample(np.vstack([Cs[:-1], bridge]), np.concatenate([Rs[:-1], br_r]), SPACING)
+    # 0.4.53：回肠末端与回盲部桥接处局部平滑（catmull 接头切线不连续会形成小折角，管半径被弯曲限值削细）
+    jn = int(np.argmin(np.linalg.norm(Cs2 - Cs[-1], axis=1)))
+    a0, a1 = max(1, jn - 12), min(len(Cs2) - 2, jn + 12)
+    for _ in range(30):
+        Cs2[a0:a1] = 0.5 * Cs2[a0:a1] + 0.25 * (Cs2[a0 - 1:a1 - 1] + Cs2[a0 + 1:a1 + 1])
     Rs2 = clearance_radius(Cs2, Rs2, Cc, Rc)
     # ---- 大肠管
     pos, ctr, uv, sv, idx, tv = tube(Cc, Rc, COLON_SIDES, haustra=0.07, cap_start=True, uv_rep=0.07)
