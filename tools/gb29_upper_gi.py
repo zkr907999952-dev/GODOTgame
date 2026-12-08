@@ -137,7 +137,22 @@ def mix_w(d, b2, w2, t):
     return out
 
 
-def wall_tube(C, R, T, N, B, along, kind, duo_bw=None):
+def curvature(C):
+    """整条中心线（食管 + 胃连起来）的曲率大小 / 方向；大小取邻域最大，避免平滑后低估急弯。"""
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))])
+    Tg = np.gradient(C, axis=0); Tg /= np.linalg.norm(Tg, axis=1, keepdims=True)
+    ds = np.maximum(np.gradient(s), 1e-9)
+    K = np.gradient(Tg, axis=0) / ds[:, None]
+    kap = np.linalg.norm(K, axis=1)
+    for _ in range(3):
+        K[1:-1] = 0.25 * K[:-2] + 0.5 * K[1:-1] + 0.25 * K[2:]
+    khat = K / np.maximum(np.linalg.norm(K, axis=1)[:, None], 1e-9)
+    for _ in range(6):
+        kap[1:-1] = 0.25 * kap[:-2] + 0.5 * kap[1:-1] + 0.25 * kap[2:]
+    return kap, khat
+
+
+def wall_tube(C, R, T, N, B, along, kind, curv, duo_bw=None):
     """外壁 + 内壁 + 两端环面。返回网格数组字典。"""
     n = len(C)
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))])
@@ -153,6 +168,15 @@ def wall_tube(C, R, T, N, B, along, kind, duo_bw=None):
         fade = np.clip(np.minimum(s / 0.025, (s[-1] - s) / 0.02), 0.15, 1.0)
     uv_rep_u = max(1, int(round(2 * np.pi * R.max() / 0.045))) if is_sto else 1
     uv_rep_v = 0.045
+    # 曲率：弯内侧（胃小弯 / 角切迹 / 胃底转折）半径限制在 0.85 / κ 以内，管壁不自交
+    kap, khat = curv
+    def clamp_r(i, d, r):
+        c = float(np.dot(d, khat[i]))
+        if c <= 0.0 or kap[i] < 1e-6:
+            return r
+        lim = 0.9 / kap[i] / c
+        # 平滑上限：r → lim 附近软饱和
+        return r if r < 0.6 * lim else min(r, 0.6 * lim + 0.4 * lim * np.tanh((r - 0.6 * lim) / (0.4 * lim)))
     pos = []; ctr = []; uv = []; tg = []; al = []; bw = []; inner = []
     for layer in (0, 1):
         for i in range(n):
@@ -162,7 +186,7 @@ def wall_tube(C, R, T, N, B, along, kind, duo_bw=None):
             b4, w4 = to4(bd)
             for j, t in enumerate(th):
                 d = np.cos(t) * N[i] + np.sin(t) * B[i]
-                dz = d.copy(); dz[2] *= flat
+                dz = d.copy(); dz[2] *= (flat if not is_sto else 0.92 + (flat - 0.92) * min(1.0, s[i] / 0.015))  # 贲门环与食管同扁度
                 if layer == 0:
                     r = R[i]
                 else:
@@ -171,6 +195,11 @@ def wall_tube(C, R, T, N, B, along, kind, duo_bw=None):
                     r = max(R[i] - wall[i] - amp * fade[i] * f, R[i] * 0.22 if not is_sto else 0.003)
                     if not is_sto:
                         r = max(R[i] - wall[i] - amp * f, 0.0016)
+                if layer == 1:
+                    r = min(r, clamp_r(i, d, R[i]) - wall[i] * 0.8)
+                    r = max(r, 0.0016)
+                else:
+                    r = clamp_r(i, d, r)
                 pos.append(C[i] + dz * r); ctr.append(C[i])
                 uv.append((j / SIDES * uv_rep_u + (100.0 if layer else 0.0), s[i] / uv_rep_v))
                 tg.append(-np.sin(t) * N[i] + np.cos(t) * B[i]); al.append(along[i]); bw.append((b4, w4)); inner.append(layer)
@@ -236,8 +265,11 @@ def build():
     duo_bw = (duo0['b'], duo0['w'])
 
     # 中心线：食管 + 胃连成一条（贲门环共用）
-    Ce, Re, Se = catmull(ESO + [STO[0]], 0.0015)
-    Cs, Rs, Ss = catmull(STO, 0.0015)
+    # 食管 + 胃一条 Catmull-Rom（贲门处切线连续），再在贲门点切开
+    Cf, Rf, Sf = catmull(ESO + STO, 0.0008)
+    kc = int(np.argmin(np.linalg.norm(Cf - np.array(STO[0][0]), axis=1)))
+    Ce, Re, Se = Cf[:kc + 1], Rf[:kc + 1], Sf[:kc + 1]
+    Cs, Rs, Ss = Cf[kc:], Rf[kc:], Sf[kc:]
     Ce, Re, Se, se = resample(Ce, Re, Se, 0.0030)
     Cs, Rs, Ss, ss = resample(Cs, Rs, Ss, 0.0020)
     Call = np.vstack([Ce, Cs[1:]])
@@ -246,8 +278,9 @@ def build():
     Te, Ne, Be = Tall[:ne], Nall[:ne], Ball[:ne]
     Ts, Ns, Bs = Tall[ne - 1:], Nall[ne - 1:], Ball[ne - 1:]
     ae = se / se[-1]; as_ = ss / ss[-1]
-    eso, bad1 = wall_tube(Ce, Re, Te, Ne, Be, ae, 'esophagus')
-    sto, bad2 = wall_tube(Cs, Rs, Ts, Ns, Bs, as_, 'stomach', duo_bw)
+    kap, khat = curvature(Call)
+    eso, bad1 = wall_tube(Ce, Re, Te, Ne, Be, ae, 'esophagus', (kap[:ne], khat[:ne]))
+    sto, bad2 = wall_tube(Cs, Rs, Ts, Ns, Bs, as_, 'stomach', (kap[ne - 1:], khat[ne - 1:]), duo_bw)
     print('normal orientation bad (eso, sto):', bad1, bad2)
     print('len eso %.3f m  stomach %.3f m  verts %d + %d' % (se[-1], ss[-1], len(eso['pos']), len(sto['pos'])))
 
