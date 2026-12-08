@@ -17,6 +17,14 @@ const ROOM_BG := Color("#1a1614")
 const CITY_BG := Color("#7eafd0")
 ## 只照角色（player 把所有身体网格加到这一层），用于第一人称补光，不会在墙上打出光斑。
 const CHAR_LIGHT_LAYER := 1 << 17
+const KEY_BIAS := 0.02
+const KEY_NORMAL_BIAS := 0.6
+const KEY_BIAS_MOBILE := 0.03
+const KEY_NORMAL_BIAS_MOBILE := 2.0
+
+
+static func is_mobile_shadow() -> bool:
+	return OS.has_feature("mobile") or OS.has_feature("android")
 
 var current: String = ""
 var room_env: Environment
@@ -130,8 +138,11 @@ func _build_room_lights() -> Node3D:
 	var key := _dir_light("Key", c + Vector3(-1.9, 1.85, -2.2), c, Color("#fff1e0"), 0.6)
 	key.light_specular = 0.55
 	key.shadow_enabled = true
-	key.shadow_bias = 0.02
-	key.shadow_normal_bias = 0.6
+	# 安卓走 Mobile 渲染器：方向光阴影图集默认只有 2048、软阴影过滤质量为 0（硬阴影）、深度 16 位，
+	# 低仰角的主光会在皮肤等弧面上产生阴影痤疮（一圈圈等高线条纹）。室外太阳仰角高、normal bias 1.0 不受影响。
+	# 只给移动端加大 bias / normal bias（只是常数，不增加开销）；桌面保持原值。
+	key.shadow_bias = KEY_BIAS_MOBILE if is_mobile_shadow() else KEY_BIAS
+	key.shadow_normal_bias = KEY_NORMAL_BIAS_MOBILE if is_mobile_shadow() else KEY_NORMAL_BIAS
 	key.shadow_blur = 1.6
 	key.shadow_opacity = 0.82
 	key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
