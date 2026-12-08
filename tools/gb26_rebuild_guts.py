@@ -263,6 +263,30 @@ def push_out(C, obst, need, iters=40):
     return C
 
 
+def si_segments(C, s, i_ic):
+    """小肠分段（解剖学）：十二指肠 C 形（球部 / 降部 / 水平部 / 升部）→ 空肠 → 回肠 → 回盲部。
+    分界按形态：球部 = 起点到弧长 8.5%（刚离开最上方）；降部 = 一路向下到最低点（y 最小，约 21%）；
+    水平部 = 最低点附近折返（到最低点 + 5% 弧长）；升部 = 一路向上到十二指肠空肠曲（y 最高点，约 35-38%，
+    之后进入腹部中央盘曲区）；其后空肠 : 回肠 = 2 : 3（按弧长，到回盲部之前）。"""
+    n = len(C); L = s[-1]
+    a_low = int(np.argmin(np.where(s < 0.35 * L, C[:, 1], 9.0)))
+    i_b = int(np.searchsorted(s, 0.085 * L))
+    i_h = int(np.searchsorted(s, s[a_low] + 0.05 * L))
+    win = np.where((s > s[i_h] + 0.03 * L) & (s < 0.40 * L))[0]
+    i_dj = int(win[np.argmax(C[win, 1])])
+    i_j = int(np.searchsorted(s, s[i_dj] + 0.4 * (s[i_ic] - s[i_dj])))
+    names = []
+    for i in range(n):
+        if i >= i_ic: names.append("ileocecal")
+        elif i >= i_j: names.append("ileum")
+        elif i >= i_dj: names.append("jejunum")
+        elif i >= i_h: names.append("duodenum_ascending")
+        elif i >= a_low - int(0.0 * n) and i >= int(np.searchsorted(s, s[a_low] - 0.01 * L)): names.append("duodenum_horizontal")
+        elif i >= i_b: names.append("duodenum_descending")
+        else: names.append("duodenum_bulb")
+    return names
+
+
 def clearance_radius(C, R, other, other_r, gap=0.025):
     """小肠盘绕很紧：半径不超过与「非相邻」肠袢 / 大肠距离的一半，避免管壁互穿。"""
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))])
@@ -434,8 +458,9 @@ def main():
     nn_s = nearest(ref_s, Cs2); nn_c = nearest(ref_c, Cc)
     nodes = []
     i_ic = int(np.argmin(np.abs(s_si - (s_si[-1] - np.linalg.norm(np.diff(bridge, axis=0), axis=1).sum()))))
+    si_names = si_segments(Cs2, s_si, i_ic)
     for i, p in enumerate(Cs2):
-        segname = "jejunum" if s_si[i] < 0.4 * s_si[i_ic] else ("ileum" if i < i_ic else "ileocecal")
+        segname = si_names[i]
         nodes.append({"p": p.round(5).tolist(), "a": round(float(s_si[i] / Ls), 5), "m": "small_intestine",
                       "seg": segname, "r": round(float(Rs2[i]), 4),
                       "b": ref_sb[nn_s[i]].tolist(), "w": np.round(ref_sw[nn_s[i]], 4).tolist()})
@@ -451,7 +476,7 @@ def main():
     nodes[-1]["seg"] = "anus"
     if False: nodes.append({"p": list(RECTUM[-1][:3]), "a": 1.0, "m": "colon", "seg": "anus", "r": RECTUM[-1][3],
                   "b": ref_cb[nn_c[-1]].tolist(), "w": np.round(ref_cw[nn_c[-1]], 4).tolist()})
-    out = {"version": 1, "note": "GB-26 gut centre route: jejunum start (no duodenum in model) -> anus",
+    out = {"version": 1, "note": "GB-26 gut centre route: duodenum (bulb/descending/horizontal/ascending) -> jejunum -> ileum -> ileocecal -> colon -> anus",
            "colon_len": float(s_c[-1]), "si_len": float(Ls), "nodes": nodes}
     (ROOT / "assets/organs/gut_route.json").write_text(json.dumps(out, separators=(",", ":")))
     print("colon L %.3f m rings %d verts %d/%d | SI L %.3f m verts %d | route nodes %d ic@%.3f" % (
