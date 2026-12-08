@@ -44,7 +44,6 @@ var grade: int = 0
 var gravity: Vector3 = GRAVITY
 var floor_y: float = -1e9
 var last_step_usec: int = 0
-var _settled_skip := false
 var drive_source: String = ""
 
 var _model: MeshInstance3D = null
@@ -1074,14 +1073,6 @@ func step(dt: float) -> void:
 	rehide_sources()
 	var dmax := descent_max()
 	_tick_pull_and_recoil(dt)
-	# 0.4.43：衰减/弹簧收敛且无人驱动时跳过 Verlet+网格重建；宫口呼吸仍走轻量 morph。
-	if _prolapse_can_skip():
-		if _model and is_instance_valid(_model) and _model.has_method("set_os_pulse"):
-			_model.call("set_os_pulse", 0.88 + 0.12 * sin(float(Time.get_ticks_msec()) * 0.0042))
-			if _model.has_method("_morph_os_pulse"):
-				_model.call("_morph_os_pulse")
-		last_step_usec = int(Time.get_ticks_usec() - t0)
-		return
 	# 1) 牵拉 → 下移 / 往回推 → 手法复位
 	if _drive_active and dt > 0.0:
 		var h := _drive_node
@@ -1106,29 +1097,6 @@ func step(dt: float) -> void:
 	if descent <= 1e-5 and not _drive_active and state != STATE_REDUCING:
 		_deactivate()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
-
-
-func _prolapse_can_skip() -> bool:
-	if _drive_active or _rec_on or _ball_fading or _ball_r > 0.0 or _pull_prog > 1e-4 or _pull_target > 0.0:
-		_settled_skip = false
-		return false
-	if _os_rel_t >= 0.0:
-		_settled_skip = false
-		return false
-	if state == STATE_REDUCING or state == STATE_NONE:
-		_settled_skip = false
-		return false
-	# 节点速度近似为零才算收敛。
-	var moving := false
-	for i in _n:
-		if (_x[i] - _q[i]).length_squared() > 1e-10:
-			moving = true
-			break
-	if moving:
-		_settled_skip = false
-		return false
-	_settled_skip = true
-	return true
 
 
 func _drive_pulling() -> bool:

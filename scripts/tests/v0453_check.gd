@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0452_check.gd"
-## 0.4.43 性能优化自检：头发不投影、球杆空闲跳过、剖面脏标记、检查床预烘焙、无用资源已删。
+## 0.4.43 性能优化自检（0.4.44 起去掉已撤回的球杆空闲跳过）：头发不投影、剖面脏标记、检查床预烘焙、无用资源已删。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0453_check.gd
 
 func _run() -> void:
@@ -19,7 +19,6 @@ func _run() -> void:
 		print("v0453_check: fails=", fails)
 		quit(1)
 		return
-	await _check_rod_idle_skip()
 	await _check_section_dirty_and_match()
 	print("v0453_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
@@ -63,45 +62,6 @@ func _check_exam_bed_baked() -> void:
 		if c is CollisionShape3D and c.name.begins_with("hull_"):
 			hulls += 1
 	_ok(hulls >= 10, "exam bed has baked/runtime hulls (%d)" % hulls)
-
-
-func _check_rod_idle_skip() -> void:
-	var pair := await _prepare_rod()
-	var ctl: Node = pair[1]
-	_ok(ctl != null, "ball rod ready")
-	if ctl == null:
-		return
-	ctl.call("debug_set_depth", -0.03)
-	ctl.set("dragging", false)
-	await _phys(30)
-	var us: Array = []
-	for i in 40:
-		await _phys(1)
-		us.append(int(ctl.get("last_step_usec")))
-	us.sort()
-	var p50: int = us[us.size() / 2]
-	# 空闲跳过开启后，杆 step 应明显低于改前 ~1.5ms；允许本机波动。
-	_ok(p50 < 900, "ball rod idle last_step_usec p50=%d us (skip engaged)" % p50)
-	# 拖拽时不能跳过
-	ctl.set("dragging", true)
-	for i in 10:
-		ctl.call("apply_desired_depth", -0.02 + 0.001 * i, 0.016)
-		await _phys(1)
-	var drag_us := int(ctl.get("last_step_usec"))
-	_ok(drag_us > 0, "ball rod drag still steps (%d us)" % drag_us)
-	ctl.set("dragging", false)
-	# 松弛：residual 衰减期间仍在算
-	ctl.call("debug_set_depth", 0.05)
-	await _phys(2)
-	ctl.call("debug_set_depth", -0.03)
-	var mid := int(ctl.get("last_step_usec"))
-	await _phys(45)
-	var late_us: Array = []
-	for i in 20:
-		await _phys(1)
-		late_us.append(int(ctl.get("last_step_usec")))
-	late_us.sort()
-	_ok(late_us[late_us.size() / 2] <= mid + 50, "after residual settle, step cost does not rise")
 
 
 func _check_section_dirty_and_match() -> void:

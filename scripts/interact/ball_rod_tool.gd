@@ -62,9 +62,6 @@ var _drag_screen_in := Vector2.ZERO
 var _drag_mpp := 0.0
 # 脱垂滞回：只有明确悬挂过再被顶回，才切回体内，避免刚触发就复位造成闪烁。
 var _prolapse_latch := false
-# 0.4.43：输入/姿态指纹；松弛收敛后跳过 _apply_deform（输出与每帧重算一致）。
-var _deform_fp := ""
-var _deform_skip_ok := false
 var approach_on := true
 const APPROACH_LEN := 0.035  # 0.4.40：球前缘离宫颈 35 mm 起，宫颈/子宫逐渐摆到杆轴上（预插入同轴）
 const VAG_ROOM := 0.002  # 0.4.40：阴道整体更宽敞：撑开半径 = 球半径 + 2 mm + 6%·球半径
@@ -262,7 +259,6 @@ func set_diameter(d: float) -> void:
 			_release_catch(true)
 			return
 	_apply_deform()
-	_deform_skip_ok = false
 
 
 func begin_drag(_screen: Vector2, origin: Vector3, dir: Vector3) -> bool:
@@ -1692,45 +1688,15 @@ func _physics_process(delta: float) -> void:
 		return
 	if not dragging:
 		# 松手后位置跟着活中线，残留慢慢回。
-		var resid_tgt := 0.22 if (depth > radius() or through_cervix) else 0.0
-		residual = lerpf(residual, resid_tgt, clampf(delta * 1.6, 0.0, 1.0))
+		residual = lerpf(residual, 0.22 if (depth > radius() or through_cervix) else 0.0, clampf(delta * 1.6, 0.0, 1.0))
 		if cervix_pulse > 0.0:
 			cervix_pulse = maxf(cervix_pulse - delta * 3.5, 0.0)
 		_sync_pose(delta)
-		var decaying := absf(residual - resid_tgt) > 0.002 or cervix_pulse > 1e-4 or jolt_time > 0.0
-		if decaying or caught or _link_reeling() or not _try_skip_deform():
-			_apply_deform()
-			_remember_deform_fp()
+		_apply_deform()
 	else:
 		# 拖拽中 _move_from_ray 已经写过；这里只补中线跟随。
 		_sync_pose(delta)
-		_deform_skip_ok = false
 	last_step_usec = int(Time.get_ticks_usec() - t0)
-
-
-# ------------------------------------------------------------------ 0.4.43 空闲跳过
-
-func _deform_fingerprint() -> String:
-	# 腹部局部输入；不含世界开口（呼吸也会动），顶升时另见 _try_skip_deform。
-	return "%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%.5f|%d|%d|%.5f|%.5f|%.5f" % [
-		depth, lateral.x, lateral.y, lateral.z, _tilt_ap, _tilt_lr, diameter, residual,
-		int(through_cervix), int(caught), _straighten, _fundus_lift, uterus_distend,
-	]
-
-
-func _try_skip_deform() -> bool:
-	# 宫底顶起时鼓包跟世界宫底走，身体一动就要重算。
-	if _fundus_lift > 0.01:
-		return false
-	var fp := _deform_fingerprint()
-	if _deform_skip_ok and fp == _deform_fp:
-		return true
-	return false
-
-
-func _remember_deform_fp() -> void:
-	_deform_fp = _deform_fingerprint()
-	_deform_skip_ok = true
 
 
 # ------------------------------------------------------------------ 0.4.12 子宫脱垂（触发 #1）

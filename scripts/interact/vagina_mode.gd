@@ -38,7 +38,6 @@ var active := false
 var tool_id := ""
 var camera_preset := PRESET_FREE
 var last_step_usec := 0
-var _pose_fp := ""
 
 var _resume_play_mode := -1
 var _saved_xray := false
@@ -718,7 +717,6 @@ func _restore_xray_on(org: Node) -> void:
 
 
 func _process(_delta: float) -> void:
-	var t0 := Time.get_ticks_usec()
 	if not active or player == null:
 		return
 	if not _session_valid():
@@ -732,30 +730,18 @@ func _process(_delta: float) -> void:
 		exit()
 		return
 	# 姿态跟着蒙皮中线走，预设方向保持，目标随身体。
-	# 0.4.43：view_jolt 衰减必须照常；腹部坐标系未变时跳过 canal_frame 重算。
-	var jolting := _view_jolt.length_squared() > 1e-8
-	var xf := Transform3D.IDENTITY
-	if organs != null and organs.get("_frame") != null:
-		xf = organs.get("_frame")
-	var fp := "%s|%s|%.6f|%.6f|%.6f" % [
-		camera_preset, var_to_str(xf), _view_jolt.x, _view_jolt.y, _view_jolt.z]
-	if (not jolting) and fp == _pose_fp:
-		last_step_usec = int(Time.get_ticks_usec() - t0)
-		return
 	if camera_preset != PRESET_FREE:
 		_apply_preset(false)
 	else:
 		var opening := introitus_world()
 		if opening.length_squared() > 1e-12 and player.has_method("set_orbit_anchor_world"):
 			var a := opening.lerp(cervix_world(), 0.35)
-			if jolting:
+			if _view_jolt.length_squared() > 1e-8:
 				a += _view_jolt
 				_view_jolt *= 0.72
 				if _view_jolt.length_squared() < 1e-6:
 					_view_jolt = Vector3.ZERO
 			player.call("set_orbit_anchor_world", a)
-	_pose_fp = "" if jolting else fp
-	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 
 ## 会话的身体已被换走：工具仍拿着旧 OrganRig，先让它在旧身体上收尾（清扩张 / 宫底顶起 / 放开宫颈），
