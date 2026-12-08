@@ -220,3 +220,56 @@ void fragment() {
 		EMISSION += vec3(1.0, 0.75, 0.12) * 0.42 * clamp(gut_hl.z, 0.0, 1.0);
 	}
 }
+
+// 0.4.65（t164u 黑影根因）：Godot 4.5+ Mobile 渲染器的内置光照 light_compute() 用显式 FP16（PR #107119）。
+// 其中 H = normalize(V + L) 在光源位于表面「背后」（L ≈ -V，BellyLight 就埋在肠团中间）时 V+L 在半精度下下溢为 0，
+// normalize 得 NaN → GGX 高光 NaN → 整个片元输出 (0,0,0)；NaN×0 仍是 NaN，所以自发光底板 / light_specular=0 都救不回来
+// （上游 godotengine/godot#124969，Adreno/Mali 等报告 FP16 的真机才出现，lavapipe 走 FP32 复现不了）。
+// 用户 light() 代码保持全精度：这里按引擎同一套 Burley 漫反射 + Schlick-GGX 高光重写，并对 V+L、衰减、结果做有限值保护。
+void light() {
+	vec3 n = NORMAL;
+	vec3 l = LIGHT;
+	vec3 v = VIEW;
+	float ndl = dot(n, l);
+	float att = ATTENUATION;
+	vec3 lc = LIGHT_COLOR;
+	bool ok = ndl > 0.0 && att > 0.0 && att < 1e4 && dot(lc, lc) < 1e8;
+	if (ok) {
+		float cndl = min(ndl, 1.0);
+		float cndv = clamp(dot(n, v), 1e-4, 1.0);
+		vec3 hv = v + l;
+		float h2 = dot(hv, hv);
+		float cldh = 0.0;
+		float cndh = 0.0;
+		bool spec_ok = h2 > 1e-6;
+		if (spec_ok) {
+			vec3 h = hv * inversesqrt(h2);
+			cldh = clamp(dot(l, h), 0.0, 1.0);
+			cndh = clamp(dot(n, h), 0.0, 1.0);
+		}
+		float r = clamp(ROUGHNESS, 0.05, 1.0);
+		float fd90m1 = 2.0 * cldh * cldh * r - 0.5;
+		float fv = 1.0 - cndv;
+		float fl = 1.0 - cndl;
+		float fdv = 1.0 + fd90m1 * fv * fv * fv * fv * fv;
+		float fdl = 1.0 + fd90m1 * fl * fl * fl * fl * fl;
+		vec3 dl = lc * att * ((1.0 / PI) * fdv * fdl * cndl);
+		if (dot(dl, dl) >= 0.0 && dot(dl, dl) < 1e8) {
+			DIFFUSE_LIGHT += dl;
+		}
+		if (spec_ok) {
+			float a = r * r;
+			float ah = cndh * a;
+			float kd = a / max(1.0 - cndh * cndh + ah * ah, 1e-7);
+			float D = kd * kd * (1.0 / PI);
+			float G = 0.5 / max(mix(2.0 * cndl * cndv, cndl + cndv, a), 1e-5);
+			float f0 = 0.0484;
+			float lh5 = pow(1.0 - cldh, 5.0);
+			float F = f0 + (1.0 - f0) * lh5;
+			vec3 sl = lc * att * (cndl * D * G * F * SPECULAR_AMOUNT);
+			if (dot(sl, sl) >= 0.0 && dot(sl, sl) < 1e8) {
+				SPECULAR_LIGHT += sl;
+			}
+		}
+	}
+}
