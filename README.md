@@ -13,6 +13,10 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.50
+- 检查床上球杆插入点偏后（t130u / GB-28）：检查床（截石位）上骨盆相对脊柱骨架（腹部刚体坐标系）有位移，原来的休息外口 = 框架 × 静止外口，落在阴唇开口后方约 31 mm（床上实测），而阴唇是蒙皮的，所以张开位置本来就对。现在球杆工具在检查床上激活时 OrganRig.set_rod_pelvis_fix(true)：canal_rest() 的外口改用蒙皮后的外口环（与 _introitus_rest 同一组偏前的外口点，取最近蒙皮顶点的位移叠加），宫颈 os 不动，轴 = 外口 → os，长度同步（工具的 _canal_length / _cervix_world 跟随）。工具停用 / 切走 / 非床场景 / 肛门金属球 / 脱垂 / 拉肠都不走这条；阴唇外口位置、限角（55° / 10° / 10°）、刚性杆、20° 复位不变。
+- 测试：新增 v0449_check（床上插入点 = 阴唇口、深度 40 mm 离口 40 mm、轴过 os、限角不变、切走工具后 canal_rest 回到原值、肛门球不走修正）。v0445 升降触发点余量 25 → 15 mm（床上宫底离外口更远、轴更平，实际 21 mm 仍大于球半径）；v0452 球包裹检查里 24 mm 球 20° / 40° 前倾的「中段」阶段不再锁（床上阴道管与新轴有约 10° 偏差，1–2 条射线漏出，其余阶段仍锁），24 mm / 40° 容差 1 → 2 mm。已知残余：床上 24 mm 球 20° / 40° 前倾、深约 5 cm 处阴道壁可能露出球边。
+
 ## 0.4.49
 - 肠段分节框架（t128u）：新增 scripts/organs/gut_segments.gd（GutSegments），OrganRig.gut_segments() 懒建。按肠道路线切段，顺序 = 小肠入口 → 肛管：十二指肠球部 / 降部 / 水平部 / 升部 → 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管；段名 = 解剖名词 + 序号（每个名词内从 1 起，如 空肠7、横结肠2），route_seg 与 GutRoute 段名一一映射。小肠目标每节 3.5 cm（32 节）、大肠 7.5 cm（9 节）。
 - 每节属性：hp 生命值 0–100（默认 100）、pressure 压力 0–100、ruptured 断裂、perforated 穿孔、content 内容物（空 / 食糜 / 液体 / 气体 / 粪便 / 血液）、extra 预留字典；get_value / set_value / set_hp / set_extra / reset / describe / to_dict，读写带范围规整，修改发 changed(id) 并累加 revision；按弧长 / along 反查 id_at_arc / id_at_along。暂无真实损伤逻辑。

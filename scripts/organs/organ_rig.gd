@@ -4218,7 +4218,117 @@ func prolapse_offset_ab(p: Vector3) -> Vector4:
 func canal_rest() -> Dictionary:
 	if _canal_rest.is_empty():
 		_canal_rest = _fit_vagina_canal_rest()
+	if _rod_pelvis_fix and not _canal_rest.is_empty():
+		var fx := _canal_rest_pelvis_fixed()
+		if not fx.is_empty():
+			return fx
 	return _canal_rest
+
+
+## GB-28：检查床（截石位）上骨盆相对脊柱骨架（腹部刚体坐标系）有位移，休息外口 = frame * 静止外口会落在阴唇开口后方约 2–3 cm。
+## 球杆工具在床上激活时打开本开关：canal_rest() 的外口改用蒙皮后的外口环（阴唇张开处）。
+## 宫颈端（os）不动，轴 = 外口 → os。只在球杆工具激活且在检查床上时生效；其它工具 / 非床场景 / 肛门金属球 / 脱垂 / 拉肠都不走这条。
+var _rod_pelvis_fix := false
+var _pelvis_fix_cache: Dictionary = {}
+var _pelvis_fix_stamp := -1
+var _mouth_vidx := PackedInt32Array()
+var _mouth_pts := PackedVector3Array()
+var _mouth_vidx_mesh := 0
+
+
+func set_rod_pelvis_fix(on: bool) -> void:
+	if _rod_pelvis_fix == on:
+		return
+	_rod_pelvis_fix = on
+	_pelvis_fix_stamp = -1
+	_pelvis_fix_cache = {}
+
+
+func rod_pelvis_fix_active() -> bool:
+	return _rod_pelvis_fix
+
+
+## 蒙皮后的外口（世界）：与 _introitus_rest 同一组外口环点（偏前一半），取对应顶点的当前蒙皮位置。失败返回 Vector3.INF。
+func introitus_posed_world() -> Vector3:
+	if vulva == null or _skel == null or not ("flaps_mi" in vulva) or vulva.flaps_mi == null:
+		return Vector3.INF
+	var mi: MeshInstance3D = vulva.flaps_mi
+	if mi.mesh == null or not meta.has("vagina") or not (meta["vagina"] is Dictionary):
+		return Vector3.INF
+	var src := _skin_source(mi)
+	var P: PackedVector3Array = src["P"]
+	var mid := mi.mesh.get_instance_id()
+	if _mouth_vidx.is_empty() or _mouth_vidx_mesh != mid:
+		_mouth_vidx = PackedInt32Array()
+		_mouth_pts = PackedVector3Array()
+		_mouth_vidx_mesh = mid
+		var mouth := PackedVector3Array()
+		for q in ((meta["vagina"] as Dictionary).get("mouth_loop", []) as Array):
+			if q is Array and q.size() >= 3:
+				mouth.append(Vector3(float(q[0]), float(q[1]), float(q[2])))
+		if mouth.size() < 3:
+			return Vector3.INF
+		var zs: Array = []
+		for p in mouth:
+			zs.append(p.z)
+		zs.sort()
+		var med := float(zs[zs.size() / 2])
+		for p2 in mouth:
+			if p2.z < med - 1e-6:
+				continue
+			var bi := -1
+			var bd := 1.44e-4  # 12 mm
+			for i in P.size():
+				var d := P[i].distance_squared_to(p2)
+				if d < bd:
+					bd = d
+					bi = i
+			if bi >= 0:
+				_mouth_vidx.append(bi)
+				_mouth_pts.append(p2)
+	if _mouth_vidx.is_empty():
+		return Vector3.INF
+	var pw := _posed_organ_world(mi, false)
+	var acc := Vector3.ZERO
+	# 外口环点与最近蒙皮顶点有几毫米的绑定偏差：取该顶点的「蒙皮位移」（蒙皮位置 − 刚体框架位置）加到外口环点的框架位置上。
+	for k in _mouth_vidx.size():
+		var i2 := _mouth_vidx[k]
+		if i2 >= pw.size():
+			return Vector3.INF
+		var rigid_v: Vector3 = _frame * (P[i2] - _navel_rest)
+		acc += _frame * (_mouth_pts[k] - _navel_rest) + (pw[i2] - rigid_v)
+	return acc / float(_mouth_vidx.size())
+
+
+func _canal_rest_pelvis_fixed() -> Dictionary:
+	var stamp := Engine.get_process_frames()
+	if stamp == _pelvis_fix_stamp:
+		return _pelvis_fix_cache
+	_pelvis_fix_stamp = stamp
+	_pelvis_fix_cache = {}
+	var w := introitus_posed_world()
+	if not w.is_finite():
+		return _pelvis_fix_cache
+	# 外口移到阴唇开口，宫颈端（宫体 os）不动：杆从阴唇口进、仍打到真正的宫颈 / 子宫，轴 = 外口 → os；
+	# 阴道管由原有的跟随场 / 顶端接宫颈（canal_link）贴到杆上。
+	var cervix_ab: Vector3 = _canal_rest["cervix_ab"]
+	var opening_ab: Vector3 = _frame.affine_inverse() * w
+	var axis := cervix_ab - opening_ab
+	var length := axis.length()
+	if not axis.is_finite() or length < 0.03 or opening_ab.distance_to(_canal_rest["opening_ab"] as Vector3) > 0.08:
+		return _pelvis_fix_cache
+	axis /= length
+	var up := Vector3.RIGHT.cross(axis)
+	if up.length_squared() < 1e-6:
+		up = Vector3(0, 0, 1) - axis * axis.z
+	var d := _canal_rest.duplicate()
+	d["opening_ab"] = opening_ab
+	d["cervix_ab"] = cervix_ab
+	d["axis_ab"] = axis
+	d["up_ab"] = up.normalized()
+	d["length"] = length
+	_pelvis_fix_cache = d
+	return d
 
 
 func canal_inward_axis_ab() -> Vector3:
