@@ -80,6 +80,8 @@ vec3 tissue_color(int id) {
 	if (id == 7) return vec3(0.95, 0.70, 0.58);
 	if (id == 8) return vec3(0.86, 0.56, 0.42);
 	if (id == 9) return vec3(0.90, 0.82, 0.80);       // 镀铬
+	if (id == 10) return vec3(0.90, 0.56, 0.54);       // 胃壁（0.4.56）
+	if (id == 11) return vec3(0.80, 0.46, 0.46);       // 食管壁（0.4.56）
 	return cap_color.rgb;
 }
 

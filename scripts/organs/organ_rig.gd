@@ -15,7 +15,11 @@ const RING_SHADER := preload("res://shaders/fx_ring.gdshader")
 const TEX := {
 	0: ["res://assets/organs/colon_tile_albedo.png", "res://assets/organs/colon_tile_normal.png"],
 	1: ["res://assets/organs/small_tile_albedo.png", "res://assets/organs/small_tile_normal.png"],
+	2: ["res://assets/organs/stomach_tile_albedo.png", "res://assets/organs/stomach_tile_normal.png"],
+	3: ["res://assets/organs/esophagus_tile_albedo.png", "res://assets/organs/esophagus_tile_normal.png"],
 }
+## 0.4.56（GB-29）上消化道：胃 / 食管（tools/gb29_upper_gi.py 程序化生成，双层壁：外浆膜 + 内黏膜，UV.x ≥ 50 = 内壁）
+const UPPER_GI_KINDS := ["esophagus", "stomach"]
 ## 网页默认 abdomenXray = 0.38（X 键在 0 / 0.38 间切换）
 const XRAY_DEFAULT := 0.38
 ## 光照层：腹内补光只照脏器
@@ -4956,6 +4960,10 @@ func _classify_organ(matname: String, mname: String, is_gut: bool, tex_id: int, 
 		return "ovary"
 	if ln.find("vagin") >= 0:
 		return "vagina"
+	if ln.find("stomach") >= 0:
+		return "stomach"
+	if ln.find("esophag") >= 0:
+		return "esophagus"
 	if is_gut:
 		if tex_id == 0 or ln.find("tjock") >= 0 or ln.find("colon") >= 0:
 			return "colon"
@@ -5268,7 +5276,7 @@ func _ensure_viscera_pick_cache() -> void:
 		if mesh_i == null or mesh_i.mesh == null:
 			continue
 		var kind := str(mesh_i.get_meta("organ_kind", ""))
-		if kind == "" or kind == "other" or kind == "uterus_cavity" or kind == "vagina":
+		if kind == "" or kind == "other" or kind == "uterus_cavity" or kind == "vagina" or kind in UPPER_GI_KINDS:
 			continue
 		var arr: Array = mesh_i.mesh.surface_get_arrays(0)
 		var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -5858,7 +5866,7 @@ func _push_gut_hl() -> void:
 		if mat == null:
 			continue
 		var kind := str(mi.get_meta("organ_kind", ""))
-		if kind == "colon" or kind == "small_intestine":
+		if kind == "colon" or kind == "small_intestine" or kind in UPPER_GI_KINDS:
 			mat.set_shader_parameter("gut_hl", v if kind == kind_hl else Vector4.ZERO)
 			done[mat] = true
 	# 悬挂肠绳共用的小肠材质（可能是副本）：按贴图名判断小肠 / 大肠
@@ -5868,7 +5876,8 @@ func _push_gut_hl() -> void:
 			continue
 		var tex = sm.get_shader_parameter("albedo_tex")
 		var is_small := tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0
-		sm.set_shader_parameter("gut_hl", v if ((kind_hl == "small_intestine") == is_small) else Vector4.ZERO)
+		var rope_hl := (kind_hl == "small_intestine" or kind_hl == "colon") and ((kind_hl == "small_intestine") == is_small)
+		sm.set_shader_parameter("gut_hl", v if rope_hl else Vector4.ZERO)
 
 
 func _apply_gut_eat() -> void:
@@ -7752,6 +7761,11 @@ func _build_organs() -> bool:
 				bc = Color(0.92, 0.84, 0.82, 1.0)
 			mat.set_shader_parameter("base_color", bc)
 			mat.set_shader_parameter("roughness", 0.48)
+			if ln0.find("stomach") >= 0 or ln0.find("esophag") >= 0:
+				# 浆膜粉 + 湿润；内壁黏膜偏红（UV.x ≥ 50 的内层顶点）
+				mat.set_shader_parameter("roughness", 0.40)
+				mat.set_shader_parameter("wet", 0.55)
+				mat.set_shader_parameter("inner_tint", Color(0.86, 0.52, 0.52) if ln0.find("stomach") >= 0 else Color(0.90, 0.62, 0.62))
 		else:
 			# 网页 polishOrgans：无贴图时颜色向 #c4786a 靠 12%
 			var c := Color(col.r, col.g, col.b, 1.0).lerp(Color("#c4786a"), 0.12)

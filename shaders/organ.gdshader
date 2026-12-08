@@ -13,6 +13,8 @@ uniform vec4 base_color : source_color = vec4(0.77, 0.47, 0.42, 1.0);
 uniform float roughness = 0.48;
 uniform float normal_scale = 0.9;
 uniform float wet = 0.45;
+// 0.4.56（GB-29）：胃 / 食管内壁（UV.x ≥ 50）乘黏膜色；其它器官 UV.x < 50，不受影响。
+uniform vec3 inner_tint : source_color = vec3(1.0);
 uniform float vessel_amp = 0.0;
 // 子宫渐进物理化：沿宫颈→宫底的 along 大于 cut 的静态网格隐藏，交给柔体。
 uniform float uterus_phys_on = 0.0;
@@ -126,6 +128,9 @@ void fragment() {
 	vec3 c = base_color.rgb;
 	if (use_tex) {
 		c = texture(albedo_tex, UV).rgb * base_color.rgb;
+		if (UV.x > 50.0) {
+			c *= inner_tint;
+		}
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}

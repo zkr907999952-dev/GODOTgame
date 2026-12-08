@@ -1,7 +1,7 @@
 extends RefCounted
 ## 0.4.47 肠道中心路线（后续肠镜通过路径）。
 ## 数据：assets/organs/gut_route.json（tools/gb26_rebuild_guts.py 按重建肠管的中心线导出）。
-## 顺序：十二指肠（球部 / 降部 / 水平部 / 升部）→ 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。
+## 顺序（0.4.56 起从口腔开始）：口腔 → 咽 → 食管（颈 / 胸 / 腹段）→ 贲门 → 胃底 → 胃体 → 胃窦 → 幽门 → 十二指肠（球部 / 降部 / 水平部 / 升部）→ 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。
 ## 每个节点带 along / 骨骼权重 / 所属肠段 mesh，与肠壁顶点同一套参数：
 ##  - 显示：细管 ArrayMesh 一次建好，用 gut_route.gdshader 走肠壁同一条顶点位移链 → 每帧跟着变形（不重建网格）。
 ##  - CPU：sample(s) 按弧长取 位置 / 切线 / 段名（蒙皮跟随，posed() 每帧最多算一次）。
@@ -12,14 +12,22 @@ const ROUTE_SHADER := preload("res://shaders/gut_route.gdshader")
 const TUBE_R := 0.0013
 const TUBE_SIDES := 6
 ## 小肠入口（十二指肠球部）→ 肛管。十二指肠 C 形四段（同一种颜色），空肠:回肠 ≈ 2:3。
-const SEG_ORDER := ["duodenum_bulb", "duodenum_descending", "duodenum_horizontal", "duodenum_ascending", "jejunum", "ileum", "ileocecal", "ascending", "transverse", "descending", "sigmoid", "rectum", "anus"]
+const SEG_ORDER := ["oral_cavity", "pharynx", "esophagus_cervical", "esophagus_thoracic", "esophagus_abdominal", "cardia", "fundus", "stomach_body", "antrum", "pylorus", "duodenum_bulb", "duodenum_descending", "duodenum_horizontal", "duodenum_ascending", "jejunum", "ileum", "ileocecal", "ascending", "transverse", "descending", "sigmoid", "rectum", "anus"]
 const SEG_LABEL := {
+	"oral_cavity": "口腔", "pharynx": "咽", "esophagus_cervical": "食管颈段", "esophagus_thoracic": "食管胸段", "esophagus_abdominal": "食管腹段",
+	"cardia": "贲门", "fundus": "胃底", "stomach_body": "胃体", "antrum": "胃窦", "pylorus": "幽门",
 	"duodenum_bulb": "十二指肠球部", "duodenum_descending": "十二指肠降部", "duodenum_horizontal": "十二指肠水平部", "duodenum_ascending": "十二指肠升部",
 	"jejunum": "空肠", "ileum": "回肠", "ileocecal": "回盲部", "ascending": "升结肠", "transverse": "横结肠", "descending": "降结肠",
 	"sigmoid": "乙状结肠", "rectum": "直肠", "anus": "肛管",
 }
 const DUODENUM_COLOR := Color(0.82, 0.5, 0.18)
+const ESOPHAGUS_COLOR := Color(0.78, 0.62, 1.0)
+const STOMACH_COLOR := Color(0.35, 0.82, 0.70)
+## 上消化道（食管 / 胃）先于小肠、大肠；路线显示管按这个顺序首尾相接
+const ROUTE_KINDS := ["esophagus", "stomach", "small_intestine", "colon"]
 const SEG_COLOR := {
+	"oral_cavity": ESOPHAGUS_COLOR, "pharynx": ESOPHAGUS_COLOR, "esophagus_cervical": ESOPHAGUS_COLOR, "esophagus_thoracic": ESOPHAGUS_COLOR, "esophagus_abdominal": ESOPHAGUS_COLOR,
+	"cardia": STOMACH_COLOR, "fundus": STOMACH_COLOR, "stomach_body": STOMACH_COLOR, "antrum": STOMACH_COLOR, "pylorus": STOMACH_COLOR,
 	"duodenum_bulb": DUODENUM_COLOR, "duodenum_descending": DUODENUM_COLOR, "duodenum_horizontal": DUODENUM_COLOR, "duodenum_ascending": DUODENUM_COLOR,
 	"jejunum": Color(1.0, 0.92, 0.1), "ileum": Color(1.0, 0.55, 0.0), "ileocecal": Color(1.0, 0.1, 0.6),
 	"ascending": Color(0.1, 1.0, 0.3), "transverse": Color(0.0, 0.85, 1.0), "descending": Color(0.25, 0.4, 1.0),
@@ -30,7 +38,7 @@ var P := PackedVector3Array()      # 绑定空间
 var A := PackedFloat32Array()      # 所在 mesh 的 CUSTOM0.along
 var R := PackedFloat32Array()      # 肠腔半径
 var S := PackedFloat32Array()      # 静止弧长
-var K := PackedStringArray()       # "small_intestine" / "colon"
+var K := PackedStringArray()       # "esophagus" / "stomach" / "small_intestine" / "colon"
 var SEG := PackedStringArray()
 var B := PackedInt32Array()        # 4 / 节点
 var W := PackedFloat32Array()      # 4 / 节点
@@ -109,7 +117,7 @@ func _index_at(s: float) -> int:
 	return lo
 
 
-## 按弧长 s（静止弧长，0 = 空肠起点，length() = 肛门）取当前帧（蒙皮跟随）的点。
+## 按弧长 s（静止弧长，0 = 口腔（唇后），length() = 肛门）取当前帧（蒙皮跟随）的点。
 ## 返回 {pos, tangent, seg, kind, along, radius, index}
 func sample(s: float, posed := true) -> Dictionary:
 	if not ok:
@@ -208,7 +216,7 @@ func build_display(rig: Node, skel: Skeleton3D) -> void:
 	_skel = skel
 	if not ok or skel == null:
 		return
-	for kind in ["small_intestine", "colon"]:
+	for kind in ROUTE_KINDS:
 		var arr: Array = rig.call("viscera_meshes", kind)
 		if arr.is_empty():
 			continue
@@ -262,12 +270,11 @@ func _tube_mesh(kind: String) -> ArrayMesh:
 	for i in P.size():
 		if K[i] == kind:
 			ids.append(i)
-	# 回肠末端节点接到第一个大肠节点，路线在回盲部不断开
-	if kind == "small_intestine":
-		for i in P.size():
-			if K[i] == "colon":
-				ids.append(i)
-				break
+	# 每种管的末端节点接到下一种管的第一个节点（食管→胃→十二指肠→…→回肠→大肠），路线不断开
+	if not ids.is_empty():
+		var nxt: int = int(ids[ids.size() - 1]) + 1
+		if nxt < P.size() and K[nxt] != kind:
+			ids.append(nxt)
 	if ids.size() < 2:
 		return null
 	var V := PackedVector3Array()

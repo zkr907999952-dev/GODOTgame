@@ -1955,6 +1955,8 @@ const GutSegCols := 4
 var _gut_seg_toggle: CheckButton
 var _gut_seg_panel: VBoxContainer
 var _gut_seg_grid_duo: GridContainer
+var _gut_seg_grid_eso: GridContainer
+var _gut_seg_grid_sto: GridContainer
 var _gut_seg_sel := -1
 var _gut_seg_grid_small: GridContainer
 var _gut_seg_grid_colon: GridContainer
@@ -1976,6 +1978,8 @@ func _build_gut_seg_box(v: VBoxContainer) -> void:
 	_gut_seg_panel.visible = false
 	_gut_seg_panel.add_theme_constant_override("separation", 4)
 	v.add_child(_gut_seg_panel)
+	_gut_seg_grid_eso = _gut_seg_group(_gut_seg_panel, "食管（口腔 → 咽 → 食管）", "GutSegGridEso")
+	_gut_seg_grid_sto = _gut_seg_group(_gut_seg_panel, "胃（贲门 → 幽门）", "GutSegGridStomach")
 	var l0 := Label.new()
 	l0.text = "十二指肠（球部 → 升部）"
 	l0.add_theme_font_size_override("font_size", 13)
@@ -2019,6 +2023,21 @@ func _build_gut_seg_box(v: VBoxContainer) -> void:
 	_gut_seg_panel.add_child(_gut_seg_info)
 
 
+func _gut_seg_group(parent: Control, title: String, grid_name: String) -> GridContainer:
+	var lb := Label.new()
+	lb.text = title
+	lb.add_theme_font_size_override("font_size", 13)
+	lb.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	parent.add_child(lb)
+	var g := GridContainer.new()
+	g.name = grid_name
+	g.columns = GutSegCols
+	g.add_theme_constant_override("h_separation", 3)
+	g.add_theme_constant_override("v_separation", 3)
+	parent.add_child(g)
+	return g
+
+
 func _on_gut_seg_toggled(on: bool) -> void:
 	if _gut_seg_panel == null:
 		return
@@ -2034,7 +2053,7 @@ func _on_gut_seg_toggled(on: bool) -> void:
 
 func _rebuild_gut_seg_cells() -> void:
 	_gut_seg_select(-1)
-	for g in [_gut_seg_grid_duo, _gut_seg_grid_small, _gut_seg_grid_colon]:
+	for g in [_gut_seg_grid_eso, _gut_seg_grid_sto, _gut_seg_grid_duo, _gut_seg_grid_small, _gut_seg_grid_colon]:
 		for c in (g as Node).get_children():
 			(g as Node).remove_child(c)
 			c.queue_free()
@@ -2062,7 +2081,17 @@ func _rebuild_gut_seg_cells() -> void:
 		b.add_theme_color_override("font_pressed_color", Color(0, 0, 0))
 		b.tooltip_text = str(r["name"])
 		b.pressed.connect(_on_gut_seg_pressed.bind(id))
-		(_gut_seg_grid_duo if r["group"] == "duodenum" else (_gut_seg_grid_small if r["group"] == "small_intestine" else _gut_seg_grid_colon)).add_child(b)
+		var grid: GridContainer = _gut_seg_grid_colon
+		match str(r["group"]):
+			"esophagus":
+				grid = _gut_seg_grid_eso
+			"stomach":
+				grid = _gut_seg_grid_sto
+			"duodenum":
+				grid = _gut_seg_grid_duo
+			"small_intestine":
+				grid = _gut_seg_grid_small
+		grid.add_child(b)
 		_gut_seg_cells[id] = b
 		_paint_gut_seg_cell(id)
 

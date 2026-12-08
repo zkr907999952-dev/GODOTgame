@@ -62,7 +62,7 @@ func _check_layout(org: Node, gs) -> void:
 	for nm in names:
 		uniq[nm] = true
 	_ok(uniq.size() == names.size(), "segment names are unique")
-	_ok(names[0] == "十二指肠球部1" and names[names.size() - 1] == "肛管1", "first/last segment names (%s .. %s)" % [names[0], names[names.size() - 1]])
+	_ok(names[0] == "口腔1" and names[names.size() - 1] == "肛管1", "first/last segment names (%s .. %s)" % [names[0], names[names.size() - 1]])
 	_ok(gs.id_of("空肠1") >= 0 and gs.id_of("回肠1") >= 0 and gs.id_of("升结肠1") >= 0 and gs.id_of("直肠1") >= 0, "jejunum / ileum / ascending colon / rectum are named with numbers")
 	var ok_num := true
 	for seg_name in GutRouteScript.SEG_ORDER:

@@ -38,7 +38,7 @@ var view_mode := MODE_BOTH
 var follow_ball := true
 ## 0.4.36：断面是否显示小肠/结肠/膀胱等其它内脏（测试期默认开）。只在开关或重建时建拷贝，不每帧重建。
 var show_viscera := true
-const VISCERA_KINDS := ["small_intestine", "colon", "bladder"]
+const VISCERA_KINDS := ["small_intestine", "colon", "bladder", "stomach", "esophagus"]
 ## 平扫专用：卵巢/输卵管不一定被切面切到，用加厚的切片厚度把它们摊到切面上（风格化可见）。
 const ADNEXA_KINDS := ["tube", "ovary"]
 const ADNEXA_CAP := 0.060
@@ -633,6 +633,11 @@ func _tissue_of(kind: String, mi: MeshInstance3D) -> int:
 		return 8
 	if kind == "bladder":
 		return 9
+	# 0.4.56（GB-29）：胃壁（肌层偏红的粉）/ 食管壁（偏暗的肌红）
+	if kind == "stomach":
+		return 10
+	if kind == "esophagus":
+		return 11
 	if kind == "vagina":
 		return 3
 	return 3
