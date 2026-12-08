@@ -102,6 +102,7 @@ var _interact_status: Label
 var _mode_buttons: Dictionary = {}  # id -> Button
 var _chk_xray: CheckButton
 var _chk_gut_route: CheckButton
+var _opt_si_mode: OptionButton
 var _xray_slider: HSlider
 var _xray_value: Label
 var _chk_organs: CheckButton
@@ -2606,6 +2607,22 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_gut_route.toggled.connect(_on_gut_route_toggled)
 	v.add_child(_chk_gut_route)
 
+	# 0.4.60（GB-32.2）：小肠模式 真实 / 经典
+	var si_row := HBoxContainer.new()
+	var si_l := Label.new()
+	si_l.text = "小肠模式"
+	si_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	si_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	si_row.add_child(si_l)
+	_opt_si_mode = OptionButton.new()
+	_opt_si_mode.name = "SiModeOption"
+	_opt_si_mode.add_item("真实", 0)
+	_opt_si_mode.add_item("经典", 1)
+	_opt_si_mode.select(0)
+	_opt_si_mode.item_selected.connect(_on_si_mode_selected)
+	si_row.add_child(_opt_si_mode)
+	v.add_child(si_row)
+
 	var xr_row := HBoxContainer.new()
 	var xr_l := Label.new()
 	xr_l.text = "腹部半透明"
@@ -2858,6 +2875,7 @@ func _sync_from_systems() -> void:
 		if _chk_xray:
 			_chk_xray.set_pressed_no_signal(bool(org.get("xray_enabled")))
 		_sync_xray_chrome()
+		_sync_si_mode_ui()
 		if _xray_slider:
 			_xray_slider.set_value_no_signal(float(org.get("xray_amount")))
 		if _xray_value:
@@ -2913,6 +2931,7 @@ func _on_chrome_xray(_on: bool) -> void:
 
 ## 外部（game_root）改了透视 / 路径状态后同步所有相关 UI。
 func sync_xray_ui() -> void:
+	_sync_si_mode_ui()
 	var o := _org()
 	if o:
 		if _chk_xray:
@@ -2939,6 +2958,39 @@ func _sync_xray_chrome() -> void:
 		return
 	var route := on and o != null and bool(o.get("gut_route_enabled"))
 	_btn_xray.text = ("透视+路径" if route else "透视") if on else "透视关"
+
+
+func _sync_si_mode_ui() -> void:
+	if _opt_si_mode == null:
+		return
+	var mode := "realistic"
+	var gs = _settings()
+	if gs and "si_mode" in gs:
+		mode = str(gs.get("si_mode"))
+	else:
+		var o := _org()
+		if o and o.has_method("get_si_mode"):
+			mode = str(o.call("get_si_mode"))
+	var idx := 1 if mode in ["classic", "经典"] else 0
+	_opt_si_mode.set_block_signals(true)
+	_opt_si_mode.select(idx)
+	_opt_si_mode.set_block_signals(false)
+
+
+func _on_si_mode_selected(idx: int) -> void:
+	var mode := "classic" if int(idx) == 1 else "realistic"
+	var gs = _settings()
+	if gs and gs.has_method("set_si_mode"):
+		gs.call("set_si_mode", mode)
+	var g := _game()
+	if g and g.has_method("all_organ_rigs"):
+		for r in g.call("all_organ_rigs"):
+			if r and r.has_method("set_si_mode"):
+				r.call("set_si_mode", mode, true)
+	else:
+		var o := _org()
+		if o and o.has_method("set_si_mode"):
+			o.call("set_si_mode", mode, true)
 
 
 func _on_gut_route_toggled(on: bool) -> void:

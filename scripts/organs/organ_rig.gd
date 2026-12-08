@@ -8,6 +8,11 @@ extends Node
 
 const PACK_PATH := "res://assets/organs/organs_mesh.bin"
 const META_PATH := "res://assets/organs/organs_meta.json"
+## 0.4.60（GB-32.2）：经典模式小肠（0.4.46 重建前原 Tunntarm）+ 对应中心路线。
+const SI_CLASSIC_PACK := "res://assets/organs/si_classic.bin"
+const SI_CLASSIC_ROUTE := "res://assets/organs/gut_route_si_classic.json"
+const SI_MODE_REALISTIC := "realistic"
+const SI_MODE_CLASSIC := "classic"
 const SKIN_SHADER := preload("res://shaders/skin_xray.gdshader")
 const SKIN_FADE_SHADER := preload("res://shaders/skin_xray_fade.gdshader")
 const ORGAN_SHADER := preload("res://shaders/organ.gdshader")
@@ -45,6 +50,9 @@ var show_organs: bool = true
 ## VISCERA_BODY_LAYER，主视图相机与灯光阴影投射掩码去掉这一层；断面相机只看自己的断面层，不受影响。
 const VISCERA_BODY_LAYER := 1 << 2
 var viscera_only: bool = false
+## 0.4.60：小肠模式（真实=当前重建管；经典=0.4.46 前原模型）。默认真实。
+var si_mode: String = SI_MODE_REALISTIC
+var _si_mi: MeshInstance3D = null
 var _vb_saved_layers: Dictionary = {}   # instance id -> 原 layers
 var _vb_saved_nodes: Dictionary = {}    # instance id -> WeakRef
 var _vb_cam_saved: Dictionary = {}
@@ -225,6 +233,10 @@ var secondary: RefCounted = null
 ## 由分身 / 本体按 RefCounted 共享的已解析脏器网格缓存
 static var _organ_cache: Array = []
 static var _organ_bones: Array = []
+static var _si_mesh_realistic: ArrayMesh = null
+static var _si_mesh_classic: ArrayMesh = null
+static var _si_route_classic_nodes: Array = []
+static var _classic_si_tried: bool = false
 static var _colon_cache: Variant = null
 static var _navel_plane_cache: Variant = null
 
@@ -283,6 +295,7 @@ func setup(skel: Skeleton3D) -> bool:
 	_setup_tools()
 	_navel_plane_z = _compute_navel_plane()
 	ready_ok = true
+	call_deferred("_apply_saved_si_mode")
 	_update_frame()
 	# Park hidden FX quads at the navel (tiny) so body AABB checks stay valid.
 	for q in [_ring, _poke, _marker, _arm, _knife, _knife_long]:
@@ -5946,6 +5959,175 @@ func debug_skin_xray() -> float:
 
 
 ## ---- 0.4.58（GB-33）内脏模式 ----
+
+# ------------------------------------------------------------------ 0.4.60 小肠模式（真实 / 经典）
+func get_si_mode() -> String:
+	return si_mode
+
+
+func is_si_classic() -> bool:
+	return si_mode == SI_MODE_CLASSIC
+
+
+func _normalize_si_mode(mode: String) -> String:
+	var m := str(mode).strip_edges().to_lower()
+	if m in ["classic", "经典", "class"]:
+		return SI_MODE_CLASSIC
+	return SI_MODE_REALISTIC
+
+
+func _apply_saved_si_mode() -> void:
+	var st: Node = get_tree().root.find_child("GameSettings", true, false) if get_tree() else null
+	if st == null or not ("si_mode" in st):
+		return
+	set_si_mode(str(st.get("si_mode")), false)
+
+
+## 切换小肠网格 + 路线。clear_pulls：运行时切换时清掉已扯出的肠；启动加载时传 false。
+func set_si_mode(mode: String, clear_pulls: bool = true) -> void:
+	var m := _normalize_si_mode(mode)
+	_ensure_classic_si()
+	var target: ArrayMesh = _si_mesh_classic if m == SI_MODE_CLASSIC else _si_mesh_realistic
+	if m == SI_MODE_CLASSIC and target == null:
+		push_warning("organs: classic SI mesh missing, keep realistic")
+		m = SI_MODE_REALISTIC
+		target = _si_mesh_realistic
+	var mesh_same := _si_mi != null and is_instance_valid(_si_mi) and _si_mi.mesh == target
+	if m == si_mode and mesh_same and (_gut_route != null and bool(_gut_route.ok)):
+		return
+	si_mode = m
+	if _si_mi != null and is_instance_valid(_si_mi) and target != null:
+		_si_mi.mesh = target
+	if clear_pulls:
+		clear_gut_eaten()
+		var surg := _surgery()
+		if surg and surg.has_method("restore_extracted_organs"):
+			surg.call("restore_extracted_organs")
+	_build_gut_route()
+	_tick_gut_route()
+
+
+func _route_dict_for_si_mode() -> Dictionary:
+	if not FileAccess.file_exists(GutRouteScript.ROUTE_PATH):
+		return {}
+	var d = JSON.parse_string(FileAccess.get_file_as_string(GutRouteScript.ROUTE_PATH))
+	if not (d is Dictionary) or not d.has("nodes"):
+		return {}
+	if si_mode != SI_MODE_CLASSIC:
+		return d
+	_ensure_classic_si()
+	if _si_route_classic_nodes.is_empty():
+		return d
+	var out_nodes: Array = []
+	var inserted := false
+	for n in d["nodes"]:
+		if str(n.get("m", "")) == "small_intestine":
+			if not inserted:
+				out_nodes.append_array(_si_route_classic_nodes)
+				inserted = true
+			continue
+		out_nodes.append(n)
+	if not inserted:
+		var tmp: Array = []
+		for n2 in out_nodes:
+			if not inserted and str(n2.get("m", "")) == "colon":
+				tmp.append_array(_si_route_classic_nodes)
+				inserted = true
+			tmp.append(n2)
+		if not inserted:
+			tmp.append_array(_si_route_classic_nodes)
+		out_nodes = tmp
+	var out: Dictionary = d.duplicate(true)
+	out["nodes"] = out_nodes
+	return out
+
+
+static func _ensure_classic_si() -> void:
+	if _classic_si_tried:
+		return
+	_classic_si_tried = true
+	if FileAccess.file_exists(SI_CLASSIC_ROUTE):
+		var rd = JSON.parse_string(FileAccess.get_file_as_string(SI_CLASSIC_ROUTE))
+		if rd is Dictionary and rd.has("nodes"):
+			_si_route_classic_nodes = rd["nodes"]
+	if not FileAccess.file_exists(SI_CLASSIC_PACK):
+		push_warning("organs: classic SI pack missing " + SI_CLASSIC_PACK)
+		return
+	var raw := FileAccess.get_file_as_bytes(SI_CLASSIC_PACK)
+	if raw.is_empty():
+		return
+	var buf := raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	if buf.size() < 16 or buf.slice(0, 4).get_string_from_ascii() != "ORGN":
+		push_warning("organs: bad classic SI pack")
+		return
+	var rd_s := func(o: int) -> Array:
+		var n := buf.decode_u16(o)
+		return [buf.slice(o + 2, o + 2 + n).get_string_from_utf8(), o + 2 + n]
+	var off := 8
+	var nb := buf.decode_u32(off)
+	off += 4
+	for _i in nb:
+		var r: Array = rd_s.call(off)
+		off = int(r[1])
+	var mesh_count := buf.decode_u32(off)
+	off += 4
+	if mesh_count < 1:
+		return
+	var r1: Array = rd_s.call(off)
+	off = int(r1[1])
+	var r2: Array = rd_s.call(off)
+	off = int(r2[1])
+	off += 2  # group + tex
+	off += 16  # color
+	var vc := buf.decode_u32(off)
+	var ic := buf.decode_u32(off + 4)
+	off += 8
+	var pos_f := buf.slice(off, off + vc * 12).to_float32_array()
+	off += vc * 12
+	var nrm_f := buf.slice(off, off + vc * 12).to_float32_array()
+	off += vc * 12
+	var tan_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var uv_f := buf.slice(off, off + vc * 8).to_float32_array()
+	off += vc * 8
+	var bone_b := buf.slice(off, off + vc * 4)
+	off += vc * 4
+	var wt_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var cust_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var idx_i := buf.slice(off, off + ic * 4).to_int32_array()
+	var verts := PackedVector3Array()
+	verts.resize(vc)
+	var nrms := PackedVector3Array()
+	nrms.resize(vc)
+	var uvs := PackedVector2Array()
+	uvs.resize(vc)
+	var bones := PackedInt32Array()
+	bones.resize(vc * 4)
+	for i in vc:
+		var j := i * 3
+		verts[i] = Vector3(pos_f[j], pos_f[j + 1], pos_f[j + 2])
+		nrms[i] = Vector3(nrm_f[j], nrm_f[j + 1], nrm_f[j + 2])
+		uvs[i] = Vector2(uv_f[i * 2], uv_f[i * 2 + 1])
+	for i in vc * 4:
+		bones[i] = bone_b[i]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = nrms
+	arrays[Mesh.ARRAY_TANGENT] = tan_f
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = wt_f
+	arrays[Mesh.ARRAY_CUSTOM0] = cust_f
+	arrays[Mesh.ARRAY_INDEX] = idx_i
+	var am := ArrayMesh.new()
+	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	_si_mesh_classic = am
+
+
 func set_viscera_only(on: bool) -> void:
 	if viscera_only == on:
 		if on:
@@ -7991,6 +8173,10 @@ func _build_organs() -> bool:
 		mi.set_meta("is_cavity", (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0)
 		var kind := _classify_organ(matname, mname, is_gut, tex_id, is_uter, bool(mi.get_meta("is_cavity")))
 		mi.set_meta("organ_kind", kind)
+		if kind == "small_intestine":
+			_si_mi = mi
+			if _si_mesh_realistic == null:
+				_si_mesh_realistic = e["mesh"]
 		if kind == "uterus" or kind == "tube":
 			mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
 		# 0.4.36：附件刚体随宫体；阴道顶端拉伸只给阴道。
@@ -8019,12 +8205,17 @@ var _gut_route = null
 
 func _build_gut_route() -> void:
 	if _gut_route != null:
-		for mi in _gut_route.display_meshes():
-			if is_instance_valid(mi):
-				mi.queue_free()
+		if _gut_route.has_method("clear_display"):
+			_gut_route.clear_display()
+		else:
+			for mi in _gut_route.display_meshes():
+				if is_instance_valid(mi):
+					mi.queue_free()
 	_gut_route = GutRouteScript.new()
-	if _gut_route.load_data():
+	var d := _route_dict_for_si_mode()
+	if not d.is_empty() and _gut_route.load_from_dict(d):
 		_gut_route.build_display(self, _skel)
+	_gut_segments = null
 
 
 func gut_route():

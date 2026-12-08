@@ -13,6 +13,11 @@ Godot **4.7.2** 项目（Forward Plus）。角色与地图来自网页原型 [ro
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.60
+- 小肠模式：真实 / 经典（GB-32.2）：设置互动面板新增「小肠模式」下拉（真实 / 经典），默认真实；GameSettings 持久化 `si_mode`。经典 = 0.4.46 重建前的原 Tunntarm 网格（`si_classic.bin`，9878 顶点）+ 对应测地中心线（约 1.72 m，空肠→回肠→回盲，无十二指肠 C 环，与 0.4.45 一致）。切换时只换一次小肠网格，并把路线里的 `small_intestine` 节点换成经典路线（食管/胃/大肠不动）；分节框架随之重建。两种模式都尽量支持拉肠、路线、分节、透视、剖面（剖面拷贝跟着源网格指针更新）。
+- 资源：`tools/gb32_export_classic_si.py` 从 `organs_mesh.pre_gb26.bin` 导出；`GutRoute.load_from_dict` / `clear_display`；`OrganRig.set_si_mode`。
+- 测试：新增 v0460_check（默认真实、切经典换网格与路线、无十二指肠、切回还原、资源存在）。
+
 ## 0.4.59
 - 第一人称也显示头发的阴影（GB-34 / t148u）：0.4.43 为性能把头发本体 cast_shadow 关掉；第一人称时头 / 发在主相机被图层剔除，之前的「只投影副本」（_ShadowProxy）也跳过了 cast_shadow OFF 的头发，所以第一人称影子里没有头发。现在第一人称的只投影副本也给头发建一份（SHADOWS_ONLY、图层 1，沿用头发的 Alpha Scissor 材质，阴影是发丝镂空形状），只在第一人称可见；头发本体仍不投影，第三人称仍没有头发阴影，不增加第三人称开销。
 - 性能：只在第一人称多画一次头发阴影（约 5.4 万三角，双 pass 材质；阴影图里按阴影 pass 计算），第三人称不变。

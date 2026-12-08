@@ -62,6 +62,13 @@ func load_data(path: String = ROUTE_PATH) -> bool:
 	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not (d is Dictionary) or not d.has("nodes"):
 		return false
+	return load_from_dict(d)
+
+
+func load_from_dict(d: Dictionary) -> bool:
+	ok = false
+	if not d.has("nodes"):
+		return false
 	P.clear(); A.clear(); R.clear(); S.clear(); K.clear(); SEG.clear(); B.clear(); W.clear()
 	var acc := 0.0
 	for n in d["nodes"]:
@@ -78,6 +85,7 @@ func load_data(path: String = ROUTE_PATH) -> bool:
 			B.append(int(n["b"][j]))
 			W.append(float(n["w"][j]))
 	ok = P.size() > 2
+	_posed_frame = -1
 	return ok
 
 
@@ -341,6 +349,19 @@ func _tube_mesh(kind: String) -> ArrayMesh:
 
 func display_meshes() -> Array:
 	return _mis.values()
+
+
+## 释放路线显示管与段标（切换小肠模式时重建前调用）。
+func clear_display() -> void:
+	for mi in _mis.values():
+		if is_instance_valid(mi):
+			mi.queue_free()
+	_mis.clear()
+	_src.clear()
+	_labels.clear()
+	if _root != null and is_instance_valid(_root):
+		_root.queue_free()
+	_root = null
 
 
 func is_shown() -> bool:
