@@ -280,8 +280,8 @@ func _bend_checks() -> void:
 	var vd: Vector3 = em.call("view_dir")
 	_ok((tip - straight).normalized().dot(vd) > 0.2, "[bend] bend goes toward the view direction")
 	var cam: Camera3D = em.call("probe_camera")
-	var spot: SpotLight3D = em.get("_spot")
-	_ok(cam.global_position.distance_to(tip) < 0.002 and spot.global_position.distance_to(tip) < 0.002, "[bend] camera + light at the bent tip")
+	var spot: Light3D = em.call("probe_light")
+	_ok(cam.global_position.distance_to(tip) < 0.002 and spot.global_position.distance_to(tip) < 0.01, "[bend] camera + light at the bent tip")
 	var pts: PackedVector4Array = em.call("tube_points")
 	var p0 := Vector3(pts[0].x, pts[0].y, pts[0].z)
 	var gap := 0.0

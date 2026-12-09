@@ -152,6 +152,12 @@ var _tube: MeshInstance3D
 var _tube_mat: ShaderMaterial
 var _tip: Node3D
 var _spot: SpotLight3D
+## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
+## 0.4.70 真机进内窥镜后脏器整体消失：唯一在「进入」那一刻才出现的渲染器级变化 = 场景里第一次出现 SpotLight3D，
+## Mobile 渲染器会为每个受它照的脏器材质现编一份带「聚光灯分支」的新管线（场景里原本只有平行光 / 全向灯，聚光灯分支从没编译过），
+## 0.4.70 里脏器片元着色器变大（小肠黏膜 t128u），真机驱动编不过这份管线 → 脏器不画。全向灯走的是早就编译过的分支。
+var probe_light_omni: bool = OS.has_feature("mobile") or OS.get_environment("ROUCHANG_PROBE_LIGHT") == "omni"
+var _lamp: OmniLight3D
 var _monitor: Node3D
 var _screen: MeshInstance3D
 var _viewport: SubViewport
@@ -1386,18 +1392,7 @@ func _ensure_rig() -> void:
 		_tip.add_child(mi)
 	_set_layers(_tip, TUBE_LAYER)
 	# 同轴照明：暗、近距离、只照脏器层，不投影
-	_spot = SpotLight3D.new()
-	_spot.name = "ScopeLight"
-	_spot.light_energy = SPOT_ENERGY
-	_spot.light_color = Color(1.0, 0.97, 0.92)
-	_spot.spot_range = 0.14
-	_spot.spot_angle = SPOT_ANGLE
-	_spot.spot_attenuation = SPOT_DECAY
-	_spot.spot_angle_attenuation = SPOT_ANGLE_ATTEN
-	_spot.shadow_enabled = false
-	_spot.light_cull_mask = ORGAN_LIGHT_LAYER
-	_spot.light_specular = 0.1
-	_tip.add_child(_spot)
+	_build_probe_light()
 	# 探头画面
 	_viewport = SubViewport.new()
 	_viewport.name = "ProbeViewport"
@@ -1453,6 +1448,41 @@ func _ensure_rig() -> void:
 	pole.position = Vector3(0, -0.625, -0.02)
 	_monitor.add_child(pole)
 	_rig.visible = false
+
+
+## 探头灯（聚光灯或全向灯，取决于 probe_light_omni）。
+func probe_light() -> Light3D:
+	return _lamp if probe_light_omni else _spot
+
+
+func _build_probe_light() -> void:
+	if probe_light_omni:
+		# 全向灯：灯放在先端部镜头前方 6 mm（腔内，摄像机看不到灯本身）；范围 / 衰减 / 能量与聚光灯一致
+		_lamp = OmniLight3D.new()
+		_lamp.name = "ScopeLamp"
+		_lamp.light_energy = SPOT_ENERGY
+		_lamp.light_color = Color(1.0, 0.97, 0.92)
+		_lamp.omni_range = 0.14
+		_lamp.omni_attenuation = SPOT_DECAY
+		_lamp.shadow_enabled = false
+		_lamp.light_cull_mask = ORGAN_LIGHT_LAYER
+		_lamp.light_specular = 0.1
+		_lamp.position = Vector3(0.0, 0.0, -0.006)
+		_tip.add_child(_lamp)
+		return
+	# 同轴照明：暗、近距离、只照脏器层，不投影
+	_spot = SpotLight3D.new()
+	_spot.name = "ScopeLight"
+	_spot.light_energy = SPOT_ENERGY
+	_spot.light_color = Color(1.0, 0.97, 0.92)
+	_spot.spot_range = 0.14
+	_spot.spot_angle = SPOT_ANGLE
+	_spot.spot_attenuation = SPOT_DECAY
+	_spot.spot_angle_attenuation = SPOT_ANGLE_ATTEN
+	_spot.shadow_enabled = false
+	_spot.light_cull_mask = ORGAN_LIGHT_LAYER
+	_spot.light_specular = 0.1
+	_tip.add_child(_spot)
 
 
 func _set_layers(n: Node, layers: int) -> void:

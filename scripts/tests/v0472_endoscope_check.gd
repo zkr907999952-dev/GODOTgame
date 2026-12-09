@@ -211,8 +211,14 @@ func _run() -> void:
 		var cc := img.get_pixel(img.get_width() / 2, img.get_height() / 2)
 		print("v0472: info probe view mean lum %.3f center %s" % [lum, cc])
 		_ok(lum > 0.02 and lum < 0.95, "probe view renders the gut interior (mean lum %.3f)" % lum)
-	var spot: SpotLight3D = em.get("_spot")
-	_ok(spot != null and spot.light_energy <= 1.0 and spot.spot_attenuation <= 0.5 and not spot.shadow_enabled and (-spot.global_transform.basis.z).dot(-cam.global_transform.basis.z) > 0.999, "dim coaxial spot light")
+	var lamp: Light3D = em.call("probe_light")
+	if lamp is SpotLight3D:
+		var spot := lamp as SpotLight3D
+		_ok(spot.light_energy <= 1.0 and spot.spot_attenuation <= 0.5 and not spot.shadow_enabled and (-spot.global_transform.basis.z).dot(-cam.global_transform.basis.z) > 0.999, "dim coaxial spot light")
+	else:
+		# t140u：真机用全向灯（不引入聚光灯管线分支）；同样要暗、近、不投影、在镜头前
+		var om := lamp as OmniLight3D
+		_ok(om != null and om.light_energy <= 1.0 and om.omni_attenuation <= 0.5 and not om.shadow_enabled and om.global_position.distance_to(cam.global_position) < 0.02, "dim coaxial omni light")
 	# 7) 切换·控制 → 转探头
 	_ok(not bool(player.call("_try_begin_interact", Vector2(640, 400))), "drag does nothing to the probe without view control")
 	player.call("toggle_play_mode")

@@ -154,6 +154,24 @@ func _render_check(tag: String) -> void:
 	_ok(md > 0.03, "[%s] rendered: x-ray on/off differ over the belly (mean |Δ| %.3f) — organs are drawn" % [tag, md])
 
 
+## t140u：探头灯。真机（mobile）必须是 OmniLight3D、不能有 SpotLight3D（场景里第一次出现聚光灯 = 脏器材质在真机上现编一份聚光灯分支管线，
+## 0.4.70 真机进内窥镜脏器整体消失的头号嫌疑）；桌面保持聚光灯。灯只照脏器层、不投影、在先端部 2 cm 内。
+## ROUCHANG_PROBE_LIGHT=omni 可在桌面强制全向灯跑一遍。
+func _light_check(tag: String) -> void:
+	var lamp: Light3D = em.call("probe_light")
+	var omni := bool(em.get("probe_light_omni"))
+	_ok(lamp != null and lamp.is_inside_tree(), "[%s] probe light exists" % tag)
+	if lamp == null:
+		return
+	_ok(omni == (lamp is OmniLight3D), "[%s] light kind follows probe_light_omni (%s)" % [tag, "omni" if omni else "spot"])
+	if omni:
+		_ok(em.get("_spot") == null, "[%s] no SpotLight3D is created in omni mode" % tag)
+	_ok(not lamp.shadow_enabled and lamp.light_cull_mask == (1 << 19) and lamp.light_energy <= 1.0, "[%s] probe light: organs only, dim, no shadow" % tag)
+	_ok(lamp.global_position.distance_to(em.call("tip_world")) < 0.02, "[%s] probe light sits at the tip" % tag)
+	if OS.has_feature("mobile"):
+		_ok(omni, "[%s] mobile builds use the omni probe light" % tag)
+
+
 func _run() -> void:
 	rendered = DisplayServer.get_name() != "headless"
 	main = load("res://scenes/main.tscn").instantiate()
@@ -179,6 +197,7 @@ func _run() -> void:
 	for site in ["anus", "mouth", "vagina"]:
 		_ok(bool(em.call("enter", site)), "enter %s" % site)
 		await _frames(4)
+		_light_check(site)
 		var p = em.get("path")
 		var depths: Array = [0.2, 0.9] if site != "vagina" else [0.03, 0.06]
 		for k in depths.size():
