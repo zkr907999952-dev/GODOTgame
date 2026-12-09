@@ -61,10 +61,29 @@ func _run() -> void:
 	hud = main.get_node("HUD")
 	em = player.call("get_endoscope")
 	ui = hud.get("endoscope_ui")
-	for cfg in [[Vector2i(1024, 465), true], [Vector2i(2400, 1080), true], [Vector2i(1600, 720), true], [Vector2i(1280, 720), false]]:
+	for cfg in [[Vector2i(1024, 465), true], [Vector2i(2400, 1080), true], [Vector2i(1600, 720), true], [Vector2i(2340, 1080), true], [Vector2i(1280, 720), false]]:
 		await _layout_case(cfg[0], cfg[1])
 	await _drag_checks()
+	await _safe_area_checks()
 	_finish()
+
+
+func _safe_area_checks() -> void:
+	root.size = Vector2i(1024, 465)
+	var safe := Vector4(90, 30, 70, 40)
+	hud.call("debug_force_mobile", 1.0, safe)
+	await _frames(6)
+	ui.call("choose_site", "anus")
+	await _frames(6)
+	var v: Vector2 = root.get_visible_rect().size
+	var area := Rect2(Vector2(safe.x, safe.y), Vector2(v.x - safe.x - safe.z, v.y - safe.y - safe.w))
+	for pair in [["probe window", ui.get("view_frame")], ["前进", ui.get("btn_fwd")], ["后退", ui.get("btn_back")], ["退出内窥镜", ui.get("btn_enter")], ["探头视角", ui.get("btn_view_ctl")]]:
+		var r := _r(pair[1] as Control)
+		_ok(area.encloses(r), "[safe area L90 T30 R70 B40] %s inside safe area (%s)" % [pair[0], _pct(r, v)])
+		print("v0476: info [safe] ", pair[0], " ", r, " probe ", _r(ui.get("view_frame")), " safe ", hud.get("_safe"))
+		if pair[0] in ["退出内窥镜", "探头视角"]:
+			_ok(not r.intersects(_r(ui.get("view_frame"))), "[safe area] %s not overlapping the probe window" % pair[0])
+	em.call("exit")
 
 
 func _send(ev: InputEvent) -> void:

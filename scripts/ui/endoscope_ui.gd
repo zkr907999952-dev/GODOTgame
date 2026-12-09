@@ -172,6 +172,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	flash_label.visible = false
 	view.add_child(flash_label)
 	root.add_child(view_frame)
+	root.move_child(view_frame, 0)   # t132u：悬浮窗在其它 HUD 按钮下面，拖到按钮上也不会挡住按钮
 	# 前进 / 后退（按住）
 	btn_fwd = hud.call("_make_chrome_button", "▲\n前进")
 	btn_fwd.name = "EndoscopeForward"
@@ -442,7 +443,6 @@ func _process(_dt: float) -> void:
 	if not active:
 		return
 	var em := endoscope()
-	var right := v.x - safe.z - 16.0
 	# t132u：探头画面可拖拽悬浮窗
 	var vs := _layout_view(touch, v, safe, sl, st)
 	if view_grip:
@@ -469,18 +469,29 @@ func _process(_dt: float) -> void:
 	hud.call("_style_button", btn_view_ctl, bool(em.get("view_control")))
 	btn_view_ctl.custom_minimum_size = Vector2(110, 40) if touch else Vector2(96, 32)
 	btn_view_ctl.position = Vector2(btn_enter.position.x + maxf(btn_enter.size.x, btn_enter.custom_minimum_size.x) + 8.0, btn_enter.position.y)
-	if touch and view_ratio.x < 0.0:
-		# 手机默认探头画面从 30% 高度开始：这一行要塞在它上面（缩小高度、减小间隙）
-		var limit := VIEW_MOBILE_RECT.position.y * v.y - 4.0
+	if touch:
+		# 手机默认探头画面在左侧：这一行要塞在它上面；安全区把顶栏往下挤、放不下时改放到探头画面右侧
+		var probe_r := Rect2(view_frame.position, view_frame.size)
 		var top_y := btn_enter.position.y
 		var bh := maxf(btn_enter.size.y, btn_enter.custom_minimum_size.y)
-		if top_y + bh > limit and top_y > st:
-			top_y = maxf(top_y - 4.0, st)
-		if top_y + bh > limit:
-			bh = clampf(limit - top_y, 28.0, bh)
+		var ew := maxf(btn_enter.size.x, btn_enter.custom_minimum_size.x)
+		var vw := maxf(btn_view_ctl.size.x, btn_view_ctl.custom_minimum_size.x)
+		var row := Rect2(Vector2(btn_enter.position.x, top_y), Vector2(btn_view_ctl.position.x + vw - btn_enter.position.x, bh))
+		if view_ratio.x < 0.0 and row.intersects(probe_r.grow(4.0)):
+			var limit := probe_r.position.y - 4.0
+			var y2 := top_y - 4.0 if top_y > st else top_y
+			if limit - y2 >= 30.0:
+				top_y = y2
+				bh = minf(bh, limit - y2)
+			else:
+				btn_enter.position.x = probe_r.end.x + 8.0
+				var fwd_r := Rect2(btn_fwd.position, btn_fwd.size) if btn_fwd.visible else Rect2()
+				if btn_fwd.visible and Rect2(btn_enter.position, Vector2(ew + 8.0 + vw, bh)).intersects(fwd_r):
+					top_y = minf(top_y, fwd_r.position.y - bh - 8.0)
 		for b in [btn_enter, btn_view_ctl]:
 			b.custom_minimum_size = Vector2(b.custom_minimum_size.x, bh)
 			b.size = Vector2(b.size.x, bh)
 			b.position = Vector2(b.position.x, top_y)
+		btn_view_ctl.position.x = btn_enter.position.x + ew + 8.0
 	if show_hold:
 		_layout_hold_buttons(v, safe)
