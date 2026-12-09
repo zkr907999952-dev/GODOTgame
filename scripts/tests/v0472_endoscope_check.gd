@@ -75,7 +75,7 @@ func _run() -> void:
 	var sb: Dictionary = ui.get("site_buttons")
 	_ok(picker.visible, "pressing 内窥镜 opens the insertion-site picker")
 	_ok(sb.has("anus") and not (sb["anus"] as Button).disabled, "肛门 is selectable")
-	_ok(sb.has("vagina") and (sb["vagina"] as Button).disabled, "阴道 shown but disabled (待开发)")
+	_ok(sb.has("vagina") and not (sb["vagina"] as Button).disabled, "阴道 site enabled (t124u)")
 	_ok(sb.has("mouth") and not (sb["mouth"] as Button).disabled, "口腔 is selectable (t121u)")
 	_ok(not bool(em.call("is_active")), "picker alone does not start the endoscope")
 	# 路线显示：先打开透视 + 路线，进入后应隐藏

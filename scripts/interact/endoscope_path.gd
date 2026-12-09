@@ -14,6 +14,10 @@ const GATE_DEFS := [
 	# 经典小肠模式没有十二指肠，幽门后直接是空肠
 	{"id": "pylorus", "label": "幽门", "a": ["pylorus", "antrum"], "b": ["duodenum_bulb", "jejunum"]},
 	{"id": "throat", "label": "喉部", "a": ["pharynx", "oral_cavity"], "b": ["esophagus_cervical"]},
+	# t124u 生殖道（ReproRoute 段名）：宫颈外口；输卵管口（关口就在 b 节点上——内口到输卵管口之间是宫腔里的一段直线）
+	{"id": "cervix", "label": "宫颈", "a": ["vagina"], "b": ["cervix"]},
+	{"id": "tube_l", "label": "左输卵管", "a": ["cavity", "cervix"], "b": ["tube_l_ostium", "tube_l_isthmus"], "at": "b"},
+	{"id": "tube_r", "label": "右输卵管", "a": ["cavity", "cervix"], "b": ["tube_r_ostium", "tube_r_isthmus"], "at": "b"},
 ]
 
 var ok := false
@@ -100,7 +104,8 @@ func build(p_site: String, p_route, nodes: PackedInt32Array, entry_rest: Vector3
 			continue
 		for g in GATE_DEFS:
 			if ((g["a"] as Array).has(sa) and (g["b"] as Array).has(sb)) or ((g["b"] as Array).has(sa) and (g["a"] as Array).has(sb)):
-				gates.append({"id": g["id"], "label": g["label"], "s": 0.5 * (S[k + 1] + S[k + 2])})
+				var gs := S[k + 2] if str(g.get("at", "")) == "b" else 0.5 * (S[k + 1] + S[k + 2])
+				gates.append({"id": g["id"], "label": g["label"], "s": gs})
 	# 各肠管在路径上的范围（along 方向用于着色器撑开）
 	var K: PackedStringArray = route.K
 	var A: PackedFloat32Array = route.A

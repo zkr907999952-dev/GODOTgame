@@ -210,12 +210,31 @@ func _on_enter_pressed() -> void:
 		picker.visible = false
 		return
 	picker.visible = not picker.visible
+	if picker.visible:
+		refresh_site_buttons()
+
+
+## t124u：每次打开选择框按当前状态刷新（阴道：子宫脱垂 / 摘除时禁用并显示原因）。
+func refresh_site_buttons() -> void:
+	var em := endoscope()
+	var o: Node = em.call("organs") if em else null
+	for s in SitesScript.SITES:
+		var id := str(s["id"])
+		var b: Button = site_buttons.get(id)
+		if b == null:
+			continue
+		var why := SitesScript.block_reason(id, o)
+		b.text = str(s["label"]) if why == "" else "%s（%s）" % [str(s["label"]), why]
+		b.disabled = why != ""
+		b.modulate = Color(1, 1, 1, 1) if why == "" else Color(1, 1, 1, 0.45)
 
 
 func choose_site(id: String) -> bool:
 	picker.visible = false
 	var em := endoscope()
 	if em == null or not SitesScript.is_enabled(id):
+		return false
+	if SitesScript.block_reason(id, em.call("organs")) != "":
 		return false
 	if hud and hud.has_method("close_panels"):
 		hud.call("close_panels")

@@ -140,6 +140,11 @@ float pulse(float along, vec3 clk, float amp) {
 uniform vec4 scope_tube = vec4(0.0);
 uniform vec4 scope_sph = vec4(0.0);
 uniform vec4 scope_sph_d = vec4(0.0);
+// t124u 生殖道（宫体 / 宫腔 / 输卵管 / 卵巢，rigid 分支）：scope_line = 探头尖端后方的插入管折线（ab，w = 撑开半径，w ≤ 0 = 该点不用），
+// 按到折线的距离把壁推到半径外（宫颈管 / 输卵管被插入管撑开）；scope_wall = 该网格额外壁厚（子宫外膜 = 壁厚，内膜 / 输卵管 = 0）。
+const int SCOPE_LINE_N = 6;
+uniform vec4 scope_line[SCOPE_LINE_N];
+uniform float scope_wall = 0.0;
 
 vec3 scope_tube_push(vec3 v, vec4 c0, vec3 rad) {
 	float k = scope_tube.y;
@@ -163,6 +168,7 @@ vec3 scope_sphere_offset(vec3 p) {
 	if (R <= 1e-5) {
 		return vec3(0.0);
 	}
+	R += scope_wall;
 	vec3 v = p - scope_sph.xyz;
 	float d = length(v);
 	float soft = max(scope_sph_d.w, 0.002);
@@ -170,6 +176,36 @@ vec3 scope_sphere_offset(vec3 p) {
 		return vec3(0.0);
 	}
 	return v / d * smooth_push(d, R, soft);
+}
+
+vec3 scope_line_offset(vec3 p) {
+	float best = 1e9;
+	vec3 dir = vec3(0.0);
+	float need = 0.0;
+	for (int i = 0; i < SCOPE_LINE_N - 1; i++) {
+		vec4 a = scope_line[i];
+		vec4 b = scope_line[i + 1];
+		if (a.w <= 0.0 || b.w <= 0.0) {
+			continue;
+		}
+		vec3 ab = b.xyz - a.xyz;
+		float t = clamp(dot(p - a.xyz, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
+		vec3 d = p - (a.xyz + ab * t);
+		float dl = length(d);
+		if (dl < best) {
+			best = dl;
+			dir = d;
+			need = mix(a.w, b.w, t);
+		}
+	}
+	if (need <= 0.0 || best < 1e-6) {
+		return vec3(0.0);
+	}
+	need += scope_wall;
+	if (best >= need + 0.003) {
+		return vec3(0.0);
+	}
+	return dir / best * smooth_push(best, need, 0.003);
 }
 
 float gut_eat_k(float along) {
@@ -376,6 +412,11 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		if (is_uterus) {
 			off += uterus_ball_offset(l + off);
 		}
+		// t124u：阴道内窥镜插入管 / 尖端撑开宫颈管、输卵管，顶动卵巢
+		if (scope_line[0].w > 0.0) {
+			off += scope_line_offset(l + off);
+		}
+		off += scope_sphere_offset(l + off);
 		// 附件：子宫端跟宫体走，远端按到宫体的距离部分滞留回原位（韧带牵拉）。
 		if (rigid_follow && adnexa_lag.x > 1e-4) {
 			vec3 pr = (uter_carry_inv * vec4(l, 1.0)).xyz;

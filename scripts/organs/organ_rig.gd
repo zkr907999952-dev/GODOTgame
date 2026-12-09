@@ -4995,17 +4995,40 @@ func set_scope_state(st: Dictionary) -> void:
 	if tube.w > 0.5 and not tubes.has("colon"):
 		tubes["colon"] = tube
 	_set_scope_skin(st)
-	var snap := [tubes, sph, sphd, organ_meshes.size()]
+	# t124u：生殖道（宫体 / 宫腔 / 输卵管 / 卵巢）——st["rigid"] = true 时才写（阴道内窥镜）；line = 尖端后方插入管折线（世界，w = 半径）
+	var rigid_on := not st.is_empty() and bool(st.get("rigid", false))
+	var line := PackedVector4Array()
+	line.resize(6)
+	var rsph := Vector4.ZERO
+	if rigid_on:
+		var src: Array = st.get("line", [])
+		for k in mini(src.size(), 6):
+			var q: Vector4 = src[k]
+			var qa: Vector3 = _frame.affine_inverse() * Vector3(q.x, q.y, q.z)
+			line[k] = Vector4(qa.x, qa.y, qa.z, q.w)
+		if bool(st.get("rigid_sph", true)):
+			rsph = sph
+	var gut_on := bool(st.get("gut", true))   # t124u 阴道插入：肠管不吃尖端球
+	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on]
 	if snap == _scope_last:
 		return
 	_scope_last = snap
+	var shell := uterus_shell_wall()
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
-		if mat == null or not bool(mat.get_shader_parameter("is_gut")):
+		if mat == null:
+			continue
+		if not bool(mat.get_shader_parameter("is_gut")):
+			var kind_r := str(mi.get_meta("organ_kind", ""))
+			if _is_uterus_rigid_kind(kind_r, mi):
+				mat.set_shader_parameter("scope_line", line)
+				mat.set_shader_parameter("scope_sph", rsph)
+				mat.set_shader_parameter("scope_sph_d", sphd if rigid_on else Vector4.ZERO)
+				mat.set_shader_parameter("scope_wall", shell if kind_r == "uterus" else 0.0)
 			continue
 		var kind := str(mi.get_meta("organ_kind", ""))
 		mat.set_shader_parameter("scope_tube", tubes.get(kind, Vector4.ZERO))
-		mat.set_shader_parameter("scope_sph", sph)
+		mat.set_shader_parameter("scope_sph", sph if gut_on else Vector4.ZERO)
 		mat.set_shader_parameter("scope_sph_d", sphd)
 
 
@@ -5040,7 +5063,10 @@ func _set_scope_skin(st: Dictionary) -> void:
 		var sp := Vector3(q.x * a, t.y, zc + q.y * b)
 		var nrm := Vector3(q.x / a, 0.0, q.y / b).normalized()
 		var dist := (sp - t).length()
-		var h := SCOPE_SKIN_H * (1.0 - smoothstep(SCOPE_SKIN_FADE.x, SCOPE_SKIN_FADE.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, 1.0)
+		# t124u：阴道插入（子宫 / 输卵管在盆腔深处，离前腹壁 12–16 cm）给 skin_fade 远一些的淡出区间，skin_k 允许到 1.6
+		var fade: Vector2 = st.get("skin_fade", SCOPE_SKIN_FADE)
+		var kmax := 1.6 if st.has("skin_fade") else 1.0
+		var h := SCOPE_SKIN_H * (1.0 - smoothstep(fade.x, fade.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, kmax)
 		if h > 1e-5:
 			c4 = Vector4(sp.x, sp.y, sp.z, h)
 			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
@@ -5064,6 +5090,13 @@ func scope_state_uniforms() -> Array:
 	if _scope_last.is_empty():
 		return [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
 	return [(_scope_last[0] as Dictionary).get("colon", Vector4.ZERO), _scope_last[1], _scope_last[2]]
+
+
+## t124u：生殖道 scope 状态（测试用）：{line: PackedVector4Array（ab）, sph: Vector4}
+func scope_rigid_uniforms() -> Dictionary:
+	if _scope_last.size() < 6:
+		return {"line": PackedVector4Array(), "sph": Vector4.ZERO}
+	return {"line": _scope_last[4], "sph": _scope_last[5]}
 
 
 ## t121u：各肠管的 scope_tube（测试用）。

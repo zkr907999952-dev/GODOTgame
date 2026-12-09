@@ -3,13 +3,14 @@ extends RefCounted
 ##  - anus（肛门）：入口 = OrganRig.anus_world()，轴 = anus_axis_world()；体内 = GutRoute 全部节点倒序
 ##    （肛管 → 大肠 → 回盲瓣 → 回肠 → 空肠 → 十二指肠 → 幽门 → 胃 → 食管 → 咽 → 口腔）；出口 = 嘴（唇前），可再伸出 15 cm。
 ##  - mouth（口腔）：同一条路线正序；入口 = 嘴，出口 = 肛门（可再伸出 15 cm）。
-##  - vagina（阴道，待开发）：GutRoute 里没有阴道 → 宫颈 → 宫腔的中心线，要新建（OrganRig.vagina_canal() 有外口 / 宫颈 / 轴）。
+##  - vagina（阴道，t124u）：ReproRoute（assets/organs/repro_route.json）阴道 → 宫颈 → 内口；进宫腔后自由模式（endoscope_mode），
+##    对准输卵管口突破后换成 build_vagina_path(organs, "l"/"r") 那条带输卵管的路径。
 ## 小肠用当前生效的布局（OrganRig.set_si_mode 会把路线里的小肠节点换成经典路线，build_path 时取 organs.gut_route()）。
 const EndoscopePathScript := preload("res://scripts/interact/endoscope_path.gd")
 
 const SITES := [
 	{"id": "anus", "label": "肛门", "enabled": true},
-	{"id": "vagina", "label": "阴道", "enabled": false},
+	{"id": "vagina", "label": "阴道", "enabled": true},
 	{"id": "mouth", "label": "口腔", "enabled": true},
 ]
 const LIP_OUT := 0.014           # 嘴的入口点在口腔路线第一个节点外多远（唇前）
@@ -43,9 +44,58 @@ static func _mouth_world(route) -> Vector3:
 	return pp[0] + out * LIP_OUT
 
 
+## t124u：当前不能用的原因（"" = 可用）。阴道：子宫脱垂中 / 子宫已摘除或隐藏 / 缺少生殖道路线数据 → 禁用并在选择框里显示原因。
+static func block_reason(id: String, organs: Node) -> String:
+	if not is_enabled(id):
+		return "待开发"
+	if id != "vagina" or organs == null:
+		return ""
+	var rr = organs.call("repro_route") if organs.has_method("repro_route") else null
+	if rr == null or not bool(rr.ok):
+		return "缺少生殖道路线"
+	if organs.has_method("has_prolapse") and bool(organs.call("has_prolapse")):
+		return "子宫脱垂中"
+	if organs.has_method("uterus_in_body_visible") and not bool(organs.call("uterus_in_body_visible")):
+		return "子宫已摘除"
+	return ""
+
+
+## t124u 阴道：路线节点 = ReproRoute main 里阴道 / 宫颈节点 + 第一个子宫腔节点（宫颈内口）；side = "l"/"r" 时再接上该侧输卵管
+## （内口 → 输卵管口是宫腔里的一段直线，关口在输卵管口）。入口 = main 第 0 个节点（阴道外口，蒙皮）。
+static func build_vagina_path(organs: Node, side: String = ""):
+	var rr = organs.call("repro_route") if organs and organs.has_method("repro_route") else null
+	if rr == null or not bool(rr.ok):
+		return null
+	var main_ids: PackedInt32Array = rr.indices("main")
+	var nodes := PackedInt32Array()
+	for k in range(1, main_ids.size()):
+		var i := main_ids[k]
+		var sg := str(rr.SEG[i])
+		if sg == "cavity":
+			nodes.append(i)
+			break
+		nodes.append(i)
+	if side != "":
+		for i in rr.indices("tube_" + side):
+			nodes.append(i)
+	var i0: int = main_ids[0]
+	var i2: int = main_ids[mini(2, main_ids.size() - 1)]
+	var entry_fn := func() -> Vector3: return rr.skin_indices(PackedInt32Array([i0]))[0]
+	var axis_fn := func() -> Vector3:
+		var pp: PackedVector3Array = rr.skin_indices(PackedInt32Array([i0, i2]))
+		var d := pp[1] - pp[0]
+		return d.normalized() if d.length_squared() > 1e-10 else Vector3.UP
+	var p = EndoscopePathScript.new()
+	if not p.build("vagina", rr, nodes, rr.P[i0], entry_fn, axis_fn):
+		return null
+	return p
+
+
 static func build_path(id: String, organs: Node):
 	if organs == null or not is_enabled(id):
 		return null
+	if id == "vagina":
+		return build_vagina_path(organs) if block_reason(id, organs) == "" else null
 	var route = organs.call("gut_route") if organs.has_method("gut_route") else null
 	if route == null or not bool(route.ok):
 		return null

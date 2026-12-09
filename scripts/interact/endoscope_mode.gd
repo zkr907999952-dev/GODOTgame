@@ -52,6 +52,17 @@ const BEND_PUSH := 0.35          # 弯满（YAW_MAX）时挤压球再加 管腔�
 const MOUTH_DOWN := 0.013        # 下唇 / 下巴下移（米）
 const MOUTH_UP := 0.003          # 上唇上移（米）
 const MOUTH_SPEED := 2.5         # 张 / 合速度（每秒）
+## t124u 阴道插入：宫腔内自由模式 / 顶起宫壁 / 输卵管自动靠齐 / 顶卵巢
+const CAV_MAX := 0.07            # 过宫颈内口后最多再进多远（米，实际还受宫壁距离 + TENT_MAX 限制）
+const TENT_MAX := 0.012          # 顶起宫壁最多顶出多远（米）
+const TENT_R := 0.009            # 顶起宫壁的球半径（球前缘 = 尖端前 2 mm）
+const CAV_YAW_MAX := deg_to_rad(110.0)   # 宫腔里视角范围更大
+const CAV_PITCH_MAX := deg_to_rad(85.0)
+const ALIGN_CONE := deg_to_rad(23.0)     # 视线与「内口 → 输卵管口」夹角在这个锥内、且在推 → 自动靠齐
+const ALIGN_RATE := 2.5          # 靠齐速度（每秒）
+const OVARY_PUSH_MAX := 0.008    # 输卵管末端（卵巢）继续推能顶进卵巢多远（米）
+const VAG_SHAFT_ROOM := 0.001
+const SKIN_FADE_VAG := Vector2(0.10, 0.20)   # 体表鼓包淡出区间（子宫 / 输卵管离前腹壁 12–16 cm）    # 阴道撑开半径 = 管 / 先端部半径 + 1 mm
 const YAW_MAX := deg_to_rad(70.0)
 const PITCH_MAX := deg_to_rad(60.0)
 const DRAG_RAD_PER_PX := 0.006
@@ -99,6 +110,20 @@ var _mouth_bones: Array = []     # [[bone, rest_pos(Vector3), delta_parent(Vecto
 var _mouth_skel: Skeleton3D = null
 var _mouth_applied := false
 var _anus_exit_mix := 0.0
+# t124u 阴道
+var phase := ""                  # 阴道插入："canal"（阴道 / 宫颈，含宫腔自由段）/ "tube_l" / "tube_r"
+var _canal_path: EndoscopePathScript = null
+var _tube_paths: Dictionary = {}  # "l"/"r" -> 带输卵管的 EndoscopePath（进入时建好）
+var _canal_L := 0.0              # 阴道 + 宫颈路径长度（终点 = 宫颈内口）
+var align_k := 0.0               # 0..1 视线被吸向输卵管口的程度
+var align_side := ""
+var tent := 0.0                  # 当前顶起宫壁的量（米）
+var ovary_push := 0.0            # 顶进卵巢的量（米）
+var _push_t := 0.0               # 最近在往前推（滚轮 / 按住）的余量秒数
+var _inserter: RefCounted = null
+var _cav_pts_frame := -1
+var _cav_pts := PackedVector3Array()
+const InserterScript := preload("res://scripts/body/vulva/sphere_inserter.gd")
 
 var _organs: Node = null
 var _resume_play_mode := -1
@@ -165,6 +190,19 @@ func enter(p_site: String = "anus") -> bool:
 	_organs = o
 	path = pth
 	site = p_site
+	phase = "canal" if p_site == "vagina" else ""
+	_canal_path = pth if p_site == "vagina" else null
+	_canal_L = pth.length() if p_site == "vagina" else 0.0
+	_tube_paths = {}
+	if p_site == "vagina":
+		for sd in ["l", "r"]:
+			var tp = SitesScript.build_vagina_path(o, sd)
+			if tp != null:
+				_tube_paths[sd] = tp
+	align_k = 0.0
+	align_side = ""
+	tent = 0.0
+	ovary_push = 0.0
 	_standing = str(player.get("occupancy")) == ""
 	_resume_play_mode = int(player.get("play_mode")) if "play_mode" in player else -1
 	if player.has_method("set_play_mode") and _resume_play_mode != 0:
@@ -209,6 +247,13 @@ func exit() -> void:
 			o.call("clear_anus_insert")
 		if o.has_method("clear_scope_state"):
 			o.call("clear_scope_state")
+		if site == "vagina":
+			if o.has_method("clear_canal_dilate"):
+				o.call("clear_canal_dilate")
+			if o.has_method("clear_uterus_ball"):
+				o.call("clear_uterus_ball")
+			if o.get("vulva") and o.vulva.has_method("set_inserter"):
+				o.vulva.call("set_inserter", null)
 		if o.has_method("set_gut_route_suppressed"):
 			o.call("set_gut_route_suppressed", false)
 	if _rig:
@@ -227,6 +272,11 @@ func exit() -> void:
 		player.call("set_play_mode", _resume_play_mode)
 	_resume_play_mode = -1
 	path = null
+	_canal_path = null
+	_tube_paths = {}
+	phase = ""
+	_inserter = null
+	_uball_on = false
 	_organs = null
 	site = ""
 	depth = 0.0
@@ -264,13 +314,33 @@ func set_view_control(on: bool) -> void:
 
 
 func path_length() -> float:
-	return path.length() if path else 0.0
+	if path == null:
+		return 0.0
+	return path.length() + _extra_len()
+
+
+## t124u：路径终点之后还能走的量（阴道路径 = 宫腔自由段；输卵管路径 = 顶卵巢）。
+func _extra_len() -> float:
+	if site != "vagina" or path == null:
+		return 0.0
+	return CAV_MAX if path == _canal_path else OVARY_PUSH_MAX
+
+
+## t124u：在宫腔自由段（过了宫颈内口）。
+func in_cavity() -> bool:
+	return site == "vagina" and path != null and path == _canal_path and depth > _canal_L + 1e-5
+
+
+func cav_depth() -> float:
+	return maxf(depth - _canal_L, 0.0) if in_cavity() else 0.0
 
 
 ## 立即前进 / 后退 dm 米（目标与当前一起动，测试 / 按键用）。
 func advance(dm: float) -> void:
 	if not active:
 		return
+	if dm > 0.0:
+		_push_t = 0.25
 	depth_goal = clampf(depth_goal + dm, 0.0, path_length())
 
 
@@ -317,6 +387,29 @@ func location_text() -> String:
 		return ""
 	if depth < path.entry_s - 0.002 or (path.has_exit() and depth > path.exit_s + 0.002):
 		return "体外"
+	if site == "vagina":
+		if in_cavity():
+			return "子宫腔"
+		if depth > path.length() + 1e-5:
+			return "卵巢"
+		var sg: String = path.segment_at(depth)
+		match sg:
+			"vagina":
+				return "阴道"
+			"cervix":
+				return "宫颈"
+			"cavity":
+				return "子宫腔"
+		if sg.begins_with("tube_"):
+			var lr := "左输卵管" if sg.begins_with("tube_l") else "右输卵管"
+			if sg.ends_with("ovary"):
+				return "卵巢"
+			if sg.ends_with("ampulla"):
+				return lr + " 壶腹部"
+			if sg.ends_with("fimbria"):
+				return lr + " 伞部"
+			return lr + " 峡部"
+		return sg
 	var ra: float = path.route_arc_at(depth)
 	var route = path.route
 	var seg0: String = path.segment_at(depth)
@@ -383,7 +476,7 @@ func gate_s_list() -> PackedFloat32Array:
 
 
 func tip_tangent() -> Vector3:
-	return path.tangent_at(depth) if path else Vector3.FORWARD
+	return path.tangent_at(minf(depth, path.length())) if path else Vector3.FORWARD
 
 
 ## 探头朝向（世界单位向量）：切线按 yaw / pitch 转过。
@@ -414,8 +507,10 @@ func begin_rotate(_screen: Vector2) -> bool:
 func rotate_by_pixels(rel: Vector2) -> void:
 	if not active:
 		return
-	yaw = clampf(yaw - rel.x * DRAG_RAD_PER_PX, -YAW_MAX, YAW_MAX)
-	pitch = clampf(pitch - rel.y * DRAG_RAD_PER_PX, -PITCH_MAX, PITCH_MAX)
+	var ym := CAV_YAW_MAX if in_cavity() else YAW_MAX
+	var pm := CAV_PITCH_MAX if in_cavity() else PITCH_MAX
+	yaw = clampf(yaw - rel.x * DRAG_RAD_PER_PX, -ym, ym)
+	pitch = clampf(pitch - rel.y * DRAG_RAD_PER_PX, -pm, pm)
 
 
 func end_rotate() -> void:
@@ -449,6 +544,9 @@ func _session_ok() -> bool:
 	var o := organs()
 	if o == null or o != _organs or path == null:
 		return false
+	if site == "vagina":
+		# 脱垂 / 子宫摘除 / 路线重建 → 退出
+		return SitesScript.block_reason("vagina", o) == "" and o.call("repro_route") == path.route
 	# 小肠布局切换（OrganRig.set_si_mode）会换掉路线对象 → 路径失效，退出
 	return not o.has_method("gut_route") or o.call("gut_route") == path.route
 
@@ -456,6 +554,8 @@ func _session_ok() -> bool:
 func _update(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	var L := path_length()
+	if hold_dir > 0:
+		_push_t = 0.25
 	if hold_dir != 0 and delta > 0.0:
 		hold_time += delta
 		var spd := HOLD_SPEED * (1.0 + minf(hold_time, HOLD_ACCEL_T) * HOLD_ACCEL)
@@ -464,12 +564,17 @@ func _update(delta: float) -> void:
 		hold_time = 0.0
 	if delta > 0.0:
 		_update_gates(delta)
+		if site == "vagina":
+			_update_vagina_phase(delta)
 		depth = move_toward(depth, depth_goal, (BURST_SPEED if bursting else MOVE_SPEED) * delta)
-		if bursting and absf(depth - burst_target) < 1e-4:
+		# t124u：按住时目标会越过 burst_target —— 越过（按突破方向）也算结束，否则 bursting 一直挂着、后面的关口被跳过
+		if bursting and (absf(depth - burst_target) < 1e-4 or (depth - burst_target) * float(_burst_dir) > 0.0):
 			bursting = false
 		pop_t = maxf(pop_t - delta, 0.0)
 		shake_t = maxf(shake_t - delta, 0.0)
 		flash_t = maxf(flash_t - delta, 0.0)
+	_push_t = maxf(_push_t - delta, 0.0)
+	L = path_length()
 	depth = clampf(depth, 0.0, L)
 	_compute_bend()
 	var tip := _tip_pos
@@ -566,6 +671,7 @@ func _breakthrough(gi: int, dir: int) -> void:
 		depth_goal = minf(depth_goal, burst_target)
 	burst_target = depth_goal if absf(depth_goal - g_s) < GATE_LURCH * 3.0 else burst_target
 	bursting = true
+	_burst_dir = dir
 	gate_charge = 0.0
 	gate_cur = -1
 	gate_dir = 0
@@ -583,6 +689,18 @@ func _breakthrough(gi: int, dir: int) -> void:
 ## 视线 = 尖端切线转 yaw / pitch（_view_basis）；插入管最后 BEND_LEN 按等曲率圆弧弯到这个方向：
 ## 起点 B = path(depth - Lb)、起始切线 T_b；末端切线 = 同一个转动作用在 T_b 上。偏移 delta(u) = 圆弧 - 直线，叠加到路径上。
 func _compute_bend() -> void:
+	# t124u：阴道插入过了路径终点 —— 宫腔自由段（尖端 = 内口 + 视线 × 深度）/ 输卵管末端顶卵巢（沿末端切线）
+	if site == "vagina" and depth > path.length() + 1e-6:
+		var lp := path.length()
+		var b0 := path.position_at(lp)
+		_bend_delta = []
+		_bend_base_s = depth
+		bend_frac = 0.0
+		if path == _canal_path:
+			_tip_pos = b0 + view_dir() * (depth - lp)
+		else:
+			_tip_pos = b0 + path.tangent_at(lp) * (depth - lp)
+		return
 	var straight := path.position_at(depth)
 	_bend_delta = []
 	_bend_base_s = depth
@@ -627,6 +745,16 @@ func _bend_at(s: float) -> Vector3:
 
 ## 弯曲后的管中心线位置。
 func tube_position_at(s: float) -> Vector3:
+	if site == "vagina" and s > path.length() + 1e-6 and depth > path.length() + 1e-6:
+		var lp := path.length()
+		var b0 := path.position_at(lp)
+		var u := clampf((s - lp) / maxf(depth - lp, 1e-6), 0.0, 1.0)
+		if path == _canal_path:
+			# 内口 → 尖端：二次贝塞尔（起点沿宫颈轴，终点朝视线）
+			var c := b0 + path.tangent_at(lp) * (depth - lp) * 0.5
+			var w := 1.0 - u
+			return b0 * (w * w) + c * (2.0 * w * u) + _tip_pos * (u * u)
+		return b0.lerp(_tip_pos, u)
 	return path.position_at(s) + _bend_at(s)
 
 
@@ -644,7 +772,189 @@ func _view_basis() -> Basis:
 	var b := Basis.looking_at(t, ref)
 	if yaw != 0.0 or pitch != 0.0:
 		b = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	# t124u：宫腔里对准输卵管口推时，视线被吸过去（align_k）
+	if align_k > 0.0 and align_side != "" and site == "vagina" and path == _canal_path:
+		var d0 := -b.z
+		var d_o := (_ostium_world(align_side) - _canal_path.position_at(_canal_L)).normalized()
+		var d := d0.slerp(d_o, smoothstep(0.0, 1.0, align_k))
+		var up := b.y if absf(b.y.dot(d)) < 0.98 else b.x
+		b = Basis.looking_at(d, up)
 	return b.orthonormalized()
+
+
+## 把 yaw / pitch 反解成看向世界方向 dir（宫腔范围内夹住）。
+func aim_at(dir: Vector3) -> void:
+	if not active or dir.length_squared() < 1e-10:
+		return
+	var a := align_k
+	align_k = 0.0
+	var keep_y := yaw
+	var keep_p := pitch
+	yaw = 0.0
+	pitch = 0.0
+	var b0 := _view_basis()
+	yaw = keep_y
+	pitch = keep_p
+	align_k = a
+	var loc := b0.inverse() * dir.normalized()
+	var ym := CAV_YAW_MAX if site == "vagina" else YAW_MAX
+	var pm := CAV_PITCH_MAX if site == "vagina" else PITCH_MAX
+	pitch = clampf(asin(clampf(loc.y, -1.0, 1.0)), -pm, pm)
+	yaw = clampf(atan2(-loc.x, -loc.z), -ym, ym)
+
+
+## 不含输卵管吸附的视线（判定对准用）。
+func _raw_view_dir() -> Vector3:
+	var keep := align_k
+	align_k = 0.0
+	var d := view_dir()
+	align_k = keep
+	return d
+
+
+# ------------------------------------------------------------------ t124u 阴道：宫腔自由段 / 输卵管
+func _ostium_world(side: String) -> Vector3:
+	var rr = path.route if path else null
+	if rr == null or not rr.has_method("indices"):
+		return Vector3.ZERO
+	var ids: PackedInt32Array = rr.indices("tube_" + side)
+	return rr.skin_indices(PackedInt32Array([ids[0]]))[0]
+
+
+func ostium_world(side: String) -> Vector3:
+	return _ostium_world(side) if active and site == "vagina" else Vector3.ZERO
+
+
+func cavity_base_world() -> Vector3:
+	return _canal_path.position_at(_canal_L) if _canal_path else Vector3.ZERO
+
+
+## 宫腔壁沿 aim 方向离 base 多远：宫腔网格（蒙皮 + 实例变换，抽样）里落在 aim 周围 15° 锥内的最近点。
+func _wall_dist(base: Vector3, aim: Vector3) -> float:
+	var f := Engine.get_process_frames()
+	if f != _cav_pts_frame:
+		_cav_pts_frame = f
+		_cav_pts = PackedVector3Array()
+		if _organs and _organs.has_method("viscera_meshes"):
+			for mi in _organs.call("viscera_meshes", "uterus_cavity"):
+				_cav_pts.append_array(_organs.call("_posed_organ_world_step", mi, true, 24))
+	var best := INF
+	var far := 0.0
+	var tn := tan(deg_to_rad(15.0))
+	for p in _cav_pts:
+		var v := p - base
+		var al := v.dot(aim)
+		if al <= 0.002:
+			continue
+		far = maxf(far, al)
+		var lat := (v - aim * al).length()
+		if lat < maxf(al * tn, 0.004) and al < best:
+			best = al
+	if best == INF:
+		return maxf(far, 0.01) if far > 0.0 else 0.03
+	return best
+
+
+func wall_distance() -> float:
+	return _wall_dist(cavity_base_world(), view_dir()) if in_cavity() or (site == "vagina" and path == _canal_path) else -1.0
+
+
+## 每帧（_update_gates 之后）：宫腔自由段的限位 / 输卵管口吸附 / 切换到输卵管路径；输卵管路径退回宫腔。
+func _update_vagina_phase(delta: float) -> void:
+	if path == _canal_path:
+		phase = "canal"
+		if depth_goal <= _canal_L and depth <= _canal_L + 1e-5:
+			align_k = move_toward(align_k, 0.0, 3.0 * delta)
+			if align_k <= 0.0:
+				align_side = ""
+			tent = 0.0
+			# 离开宫腔：视角收回普通范围
+			yaw = clampf(yaw, -YAW_MAX, YAW_MAX)
+			pitch = clampf(pitch, -PITCH_MAX, PITCH_MAX)
+			return
+		var base := _canal_path.position_at(_canal_L)
+		var raw := _raw_view_dir()
+		var best_side := ""
+		var best_ang := ALIGN_CONE
+		for sd in _tube_paths:
+			var a := raw.angle_to((_ostium_world(sd) - base).normalized())
+			if a < best_ang:
+				best_ang = a
+				best_side = sd
+		if best_side != "" and _push_t > 0.0:
+			if best_side != align_side:
+				align_k = 0.0
+			align_side = best_side
+			align_k = move_toward(align_k, 1.0, ALIGN_RATE * delta)
+		elif _push_t <= 0.0 or best_side == "":
+			align_k = move_toward(align_k, 0.0, 1.5 * delta)
+			if align_k <= 0.0:
+				align_side = ""
+		var cd_goal := depth_goal - _canal_L
+		if align_side != "":
+			# 用输卵管路径上关口的静止弧长（切换后 depth 原样沿用，必须停在关口前）
+			var reach := _gate_s_of(_tube_paths[align_side]) - _canal_L - GATE_STOP - 0.001
+			if align_k > 0.9 and cd_goal >= reach - 0.0005 and depth - _canal_L >= reach - 0.003:
+				_switch_to_tube(align_side)
+				return
+			cd_goal = minf(cd_goal, reach)
+		else:
+			cd_goal = minf(cd_goal, _wall_dist(base, view_dir()) + TENT_MAX)
+		depth_goal = _canal_L + cd_goal
+	else:
+		var gs := _tube_gate_s()
+		if depth < gs - GATE_STOP - 0.0015 and depth_goal <= depth + 1e-6:
+			_switch_to_cavity()
+
+
+func _tube_gate_s() -> float:
+	return _gate_s_of(path)
+
+
+func _gate_s_of(p) -> float:
+	for g in p.gates:
+		if str(g["id"]).begins_with("tube"):
+			return float(g["s"])
+	return p.length()
+
+
+func _switch_to_tube(side: String) -> void:
+	var tp = _tube_paths.get(side)
+	if tp == null:
+		return
+	var cd := depth - _canal_L
+	var cg := depth_goal - _canal_L
+	path = tp
+	phase = "tube_" + side
+	var stop := _gate_s_of(tp) - GATE_STOP
+	depth = minf(_canal_L + cd, stop)
+	depth_goal = _canal_L + cg
+	yaw = 0.0
+	pitch = 0.0
+	align_k = 0.0
+	align_side = ""
+	tent = 0.0
+	gate_cur = -1
+	gate_charge = 0.0
+
+
+func _switch_to_cavity() -> void:
+	var side := phase.substr(5)
+	var cd := maxf(depth - _canal_L, 0.0)
+	var cg := maxf(depth_goal - _canal_L, 0.0)
+	var base := _canal_path.position_at(_canal_L)
+	var d_o := (_ostium_world(side) - base).normalized()
+	path = _canal_path
+	phase = "canal"
+	depth = _canal_L + cd
+	depth_goal = _canal_L + minf(cg, cd)
+	ovary_push = 0.0
+	# 视角指向刚退出来的输卵管口（yaw / pitch 反解）
+	aim_at(d_o)
+	align_k = 0.0
+	align_side = ""
+	gate_cur = -1
+	gate_charge = 0.0
 
 
 # ------------------------------------------------------------------ 形变
@@ -680,6 +990,9 @@ func _tube_states(d_in_ok: bool) -> Dictionary:
 func _push_deform(tip: Vector3) -> void:
 	var o := _organs
 	if o == null:
+		return
+	if site == "vagina":
+		_push_deform_vagina(tip)
 		return
 	var d_in := depth - path.entry_s
 	var shaft_r := TUBE_R + WALL
@@ -726,10 +1039,95 @@ func _push_deform(tip: Vector3) -> void:
 	o.call("set_scope_state", st)
 
 
+## t124u 阴道插入：阴道撑开（同金属球 set_canal_dilate + 外口 SphereInserter）+ 生殖道刚体网格的插入管折线 / 尖端球
+## （scope_line / scope_sph，rigid 分支）+ 宫腔里顶起宫壁（set_uterus_ball，球在尖端前缘后 TENT_R）+ 体表鼓包。
+var _uball_on := false
+var _burst_dir := 0
+
+
+func _push_deform_vagina(tip: Vector3) -> void:
+	var o := _organs
+	var d_in := depth - path.entry_s
+	var shaft_r := TUBE_R + WALL
+	var canal: Dictionary = o.call("vagina_canal") if o.has_method("vagina_canal") else {}
+	if not canal.is_empty():
+		var open_ab: Vector3 = canal.get("opening_ab", Vector3.ZERO)
+		var axis_ab: Vector3 = canal.get("axis_ab", Vector3.UP)
+		var up_ab: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
+		var clen := float(canal.get("length", 0.08))
+		var ball_c := d_in - TIP_R
+		var mixv := 1.0 if d_in > -0.004 else 0.0
+		var r := TIP_R if ball_c < clen else shaft_r
+		var bd := minf(ball_c, clen)
+		if mixv > 0.0:
+			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, shaft_r + VAG_SHAFT_ROOM, 0.0, clen)
+		else:
+			o.call("clear_canal_dilate")
+		if o.get("vulva") and o.vulva.has_method("set_inserter"):
+			if _inserter == null:
+				_inserter = InserterScript.new()
+			_inserter.configure(ball_c, TIP_R if ball_c < 0.03 else shaft_r, shaft_r, axis_ab, up_ab, mixv)
+			_inserter.call("tick", get_process_delta_time() if is_inside_tree() else 0.016)
+			o.vulva.call("set_inserter", _inserter if bool(_inserter.call("is_active")) else null)
+	# 宫腔：顶起宫壁
+	var cav := in_cavity()
+	tent = 0.0
+	if cav:
+		var base := cavity_base_world()
+		var aim := view_dir()
+		var wall := _wall_dist(base, aim)
+		var cd := cav_depth()
+		tent = clampf(cd + 0.002 - wall, 0.0, TENT_MAX + 0.002)
+		if cd + 0.002 > wall - TENT_R * 0.6:
+			var fr: Transform3D = o.get("_frame")
+			var c_ab: Vector3 = fr.affine_inverse() * (tip + aim * 0.002 - aim * TENT_R)
+			o.call("set_uterus_ball", c_ab, TENT_R, 1.0, o.call("uterus_shell_wall") if o.has_method("uterus_shell_wall") else 0.0028)
+			_uball_on = true
+		elif _uball_on:
+			o.call("clear_uterus_ball")
+			_uball_on = false
+	elif _uball_on:
+		o.call("clear_uterus_ball")
+		_uball_on = false
+	# 卵巢：输卵管路径末端继续推
+	ovary_push = maxf(depth - path.length(), 0.0) if path != _canal_path else 0.0
+	var inside := not path.is_outside(depth)
+	if not inside:
+		o.call("set_scope_state", {})
+		return
+	var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
+	var lr: float = path.lumen_radius_at(minf(depth, path.length()))
+	var line := []
+	var cerv_s := -1.0
+	for g in path.gates:
+		if str(g["id"]) == "cervix":
+			cerv_s = float(g["s"])
+	for k in 6:
+		var sk := depth - 0.012 * float(k)
+		if sk < cerv_s - 0.012 or sk < path.entry_s:
+			break
+		var q := tube_position_at(sk)
+		line.append(Vector4(q.x, q.y, q.z, shaft_r))
+	var fade := clampf(d_in / 0.01, 0.0, 1.0)
+	var st := {"tip": tip, "soft": 0.005, "clear_r": shaft_r, "tubes": {}, "rigid": true, "line": line,
+		"rigid_sph": not cav, "gut": false}
+	st["sph_r"] = (maxf(lr * 1.12, TIP_R + 0.001) * strain + ovary_push * 0.6) * fade
+	var skk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
+	st["skin_fade"] = SKIN_FADE_VAG
+	st["skin_k"] = skk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME) + 0.6 * tent / TENT_MAX + 0.4 * ovary_push / OVARY_PUSH_MAX)
+	o.call("set_scope_state", st)
+
+
 func _frame_camera() -> void:
 	if player == null or _organs == null or not player.has_method("apply_orbit_pose"):
 		return
 	var fr: Transform3D = _organs.get("_frame")
+	if site == "vagina":
+		var vo := path.position_at(path.entry_s)
+		var vax: Vector3 = path.axis_fn.call()
+		var from_v := (fr.basis.z * 0.6 - vax * 0.5 + fr.basis.x * 0.4).normalized()
+		player.call("apply_orbit_pose", vo, from_v, 0.75, false)
+		return
 	if site == "mouth":
 		var m := path.position_at(path.entry_s)
 		var from_m := (fr.basis.z * 0.8 + fr.basis.x * 0.45 + fr.basis.y * 0.2).normalized()
