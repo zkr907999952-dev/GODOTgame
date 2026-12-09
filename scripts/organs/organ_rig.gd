@@ -5008,7 +5008,13 @@ func set_scope_state(st: Dictionary) -> void:
 	# t132u：肠管的插入管折线（弯曲部），w = 撑开半径；空 = 关
 	var gline := _scope_line_ab(st.get("gut_line", []) if not st.is_empty() else [])
 	var gut_on := bool(st.get("gut", true))   # t124u 阴道插入：肠管不吃尖端球
-	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on, gline]
+	# t132u：输卵管阶段尖端穿出宫腔膜（宫角）：球心在宫腔网格外会把宫腔膜劈开成横跨的长三角形。
+	# 宫腔膜改用单独的球（cav_sph_c / cav_sph_r：球心留在原宫腔里、朝尖端，半径包住尖端），宫腔膜被顶成帐篷包住先端部
+	var csph := rsph
+	if rigid_on and st.has("cav_sph_c"):
+		var cc: Vector3 = _frame.affine_inverse() * (st["cav_sph_c"] as Vector3)
+		csph = Vector4(cc.x, cc.y, cc.z, float(st.get("cav_sph_r", 0.0)))
+	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on, gline, csph]
 	if snap == _scope_last:
 		return
 	_scope_last = snap
@@ -5021,7 +5027,8 @@ func set_scope_state(st: Dictionary) -> void:
 			var kind_r := str(mi.get_meta("organ_kind", ""))
 			if _is_uterus_rigid_kind(kind_r, mi):
 				mat.set_shader_parameter("scope_line", line)
-				mat.set_shader_parameter("scope_sph", rsph)
+				var is_cav_m := kind_r == "uterus_cavity" or bool(mi.get_meta("is_cavity", false))
+				mat.set_shader_parameter("scope_sph", csph if is_cav_m else rsph)
 				mat.set_shader_parameter("scope_sph_d", sphd if rigid_on else Vector4.ZERO)
 				mat.set_shader_parameter("scope_wall", shell if kind_r == "uterus" else 0.0)
 			continue

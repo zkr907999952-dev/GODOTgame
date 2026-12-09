@@ -1151,6 +1151,27 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		"rigid_sph": r_sph > 0.0, "gut": false}
 	st["sph_r"] = r_sph * fade
 	st["sph_c"] = sph_c
+	if not cav and path != _canal_path:
+		# 宫腔膜单独的帐篷球（见 organ_rig.set_scope_state）：尖端越过宫腔壁（15° 锥测距；宫角窄角测不到）20 → 35 mm 内淡出（之后膜被藏在宫壁里、镜头看不到）
+		var cb := cavity_base_world()
+		var cv := tip - cb
+		var cl2 := cv.length()
+		if cl2 > 1e-4:
+			var cdir := cv / cl2
+			var cw := _wall_dist(cb, cdir)
+			var over := cl2 - cw
+			var ck := 1.0 - smoothstep(0.02, 0.035, over)
+			# 离输卵管口 15 → 30 mm 也淡出（壁距锥测可能打到远处的宫腔膜，深处 / 卵巢时球会过大）
+			var sd_side := str(phase).trim_prefix("tube_")
+			if sd_side in ["l", "r"]:
+				ck *= 1.0 - smoothstep(0.015, 0.03, tip.distance_to(ostium_world(sd_side)))
+			if ck > 0.0:
+				var ccd := clampf(cw - HEAD_CLEAR - 0.002, 0.0, cl2)
+				st["cav_sph_c"] = cb + cdir * ccd
+				st["cav_sph_r"] = ((cl2 - ccd) + HEAD_CLEAR) * ck * fade
+			else:
+				st["cav_sph_c"] = cb
+				st["cav_sph_r"] = 0.0
 	var skk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
 	st["skin_fade"] = SKIN_FADE_VAG
 	st["skin_k"] = skk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME) + 0.6 * minf(tent / TENT_MAX, 1.0) + 0.4 * ovary_push / OVARY_PUSH_MAX)
