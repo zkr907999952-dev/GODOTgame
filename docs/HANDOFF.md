@@ -32,7 +32,7 @@
 | `scripts/surgery/soft_organ.gd` / `surgery_geom.gd` / `adnexa_chain.gd` / `hang_grab.gd` | 子宫 / 膀胱动态链、腹网格切割、输卵管链、悬垂物抓取 |
 | `scripts/interact/` | 球杆工具、肛门球、断面图（`cross_section_view`）、阴道模式 |
 | `scripts/body/` | 角色动作表、外阴（`vulva/`、`vulva_flaps.gd`）、子宫脱垂（`prolapse/`） |
-| `scripts/vehicles/`、`scripts/weapons/` | 载具（检查床、跑车、战斗机）；武器 / 弹道 / 弹壳 / 弹道特写 |
+| `scripts/vehicles/`、`scripts/weapons/` | 载具（检查床、跑车、战斗机；t147u 起菜单里还有道具「内窥镜显示器」`scripts/props/endoscope_monitor.gd`）；武器 / 弹道 / 弹壳 / 弹道特写 |
 | `scripts/ui/` | 触屏控制、触屏布局码、武器轮盘、内窥镜 HUD（`endoscope_ui.gd`） |
 | `scripts/interact/endoscope_*.gd`、`shaders/endoscope_tube.gdshader` | 内窥镜（t117u / t121u / t123u），见第 12 节 |
 | `scripts/validate_headless.gd` | 无头总自检（角色、相机、碰撞、透视布局） |
@@ -347,8 +347,9 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | `scripts/interact/endoscope_mode.gd` | 会话控制器（`player.get_endoscope()`，`player.endoscope_active()`）：enter / exit、depth（静止弧长）/ hold（加速）/ wheel / advance / set_depth_now（瞬移，清关口状态）、关口 `_update_gates` / `_breakthrough`、弯曲 `_compute_bend` / `tube_position_at`、view_control 与 yaw/pitch、每帧 `_update`：尖端 / 摄像机（抖动）/ 插入管 / 显示器 / 形变 / 张嘴 / 环绕锚点；`location_text()`；占位模型与 SubViewport 都在 `_ensure_rig()` 里 |
 | `scripts/interact/endoscope_path.gd` | 路径：[体外起点, 入口, GutRoute 节点子集（间距 ≥ 8 mm，段交界两侧必留）…, 出口, 出口外 15 cm]，s = 静止弧长；每帧只蒙皮子集一次（`GutRoute.skin_indices`，约 400 点）；`gates`（关口 s，`GATE_DEFS` 按段交界识别，经典小肠里幽门后直接是 jejunum 也认）、`kind_range`（各肠管在路径上的 s 范围 + 两端 along）、`seg_range`；`position_at / tangent_at / segment_at / along_at / lumen_radius_at / route_arc_at / kind_at / is_outside / has_exit` |
 | `scripts/interact/endoscope_sites.gd` | 插入位置表 `SITES` + `build_path(id, organs)`：anus = 全部节点倒序 + 嘴出口；mouth = 正序 + 肛门出口。嘴的点 = 口腔第 0 个节点（蒙皮）沿 0→4 节点反方向外移 `LIP_OUT` 1.4 cm |
+| `scripts/props/endoscope_monitor.gd` | t147u「内窥镜显示器」：载具菜单可放置道具（`kind_of` = `endo_monitor`），屏幕 unshaded、直接贴探头 SubViewport 纹理，关机黑屏；`interact()`（t149u）；`is_watched()` 给画面更新策略用。见 12.13 |
 | `scripts/ui/endoscope_ui.gd` | HUD：入口按钮、选择框、探头小窗（`TextureRect` 显示 `SubViewport` 纹理，叠加位置 / 深度文字、关口圆环 + 蓄力条 `GateOverlay`、突破闪字 `flash_label`）、手机前进 / 后退、探头视角按钮；控件挂在 HUD 根下 |
-| `shaders/endoscope_tube.gdshader` | 插入管：静态圆管网格（256 点 × 2 圈 × 8 边），中心线 `pts[256]`（世界坐标）每帧写入，Catmull-Rom；脚本 `NPTS` 必须同步。路径段 232 点：尖端最后 BEND_LEN + 2 cm 加密 28 点（弯曲部平滑），其余均匀（3.4 m 时约 1.5 cm 一点）；剩下 24 点给体外悬垂到显示器 |
+| `shaders/endoscope_tube.gdshader` | 插入管：静态圆管网格（256 点 × 2 圈 × 8 边），中心线 `pts[256]`（世界坐标）每帧写入，Catmull-Rom；脚本 `NPTS` 必须同步。路径段 232 点：尖端最后 BEND_LEN + 2 cm 加密 28 点（弯曲部平滑），其余均匀（3.4 m 时约 1.5 cm 一点）；剩下 24 点给体外自由尾段（t148u 无线，`tail_end()` / `tail_anchor`，见 12.13） |
 | `shaders/organ_vertex.gdshaderinc` | `scope_tube`（每种肠管材质各自一份：x = 尖端 along，y = d along / d 米（朝入口为正），z = 撑开半径，w = 开）→ `scope_tube_push` 按 CUSTOM0 径向撑开已插入段；整段已穿过的肠管 x = ±1000（整段撑开）；`scope_sph`/`scope_sph_d` → `scope_sphere_offset` 推开尖端附近的肠壁 / 肠袢 |
 | `shaders/organ_common.gdshaderinc` | `anus_target_radius`：`anus_p.y < 0` = 杆在球的**体内一侧**（口腔插入的探头从肛门穿出），否则同原来（杆在体外一侧） |
 | `shaders/skin_common.gdshaderinc` | `scope_skin` / `scope_skin_n` → `scope_skin_offset`：体表鼓包 |

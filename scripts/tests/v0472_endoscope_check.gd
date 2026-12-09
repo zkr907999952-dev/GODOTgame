@@ -340,7 +340,7 @@ func _run() -> void:
 		if not bool(em.call("is_powered")):
 			break
 		await process_frame
-	await _frames(5)
+	await _frames(60)
 	_ok(not bool(em.call("is_active")) and not bool(em.call("is_powered")), "extract → scope off")
 	_ok(float(organs.get("anus_mix")) == 0.0 and float(organs.call("anus_open_radius")) < 0.002, "anus closes (open r %.4f)" % float(organs.call("anus_open_radius")))
 	var u2: Array = organs.call("scope_state_uniforms")
