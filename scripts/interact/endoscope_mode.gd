@@ -1270,6 +1270,11 @@ const MOUTH_LOWER := ["C_Chin", "C_Dlip", "L_Dlip_A", "L_Dlip_B", "R_Dlip_A", "R
 	"R_Dlipin_A", "R_Dlipin_B", "C_Dlipout", "L_Dlipout_A", "L_Dlipout_B", "R_Dlipout_A", "R_Dlipout_B"]
 const MOUTH_UPPER := ["C_Ulip", "L_Ulip_A", "L_Ulip_B", "R_Ulip_A", "R_Ulip_B", "C_Ulipin", "L_Ulipin_A", "L_Ulipin_B",
 	"R_Ulipin_A", "R_Ulipin_B", "C_Ulipout"]
+## t145u：口腔内部网格 PC0002_01_Mouth_0（牙齿 + 舌头，1536 顶点）100% 蒙在 C_Dteeth / C_Uteeth / C_Tongroot / C_Tongtip 上，
+## 这四根骨也是 C_FaceBase_a 的子骨骼——以前没有跟着唇骨一起平移，张嘴时只有嘴唇动、牙齿 / 舌头留在原地（口腔不跟着动）。
+## 现在随下颌 / 上颌一起：下牙 100%、舌尖 80%、舌根 40%（舌头靠咽喉固定，动得少）；上牙跟上唇。
+const MOUTH_LOWER_INNER := {"C_Dteeth": 1.0, "C_Tongtip": 0.8, "C_Tongroot": 0.4}
+const MOUTH_UPPER_INNER := {"C_Uteeth": 1.0}
 
 
 ## 插入管是否占着口腔：口腔插入 = 尖端过了唇前；肛门插入 = 尖端进了口腔段。
@@ -1312,8 +1317,17 @@ func _mouth_setup() -> bool:
 	var sc := sk.global_transform.basis.get_scale()
 	var unit := 1.0 / maxf(absf(sc.y), 1e-6)
 	up_s = up_s.normalized()
-	for grp in [[MOUTH_LOWER, -MOUTH_DOWN], [MOUTH_UPPER, MOUTH_UP]]:
-		for nm in grp[0]:
+	var groups: Array = []
+	for nm in MOUTH_LOWER:
+		groups.append([nm, -MOUTH_DOWN])
+	for nm in MOUTH_UPPER:
+		groups.append([nm, MOUTH_UP])
+	for nm in MOUTH_LOWER_INNER:
+		groups.append([nm, -MOUTH_DOWN * float(MOUTH_LOWER_INNER[nm])])
+	for nm in MOUTH_UPPER_INNER:
+		groups.append([nm, MOUTH_UP * float(MOUTH_UPPER_INNER[nm])])
+	for grp in groups:
+		for nm in [grp[0]]:
 			var b := sk.find_bone(nm)
 			if b < 0:
 				continue

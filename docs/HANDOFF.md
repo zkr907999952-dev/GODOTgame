@@ -372,7 +372,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 ### 12.4 关口 / 弯曲 / 张嘴 / 体表鼓包的实现要点
 - **关口**（`_update_gates`）：每帧找「当前深度 → 目标深度」之间第一个关口（`_blocking_gate`）；挡住时目标被压回 `关口 s - 方向 × (GATE_STOP - 蓄力 × GATE_CREEP)`，多出的推量 / `GATE_PUSH`（往回 × `GATE_BACK_K`）加进 `gate_charge`。满 1 → `_breakthrough`：`bursting` 期间用 `BURST_SPEED`、不再判关口；`pop_t` / `shake_t` / `flash_t` 倒计时，UI 读 `gate_charge`、`gate_label()`、`flash_text`、`flash_alpha()`。信号 `gate_breakthrough(label)`。`set_depth_now` 是瞬移，会清关口状态。
 - **弯曲部**（t123u，`_compute_bend`）：视线 = 尖端切线转 yaw / pitch；转角 θ、转轴 = 切线 × 视线。弯曲段起点 B = path(depth - BEND_LEN)、起始切线 T_b，末端切线 = T_b 绕同一轴转 θ；等曲率圆弧 − 直线 = 偏移 `delta(u)`（13 个采样），`tube_position_at(s)` = 路径位置 + 偏移。尖端（`tip_world()`）/ 先端部 / 摄像机 / 灯 / 挤压球中心 / 体表鼓包都用弯曲后的尖端；`tip_world_straight()` 是不弯的。挤压球半径 += 管腔半径 × `BEND_PUSH` × 弯曲比例（θ / 70°），所以弯得越多、那一侧肠壁撑得越开（球边缘 `smooth_push` 平滑衰减）。插入管体内段（路径上）不受弯曲影响。
-- **张嘴**（`_update_mouth` / `_apply_mouth`）：**角色骨架没有下颌骨，也没有任何 blendshape**。用面部唇骨（`C_Head_a` 的子骨骼，没有任何脚本 / 动画在写）：下唇 / 下巴 16 根（`MOUTH_LOWER`：C_Chin、*_Dlip*、*_Dlipin*、*_Dlipout*）pose position 往头部「下」方向挪 13 mm，上唇 11 根（`MOUTH_UPPER`）往上 3 mm；方向 = `C_Neck_a → C_Head_a`，按父骨骼 rest 基换到父空间，米按骨架缩放换算。只在张嘴时写，合上后写回 rest。牙齿 / 舌头（`PC0002_01_Mouth_0`）不动，是近似的张嘴，不是下颌转动。
+- **张嘴**（`_update_mouth` / `_apply_mouth`）：**角色骨架没有下颌骨，也没有任何 blendshape**。用面部唇骨（`C_Head_a` 的子骨骼，没有任何脚本 / 动画在写）：下唇 / 下巴 16 根（`MOUTH_LOWER`：C_Chin、*_Dlip*、*_Dlipin*、*_Dlipout*）pose position 往头部「下」方向挪 13 mm，上唇 11 根（`MOUTH_UPPER`）往上 3 mm；方向 = `C_Neck_a → C_Head_a`，按父骨骼 rest 基换到父空间，米按骨架缩放换算。只在张嘴时写，合上后写回 rest。**t145u**：口腔内部网格 `PC0002_01_Mouth_0`（牙齿 + 舌头）100% 蒙在 `C_Dteeth` / `C_Uteeth` / `C_Tongroot` / `C_Tongtip`（都是 `C_FaceBase_a` 子骨骼）上，最初只动唇骨导致牙齿舌头不跟着动（用户反馈「口腔和牙齿没有跟着一起动」）。现在这四根骨骼同样平移：`MOUTH_LOWER_INNER`（下牙 ×1.0、舌尖 ×0.8、舌根 ×0.4，往下 13 mm × 系数）、`MOUTH_UPPER_INNER`（上牙 ×1.0，往上 3 mm）。仍是平移近似，不是下颌转动。**新增嘴部骨骼蒙皮的网格时，记得查它蒙在哪些骨骼上（`Skin.get_bind_name`），别只动唇骨。** v0490 检查。
 - **口腔插入从肛门穿出**：见 12.2 撑开；`OrganRig.anus_instant_radius()` 同样认 `anus_shaft_inward`（回缩弹簧照旧）。
 - **体表鼓包**（`_set_scope_skin`）：只投到躯干截面椭圆的**前半**（`SCOPE_SKIN_FRONT`，腹壁一侧），距离按尖端到体表点的直线距离淡出。直肠 / 乙状结肠（贴骶骨、离前腹壁 > 8.5 cm）不再在屁股 / 背上鼓；蓄力时 `skin_k` 最多 ×1.5、突破瞬间再 ×1.4。食管在胸椎前、离前胸壁远，基本不鼓。
 
@@ -449,7 +449,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
-- 张嘴是唇骨平移近似（没有下颌骨 / blendshape），牙齿不动；插入管穿过牙齿之间时可能与牙齿网格有少量穿插。
+- 张嘴是唇骨 + 牙齿 / 舌头骨平移近似（没有下颌骨 / blendshape，t145u 起牙齿舌头跟着动）；牙齿网格上下切缘在静止时互相重叠约 10 mm，张嘴后牙缝只有约 6 mm，而口腔路线中心线（头骨局部 y≈-10 mm）比牙缝中心（≈-15 mm）高约 5 mm、管径 7.8 mm → 插入管穿过牙齿时仍与上牙切缘有约 0.6 mm 的最近距离（会有少量穿插）；真要消除需要把口腔路线节点下移约 5 mm 并加大张嘴量（v0490 打印该最近距离）。
 - 体表鼓包用躯干截面椭圆近似（骨盆以下截面数据截断），只作用在皮肤着色器（不含外阴柔体 / 手术壁材质）。
 - 插入管体内段沿静止路线（只跟蒙皮），远离尖端处约 1.5 cm 一个中心线点，小肠急弯处管子可能切角；没做肠袢被推着延展（结袢）。
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
