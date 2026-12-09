@@ -21,6 +21,7 @@ const TUBE_SHADER := preload("res://shaders/endoscope_tube.gdshader")
 signal mode_changed(active: bool)
 signal view_control_changed(on: bool)
 signal gate_breakthrough(label: String)
+signal powered_changed(on: bool)
 
 const TUBE_R := 0.0039           # t132u：插入管半径（原 5.5 mm，用户要细 30%）。所有撑开 / 入口扩张 / 体表鼓包 / 净空测试都从这里推出
 const TIP_R := 0.0045            # t132u：先端部半径（原 6.5 mm，同比例 −30%）
@@ -168,15 +169,32 @@ var _spot: SpotLight3D
 ## 0.4.70 里脏器片元着色器变大（小肠黏膜 t128u），真机驱动编不过这份管线 → 脏器不画。全向灯走的是早就编译过的分支。
 var probe_light_omni: bool = OS.has_feature("mobile") or OS.get_environment("ROUCHANG_PROBE_LIGHT") == "omni"
 var _lamp: OmniLight3D
-var _monitor: Node3D
-var _screen: MeshInstance3D
 var _viewport: SubViewport
 var _cam: Camera3D
 var _pts := PackedVector4Array()
+# ------------------------------------------------------------------ t147u 保持 / 取出 / 无线显示器 / 自回正 / 全屏（HANDOFF §12.12）
+## held = 已插入但不在内窥镜模式（退出模式后镜子留在体内继续工作：形变、插入管、画面都在）；
+## extracting = 「取出内窥镜」后以 EXTRACT_SPEED 退到体外起点再彻底关机（_shutdown，显示器黑屏）。
+## 开机（powered）= active or held。
+const EXTRACT_SPEED := 0.3       # 取出速度（米 / 秒，恒速；全程 3.4 m 约 11 秒）
+const RECENTER_RATE := 1.6       # 自回正：yaw / pitch 指数回零的速率（每秒，约 1.9 秒回到 5%）
+const RECENTER_DELAY := 0.5      # 全屏里停止拖动多久后开始回正（秒）
+const TAIL_LEN := 0.12           # 体外尾段长度（米，无线显示器，没有连线；尾端自由下垂）
+const TAIL_DROOP := 0.05         # 尾端下垂（米）
+const VIEW_SIZE_FULL := Vector2i(640, 480)   # 全屏时探头视口分辨率（平时 VIEW_SIZE）
+var held := false
+var extracting := false
+var fullscreen := false          # 由 endoscope_ui 设置（全屏观察）
+var _owns_camera := false        # 进入时角色是否处于「观察站立 / 检查床」：只有这时内窥镜接管环绕锚点 / 播放模式
+var _since_rotate := 0.0
+var _feed_frame := 0
+## 预留（t148u）：将来内窥镜挂在角色身上的移动设备上，尾段末端接到这个节点（set_tail_anchor）。null = 自由尾段。
+var tail_anchor: Node3D = null
 
 
 func setup(p: Node) -> void:
 	player = p
+	add_to_group("endoscope_mode")
 	set_process(true)
 
 
@@ -200,6 +218,18 @@ func can_enter() -> bool:
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
 		return false
+	# t147u：任何状态都能打开（保持中的镜子直接续上；新插入不再要求观察站立 / 检查床，见 _owns_camera）
+	if held:
+		return not extracting
+	return _can_enter_any()
+
+
+## 旧条件（观察站立 / 检查床、没开阴道互动 / 手术）：满足时内窥镜接管相机（环绕锚点 / 播放模式 / 定身）。
+func can_enter_classic() -> bool:
+	if active or player == null:
+		return false
+	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
 	var vm: Node = player.call("get_vagina_mode") if player.has_method("get_vagina_mode") else null
 	if vm and bool(vm.call("is_active")):
 		return false
@@ -215,7 +245,13 @@ func can_enter() -> bool:
 func enter(p_site: String = "anus") -> bool:
 	if active:
 		return site == p_site
+	if held:
+		return resume()
 	if not SitesScript.is_enabled(p_site) or not can_enter():
+		return false
+	if SitesScript.block_reason(p_site, organs()) != "":
+		return false
+	if p_site == "vagina" and _vagina_mode_on():
 		return false
 	var o := organs()
 	var pth = SitesScript.build_path(p_site, o)
@@ -237,12 +273,7 @@ func enter(p_site: String = "anus") -> bool:
 	align_side = ""
 	tent = 0.0
 	ovary_push = 0.0
-	_standing = str(player.get("occupancy")) == ""
-	_resume_play_mode = int(player.get("play_mode")) if "play_mode" in player else -1
-	if player.has_method("set_play_mode") and _resume_play_mode != 0:
-		player.call("set_play_mode", 0)
-	if _standing and player.has_method("set_body_mode_hold"):
-		player.call("set_body_mode_hold", true)
+	_attach_player()
 	depth = 0.0
 	depth_goal = 0.0
 	hold_dir = 0
@@ -258,17 +289,36 @@ func enter(p_site: String = "anus") -> bool:
 	_rig.visible = true
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	active = true
-	_frame_camera()
+	held = false
+	extracting = false
+	if _owns_camera:
+		_frame_camera()
 	_update(0.0)
 	mode_changed.emit(true)
+	powered_changed.emit(true)
 	view_control_changed.emit(false)
 	return true
 
 
+## t147u：退出内窥镜模式。镜子在体内（尖端过了入口）→ 保持（held，继续工作）；还在体外 → 直接关机。
 func exit() -> void:
 	if not active:
 		return
+	if depth_in_body() > 0.0 and not extracting:
+		_detach()
+		return
+	_shutdown()
+
+
+## 彻底关机：撤掉所有形变、插入管、画面（显示器黑屏）。原 exit() 的全部收尾都在这里。
+func _shutdown() -> void:
+	if not active and not held:
+		return
+	var was_active := active
 	active = false
+	held = false
+	extracting = false
+	fullscreen = false
 	hold_dir = 0
 	_rotating = false
 	view_control = false
@@ -294,17 +344,8 @@ func exit() -> void:
 		_rig.visible = false
 	if _viewport:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	if player and player.has_method("clear_orbit_anchor"):
-		player.call("clear_orbit_anchor")
-	if _standing:
-		if player and player.has_method("set_body_mode_hold"):
-			player.call("set_body_mode_hold", false)
-		if player and player.has_method("tp_home") and str(player.get("occupancy")) == "":
-			player.call("tp_home", false)
-	_standing = false
-	if _resume_play_mode > 0 and player and player.has_method("set_play_mode"):
-		player.call("set_play_mode", _resume_play_mode)
-	_resume_play_mode = -1
+	if was_active:
+		_release_player()
 	path = null
 	_canal_path = null
 	_tube_paths = {}
@@ -315,8 +356,14 @@ func exit() -> void:
 	site = ""
 	depth = 0.0
 	depth_goal = 0.0
-	mode_changed.emit(false)
-	view_control_changed.emit(false)
+	yaw = 0.0
+	pitch = 0.0
+	if _viewport:
+		_viewport.size = VIEW_SIZE
+	if was_active:
+		mode_changed.emit(false)
+		view_control_changed.emit(false)
+	powered_changed.emit(false)
 
 
 func _reset_fx() -> void:
@@ -575,12 +622,13 @@ func reset_view_dir() -> void:
 
 # ------------------------------------------------------------------ 每帧
 func _process(delta: float) -> void:
-	if not active:
+	if not active and not held:
 		return
 	if not _session_ok():
-		exit()
+		_shutdown()
 		return
 	_update(delta)
+	_update_feed()
 
 
 func _session_ok() -> bool:
@@ -603,6 +651,9 @@ func _update(delta: float) -> void:
 	var L := path_length()
 	if hold_dir > 0:
 		_push_t = 0.25
+	if extracting:
+		hold_dir = 0
+		depth_goal = 0.0
 	if hold_dir != 0 and delta > 0.0:
 		hold_time += delta
 		var spd := hold_speed()
@@ -610,10 +661,12 @@ func _update(delta: float) -> void:
 	elif hold_dir == 0:
 		hold_time = 0.0
 	if delta > 0.0:
-		_update_gates(delta)
+		if not extracting:
+			_update_gates(delta)
 		if site == "vagina":
 			_update_vagina_phase(delta)
-		depth = move_toward(depth, depth_goal, (BURST_SPEED if bursting else MOVE_SPEED * depth_speed_k()) * delta)
+		depth = move_toward(depth, depth_goal, (EXTRACT_SPEED if extracting else (BURST_SPEED if bursting else MOVE_SPEED * depth_speed_k())) * delta)
+		_recenter(delta)
 		# t124u：按住时目标会越过 burst_target —— 越过（按突破方向）也算结束，否则 bursting 一直挂着、后面的关口被跳过
 		if bursting and (absf(depth - burst_target) < 1e-4 or (depth - burst_target) * float(_burst_dir) > 0.0):
 			bursting = false
@@ -636,12 +689,13 @@ func _update(delta: float) -> void:
 		cam_b = (basis * Basis(Vector3(sin(ph), cos(ph * 1.3), 0.0).normalized(), 0.035 * k)).orthonormalized()
 	_cam.global_transform = Transform3D(cam_b, cam_p)
 	_update_tube()
-	_update_monitor()
 	_push_deform(tip)
 	_update_mouth(delta)
-	if player and player.has_method("set_orbit_anchor_world") and _organs:
+	if active and _owns_camera and player and player.has_method("set_orbit_anchor_world") and _organs:
 		player.call("set_orbit_anchor_world", path.position_at(path.entry_s))
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+	if extracting and depth <= 1e-4:
+		_shutdown()
 
 
 # ------------------------------------------------------------------ 关口：阻力 / 蓄力 / 突破
@@ -1456,37 +1510,7 @@ func _ensure_rig() -> void:
 	_cam.attributes = attrs
 	_viewport.add_child(_cam)
 	_cam.current = true
-	# 显示器（占位）：机身 + 屏幕（显示探头画面）+ 支架
-	_monitor = Node3D.new()
-	_monitor.name = "Monitor"
-	_rig.add_child(_monitor)
-	var case := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.34, 0.25, 0.04)
-	case.mesh = bm
-	case.material_override = _flat_mat(Color(0.12, 0.12, 0.13), false)
-	_monitor.add_child(case)
-	_screen = MeshInstance3D.new()
-	_screen.name = "Screen"
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.30, 0.225)
-	_screen.mesh = qm
-	var sm := StandardMaterial3D.new()
-	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.albedo_texture = _viewport.get_texture()
-	_screen.material_override = sm
-	_screen.position = Vector3(0, 0, 0.0205)
-	_monitor.add_child(_screen)
-	var pole := MeshInstance3D.new()
-	var pm := CylinderMesh.new()
-	pm.top_radius = 0.012
-	pm.bottom_radius = 0.012
-	pm.height = 1.0
-	pm.radial_segments = 8
-	pole.mesh = pm
-	pole.material_override = _flat_mat(Color(0.2, 0.2, 0.22), false)
-	pole.position = Vector3(0, -0.625, -0.02)
-	_monitor.add_child(pole)
+	# t147u / t148u：显示器不再挂在插入管上 → 载具菜单里的「内窥镜显示器」（scripts/props/endoscope_monitor.gd，无线）
 	_rig.visible = false
 
 
@@ -1587,11 +1611,12 @@ func _update_tube() -> void:
 			s = depth - near_len - far_len * float(k - NPTS_BEND) / float(NPTS_PATH - 1 - NPTS_BEND)
 		var p := tube_position_at(maxf(s, 0.0))
 		_pts[k] = Vector4(p.x, p.y, p.z, 0.0)
+	# t148u：显示器是无线的 → 体外只剩一小段自由尾段（TAIL_LEN，末端略下垂）；tail_anchor 预留给将来的随身设备
 	var s0 := path.position_at(0.0)
 	var out_dir: Vector3 = -(path.axis_fn.call() as Vector3)
-	var m := _monitor_connector()
-	var c1 := s0 + out_dir * 0.18
-	var c2 := m + Vector3.DOWN * 0.35
+	var m := tail_end()
+	var c1 := s0 + out_dir * TAIL_LEN * 0.4
+	var c2 := m + (s0 - m) * 0.3 + Vector3.DOWN * TAIL_DROOP * 0.3
 	var n_ext := NPTS - NPTS_PATH
 	for k in n_ext:
 		var t := float(k + 1) / float(n_ext)
@@ -1607,26 +1632,187 @@ func tube_points() -> PackedVector4Array:
 	return _pts
 
 
-func _monitor_pos() -> Vector3:
-	var a: Vector3 = path.position_at(0.0)
-	var right := Vector3.RIGHT
-	if _organs and _organs.get("_frame") != null:
-		right = (_organs.get("_frame") as Transform3D).basis.x
-	right.y = 0.0
-	if right.length_squared() < 1e-6:
-		right = Vector3.RIGHT
-	return a + right.normalized() * 0.55 + Vector3.UP * 0.3
+## 体外尾段末端（世界）：有 tail_anchor 就接上去，否则从体外起点沿出口方向 TAIL_LEN、略下垂。
+func tail_end() -> Vector3:
+	if tail_anchor and is_instance_valid(tail_anchor) and tail_anchor.is_inside_tree():
+		return tail_anchor.global_position
+	var s0 := path.position_at(0.0)
+	var out_dir: Vector3 = -(path.axis_fn.call() as Vector3)
+	return s0 + out_dir * TAIL_LEN + Vector3.DOWN * TAIL_DROOP
 
 
-func _monitor_connector() -> Vector3:
-	return _monitor.global_position + Vector3.DOWN * 0.13 if _monitor else _monitor_pos()
+# ------------------------------------------------------------------ t147u：保持 / 取出 / 续上 / 自回正 / 画面更新策略（HANDOFF §12.12）
+## 新插入的条件：活着、没开俯视地图。阴道互动进行中时阴道位置由 SitesScript.block_reason 之外再挡（同一个阴道撑开通道会打架）。
+func _can_enter_any() -> bool:
+	var g := _game()
+	if g and g.get("map_view") and bool(g.get("map_view").get("is_open")):
+		return false
+	return true
 
 
-func _update_monitor() -> void:
-	var p := _monitor_pos()
-	var face := path.position_at(0.0) - p
-	face.y = 0.0
-	if face.length_squared() < 1e-6:
-		face = Vector3.FORWARD
-	# 屏幕（+Z 面）朝向身体
-	_monitor.global_transform = Transform3D(Basis.looking_at(-face.normalized(), Vector3.UP), p)
+## 已插入（含保持中、取出中）。
+func is_inserted() -> bool:
+	return (active or held) and path != null
+
+
+## 开机：显示器显示画面；取出完成 / 关机后为 false（显示器黑屏）。
+func is_powered() -> bool:
+	return is_inserted()
+
+
+## 退出模式但保持插入：撤掉相机 / 播放模式 / 定身接管，形变 / 插入管 / 画面继续（_process 照常 _update）。
+func _detach() -> void:
+	if not active:
+		return
+	active = false
+	held = true
+	hold_dir = 0
+	_rotating = false
+	view_control = false
+	fullscreen = false
+	_release_player()
+	mode_changed.emit(false)
+	view_control_changed.emit(false)
+
+
+## 保持中的镜子重新进入内窥镜模式（位置 / 阶段 / 关口状态原样续上）。
+func resume() -> bool:
+	if not held or extracting or player == null:
+		return false
+	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
+	_attach_player()
+	held = false
+	active = true
+	depth_goal = depth
+	if _viewport:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if _owns_camera:
+		_frame_camera()
+	_update(0.0)
+	mode_changed.emit(true)
+	view_control_changed.emit(false)
+	return true
+
+
+## 「取出内窥镜」：较快恒速退回体外起点，然后关机（显示器黑屏）。内窥镜模式里点 → 抽出过程中留在模式里看着它退出来，到底自动退出模式。
+func extract() -> bool:
+	if not is_inserted() or extracting:
+		return false
+	extracting = true
+	hold_dir = 0
+	bursting = false
+	gate_charge = 0.0
+	gate_cur = -1
+	gate_dir = 0
+	if view_control:
+		view_control = false
+		_rotating = false
+		view_control_changed.emit(false)
+	depth_goal = 0.0
+	return true
+
+
+## 附身切换 / 测试用：不管在不在体内，立刻关机。
+func force_off() -> void:
+	_shutdown()
+
+
+func _attach_player() -> void:
+	_owns_camera = can_enter_classic()
+	_standing = _owns_camera and str(player.get("occupancy")) == ""
+	_resume_play_mode = -1
+	if not _owns_camera:
+		return
+	_resume_play_mode = int(player.get("play_mode")) if "play_mode" in player else -1
+	if player.has_method("set_play_mode") and _resume_play_mode != 0:
+		player.call("set_play_mode", 0)
+	if _standing and player.has_method("set_body_mode_hold"):
+		player.call("set_body_mode_hold", true)
+
+
+func _release_player() -> void:
+	if _owns_camera and player and player.has_method("clear_orbit_anchor"):
+		player.call("clear_orbit_anchor")
+	if _standing:
+		if player and player.has_method("set_body_mode_hold"):
+			player.call("set_body_mode_hold", false)
+		if player and player.has_method("tp_home") and str(player.get("occupancy")) == "":
+			player.call("tp_home", false)
+	_standing = false
+	if _resume_play_mode > 0 and player and player.has_method("set_play_mode"):
+		player.call("set_play_mode", _resume_play_mode)
+	_resume_play_mode = -1
+	_owns_camera = false
+
+
+## 预留（t148u）：尾段末端接到 n（null = 自由尾段）。
+func set_tail_anchor(n: Node3D) -> void:
+	tail_anchor = n
+
+
+## 全屏 / 拖动转向（不需要 view_control；endoscope_ui 全屏时用）。
+func begin_free_rotate() -> bool:
+	if not active:
+		return false
+	_rotating = true
+	_since_rotate = 0.0
+	return true
+
+
+## t147u 自回正：不在视角控制（或全屏里停手 RECENTER_DELAY 秒后）时，yaw / pitch 指数回到 0（路径切线 = 初始朝向）。
+func _recenter(delta: float) -> void:
+	if _rotating:
+		_since_rotate = 0.0
+		return
+	_since_rotate += delta
+	var go := (not view_control and not fullscreen) or (fullscreen and _since_rotate >= RECENTER_DELAY)
+	if not go:
+		return
+	if yaw == 0.0 and pitch == 0.0:
+		return
+	var k := 1.0 - exp(-RECENTER_RATE * delta)
+	yaw = lerpf(yaw, 0.0, k)
+	pitch = lerpf(pitch, 0.0, k)
+	if absf(yaw) < 1e-4:
+		yaw = 0.0
+	if absf(pitch) < 1e-4:
+		pitch = 0.0
+
+
+## 探头视口更新策略（每帧）：模式里 = 每帧；保持中 = 有「内窥镜显示器」在屏幕上才隔帧更新，否则停（形变仍每帧算）。
+func feed_policy() -> String:
+	if not is_powered():
+		return "off"
+	if active:
+		return "always"
+	for m in get_tree().get_nodes_in_group("endoscope_monitors"):
+		if is_instance_valid(m) and m.has_method("is_watched") and bool(m.call("is_watched")):
+			return "half"
+	return "idle"
+
+
+func _update_feed() -> void:
+	if _viewport == null:
+		return
+	var want := VIEW_SIZE_FULL if (active and fullscreen) else VIEW_SIZE
+	if _viewport.size != want:
+		_viewport.size = want
+	match feed_policy():
+		"always":
+			_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		"half":
+			_feed_frame += 1
+			_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE if _feed_frame % 2 == 0 else SubViewport.UPDATE_DISABLED
+		_:
+			_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func _vagina_mode_on() -> bool:
+	var vm: Node = player.call("get_vagina_mode") if player and player.has_method("get_vagina_mode") else null
+	return vm != null and bool(vm.call("is_active"))
+
+
+## 保持中的阴道内窥镜占着阴道撑开通道（vulva inserter / canal dilate）→ 这时不让进阴道互动（GameRoot.can_toggle_vagina 用）。
+func blocks_vagina_mode() -> bool:
+	return is_inserted() and site == "vagina"

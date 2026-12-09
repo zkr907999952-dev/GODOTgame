@@ -1105,7 +1105,7 @@ func _build_vehicle_panel() -> PanelContainer:
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(0.75, 0.78, 0.82, 0.9))
 	col.add_child(hint)
-	for item in [["跑车", "car"], ["战斗机", "plane"], ["检查床", "exam_bed"]]:
+	for item in [["跑车", "car"], ["战斗机", "plane"], ["检查床", "exam_bed"], ["内窥镜显示器", "endo_monitor"]]:
 		var b := Button.new()
 		b.text = "生成%s" % item[0]
 		b.custom_minimum_size = Vector2(0, 36)
@@ -1421,6 +1421,8 @@ func _refresh_vehicle_touch() -> void:
 			_btn_enter_exit.text = "离开检查床" if kind == "exam_bed" else "离开载具"
 		elif near and kind == "exam_bed" and clone_patient:
 			_btn_enter_exit.text = "开始手术"
+		elif near and kind == "endo_monitor":
+			_btn_enter_exit.text = "打开内窥镜"   # t149u：显示器不能乘坐，按下 = 进内窥镜 / 选插入位置
 		elif near:
 			_btn_enter_exit.text = "上检查床" if kind == "exam_bed" else "上载具"
 		_place_layout_btn(_btn_enter_exit, "enter", Vector2(enter_x, pair_y), enter_sz)

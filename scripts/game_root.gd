@@ -872,6 +872,14 @@ func _endoscope_on() -> bool:
 	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
 
 
+## t147u：保持在阴道里的内窥镜占着阴道撑开通道 → 先取出才能进阴道互动。
+func _endoscope_blocks_vagina() -> bool:
+	if _player == null or not _player.has_method("get_endoscope"):
+		return false
+	var em: Node = _player.call("get_endoscope")
+	return em != null and em.has_method("blocks_vagina_mode") and bool(em.call("blocks_vagina_mode"))
+
+
 func can_toggle_surgery() -> bool:
 	if _endoscope_on():
 		return false
@@ -932,7 +940,7 @@ func vagina_mode_of(host: Node = null) -> Node:
 
 
 func can_toggle_vagina() -> bool:
-	if _endoscope_on():
+	if _endoscope_on() or _endoscope_blocks_vagina():
 		return false
 	var host := surgery_subject()
 	if host == null:
@@ -953,7 +961,7 @@ func toggle_vagina() -> bool:
 	if pvm and bool(pvm.call("is_active")):
 		pvm.call("exit")
 		return false
-	if _endoscope_on():
+	if _endoscope_on() or _endoscope_blocks_vagina():
 		return false
 	if not can_toggle_vagina() and can_enter_body_mode_from_observe():
 		return enter_mode_from_observe("vagina")

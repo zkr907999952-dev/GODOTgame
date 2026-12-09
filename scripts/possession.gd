@@ -238,7 +238,9 @@ func possess(c: Node) -> String:
 		pvm.call("exit")
 	# t117u：内窥镜会话绑定当前身体，附身前退出（撑开 / 挤压在原身体上复原）。
 	var pen: Node = player.call("get_endoscope") if player.has_method("get_endoscope") else null
-	if pen and bool(pen.call("is_active")):
+	if pen and pen.has_method("force_off"):
+		pen.call("force_off")   # t147u：保持在体内的镜子也绑定原身体 → 附身前彻底关机
+	elif pen and bool(pen.call("is_active")):
 		pen.call("exit")
 	# 1) 进行中的手术先退出（切口保留，persist）
 	for s in [player.call("get_surgery"), c.call("get_surgery")]:

@@ -15,6 +15,8 @@ var bed_actions = BedActionsScript.new()
 const CAR_SCENE := "res://scenes/vehicles/car.tscn"
 const PLANE_SCENE := "res://scenes/vehicles/plane.tscn"
 const BED_SCENE := "res://scenes/vehicles/exam_bed.tscn"
+## t147u「内窥镜显示器」：可放置道具（不能乘坐；靠近按「上载具」= 打开内窥镜，t149u）
+const EndoMonitorScript := preload("res://scripts/props/endoscope_monitor.gd")
 const ROOM_BED_POS := Vector3(-1.28, 0.0, -1.18)
 const ROOM_BED_YAW := 0.0  # length along Z, head toward -Z; beside the furniture bed, further back than 0.2.22
 # Last-resort fallback if AirPort_Track cannot be measured this frame.
@@ -855,9 +857,26 @@ func _spawn_exam_bed(pos: Vector3, yaw: float, defaulted: bool, map_id: String, 
 	return v
 
 
+func _spawn_endo_monitor(pos: Vector3, yaw: float, defaulted: bool, map_id: String, menu: bool = false) -> Node:
+	var v: Node3D = EndoMonitorScript.new()
+	_register(v, _next_id("endo_monitor", defaulted), defaulted, menu, map_id)
+	v.global_position = pos
+	v.rotation.y = yaw
+	return v
+
+
+## t149u：靠近「内窥镜显示器」按上载具（F / 屏幕按钮）→ 打开内窥镜（不占用、不改角色状态）。
+func use_endo_monitor(v: Node) -> String:
+	if v == null or kind_of(v) != "endo_monitor" or not v.has_method("interact"):
+		return ""
+	return str(v.call("interact"))
+
+
 func kind_of(v: Node) -> String:
 	if v == null:
 		return ""
+	if v.get_script() == EndoMonitorScript:
+		return "endo_monitor"
 	if "KIND" in v:
 		return str(v.KIND)
 	if v.get("KIND"):
@@ -877,6 +896,8 @@ func enter_radius(v: Node) -> float:
 		return 8.4
 	if k == "exam_bed":
 		return 2.6
+	if k == "endo_monitor":
+		return 1.6
 	return 4.2
 
 
@@ -1051,6 +1072,8 @@ func try_enter() -> bool:
 			leaving.set("door_target", 0.0)
 	if occupied or nearest == null or player == null:
 		return false
+	if kind_of(nearest) == "endo_monitor":
+		return use_endo_monitor(nearest) != ""
 	var v := nearest
 	occupied = v
 	var body: Node3D = player.get_node_or_null("Body")
@@ -2245,12 +2268,14 @@ func spawn_at_aim(kind: String) -> Node:
 			return _spawn_plane(pos, yaw, false, map_id, true)
 		"exam_bed":
 			return _spawn_exam_bed(pos, yaw, false, map_id, true)
+		"endo_monitor":
+			return _spawn_endo_monitor(pos, yaw, false, map_id, true)
 		_:
 			return null
 
 
 func aim_point(kind: String) -> Vector3:
-	var dist := 18.0 if kind == "plane" else (4.0 if kind == "exam_bed" else 7.4)
+	var dist := 18.0 if kind == "plane" else (4.0 if kind == "exam_bed" else (2.2 if kind == "endo_monitor" else 7.4))
 	var from := player.global_position + Vector3(0, 1.4, 0) if player else Vector3.ZERO
 	var dir := Vector3(0, 0, -1)
 	if player and player.has_method("get_camera"):
@@ -2286,8 +2311,8 @@ func aim_point(kind: String) -> Vector3:
 				p = gf as Vector3
 	# Keep menu-spawned vehicles from stacking. Distances are tight in the room
 	# (exam bed ~2 m) and looser on the city map.
-	var min_d := 22.0 if kind == "plane" else (2.3 if kind == "exam_bed" else 7.0)
-	var step := 8.0 if kind == "plane" else (1.6 if kind == "exam_bed" else 4.0)
+	var min_d := 22.0 if kind == "plane" else (2.3 if kind == "exam_bed" else (0.9 if kind == "endo_monitor" else 7.0))
+	var step := 8.0 if kind == "plane" else (1.6 if kind == "exam_bed" else (0.8 if kind == "endo_monitor" else 4.0))
 	var slide := dir.slide(Vector3.UP)
 	if slide.length_squared() < 1e-6:
 		slide = Vector3(0, 0, -1)
