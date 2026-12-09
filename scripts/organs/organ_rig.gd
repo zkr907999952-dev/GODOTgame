@@ -4959,6 +4959,94 @@ func _tick_anus(dt: float) -> void:
 			m.set_shader_parameter("anus_p", up)
 
 
+## ---- t117u 内窥镜：探头撑开大肠 + 尖端挤压周围肠管（着色器 scope_tube / scope_sph，见 organ_vertex.gdshaderinc）。
+## st 为空 = 关闭。键：tip（世界）、sph_r（挤压球半径 m，0 = 不挤）、soft、colon_along（尖端在大肠里的 along，<0 = 还没进大肠）、
+## along_per_m（d along / d 米，朝肛门为正）、clear_r（插入管撑开半径）。值没变就不重写 uniform。
+var _scope_last: Array = []
+
+
+func set_scope_state(st: Dictionary) -> void:
+	_update_frame()
+	var tube := Vector4.ZERO
+	var sph := Vector4.ZERO
+	var sphd := Vector4.ZERO
+	if not st.is_empty():
+		var tip: Vector3 = st.get("tip", Vector3.ZERO)
+		var t_ab: Vector3 = _frame.affine_inverse() * tip
+		var r := float(st.get("sph_r", 0.0))
+		if r > 1e-5:
+			sph = Vector4(t_ab.x, t_ab.y, t_ab.z, r)
+			sphd = Vector4(0.0, 0.0, 0.0, float(st.get("soft", 0.004)))
+		var ca := float(st.get("colon_along", -1.0))
+		var k := float(st.get("along_per_m", 0.0))
+		if ca >= 0.0 and absf(k) > 1e-6:
+			tube = Vector4(ca, k, float(st.get("clear_r", 0.0)), 1.0)
+	_set_scope_skin(st)
+	var snap := [tube, sph, sphd, organ_meshes.size()]
+	if snap == _scope_last:
+		return
+	_scope_last = snap
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null or not bool(mat.get_shader_parameter("is_gut")):
+			continue
+		var is_colon := str(mi.get_meta("organ_kind", "")) == "colon"
+		mat.set_shader_parameter("scope_tube", tube if is_colon else Vector4.ZERO)
+		mat.set_shader_parameter("scope_sph", sph)
+		mat.set_shader_parameter("scope_sph_d", sphd)
+
+
+## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
+## 尖端离体表 ≤ 3 cm 时满高（SCOPE_SKIN_H），7.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
+const SCOPE_SKIN_H := 0.007
+const SCOPE_SKIN_R := 0.032
+var _scope_skin_last := [Vector4.ZERO, Vector4.ZERO]
+var scope_skin_info: Dictionary = {}
+
+
+func _set_scope_skin(st: Dictionary) -> void:
+	var c4 := Vector4.ZERO
+	var n4 := Vector4(0.0, 0.0, 1.0, SCOPE_SKIN_R)
+	scope_skin_info = {}
+	if not st.is_empty() and float(st.get("skin_k", 1.0)) > 0.0:
+		var t: Vector3 = _frame.affine_inverse() * (st.get("tip", Vector3.ZERO) as Vector3)
+		var pr := _profile_at(t.y)
+		var a := maxf(pr.x, 0.02)
+		var zc := 0.5 * (pr.y + pr.z)
+		var b := maxf(0.5 * (pr.y - pr.z), 0.02)
+		var q := Vector2(t.x / a, (t.z - zc) / b)
+		if q.length_squared() < 1e-8:
+			q = Vector2(0.0, 1.0)
+		q = q.normalized()
+		var sp := Vector3(q.x * a, t.y, zc + q.y * b)
+		var nrm := Vector3(q.x / a, 0.0, q.y / b).normalized()
+		var dist := maxf(0.0, (sp - t).dot(nrm))
+		var h := SCOPE_SKIN_H * (1.0 - smoothstep(0.03, 0.075, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, 1.0)
+		if h > 1e-5:
+			c4 = Vector4(sp.x, sp.y, sp.z, h)
+			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
+		scope_skin_info = {"center_world": _frame * sp, "normal_world": (_frame.basis * nrm).normalized(), "height": h, "dist": dist}
+	var snap := [c4, n4]
+	if snap == _scope_skin_last:
+		return
+	_scope_skin_last = snap
+	for m in _skin_mats:
+		if m:
+			m.set_shader_parameter("scope_skin", c4)
+			m.set_shader_parameter("scope_skin_n", n4)
+
+
+func clear_scope_state() -> void:
+	set_scope_state({})
+
+
+## 当前写进着色器的内窥镜状态（测试用）：[scope_tube, scope_sph, scope_sph_d]。
+func scope_state_uniforms() -> Array:
+	if _scope_last.is_empty():
+		return [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
+	return [_scope_last[0], _scope_last[1], _scope_last[2]]
+
+
 ## 玩家看见的阴道外口（世界坐标）：通道外口偏前中心，不是外阴最低点。
 func visible_introitus_world() -> Vector3:
 	_update_frame()
@@ -8274,8 +8362,19 @@ func set_gut_route_enabled(on: bool) -> void:
 	_tick_gut_route()
 
 
-## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏。
+## t117u：内窥镜进行中临时隐藏路线显示管和标签（不改用户的路线开关，退出时恢复）。
+var gut_route_suppressed := false
+
+
+func set_gut_route_suppressed(on: bool) -> void:
+	gut_route_suppressed = on
+	_tick_gut_route()
+
+
+## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏；内窥镜进行中不显示。
 func gut_route_should_show() -> bool:
+	if gut_route_suppressed:
+		return false
 	# 0.4.58：内脏模式默认不显示路线（从「透视不显示路径」进入）；设置里的路线开关仍可在内脏模式下打开。
 	if viscera_only:
 		return gut_route_enabled and show_organs

@@ -867,7 +867,14 @@ func surgery_system_of(host: Node = null) -> Node:
 	return null
 
 
+## t117u：内窥镜进行中不允许再进手术 / 阴道互动（先退出内窥镜）。
+func _endoscope_on() -> bool:
+	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
+
+
 func can_toggle_surgery() -> bool:
+	if _endoscope_on():
+		return false
 	var host := surgery_subject()
 	if host == null:
 		return false
@@ -883,6 +890,8 @@ func can_toggle_surgery() -> bool:
 
 
 func toggle_surgery() -> bool:
+	if _endoscope_on():
+		return false
 	if not can_toggle_surgery() and can_enter_body_mode_from_observe():
 		return enter_mode_from_observe("surgery")
 	var host := surgery_subject()
@@ -923,6 +932,8 @@ func vagina_mode_of(host: Node = null) -> Node:
 
 
 func can_toggle_vagina() -> bool:
+	if _endoscope_on():
+		return false
 	var host := surgery_subject()
 	if host == null:
 		return false
@@ -941,6 +952,8 @@ func toggle_vagina() -> bool:
 	var pvm := _player_vagina()
 	if pvm and bool(pvm.call("is_active")):
 		pvm.call("exit")
+		return false
+	if _endoscope_on():
 		return false
 	if not can_toggle_vagina() and can_enter_body_mode_from_observe():
 		return enter_mode_from_observe("vagina")
@@ -962,6 +975,8 @@ var _observe_mode_pending: String = ""
 
 func can_enter_body_mode_from_observe() -> bool:
 	if _player == null or vehicle_system == null:
+		return false
+	if _endoscope_on():
 		return false
 	if _player.has_method("is_dead") and bool(_player.call("is_dead")):
 		return false

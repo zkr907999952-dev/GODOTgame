@@ -51,6 +51,9 @@ var _btn_cut_confirm: Button
 var _surgery_bar: HBoxContainer
 var _surgery_cut_bar: HBoxContainer
 var _btn_vagina_enter: Button
+## t117u 内窥镜 HUD（scripts/ui/endoscope_ui.gd）
+const EndoscopeUIScript := preload("res://scripts/ui/endoscope_ui.gd")
+var endoscope_ui: Node = null
 var _btn_vagina_exit: Button
 var _btn_cam_free: Button
 var _btn_cam_introitus: Button
@@ -396,6 +399,10 @@ func _build_ui() -> void:
 	move_child(_touch, 0)  # 画在 HUD 面板下面
 	_build_surgery_ui(root)
 	_build_vagina_ui(root)
+	endoscope_ui = EndoscopeUIScript.new()
+	endoscope_ui.name = "EndoscopeUI"
+	add_child(endoscope_ui)
+	endoscope_ui.call("setup", self, root)
 	get_viewport().size_changed.connect(_apply_layout)
 	call_deferred("_apply_layout")
 
@@ -4962,7 +4969,7 @@ func _refresh_surgery_ui() -> void:
 	if _btn_surgery_enter:
 		# T-11 / T-15：角色观察视角（站在地上）也显示，按下以当前站姿直接进入（不上检查床）。
 		var obs_s := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
-		_btn_surgery_enter.visible = (on_bed or obs_s) and not special and not is_map_open()
+		_btn_surgery_enter.visible = (on_bed or obs_s) and not special and not is_map_open() and not is_endoscope_active()
 		_btn_surgery_enter.position = Vector2(sl, st + 56.0)
 		_btn_surgery_enter.custom_minimum_size = Vector2(120, 40) if touch_ui else Vector2(100, 32)
 	if _btn_surgery_exit:
@@ -5151,6 +5158,10 @@ func _vagina() -> Node:
 	if _player and _player.has_method("get_vagina_mode"):
 		return _player.call("get_vagina_mode")
 	return null
+
+
+func is_endoscope_active() -> bool:
+	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
 
 
 func is_vagina_active() -> bool:
@@ -5547,7 +5558,7 @@ func _refresh_vagina_ui() -> void:
 	var st := _safe.y + 16.0
 	if _btn_vagina_enter:
 		var obs_v := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
-		_btn_vagina_enter.visible = (on_bed or obs_v) and not active and not surgery_on and not is_map_open()
+		_btn_vagina_enter.visible = (on_bed or obs_v) and not active and not surgery_on and not is_map_open() and not is_endoscope_active()
 		var enter_x := sl + (128.0 if touch_ui else 112.0)
 		if _btn_surgery_enter and _btn_surgery_enter.visible:
 			enter_x = _btn_surgery_enter.position.x + maxf(_btn_surgery_enter.size.x, _btn_surgery_enter.custom_minimum_size.x) + 8.0

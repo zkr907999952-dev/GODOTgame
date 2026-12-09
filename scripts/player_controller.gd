@@ -4,6 +4,7 @@ const SoftLocoScript = preload("res://scripts/soft_loco.gd")
 const OrganRigScript = preload("res://scripts/organs/organ_rig.gd")
 const SurgerySystemScript = preload("res://scripts/surgery/surgery_system.gd")
 const VaginaModeScript = preload("res://scripts/interact/vagina_mode.gd")
+const EndoscopeModeScript = preload("res://scripts/interact/endoscope_mode.gd")
 const CharacterLookScript = preload("res://scripts/character_look.gd")
 const WeaponSystemScript = preload("res://scripts/weapons/weapon_system.gd")
 const CharacterHealthScript = preload("res://scripts/character_health.gd")
@@ -127,6 +128,9 @@ var _loco: Node
 var _organs: Node
 var _surgery: Node = null
 var _vagina: Node = null
+var _endoscope: Node = null   # t117u 内窥镜模式（endoscope_mode.gd）
+var _scope_drag := false
+var _scope_drag_last := Vector2.ZERO
 ## 武器模块（scripts/weapons/weapon_system.gd）
 var _weapons: Node
 var _health: Node
@@ -251,6 +255,10 @@ func _ready() -> void:
 	_vagina.name = "VaginaMode"
 	add_child(_vagina)
 	_vagina.call("setup", self, _organs, _surgery)
+	_endoscope = EndoscopeModeScript.new()
+	_endoscope.name = "EndoscopeMode"
+	add_child(_endoscope)
+	_endoscope.call("setup", self)
 	_weapons = WeaponSystemScript.new()
 	_weapons.name = "Weapons"
 	add_child(_weapons)
@@ -332,6 +340,14 @@ func get_surgery() -> Node:
 
 func get_vagina_mode() -> Node:
 	return _vagina
+
+
+func get_endoscope() -> Node:
+	return _endoscope
+
+
+func endoscope_active() -> bool:
+	return _endoscope != null and bool(_endoscope.call("is_active"))
 
 
 func active_surgery() -> Node:
@@ -1079,6 +1095,15 @@ func pick_interact_rig(origin: Vector3, dir: Vector3) -> Node:
 func _try_begin_interact(screen: Vector2) -> bool:
 	_refresh_pointer_space()
 	_last_interact_via_navel = false
+	if endoscope_active():
+		# t117u：内窥镜独占指针；视角控制开着时拖动转探头，否则不落到腹部拖拽。
+		if bool(_endoscope.call("begin_rotate", screen)):
+			_interact_held = true
+			_interact_screen = screen
+			_scope_drag = true
+			_scope_drag_last = screen
+			return true
+		return false
 	var vm := get_vagina_mode() if has_method("get_vagina_mode") else null
 	if vm and bool(vm.call("is_active")):
 		# 阴道互动模式独占指针：有可拖工具就拖，否则不落到腹部拖拽。
@@ -1261,6 +1286,10 @@ func debug_drag_active_surgery(origin: Vector3, dir: Vector3) -> bool:
 
 
 func _update_interact_drag(screen: Vector2) -> void:
+	if _scope_drag:
+		_endoscope.call("rotate_by_pixels", screen - _scope_drag_last)
+		_scope_drag_last = screen
+		return
 	if _hang_organ:
 		var ray_h: Array = _screen_ray(screen)
 		debug_update_hang_grab(ray_h[0], ray_h[1])
@@ -1292,6 +1321,12 @@ func _update_interact_drag(screen: Vector2) -> void:
 
 
 func _end_interact() -> void:
+	if _scope_drag:
+		_scope_drag = false
+		_interact_held = false
+		if _endoscope:
+			_endoscope.call("end_rotate")
+		return
 	if _hang_organ:
 		debug_end_hang_grab()
 		_interact_held = false
@@ -1791,6 +1826,10 @@ func set_play_mode(mode: GameMode) -> void:
 
 
 func toggle_play_mode() -> void:
+	# t117u：内窥镜里「切换·控制」= 切换探头视角控制（拖动转探头），不进第一人称。
+	if endoscope_active():
+		_endoscope.call("toggle_view_control")
+		return
 	set_play_mode(
 		GameMode.CONTROL if play_mode == GameMode.DISPLAY else GameMode.DISPLAY
 	)
@@ -2610,6 +2649,12 @@ func _try_handle_observe_wheel(event: InputEvent) -> bool:
 		return false
 	if not mb.pressed:
 		return false
+	# t117u：内窥镜里滚轮 = 探头前进（上）/ 后退（下）。
+	if endoscope_active() and not _hud_consumes_scroll(mb.position):
+		var sdir := 1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+		_endoscope.call("wheel", sdir * maxf(1.0, mb.factor if mb.factor > 0.0 else 1.0))
+		get_viewport().set_input_as_handled()
+		return true
 	if not _should_dolly_wheel():
 		return false
 	if _hud_consumes_scroll(mb.position):

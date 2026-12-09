@@ -219,6 +219,44 @@ func _skin_points() -> PackedVector3Array:
 	return out
 
 
+## t117u 内窥镜：只对给定节点下标做蒙皮（世界坐标），算法同 _skin_points()。内窥镜路径只需要大肠的一个子集，
+## 不必每帧蒙皮整条 1000+ 节点的路线。
+func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(idx.size())
+	var mi: MeshInstance3D = _src.get("esophagus", _src.get("colon", null))
+	if mi == null or _skel == null or mi.skin == null:
+		for k in idx.size():
+			var i := idx[k]
+			out[k] = P[i] if mi == null else mi.global_transform * P[i]
+		return out
+	var skin: Skin = mi.skin
+	var nb := _skel.get_bone_count()
+	var skel_xf := _skel.global_transform
+	var xfs: Array = []
+	xfs.resize(skin.get_bind_count())
+	for bi in skin.get_bind_count():
+		var bone_i := _skel.find_bone(str(skin.get_bind_name(bi)))
+		if bone_i < 0:
+			bone_i = skin.get_bind_bone(bi)
+		xfs[bi] = skel_xf * _skel.get_bone_global_pose(bone_i) * skin.get_bind_pose(bi) if bone_i >= 0 and bone_i < nb else skel_xf
+	for k in idx.size():
+		var i := idx[k]
+		var acc := Vector3.ZERO
+		var ws := 0.0
+		for j in 4:
+			var w := W[i * 4 + j]
+			if w <= 0.0:
+				continue
+			var b := B[i * 4 + j]
+			if b < 0 or b >= xfs.size():
+				continue
+			acc += ((xfs[b] as Transform3D) * P[i]) * w
+			ws += w
+		out[k] = acc / ws if ws > 1e-6 else skel_xf * P[i]
+	return out
+
+
 # ---------------------------------------------------------------- 显示
 func build_display(rig: Node, skel: Skeleton3D) -> void:
 	_rig = rig
@@ -390,7 +428,8 @@ func update_display(show: bool) -> void:
 				own[str(u["name"])] = true
 			for u2 in sm.shader.get_shader_uniform_list():
 				var nm := str(u2["name"])
-				if own.has(nm) and nm != "route_alpha":
+				# t117u：内窥镜挤压 / 撑开（scope_*）只作用于肠壁，路线中心线不跟着被推开
+				if own.has(nm) and nm != "route_alpha" and not nm.begins_with("scope_"):
 					_uniform_names.append(nm)
 		for nm2 in _uniform_names:
 			dm.set_shader_parameter(nm2, sm.get_shader_parameter(nm2))
