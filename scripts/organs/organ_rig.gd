@@ -8337,6 +8337,7 @@ func _build_organs() -> bool:
 		organ_meshes.append(mi)
 		_set_profile_params(mat)
 	_build_gut_route()
+	_build_repro_route()
 	return organ_meshes.size() > 0
 
 
@@ -8406,9 +8407,44 @@ func gut_route_should_show() -> bool:
 
 
 func _tick_gut_route() -> void:
+	_tick_repro_route()
 	if _gut_route == null or not _gut_route.ok:
 		return
 	_gut_route.update_display(gut_route_should_show())
+
+
+# ---- t124u 生殖道中心路线（阴道 / 宫颈 / 子宫腔 / 左右输卵管 → 卵巢），同肠道路线的开关与透视条件，内窥镜时隐藏
+const ReproRouteScript := preload("res://scripts/organs/repro_route.gd")
+var _repro_route = null
+
+
+func _build_repro_route() -> void:
+	if _repro_route != null:
+		_repro_route.clear_display()
+	_repro_route = ReproRouteScript.new()
+	if _repro_route.load_data():
+		_repro_route.build_display(self, _skel)
+
+
+func repro_route():
+	return _repro_route
+
+
+## 子宫 / 附件当前在体内可见（没被摘除 / 隐藏）。
+func uterus_in_body_visible() -> bool:
+	if _hidden_kinds.has("uterus"):
+		return false
+	for mi in viscera_meshes("uterus"):
+		if mi and is_instance_valid(mi) and (mi as MeshInstance3D).is_visible_in_tree():
+			return true
+	return false
+
+
+func _tick_repro_route() -> void:
+	if _repro_route == null or not _repro_route.ok:
+		return
+	var show := gut_route_should_show()
+	_repro_route.update_display(show, uterus_in_body_visible() if show else false)
 
 
 # ------------------------------------------------------------------ 拳交 / 刺刀
