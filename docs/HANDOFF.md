@@ -186,6 +186,13 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 7. 渲染陷阱（手机和桌面不一样）
 
+> **⚠️ 不要重蹈覆辙（t140u / 0.4.71 真机确认）：手机上运行中绝不能让场景里第一次出现一种新灯光类型（尤其是第一盏 `SpotLight3D`）。**
+> Mobile 渲染器按灯光类型 / 数量特化管线：场景里原来只有平行光 + 全向灯时，聚光灯分支从没编译过；一旦运行中加入第一盏聚光灯（0.4.70 的内窥镜探头灯），
+> 所有被它照到的材质都要现编新管线。脏器着色器（`organ.gdshader`，0.4.70 加了小肠黏膜后变大）在真机驱动上编不过 → **脏器整个不画**。
+> **表现**：进内窥镜前一切正常；进入后透视开时皮肤看起来完全不透明（后面没有脏器）、切「内脏显示」什么都没有、探头小窗里看到的是房间（相机在体内但没有肠壁）。桌面 / lavapipe / GL 兼容全都复现不了。
+> **规则**：①运行中新增的灯只用场景里已有的类型（手机上探头灯 = `OmniLight3D`，见 §12.11；桌面才用聚光灯）；②确实要新灯型时，从启动起就让它存在于场景中（让管线在加载时就编好），并真机验证；
+> ③脏器 / 皮肤等大着色器每次变大（新分支、新 include、新循环）都会放大这个风险——加东西前先想想管线变体，改完要真机看一遍进内窥镜 / 窥器等会加灯的模式。测试 `v0479`（`_light_check`）守着手机必须是全向灯。
+
 1. **Mobile 渲染器 FP16 light NaN → 内脏纯黑斑**（0.4.65，最难的一个）：Godot 4.5+ Mobile 渲染器把内置 `light_compute()` 改成显式半精度，`H = normalize(V+L)` 在光源位于表面背后、掠射时得 NaN，GGX 高光 NaN → 片元纯黑，NaN×0 仍是 NaN，所以自发光底板、关法线贴图都无效；桌面 / lavapipe 走 FP32 复现不了。**修法：`shaders/organ.gdshader` 里自定义全精度、带保护的 `light()`**（Burley 漫反射 + Schlick-GGX，V+L→0、衰减溢出、结果非有限都兜底）。别删这个 `light()`；测试 `v0465` 守着。新着色器同样要避免依赖引擎内置半精度光照。
 2. **法线 / 切线清洗**（0.4.57、0.4.63）：着色器不写 `NORMAL_MAP`（内置路径对插值后的切线 normalize，接缝处为 0 → NaN），改手动 TBN；退化切线保留几何法线；真机 `nmap_on = false`（`organ_rig.gd` 里 `OS.has_feature("mobile")`）。网格法线 / 切线必须有限、单位长、正交（`v0465` 校验）。
 3. **室内皮肤层纹 = 阴影痤疮**（0.4.54）：Mobile 阴影图集小、16 位深度、硬阴影，室内主光仰角低。`lighting_rig.gd` 移动端 `shadow_bias` 0.03、`normal_bias` 2.0；室外太阳移动端 0.05 / 2.5。桌面常量不动。
@@ -430,7 +437,8 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **本机跑 Vulkan Mobile**：Debian 的 `mesa-vulkan-drivers` deb 解到用户目录（`dpkg -x`），改 `lvp_icd.json` 的 `library_path`，`VK_ICD_FILENAMES=…/lvp_icd.json xvfb-run -a godot --rendering-method mobile --rendering-driver vulkan …`（lavapipe，慢，一轮约 3 分钟；FP16 光照 NaN 复现不了）。
 - **测试**：`v0479_endoscope_organs_visible_check`（headless：可见性 / uniform 有限 / 形变有限且 ≤ 8 cm，三条路线 × 深度 × 视角 + 宫腔推到底 + 退出后；有显示设备时再渲染对比透视开 / 关：`xvfb-run -a godot --rendering-driver opengl3 --fixed-fps 60 --path . -s res://scripts/tests/v0479_endoscope_organs_visible_check.gd`）。
 
-### 12.11 真机进内窥镜后脏器整体消失（t140u，0.4.70）
+### 12.11 真机进内窥镜后脏器整体消失（t140u，0.4.70）—— 根因已确认（0.4.71 真机验证），见 §7 顶部「不要重蹈覆辙」
+- **确认**：0.4.71 真机上探头灯改全向灯后脏器正常显示，证实根因就是「运行中第一次出现 SpotLight3D → Mobile 现编脏器聚光灯管线失败」。下面「头号嫌疑」一条即根因。
 - **现象**（用户真机截图）：进内窥镜前内脏正常；进入后透视开时皮肤完全不透明、内脏不显示，切「内脏显示」什么都没有；探头小窗（乙状结肠 16 cm）里是房间。图中第二个角色是镜子倒影（不是分身）。本机（GL 兼容 + Vulkan Mobile/lavapipe，站立 / 三条路线 / 强制 mobile 分支）**都复现不了**，渲染与 0.4.69 一致。
 - **已排除**（有证据）：形变 NaN / 位移失控（CPU 复刻 + uniform 有限性）、弯曲计算、透视 / 显示内脏状态、网格 visible / layers、探头相机 cull_mask、探头 SubViewport、镜子相机（共享 World3D，cull_mask 不含脏器层之外的东西）、`OS.has_feature("mobile")` 的各分支（强制为 true 渲染结果不变）、着色器编译（GL / lavapipe）。
 - **头号嫌疑（没法在本机证实）**：进入内窥镜那一刻才第一次在场景里出现 `SpotLight3D`（原有灯：平行光 + 全向灯；唯一的聚光灯是窥器 CanalLight）。Mobile 渲染器按灯数 / 类型特化管线，脏器材质要现编一份带「聚光灯分支」的新管线；0.4.70 脏器片元着色器因小肠黏膜（t128u，+131 行）变大，真机驱动可能编不过这份管线 → 脏器不画；皮肤不被聚光灯照（灯只照 ORGAN_LIGHT_LAYER）所以管线没变，透视窗口后面空空如也 → 「皮肤不透明」。这条能同时解释「进内窥前正常 / 进内窥后脏器全没 / 透视和内脏显示都空 / 0.4.70 才出现」。
