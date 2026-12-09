@@ -231,7 +231,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 10. 待办与可能的后续
 
-- **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部已做，见第 12 节；待办：真实模型、阴道插入、括约肌单独收缩形变、「冲撞」等交互。
+- **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部、阴道插入（宫颈 / 宫腔 / 输卵管 / 卵巢，t124u）已做，见第 12 节；待办：真实模型、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
 - **胃小弯（角切迹）有棱面**：从极近处看内壁有少量折面。
 - 请用户真机确认：室内层纹是否消失（0.4.54）、内脏黑斑是否消失（0.4.65）、小肠两侧是否收成弧（0.4.66）。
@@ -279,10 +279,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - ⚠ **安全风险（需要用户决定）**：`android/signing/credentials.env` 和 `tifa-yufu-release.keystore` 从 0.2.22（de68a30）起**被提交进了公开仓库**。第 4 节「别碰密钥」的前提其实已经不成立：仓库是 PUBLIC，任何人都能拿到签名密钥。若要换密钥，会换证书指纹，已装旧版本的用户需先卸载；这是用户的决定，机器人不要擅自轮换，也不要在文档 / 日志 / 回复里写出密码。
 - 钢球联动「钢球拉出时悬挂子宫收回体内并接上脱垂」等 t106u 其余需求，0.4.17（`extracted_uterus_link.gd`）已有一版实现，是否满足以用户真机反馈为准。
 
-## 12. 内窥镜（t117u 第一版；t121u 全程路线 / 关口 / 口腔插入 / 张嘴；t123u 弯曲部。模型仍是占位）
+## 12. 内窥镜（t117u 第一版；t121u 全程路线 / 关口 / 口腔插入 / 张嘴；t123u 弯曲部；t124u 阴道插入 + 生殖道路线。模型仍是占位）
 
 ### 12.1 用法
-- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置：**肛门**、**口腔**可用，阴道显示「待开发」且禁用。探头从入口外 5 cm 开始。
+- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置：**肛门**、**口腔**、**阴道**（t124u，见 12.7）可用；阴道在子宫脱垂 / 子宫摘除（隐藏）时禁用并显示原因（「阴道（子宫脱垂中）」/「阴道（子宫已摘除）」，每次打开选择框刷新）。探头从入口外 5 cm 开始。
 - **全程路线（t121u）**：肛门 → 直肠 → 乙状 / 降 / 横 / 升结肠 → 盲肠 → **回盲瓣（关口）** → 回肠 → 空肠 → 十二指肠 → **幽门（关口）** → 胃 → 食管 → **喉部（关口）** → 咽喉 → 口腔 → 从嘴里穿出最多 15 cm。口腔插入是同一条路线反过来，最后从肛门穿出 15 cm（肛门被从里往外撑开）。路径长约 3.44 m（GutRoute 全长 3.27 m + 体外两段）。小肠用当前生效的布局（真实 / 经典，`organs.gut_route()`）；会话中切换小肠布局会换掉路线对象 → 内窥镜自动退出。
 - 前进 / 后退：电脑滚轮（上 = 前进，1.5 cm / 格）；手机右侧「前进 / 后退」大按钮按住：起步 8 cm/s，按住越久越快（`HOLD_ACCEL`，4 秒后 32 cm/s）。深度追目标最大 0.5 m/s，路径两端截止。
 - **关口**：推到关口前 6 mm 停住，继续推（滚轮 / 按住）的量变成**蓄力**（往深处约 12 cm 推量 ≈ 滚轮 8 格 / 按住约 1.4 秒；往回退阻力 ×0.45），蓄力时尖端最多再蹭 6 mm、挤压球与体表鼓包变大，探头小窗出现收紧的圆环 + 「蓄力 · 幽门」条；不推时蓄力每秒衰减 0.25、尖端慢慢退回。蓄满 → **突破**：以 1.2 m/s 冲过关口 2.5 cm、关口处挤压球瞬间放大 60%（0.35 s 回落）、探头画面抖动 0.3 s、小窗中央闪「突破 幽门」、手机 `Input.vibrate_handheld(60)`。两个方向、两个插入位置规则一致。
@@ -327,12 +327,38 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **口腔插入从肛门穿出**：见 12.2 撑开；`OrganRig.anus_instant_radius()` 同样认 `anus_shaft_inward`（回缩弹簧照旧）。
 - **体表鼓包**（`_set_scope_skin`）：只投到躯干截面椭圆的**前半**（`SCOPE_SKIN_FRONT`，腹壁一侧），距离按尖端到体表点的直线距离淡出。直肠 / 乙状结肠（贴骶骨、离前腹壁 > 8.5 cm）不再在屁股 / 背上鼓；蓄力时 `skin_k` 最多 ×1.5、突破瞬间再 ×1.4。食管在胸椎前、离前胸壁远，基本不鼓。
 
-### 12.5 加新的插入位置（阴道）
-1. `endoscope_sites.gd` 的 `SITES` 把 `enabled` 改成 true；在 `build_path()` 里加 `match` 分支：`EndoscopePath.build(site, route, 节点下标表, 入口静止点, 入口世界点函数, 入口轴函数[, 出口静止点, 出口函数, 出口轴函数])`。
-   - 阴道：GutRoute 里没有阴道 / 宫腔中心线，要新建一条路线数据（`OrganRig.vagina_canal()` 给出 opening / cervix / axis，可在 EndoscopePath 旁加一种「非 GutRoute」的点源），撑开改用阴道的 `dilate_*`（球杆那套）；宫颈可以作为关口（在 `GATE_DEFS` 之外直接往 `path.gates` 加 `{id, label, s}`）。
-2. `endoscope_mode._push_deform()` 按 site 选择撑开方式。
-3. `_frame_camera()` 按 site 取入口取景。
-4. 在 `v0473_endoscope_route_check` 照 `_site_checks` 补测试。
+### 12.5 加新的插入位置
+1. `endoscope_sites.gd` 的 `SITES` 加一项；在 `build_path()` 里加分支：`EndoscopePath.build(site, route, 节点下标表, 入口静止点, 入口世界点函数, 入口轴函数[, 出口静止点, 出口函数, 出口轴函数])`。route 只要有 `P / A / R / S / K / SEG / ok` 和 `skin_indices(idx)`（GutRoute 或 ReproRoute 都行）。不能用时让 `block_reason(id, organs)` 返回原因。
+2. 关口：在 `EndoscopePath.GATE_DEFS` 按段交界加 `{id, label, a: [前段], b: [后段]}`；`"at": "b"` = 关口放在后段第一个节点上（默认在两个节点中点）。
+3. `endoscope_mode._push_deform()` 按 site 选择撑开方式；`_frame_camera()` 按 site 取入口取景；`location_text()` 按 site 出文字；`_session_ok()` 按 site 判断路线 / 状态是否还有效。
+4. 测试照 `v0473` 的 `_site_checks` / `v0474` 的 `_scope_checks` 写。
+
+### 12.7 阴道插入 + 生殖道路线（t124u）
+**路线数据**：`tools/gen_repro_route.gd`（`godot --headless --path . -s res://tools/gen_repro_route.gd`）从 `organs_mesh.bin` 的阴道 / 子宫 / 宫腔 / 输卵管 / 卵巢网格生成 `assets/organs/repro_route.json`：
+- `main` 19 节点 0.123 m：阴道外口 → 阴道 8 个分箱质心 → 宫颈外口（os）→ 宫颈管直线插值 2 点 → 宫腔沿 os→宫底分箱质心（t ≥ 0.28 才开始，避免折返）。
+- `tube_l` / `tube_r` 各 21 节点约 0.10 m：输卵管口（宫腔里离宫角最近的顶点，seg `ostium`）→ 宫角 → 输卵管网格测地中心线（峡部 < 0.33、壶腹部 < 0.8、其余伞部）→ 末节点 `ovary`（卵巢最近点向伞端 25%）。左 = 绑定 +x = 角色左侧。`ovary_l / ovary_r` = 卵巢质心。
+- 每个节点带最近顶点的骨骼 b / w 和所属网格名。
+
+`scripts/organs/repro_route.gd`（`organs.repro_route()`）：
+- 三条路线拼成一个数组（P / R / S / K / SEG，段名 `vagina / cervix / cavity / tube_l_ostium / tube_l_isthmus / _ampulla / _fimbria / _ovary` …），`indices(route)`、`ovary_idx`。
+- `posed_points()` 每帧缓存一次：按各自网格的蒙皮 + 实例变换（子宫刚体顶起 `set_fundus_lift` / 推宫底会跟着走）；阴道节点再加 `fundus_lift_offset_at` 和脱垂偏移。约 0.13–0.2 ms。
+- 显示：`build_display` 建 3 根 `ReproRoute_<route>` 管（`shaders/repro_route.gdshader`，unshaded、不测深度、32 点 Catmull-Rom、按 `pts.w` 分色：阴道 / 宫颈 / 宫腔 / 左管 / 右管 / 卵巢段）+ Label3D「阴道 / 宫颈 / 子宫腔 / 左输卵管 / 右输卵管 / 左卵巢 / 右卵巢」。显示条件同消化道路线（透视 + 路径，`gut_route_should_show()`，所以内窥镜中隐藏），子宫隐藏时不显示。`OrganRig._tick_repro_route()` 在 `_tick_gut_route()` 开头调用。
+
+**插入流程**（`endoscope_mode.gd`，`site == "vagina"`）：
+- `endoscope_sites.build_vagina_path(organs, side)`：节点 = main 的阴道 / 宫颈节点 + 第一个宫腔节点（宫颈内口，路径终点 B）；side = "l"/"r" 再接上该侧输卵管。进入时 `_canal_path`（无输卵管）+ `_tube_paths["l"/"r"]` 都建好，三条路径在 B 之前的弧长完全一致，所以切换路径时 depth 原样沿用。
+- 阴道段：同金属球——`set_canal_dilate(外口, 轴, 尖端 - TIP_R, TIP_R + 1 mm, mix, 管半径 + 1 mm, 0, 阴道长度)`（尖端过了阴道就只剩管径）+ 外口 `SphereInserter` → `vulva.set_inserter`。
+- **宫颈关口**：`GATE_DEFS` 里 vagina → cervix，标签「宫颈」，同一套蓄力 / 突破，往回阻力 ×0.45。
+- **宫腔自由段**：`_canal_path` 的 `path_length()` = 路径长 + `CAV_MAX` 7 cm。depth > B 时尖端 = B + 视线 × (depth - B)，插入管 B → 尖端是二次贝塞尔。视角范围放大到 ±110° / ±85°（`CAV_YAW_MAX / CAV_PITCH_MAX`，退出宫腔时夹回 ±70° / ±60°）。
+- **顶起宫壁**：`_wall_dist(B, aim)` = 宫腔网格（蒙皮 + 实例，每 24 个顶点取 1 个，每帧缓存）在视线 15° 锥内最近点的距离；深度上限 = 壁距 + `TENT_MAX` 12 mm。快到壁时 `set_uterus_ball(尖端前 2 mm 往回 TENT_R, TENT_R 9 mm, 1, uterus_shell_wall())` 把那一块宫壁连外膜往外顶，体表鼓包加量（`tent / TENT_MAX × 0.6`）。
+- **输卵管自动靠齐**：宫腔里视线（不含吸附）与「B → 输卵管口（蒙皮后）」夹角 < `ALIGN_CONE` 23° 且正在推（滚轮 / 按住，`_push_t`）→ `align_k` 以 2.5/s 涨到 1，`_view_basis` 把视线 slerp 向输卵管口；不推 / 移开就衰减。对准时深度目标夹在「关口 s - GATE_STOP - 1 mm」（用输卵管路径上关口的**静止**弧长），`align_k > 0.9` 且到位 → 换成 `_tube_paths[side]`（`phase = "tube_l"/"tube_r"`，yaw / pitch 清零）。输卵管口关口（`GATE_DEFS` `tube_l / tube_r`，`at: b`）再蓄力突破「突破 左输卵管」。
+- **输卵管 → 卵巢**：沿输卵管路线前进（管腔撑开靠刚体分支的插入管折线 + 尖端球）。路径终点后还能推 `OVARY_PUSH_MAX` 8 mm（沿末端切线），尖端球（半径 += 推入量 × 0.6）把卵巢顶凹 / 推开，位置文字「卵巢」。
+- **退回**：输卵管路径上退到关口前（往回也要突破关口）→ 换回 `_canal_path` 宫腔自由段，`aim_at()` 把视角对着刚退出来的输卵管口；再退过 B 就回到宫颈 / 阴道（宫颈往回也是关口）。
+- **生殖道形变（新着色器 uniform，只在刚体分支：uterus / uterus_cavity / tube / ovary）**：`scope_line[6]`（尖端往后每 1.2 cm 一点、w = 管半径 + 壁厚，`scope_line_offset` 胶囊推开）+ `scope_sph`（宫颈 / 输卵管 / 卵巢里的尖端球；宫腔里关掉，改用 `set_uterus_ball` 顶壁）+ `scope_wall`（uterus 外膜 = `uterus_shell_wall()`）。`set_scope_state` 新键：`rigid`、`line`、`rigid_sph`、`gut`（false = 肠管不吃尖端球）、`skin_fade`（阴道插入用 10–20 cm 淡出，`skin_k` 允许到 1.6——子宫 / 输卵管离前腹壁 12–16 cm）。
+- 位置文字：体外 / 阴道 / 宫颈 / 子宫腔 / 左（右）输卵管 峡部 / 壶腹部 / 伞部 / 卵巢。`_frame_camera` 以阴道外口为锚点从前下方取景。
+- **脱垂 / 摘除的处理（决定：禁用，不做适配）**：`block_reason("vagina")` = 子宫脱垂中（`has_prolapse()`，路线跟柔体脱垂模型对不上）/ 子宫已摘除（`uterus_in_body_visible()` 为 false：手术摘除或 kind 隐藏）/ 缺少生殖道路线。会话中出现这些情况 `_session_ok()` 为 false → 自动退出并复原。宫体刚体顶起（金属球推宫底）会跟随（路线按实例变换走），但内窥镜和金属球 / 阴道互动不会同时进行（内窥镜进行中阴道互动入口隐藏）。
+- 退出：`clear_canal_dilate`、`clear_uterus_ball`、`vulva.set_inserter(null)`、`clear_scope_state`（含 scope_line）。
+- 顺手修：`bursting` 以前只在 depth 与 `burst_target` 相差 < 0.1 mm 时结束，按住越过目标会一直挂着、后面的关口被跳过；现在按突破方向越过也结束（`_burst_dir`）。
+- 测试：`v0474_endoscope_vagina_check`（路线 15 项 + 插入 50 项：选择框、入口撑开 / 外口、宫颈两个方向、宫腔自由转向、两个方向顶壁且跟随视线、体表鼓包、耗时 ≈ 1.3 ms / 帧、左右输卵管自动靠齐 + 突破 + 位置文字 + 到卵巢 + 顶卵巢 + 鼓包 + 退回宫腔 / 视角对着输卵管口、退出体外、退出复原、子宫隐藏 → 禁用 + 原因 + 中途退出）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
@@ -343,4 +369,5 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
 - 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
+- 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是一个 9 mm 球的径向推开（不是真的帐篷形）；输卵管里的撑开靠插入管折线 6 点（尖端后 6 cm）+ 尖端球，更后面的输卵管段不再撑开；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。
