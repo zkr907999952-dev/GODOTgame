@@ -3,6 +3,7 @@ extends Node
 ## 手机端右侧「前进 / 后退」大按钮（按住连续）、「退出内窥镜」。控件都挂在 HUD 根节点下（UI 缩放 = Window.content_scale_factor
 ## 统一生效；hud.point_over_ui 能挡住触屏落到场景）。逻辑在 scripts/interact/endoscope_mode.gd。
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
+const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
 
 var hud: Node
 var btn_enter: Button
@@ -18,6 +19,44 @@ var btn_view_ctl: Button
 ## 测试 / 设置用：电脑上也显示前进 / 后退按钮（默认只在触屏 UI 显示）。
 var force_hold_buttons := false
 var _bound: Node = null
+## t121u 关口：探头画面上的收紧圆环 + 「蓄力」条 + 关口名；突破时中间闪「突破 幽门」
+var gate_overlay: Control
+var flash_label: Label
+
+
+class GateOverlay extends Control:
+	var charge := 0.0
+	var label := ""
+	var _last := [-1.0, ""]
+
+	func set_state(c: float, l: String) -> void:
+		c = snappedf(c, 0.01)
+		if _last[0] == c and _last[1] == l:
+			return
+		_last = [c, l]
+		charge = c
+		label = l
+		queue_redraw()
+
+	func _draw() -> void:
+		if label == "":
+			return
+		var sz := size
+		var c := sz * 0.5
+		var r0 := minf(sz.x, sz.y) * 0.46
+		var r := lerpf(r0, r0 * 0.28, charge)
+		var col := Color(1.0, lerpf(0.85, 0.25, charge), lerpf(0.4, 0.15, charge), 0.35 + 0.45 * charge)
+		draw_arc(c, r, 0.0, TAU, 48, col, 3.0 + 5.0 * charge, true)
+		# 蓄力条（底部居中）
+		var bw := sz.x * 0.5
+		var bh := 8.0
+		var bp := Vector2((sz.x - bw) * 0.5, sz.y - 46.0)
+		draw_rect(Rect2(bp, Vector2(bw, bh)), Color(0, 0, 0, 0.55))
+		draw_rect(Rect2(bp, Vector2(bw * clampf(charge, 0.0, 1.0), bh)), Color(1.0, 0.45, 0.15, 0.95))
+		draw_rect(Rect2(bp, Vector2(bw, bh)), Color(1, 1, 1, 0.6), false, 1.0)
+		var f := ThemeDB.fallback_font
+		draw_string_outline(f, bp + Vector2(0, -5), "蓄力 · " + label, HORIZONTAL_ALIGNMENT_LEFT, bw, 13, 4, Color(0, 0, 0))
+		draw_string(f, bp + Vector2(0, -5), "蓄力 · " + label, HORIZONTAL_ALIGNMENT_LEFT, bw, 13, Color(1, 0.9, 0.75))
 
 
 func setup(p_hud: Node, root: Control) -> void:
@@ -94,6 +133,23 @@ func setup(p_hud: Node, root: Control) -> void:
 	info_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	info_label.add_theme_constant_override("outline_size", 4)
 	view.add_child(info_label)
+	gate_overlay = GateOverlay.new()
+	gate_overlay.name = "EndoscopeGateOverlay"
+	gate_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gate_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	view.add_child(gate_overlay)
+	flash_label = Label.new()
+	flash_label.name = "EndoscopeFlash"
+	flash_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	flash_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	flash_label.add_theme_font_size_override("font_size", 30)
+	flash_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	flash_label.add_theme_color_override("font_outline_color", Color(0.25, 0.05, 0.0))
+	flash_label.add_theme_constant_override("outline_size", 8)
+	flash_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flash_label.visible = false
+	view.add_child(flash_label)
 	root.add_child(view_frame)
 	# 前进 / 后退（按住）
 	btn_fwd = hud.call("_make_chrome_button", "前进")
@@ -243,6 +299,17 @@ func _process(_dt: float) -> void:
 	var din := float(em.call("depth_in_body"))
 	info_label.text = "%s%.1f cm%s" % ["插入 " if din >= 0.0 else "体外 ", absf(din) * 100.0, "  · 视角控制" if bool(em.get("view_control")) else ""]
 	info_label.position = Vector2(8, vs.y - 24.0)
+	gate_overlay.size = vs
+	gate_overlay.set_state(float(em.get("gate_charge")), str(em.call("gate_label")) if float(em.get("gate_charge")) > 0.005 else "")
+	var fa := float(em.call("flash_alpha"))
+	flash_label.visible = fa > 0.0
+	if fa > 0.0:
+		flash_label.text = str(em.get("flash_text"))
+		flash_label.size = vs
+		flash_label.modulate = Color(1, 1, 1, fa)
+		var pk := clampf((float(em.get("flash_t")) - (EndoscopeModeScript.FLASH_TIME - 0.25)) / 0.25, 0.0, 1.0)
+		flash_label.scale = Vector2.ONE * (1.0 + 0.35 * pk)
+		flash_label.pivot_offset = vs * 0.5
 	btn_view_ctl.set_pressed_no_signal(bool(em.get("view_control")))
 	hud.call("_style_button", btn_view_ctl, bool(em.get("view_control")))
 	btn_view_ctl.custom_minimum_size = Vector2(110, 40) if touch else Vector2(96, 32)

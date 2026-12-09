@@ -4899,15 +4899,21 @@ func anus_axis_world() -> Vector3:
 
 
 ## 工具每帧调用：球心深度、球半径、杆半径、mix（0 = 拔出 / 不在）。
-func set_anus_insert(depth: float, ball_r: float, shaft_r: float, mixv: float) -> void:
+## t121u：shaft_inward = 杆在球的体内一侧（口腔插入的内窥镜从肛门穿出）；着色器里用负的杆半径表示。
+var anus_shaft_inward := false
+
+
+func set_anus_insert(depth: float, ball_r: float, shaft_r: float, mixv: float, shaft_inward: bool = false) -> void:
 	anus_depth = clampf(depth, -0.05, ANUS_CANAL_LEN)
 	anus_ball_r = maxf(ball_r, 0.0)
 	anus_shaft_r = maxf(shaft_r, 0.0)
+	anus_shaft_inward = shaft_inward
 	anus_mix = clampf(mixv, 0.0, 1.0)
 
 
 func clear_anus_insert() -> void:
 	anus_mix = 0.0
+	anus_shaft_inward = false
 
 
 ## 当前物体在肛门口（s≈4 mm）撑开的半径。
@@ -4918,7 +4924,10 @@ func anus_instant_radius(s: float = 0.004) -> float:
 	var ds := s - anus_depth
 	if absf(ds) <= anus_ball_r:
 		t = sqrt(maxf(anus_ball_r * anus_ball_r - ds * ds, 0.0))
-	if s < anus_depth:
+	if anus_shaft_inward:
+		if s > anus_depth:
+			t = maxf(t, anus_shaft_r)
+	elif s < anus_depth:
 		t = maxf(t, anus_shaft_r)
 	return t * anus_mix
 
@@ -4949,7 +4958,7 @@ func _tick_anus(dt: float) -> void:
 	var ax := anus_axis_ab()
 	var uo := Vector4(o.x, o.y, o.z, anus_depth)
 	var ud := Vector4(ax.x, ax.y, ax.z, anus_ball_r)
-	var up := Vector4(anus_mix, anus_shaft_r, maxf(_anus_open, 0.0) if active else 0.0, ANUS_CANAL_LEN)
+	var up := Vector4(anus_mix, -anus_shaft_r if anus_shaft_inward else anus_shaft_r, maxf(_anus_open, 0.0) if active else 0.0, ANUS_CANAL_LEN)
 	if not active:
 		up = Vector4.ZERO
 	for m in _all_mats:
@@ -4981,8 +4990,12 @@ func set_scope_state(st: Dictionary) -> void:
 		var k := float(st.get("along_per_m", 0.0))
 		if ca >= 0.0 and absf(k) > 1e-6:
 			tube = Vector4(ca, k, float(st.get("clear_r", 0.0)), 1.0)
+	# t121u：每种肠管各自的 along 空间：tubes = {kind: Vector4(尖端 along, d along/d 米（朝入口为正）, 撑开半径, 1)}
+	var tubes: Dictionary = (st.get("tubes", {}) as Dictionary).duplicate() if not st.is_empty() else {}
+	if tube.w > 0.5 and not tubes.has("colon"):
+		tubes["colon"] = tube
 	_set_scope_skin(st)
-	var snap := [tube, sph, sphd, organ_meshes.size()]
+	var snap := [tubes, sph, sphd, organ_meshes.size()]
 	if snap == _scope_last:
 		return
 	_scope_last = snap
@@ -4990,16 +5003,19 @@ func set_scope_state(st: Dictionary) -> void:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null or not bool(mat.get_shader_parameter("is_gut")):
 			continue
-		var is_colon := str(mi.get_meta("organ_kind", "")) == "colon"
-		mat.set_shader_parameter("scope_tube", tube if is_colon else Vector4.ZERO)
+		var kind := str(mi.get_meta("organ_kind", ""))
+		mat.set_shader_parameter("scope_tube", tubes.get(kind, Vector4.ZERO))
 		mat.set_shader_parameter("scope_sph", sph)
 		mat.set_shader_parameter("scope_sph_d", sphd)
 
 
 ## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
-## 尖端离体表 ≤ 3 cm 时满高（SCOPE_SKIN_H），7.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
-const SCOPE_SKIN_H := 0.007
-const SCOPE_SKIN_R := 0.032
+## 尖端离体表 ≤ 3.5 cm 时满高（SCOPE_SKIN_H），8.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
+## t121u：只投到躯干椭圆的前半（腹壁一侧）：骨盆里直肠贴着骶骨，旧版会在屁股 / 背上鼓；现在离前腹壁远就自然淡出。
+const SCOPE_SKIN_H := 0.012     # t121u：0.007 → 0.012（用户要更明显）
+const SCOPE_SKIN_R := 0.045     # t121u：0.032 → 0.045
+const SCOPE_SKIN_FADE := Vector2(0.035, 0.085)
+const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限
 var _scope_skin_last := [Vector4.ZERO, Vector4.ZERO]
 var scope_skin_info: Dictionary = {}
 
@@ -5018,10 +5034,13 @@ func _set_scope_skin(st: Dictionary) -> void:
 		if q.length_squared() < 1e-8:
 			q = Vector2(0.0, 1.0)
 		q = q.normalized()
+		if q.y < SCOPE_SKIN_FRONT:
+			var qx := sqrt(1.0 - SCOPE_SKIN_FRONT * SCOPE_SKIN_FRONT)
+			q = Vector2(qx * signf(q.x), SCOPE_SKIN_FRONT) if absf(q.x) > 1e-4 else Vector2(0.0, 1.0)
 		var sp := Vector3(q.x * a, t.y, zc + q.y * b)
 		var nrm := Vector3(q.x / a, 0.0, q.y / b).normalized()
-		var dist := maxf(0.0, (sp - t).dot(nrm))
-		var h := SCOPE_SKIN_H * (1.0 - smoothstep(0.03, 0.075, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, 1.0)
+		var dist := (sp - t).length()
+		var h := SCOPE_SKIN_H * (1.0 - smoothstep(SCOPE_SKIN_FADE.x, SCOPE_SKIN_FADE.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, 1.0)
 		if h > 1e-5:
 			c4 = Vector4(sp.x, sp.y, sp.z, h)
 			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
@@ -5044,7 +5063,12 @@ func clear_scope_state() -> void:
 func scope_state_uniforms() -> Array:
 	if _scope_last.is_empty():
 		return [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
-	return [_scope_last[0], _scope_last[1], _scope_last[2]]
+	return [(_scope_last[0] as Dictionary).get("colon", Vector4.ZERO), _scope_last[1], _scope_last[2]]
+
+
+## t121u：各肠管的 scope_tube（测试用）。
+func scope_tube_uniforms() -> Dictionary:
+	return (_scope_last[0] as Dictionary).duplicate() if not _scope_last.is_empty() else {}
 
 
 ## 玩家看见的阴道外口（世界坐标）：通道外口偏前中心，不是外阴最低点。

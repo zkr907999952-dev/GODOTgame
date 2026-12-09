@@ -1,11 +1,15 @@
 extends Node
 ## t117u 内窥镜模式（第一版：功能优先，模型是占位几何）。挂在受控角色上（player_controller 创建，get_endoscope()）。
-## 流程：HUD「内窥镜」→ 选插入位置（肛门 / 阴道待开发 / 口腔待开发）→ enter(site) → 探头从体外起点沿路径前进 / 后退。
-##  - 路径：endoscope_sites.gd 建 EndoscopePath（体外起点 → 入口 → GutRoute 体内节点，静止弧长参数 s）。
+## 流程：HUD「内窥镜」→ 选插入位置（肛门 / 口腔；阴道待开发）→ enter(site) → 探头从体外起点沿路径前进 / 后退。
+##  - 路径：endoscope_sites.gd 建 EndoscopePath（体外起点 → 入口 → GutRoute 全部体内节点 → 出口 → 出口外 15 cm，静止弧长 s）。
+##    t121u：肛门 → 大肠 → 回盲瓣 → 小肠 → 幽门 → 胃 → 食管 → 喉部 → 嘴里穿出；口腔插入反过来、从肛门穿出。
+##  - 关口（回盲瓣 / 幽门 / 喉部）：阻力 + 蓄力 + 突破（_update_gates），两个方向、两个插入位置一致。
+##  - 弯曲部（t123u）：转向时插入管最后 BEND_LEN 弯向视线，尖端 / 摄像机 / 灯 / 挤压球 / 体表鼓包都跟弯曲后的尖端。
+##  - 张嘴（t121u）：插入管占着口腔时唇骨 / 下巴骨下移（_apply_mouth）。
 ##  - 输入：电脑滚轮（上 = 前进），手机 HUD 右侧「前进 / 后退」按住连续移动；hold(dir) / wheel(steps) / advance(dm)。
 ##  - 探头摄像机：SubViewport + Camera3D 跟随尖端，默认朝路径切线；「切换·控制」（toggle_play_mode）在内窥镜里改为
 ##    切换 view_control，开着时拖动 / 划屏转探头朝向（相对切线 yaw / pitch，有上限）。同轴 SpotLight3D 很暗，只照脏器层。
-##  - 形变：肛门 = OrganRig.set_anus_insert（同肛门金属球）；大肠 = set_scope_state（着色器 scope_tube 撑开已插入段 +
+##  - 形变：肛门 = OrganRig.set_anus_insert（同肛门金属球；口腔插入从肛门穿出时杆在体内一侧）；各肠管 = set_scope_state（scope_tube 按肠管类别撑开已插入段 +
 ##    scope_sph 尖端挤压球推开肠壁 / 相邻肠袢），不重建网格。
 ##  - 插入管：endoscope_tube.gdshader，静态圆管网格，中心线每帧写进 uniform 数组（体内沿路径，体外悬垂到显示器）。
 class_name EndoscopeMode
@@ -16,14 +20,38 @@ const TUBE_SHADER := preload("res://shaders/endoscope_tube.gdshader")
 
 signal mode_changed(active: bool)
 signal view_control_changed(on: bool)
+signal gate_breakthrough(label: String)
 
 const TUBE_R := 0.0055           # 插入管半径（真实肠镜外径 ≈ 11–13 mm）
 const TIP_R := 0.0065            # 先端部半径
 const TIP_LEN := 0.024           # 先端部长度
 const WALL := 0.0015             # 撑开时保留的壁厚
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
-const HOLD_SPEED := 0.08         # 按住前进 / 后退（米 / 秒）
-const MOVE_SPEED := 0.30         # 实际深度追目标的最大速度（米 / 秒）
+const HOLD_SPEED := 0.08         # 按住前进 / 后退（米 / 秒，起步）
+const HOLD_ACCEL := 0.75         # t121u：按住越久越快：速度 = HOLD_SPEED × (1 + min(按住秒数, HOLD_ACCEL_T) × HOLD_ACCEL)
+const HOLD_ACCEL_T := 4.0        #   → 最快 0.32 m/s（整条 3.4 m 路线十几秒走完）
+const MOVE_SPEED := 0.50         # 实际深度追目标的最大速度（米 / 秒）
+## t121u 关口（回盲瓣 / 幽门 / 喉部，EndoscopePath.gates）：推到关口前 GATE_STOP 停住，继续推的量变成蓄力
+const GATE_STOP := 0.006         # 停在关口前多远（米）
+const GATE_PUSH := 0.12          # 往深处突破要累计推多少（米：滚轮 8 格 / 按住约 1 秒）
+const GATE_BACK_K := 0.45        # 往回退过关口的阻力倍率（更容易）
+const GATE_CREEP := 0.006        # 蓄力时尖端最多再往前蹭多少（米）
+const GATE_DECAY := 0.25         # 不推时蓄力每秒衰减
+const GATE_LURCH := 0.025        # 突破后冲过关口多远（米）
+const BURST_SPEED := 1.2         # 突破冲刺速度（米 / 秒）
+const POP_TIME := 0.35           # 突破时关口扩张（挤压球放大）持续秒数
+const POP_GAIN := 0.6            # 挤压球半径最大放大倍率 +60%
+const STRAIN_GAIN := 0.6         # 蓄力满时挤压球 +60%（肠壁 / 括约肌被顶开）
+const SHAKE_TIME := 0.3
+const SHAKE_AMP := 0.0012        # 探头画面抖动幅度（米）
+const FLASH_TIME := 1.3
+## t123u 弯曲部：view_control 转向时插入管最后 BEND_LEN 弯向视线方向（等曲率圆弧），先端部 / 摄像机 / 灯在弯曲后的尖端
+const BEND_LEN := 0.085
+const BEND_PUSH := 0.35          # 弯满（YAW_MAX）时挤压球再加 管腔半径 × BEND_PUSH
+## t121u 张嘴：探头 / 插入管在口腔里时下唇 / 下巴骨骼往下、上唇往上（角色没有下颌骨和口型 blendshape）
+const MOUTH_DOWN := 0.013        # 下唇 / 下巴下移（米）
+const MOUTH_UP := 0.003          # 上唇上移（米）
+const MOUTH_SPEED := 2.5         # 张 / 合速度（每秒）
 const YAW_MAX := deg_to_rad(70.0)
 const PITCH_MAX := deg_to_rad(60.0)
 const DRAG_RAD_PER_PX := 0.006
@@ -31,10 +59,11 @@ const VIEW_SIZE := Vector2i(320, 240)
 const TUBE_LAYER := 1 << 11      # 插入管 / 先端部：探头摄像机不渲染
 const ORGAN_LIGHT_LAYER := 1 << 19
 const SECTION_BITS := (1 << 13) | (1 << 15) | (1 << 16)
-const NPTS := 128                # 与 endoscope_tube.gdshader 的 NPTS 一致
-const NPTS_PATH := 96            # 体内 + 体外起点段的中心线点数，其余给体外悬垂段
-const SPOT_ENERGY := 0.35
-const PROBE_EXPOSURE := 0.6     # 探头画面曝光倍率        # 同轴照明：暗，够看清即可
+const NPTS := 256                # 与 endoscope_tube.gdshader 的 NPTS 一致
+const NPTS_PATH := 232           # 路径段（尖端 → 体外起点）点数，其余给体外悬垂段
+const NPTS_BEND := 28            # 其中尖端最后 BEND_LEN + 2 cm 的加密点数（弯曲部）
+const SPOT_ENERGY := 0.2         # t121u：同轴照明能量（0.35 → 0.2，暗、近处才看得清肠壁）
+const PROBE_EXPOSURE := 0.6      # 探头画面曝光倍率
 
 var player: Node
 var active := false
@@ -47,6 +76,29 @@ var view_control := false
 var yaw := 0.0
 var pitch := 0.0
 var last_step_usec := 0
+var hold_time := 0.0
+# 关口
+var gate_charge := 0.0           # 0..1 蓄力
+var gate_cur := -1               # 正顶着的关口（path.gates 下标），-1 = 没有
+var gate_dir := 0
+var bursting := false
+var burst_target := 0.0
+var pop_t := 0.0
+var shake_t := 0.0
+var flash_text := ""
+var flash_t := 0.0
+var breakthroughs := 0           # 本次会话突破次数（测试用）
+# 弯曲
+var bend_frac := 0.0             # 0..1（弯角 / YAW_MAX）
+var _tip_pos := Vector3.ZERO     # 弯曲后的尖端
+var _bend_base_s := 0.0
+var _bend_delta: Array = []      # 弯曲部每个采样的偏移（世界），u = 0..1 均匀
+# 张嘴
+var mouth_open := 0.0            # 0..1（平滑后）
+var _mouth_bones: Array = []     # [[bone, rest_pos(Vector3), delta_parent(Vector3)], ...]
+var _mouth_skel: Skeleton3D = null
+var _mouth_applied := false
+var _anus_exit_mix := 0.0
 
 var _organs: Node = null
 var _resume_play_mode := -1
@@ -126,6 +178,8 @@ func enter(p_site: String = "anus") -> bool:
 	pitch = 0.0
 	view_control = false
 	_rotating = false
+	_reset_fx()
+	mouth_open = 0.0
 	if o.has_method("set_gut_route_suppressed"):
 		o.call("set_gut_route_suppressed", true)
 	_ensure_rig()
@@ -147,6 +201,9 @@ func exit() -> void:
 	_rotating = false
 	view_control = false
 	var o := _organs if is_instance_valid(_organs) else null
+	mouth_open = 0.0
+	_apply_mouth(0.0)
+	_reset_fx()
 	if o:
 		if o.has_method("clear_anus_insert"):
 			o.call("clear_anus_insert")
@@ -176,6 +233,21 @@ func exit() -> void:
 	depth_goal = 0.0
 	mode_changed.emit(false)
 	view_control_changed.emit(false)
+
+
+func _reset_fx() -> void:
+	hold_time = 0.0
+	gate_charge = 0.0
+	gate_cur = -1
+	gate_dir = 0
+	bursting = false
+	pop_t = 0.0
+	shake_t = 0.0
+	flash_text = ""
+	flash_t = 0.0
+	breakthroughs = 0
+	bend_frac = 0.0
+	_anus_exit_mix = 0.0
 
 
 func toggle_view_control() -> void:
@@ -218,6 +290,11 @@ func set_depth_now(d: float) -> void:
 		return
 	depth = clampf(d, 0.0, path_length())
 	depth_goal = depth
+	# 瞬移：关口状态清零
+	gate_charge = 0.0
+	gate_cur = -1
+	gate_dir = 0
+	bursting = false
 	_update(0.0)
 
 
@@ -238,11 +315,26 @@ const CECUM_ARC := 0.03
 func location_text() -> String:
 	if path == null:
 		return ""
-	if depth < path.entry_s - 0.002:
+	if depth < path.entry_s - 0.002 or (path.has_exit() and depth > path.exit_s + 0.002):
 		return "体外"
 	var ra: float = path.route_arc_at(depth)
 	var route = path.route
-	if path.kind_at(depth) == "colon":
+	var seg0: String = path.segment_at(depth)
+	var kind0: String = path.kind_at(depth)
+	# 上消化道 / 十二指肠：用户要的统一叫法
+	if seg0 == "oral_cavity":
+		return "口腔"
+	if seg0 == "pharynx":
+		return "咽喉"
+	if seg0.begins_with("esophagus"):
+		return "食管"
+	if kind0 == "stomach" or seg0 == "pylorus" or seg0 == "cardia":
+		return "胃"
+	if seg0.begins_with("duodenum"):
+		return "十二指肠"
+	if seg0 == "ileocecal":
+		return "回盲部"
+	if kind0 == "colon":
 		var c0 := INF
 		for i in route.K.size():
 			if route.K[i] == "colon":
@@ -259,8 +351,35 @@ func location_text() -> String:
 	return str(route.SEG_LABEL.get(seg, seg))
 
 
+## 尖端（弯曲后）世界坐标。
 func tip_world() -> Vector3:
+	if path == null:
+		return Vector3.ZERO
+	return _tip_pos if active else path.position_at(depth)
+
+
+## 不弯时（沿路径）的尖端。
+func tip_world_straight() -> Vector3:
 	return path.position_at(depth) if path else Vector3.ZERO
+
+
+## 当前顶着的关口名（没有 = ""）。
+func gate_label() -> String:
+	if path == null or gate_cur < 0 or gate_cur >= path.gates.size():
+		return ""
+	return str(path.gates[gate_cur]["label"])
+
+
+func flash_alpha() -> float:
+	return clampf(flash_t / 0.4, 0.0, 1.0) if flash_t > 0.0 else 0.0
+
+
+func gate_s_list() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if path:
+		for g in path.gates:
+			out.append(float(g["s"]))
+	return out
 
 
 func tip_tangent() -> Vector3:
@@ -328,27 +447,187 @@ func _session_ok() -> bool:
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
 		return false
 	var o := organs()
-	return o != null and o == _organs and path != null
+	if o == null or o != _organs or path == null:
+		return false
+	# 小肠布局切换（OrganRig.set_si_mode）会换掉路线对象 → 路径失效，退出
+	return not o.has_method("gut_route") or o.call("gut_route") == path.route
 
 
 func _update(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	var L := path_length()
 	if hold_dir != 0 and delta > 0.0:
-		depth_goal = clampf(depth_goal + float(hold_dir) * HOLD_SPEED * delta, 0.0, L)
+		hold_time += delta
+		var spd := HOLD_SPEED * (1.0 + minf(hold_time, HOLD_ACCEL_T) * HOLD_ACCEL)
+		depth_goal = clampf(depth_goal + float(hold_dir) * spd * delta, 0.0, L)
+	elif hold_dir == 0:
+		hold_time = 0.0
 	if delta > 0.0:
-		depth = move_toward(depth, depth_goal, MOVE_SPEED * delta)
+		_update_gates(delta)
+		depth = move_toward(depth, depth_goal, (BURST_SPEED if bursting else MOVE_SPEED) * delta)
+		if bursting and absf(depth - burst_target) < 1e-4:
+			bursting = false
+		pop_t = maxf(pop_t - delta, 0.0)
+		shake_t = maxf(shake_t - delta, 0.0)
+		flash_t = maxf(flash_t - delta, 0.0)
 	depth = clampf(depth, 0.0, L)
-	var tip := path.position_at(depth)
+	_compute_bend()
+	var tip := _tip_pos
 	var basis := _view_basis()
 	_tip.global_transform = Transform3D(basis, tip)
-	_cam.global_transform = Transform3D(basis, tip - basis.z * 0.0006)
-	_update_tube(tip)
+	var cam_p := tip - basis.z * 0.0006
+	var cam_b := basis
+	if shake_t > 0.0:
+		var k := shake_t / SHAKE_TIME
+		var ph := float(Time.get_ticks_msec()) * 0.09
+		cam_p += (basis.x * sin(ph * 1.7) + basis.y * cos(ph * 2.3)) * SHAKE_AMP * k
+		cam_b = (basis * Basis(Vector3(sin(ph), cos(ph * 1.3), 0.0).normalized(), 0.035 * k)).orthonormalized()
+	_cam.global_transform = Transform3D(cam_b, cam_p)
+	_update_tube()
 	_update_monitor()
 	_push_deform(tip)
+	_update_mouth(delta)
 	if player and player.has_method("set_orbit_anchor_world") and _organs:
-		player.call("set_orbit_anchor_world", _organs.call("anus_world") if site == "anus" else path.position_at(path.entry_s))
+		player.call("set_orbit_anchor_world", path.position_at(path.entry_s))
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+
+
+# ------------------------------------------------------------------ 关口：阻力 / 蓄力 / 突破
+## 顶着关口时，目标深度被压回「关口前 GATE_STOP + 蓄力蹭进的量」，多推的量按 GATE_PUSH（往回退 × GATE_BACK_K）折成蓄力；
+## 蓄满 → 突破：冲过关口 GATE_LURCH，关口扩张（挤压球放大）、画面抖动、「突破 幽门」字样、手机震动。
+func _update_gates(delta: float) -> void:
+	if bursting or path == null or path.gates.is_empty():
+		if not bursting:
+			gate_charge = maxf(gate_charge - GATE_DECAY * 4.0 * delta, 0.0)
+		return
+	var dir := 0
+	if depth_goal > depth + 1e-6:
+		dir = 1
+	elif depth_goal < depth - 1e-6:
+		dir = -1
+	var gi := -1
+	if dir != 0:
+		gi = _blocking_gate(dir)
+	if gi < 0:
+		if dir == 0 and gate_cur >= 0 and gate_dir != 0 and gate_charge > 0.0:
+			# 还顶在同一关口、这帧没推：蓄力衰减，尖端慢慢退回停止点
+			var stop0 := float(path.gates[gate_cur]["s"]) - float(gate_dir) * GATE_STOP
+			gate_charge = maxf(gate_charge - GATE_DECAY * delta, 0.0)
+			depth_goal = stop0 + float(gate_dir) * GATE_CREEP * gate_charge
+		else:
+			gate_charge = maxf(gate_charge - GATE_DECAY * 4.0 * delta, 0.0)
+		if gate_charge <= 0.0:
+			gate_cur = -1
+			gate_dir = 0
+		return
+	if gi != gate_cur or dir != gate_dir:
+		gate_charge = 0.0
+	gate_cur = gi
+	gate_dir = dir
+	var g_s := float(path.gates[gi]["s"])
+	var stop := g_s - float(dir) * GATE_STOP
+	var held := stop + float(dir) * GATE_CREEP * gate_charge
+	var excess := maxf(0.0, float(dir) * (depth_goal - held))
+	var need := GATE_PUSH * (1.0 if dir > 0 else GATE_BACK_K)
+	if excess > 0.0:
+		gate_charge += excess / need
+	else:
+		gate_charge = maxf(gate_charge - GATE_DECAY * delta, 0.0)
+	if gate_charge >= 1.0:
+		_breakthrough(gi, dir)
+		return
+	depth_goal = stop + float(dir) * GATE_CREEP * gate_charge
+
+
+## dir 方向上、从当前深度到目标之间第一个挡路的关口（下标），没有 = -1。
+func _blocking_gate(dir: int) -> int:
+	var best := -1
+	var best_s := 0.0
+	for i in path.gates.size():
+		var g_s := float(path.gates[i]["s"])
+		if dir > 0:
+			if depth < g_s and depth_goal > g_s - GATE_STOP and (best < 0 or g_s < best_s):
+				best = i
+				best_s = g_s
+		else:
+			if depth > g_s and depth_goal < g_s + GATE_STOP and (best < 0 or g_s > best_s):
+				best = i
+				best_s = g_s
+	return best
+
+
+func _breakthrough(gi: int, dir: int) -> void:
+	var g_s := float(path.gates[gi]["s"])
+	var label := str(path.gates[gi]["label"])
+	burst_target = clampf(g_s + float(dir) * GATE_LURCH, 0.0, path_length())
+	if dir > 0:
+		depth_goal = maxf(depth_goal, burst_target)
+	else:
+		depth_goal = minf(depth_goal, burst_target)
+	burst_target = depth_goal if absf(depth_goal - g_s) < GATE_LURCH * 3.0 else burst_target
+	bursting = true
+	gate_charge = 0.0
+	gate_cur = -1
+	gate_dir = 0
+	pop_t = POP_TIME
+	shake_t = SHAKE_TIME
+	flash_text = "突破 " + label
+	flash_t = FLASH_TIME
+	breakthroughs += 1
+	if OS.has_feature("mobile"):
+		Input.vibrate_handheld(60)
+	gate_breakthrough.emit(label)
+
+
+# ------------------------------------------------------------------ 弯曲部（t123u）
+## 视线 = 尖端切线转 yaw / pitch（_view_basis）；插入管最后 BEND_LEN 按等曲率圆弧弯到这个方向：
+## 起点 B = path(depth - Lb)、起始切线 T_b；末端切线 = 同一个转动作用在 T_b 上。偏移 delta(u) = 圆弧 - 直线，叠加到路径上。
+func _compute_bend() -> void:
+	var straight := path.position_at(depth)
+	_bend_delta = []
+	_bend_base_s = depth
+	bend_frac = 0.0
+	var lb := minf(BEND_LEN, depth)
+	if (yaw == 0.0 and pitch == 0.0) or lb < 0.005:
+		_tip_pos = straight
+		return
+	var t_tip := tip_tangent()
+	var d_view := view_dir()
+	var th := t_tip.angle_to(d_view)
+	if th < 1e-3:
+		_tip_pos = straight
+		return
+	bend_frac = clampf(th / YAW_MAX, 0.0, 1.0)
+	var axis := t_tip.cross(d_view).normalized()
+	var t_b := path.tangent_at(depth - lb)
+	var d_b := t_b.rotated(axis, th) if axis.length_squared() > 0.5 else t_b
+	var nrm := d_b - t_b * d_b.dot(t_b)
+	if nrm.length_squared() < 1e-10:
+		_tip_pos = straight
+		return
+	nrm = nrm.normalized()
+	_bend_base_s = depth - lb
+	var n := 12
+	for k in n + 1:
+		var u := float(k) / float(n)
+		var a := th * u
+		var arc := t_b * (lb * sin(a) / th) + nrm * (lb * (1.0 - cos(a)) / th)
+		_bend_delta.append(arc - t_b * (lb * u))
+	_tip_pos = straight + (_bend_delta[n] as Vector3)
+
+
+## s 处的弯曲偏移（弯曲部以外 = 0）。
+func _bend_at(s: float) -> Vector3:
+	if _bend_delta.is_empty() or s <= _bend_base_s:
+		return Vector3.ZERO
+	var u := clampf((s - _bend_base_s) / maxf(depth - _bend_base_s, 1e-6), 0.0, 1.0) * float(_bend_delta.size() - 1)
+	var i := mini(int(floor(u)), _bend_delta.size() - 2)
+	return (_bend_delta[i] as Vector3).lerp(_bend_delta[i + 1], u - float(i))
+
+
+## 弯曲后的管中心线位置。
+func tube_position_at(s: float) -> Vector3:
+	return path.position_at(s) + _bend_at(s)
 
 
 ## 探头基：-Z = 视线（切线转 yaw / pitch），+Y 尽量朝身体前方（腹侧）。
@@ -368,45 +647,188 @@ func _view_basis() -> Basis:
 	return b.orthonormalized()
 
 
+# ------------------------------------------------------------------ 形变
+## 各肠管的 scope_tube：尖端所在的肠管 = 尖端 along + 局部斜率；已整段穿过的肠管 = 整段撑开（along 取极端值）。
+func _tube_states(d_in_ok: bool) -> Dictionary:
+	var out := {}
+	if not d_in_ok:
+		return out
+	var clear_r := TUBE_R + WALL
+	for kind in path.kind_range:
+		var r: Array = path.kind_range[kind]
+		var s0 := float(r[0])
+		var s1 := float(r[1])
+		if depth < s0 - 0.002:
+			continue
+		var avg_k := 0.0
+		if s1 - s0 > 1e-4:
+			avg_k = -(float(r[3]) - float(r[2])) / (s1 - s0)   # d along / d 米（朝入口为正）
+		if absf(avg_k) < 1e-7:
+			continue
+		if depth >= s1:
+			out[kind] = Vector4(-1.0e3 if avg_k > 0.0 else 1.0e3, avg_k, clear_r, 1.0)
+			continue
+		var a0: float = path.along_at(depth)
+		var a1: float = path.along_at(maxf(depth - 0.01, s0))
+		var k := (a1 - a0) / maxf(depth - maxf(depth - 0.01, s0), 1e-4)
+		if absf(k) < 1e-6 or signf(k) != signf(avg_k):
+			k = avg_k
+		out[kind] = Vector4(a0, k, clear_r, 1.0)
+	return out
+
+
 func _push_deform(tip: Vector3) -> void:
 	var o := _organs
 	if o == null:
 		return
 	var d_in := depth - path.entry_s
-	if site == "anus" and o.has_method("set_anus_insert"):
-		# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
-		var ball_c := d_in - TIP_R
-		var mixv := 1.0 if d_in > -0.004 else 0.0
-		o.call("set_anus_insert", ball_c, TIP_R, TUBE_R + WALL, mixv)
+	var shaft_r := TUBE_R + WALL
+	if o.has_method("set_anus_insert"):
+		if site == "anus":
+			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
+			var ball_c := d_in - TIP_R
+			var mixv := 1.0 if d_in > -0.004 else 0.0
+			o.call("set_anus_insert", ball_c, TIP_R, shaft_r, mixv)
+		elif path.has_exit():
+			# 口腔插入：探头从肛门穿出。球心在尖端「体内一侧」TIP_R，杆在球的体内一侧（着色器负杆半径）
+			var in_d := path.exit_s - depth          # 尖端离肛门口的体内深度（<0 = 已穿出）
+			var ball_c := in_d + TIP_R
+			var want := 1.0 if in_d < 0.10 else 0.0
+			_anus_exit_mix = want
+			if want > 0.0:
+				o.call("set_anus_insert", ball_c, TIP_R, shaft_r, 1.0, true)
+			elif o.has_method("clear_anus_insert") and float(o.get("anus_mix")) > 0.0:
+				o.call("clear_anus_insert")
 	if not o.has_method("set_scope_state"):
 		return
-	if d_in <= -0.002:
+	var inside := not path.is_outside(depth)
+	var tubes := _tube_states(d_in > -0.002)
+	if not inside and tubes.is_empty():
 		o.call("set_scope_state", {})
 		return
-	# skin_k：体表鼓包淡入（刚进入肛门的 3 cm 内不鼓，避免肛周皮肤被顶起）
-	var st := {"tip": tip, "soft": 0.006, "clear_r": TUBE_R + WALL, "skin_k": clampf((d_in - 0.03) / 0.04, 0.0, 1.0)}
-	var lr: float = path.lumen_radius_at(depth)
-	st["sph_r"] = maxf(lr * 1.12, TIP_R + 0.0025) * clampf(d_in / 0.01, 0.0, 1.0)
-	if path.kind_at(depth) == "colon" or d_in < 0.02:
-		var a0: float = path.along_at(depth)
-		var a1: float = path.along_at(maxf(depth - 0.01, path.entry_s))
-		var k := (a1 - a0) / 0.01
-		if absf(k) < 1e-6:
-			a1 = path.along_at(minf(depth + 0.01, path_length()))
-			k = (a0 - a1) / 0.01
-		st["colon_along"] = a0
-		st["along_per_m"] = k
+	var st := {"tip": tip, "soft": 0.006, "clear_r": shaft_r, "tubes": tubes}
+	if inside:
+		var lr: float = path.lumen_radius_at(depth)
+		var fade := clampf(d_in / 0.01, 0.0, 1.0)
+		if path.has_exit():
+			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
+		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
+		var r := maxf(lr * 1.12, TIP_R + 0.0025) * strain + lr * BEND_PUSH * bend_frac
+		st["sph_r"] = r * fade
+		# skin_k：体表鼓包淡入（刚进入的 3 cm 内不鼓，避免肛周皮肤被顶起）；蓄力 / 突破时更鼓
+		var sk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
+		if path.has_exit():
+			sk *= clampf((path.exit_s - depth - 0.03) / 0.04, 0.0, 1.0)
+		st["skin_k"] = sk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME))
+	else:
+		st["sph_r"] = 0.0
+		st["skin_k"] = 0.0
 	o.call("set_scope_state", st)
 
 
 func _frame_camera() -> void:
 	if player == null or _organs == null or not player.has_method("apply_orbit_pose"):
 		return
+	var fr: Transform3D = _organs.get("_frame")
+	if site == "mouth":
+		var m := path.position_at(path.entry_s)
+		var from_m := (fr.basis.z * 0.8 + fr.basis.x * 0.45 + fr.basis.y * 0.2).normalized()
+		player.call("apply_orbit_pose", m, from_m, 0.7, false)
+		return
 	var a: Vector3 = _organs.call("anus_world")
 	var ax: Vector3 = _organs.call("anus_axis_world")
-	var fr: Transform3D = _organs.get("_frame")
 	var from := (-fr.basis.z * 0.75 - ax * 0.35 + fr.basis.x * 0.45).normalized()
 	player.call("apply_orbit_pose", a, from, 0.8, false)
+
+
+# ------------------------------------------------------------------ 张嘴（t121u）
+## 角色骨架没有下颌骨、也没有口型 blendshape → 用面部唇骨：下唇 / 下巴骨的 pose position 往「下」挪 MOUTH_DOWN，
+## 上唇往「上」挪 MOUTH_UP（方向取 C_Neck_a → C_Head_a 的头部上方向，按父骨骼 rest 换算到父空间）。只在张嘴时写，合上后还原 rest。
+const MOUTH_LOWER := ["C_Chin", "C_Dlip", "L_Dlip_A", "L_Dlip_B", "R_Dlip_A", "R_Dlip_B", "C_Dlipin", "L_Dlipin_A", "L_Dlipin_B",
+	"R_Dlipin_A", "R_Dlipin_B", "C_Dlipout", "L_Dlipout_A", "L_Dlipout_B", "R_Dlipout_A", "R_Dlipout_B"]
+const MOUTH_UPPER := ["C_Ulip", "L_Ulip_A", "L_Ulip_B", "R_Ulip_A", "R_Ulip_B", "C_Ulipin", "L_Ulipin_A", "L_Ulipin_B",
+	"R_Ulipin_A", "R_Ulipin_B", "C_Ulipout"]
+
+
+## 插入管是否占着口腔：口腔插入 = 尖端过了唇前；肛门插入 = 尖端进了口腔段。
+func mouth_should_open() -> bool:
+	if path == null or not active:
+		return false
+	if site == "mouth":
+		return depth >= path.entry_s - 0.02
+	if path.seg_range.has("oral_cavity"):
+		return depth >= float(path.seg_range["oral_cavity"][0]) - 0.01
+	return false
+
+
+func _update_mouth(delta: float) -> void:
+	var want := 1.0 if mouth_should_open() else 0.0
+	if delta > 0.0:
+		mouth_open = move_toward(mouth_open, want, MOUTH_SPEED * delta)
+	else:
+		mouth_open = want
+	_apply_mouth(mouth_open)
+
+
+func _mouth_setup() -> bool:
+	if _mouth_skel and is_instance_valid(_mouth_skel) and not _mouth_bones.is_empty():
+		return true
+	_mouth_bones = []
+	_mouth_skel = null
+	var o := _organs if _organs else organs()
+	var sk: Skeleton3D = o.get("_skel") if o else null
+	if sk == null:
+		return false
+	var head := sk.find_bone("C_Head_a")
+	var neck := sk.find_bone("C_Neck_a")
+	if head < 0 or neck < 0:
+		return false
+	var up_s := (sk.get_bone_global_rest(head).origin - sk.get_bone_global_rest(neck).origin)
+	if up_s.length_squared() < 1e-12:
+		return false
+	# 米 → 骨架空间长度
+	var sc := sk.global_transform.basis.get_scale()
+	var unit := 1.0 / maxf(absf(sc.y), 1e-6)
+	up_s = up_s.normalized()
+	for grp in [[MOUTH_LOWER, -MOUTH_DOWN], [MOUTH_UPPER, MOUTH_UP]]:
+		for nm in grp[0]:
+			var b := sk.find_bone(nm)
+			if b < 0:
+				continue
+			var par := sk.get_bone_parent(b)
+			var pb: Basis = sk.get_bone_global_rest(par).basis if par >= 0 else Basis.IDENTITY
+			var d_s: Vector3 = up_s * float(grp[1]) * unit
+			_mouth_bones.append([b, sk.get_bone_rest(b).origin, pb.inverse() * d_s])
+	_mouth_skel = sk
+	return not _mouth_bones.is_empty()
+
+
+func _apply_mouth(amt: float) -> void:
+	if amt <= 0.0:
+		if _mouth_applied and _mouth_skel and is_instance_valid(_mouth_skel):
+			for e in _mouth_bones:
+				_mouth_skel.set_bone_pose_position(int(e[0]), e[1])
+		_mouth_applied = false
+		return
+	if not _mouth_setup():
+		return
+	var k := smoothstep(0.0, 1.0, amt)
+	for e in _mouth_bones:
+		_mouth_skel.set_bone_pose_position(int(e[0]), (e[1] as Vector3) + (e[2] as Vector3) * k)
+	_mouth_applied = true
+
+
+## 测试用：某根唇骨当前相对 rest 的位移（骨架空间长度换回米），没有 = -1。
+func mouth_bone_offset(bone_name: String) -> float:
+	if _mouth_skel == null or not is_instance_valid(_mouth_skel):
+		return -1.0
+	var b := _mouth_skel.find_bone(bone_name)
+	if b < 0:
+		return -1.0
+	var par := _mouth_skel.get_bone_parent(b)
+	var pb: Basis = _mouth_skel.get_bone_global_rest(par).basis if par >= 0 else Basis.IDENTITY
+	var d := pb * (_mouth_skel.get_bone_pose_position(b) - _mouth_skel.get_bone_rest(b).origin)
+	return d.length() * absf(_mouth_skel.global_transform.basis.get_scale().y)
 
 
 # ------------------------------------------------------------------ 模型（占位几何）
@@ -586,13 +1008,20 @@ func _build_tube_mesh(sides: int, sub: int) -> ArrayMesh:
 	return m
 
 
-## 中心线：[尖端 → 沿路径回到体外起点]（NPTS_PATH 点）+ [体外起点 → 显示器接口] 的悬垂曲线（其余点）。
-func _update_tube(tip: Vector3) -> void:
-	var inner: PackedVector3Array = path.sample_points(depth, 0.0, NPTS_PATH)
+## 中心线：[尖端 → 沿路径回到体外起点]（NPTS_PATH 点：最后 BEND_LEN + 2 cm 加密 NPTS_BEND 点，其余均匀）
+## + [体外起点 → 显示器接口] 的悬垂曲线（其余点）。长路线（3.4 m）也是固定点数，弯曲部叠加 _bend_at 偏移。
+func _update_tube() -> void:
+	var near_len := minf(depth, BEND_LEN + 0.02)
+	var far_len := depth - near_len
 	for k in NPTS_PATH:
-		var p := inner[k]
+		var s: float
+		if k < NPTS_BEND:
+			s = depth - near_len * float(k) / float(NPTS_BEND)
+		else:
+			s = depth - near_len - far_len * float(k - NPTS_BEND) / float(NPTS_PATH - 1 - NPTS_BEND)
+		var p := tube_position_at(maxf(s, 0.0))
 		_pts[k] = Vector4(p.x, p.y, p.z, 0.0)
-	var s0 := inner[NPTS_PATH - 1]
+	var s0 := path.position_at(0.0)
 	var out_dir: Vector3 = -(path.axis_fn.call() as Vector3)
 	var m := _monitor_connector()
 	var c1 := s0 + out_dir * 0.18
@@ -605,6 +1034,11 @@ func _update_tube(tip: Vector3) -> void:
 		_pts[NPTS_PATH + k] = Vector4(p.x, p.y, p.z, 0.0)
 	_tube_mat.set_shader_parameter("pts", _pts)
 	_tube_mat.set_shader_parameter("npts", NPTS)
+
+
+## 测试用：当前写进着色器的中心线点。
+func tube_points() -> PackedVector4Array:
+	return _pts
 
 
 func _monitor_pos() -> Vector3:

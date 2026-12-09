@@ -488,7 +488,7 @@ vec3 dilate_offset(vec3 p) {
 
 // 0.4.46：肛门 / 直肠扩张（与阴道 dilate 同一套 smooth_push 径向下限）。ab-local。
 // anus_o.xyz = 肛门口，w = 球心沿轴深度；anus_d.xyz = 朝直肠单位轴，w = 球半径
-// anus_p.x = mix，y = 杆半径，z = 弹性张开半径（CPU 弹簧：先跟球张开，球走后带一点回弹慢慢收回），w = 管长
+// anus_p.x = mix，y = 杆半径（< 0：杆在体内一侧），z = 弹性张开半径（CPU 弹簧：先跟球张开，球走后带一点回弹慢慢收回），w = 管长
 uniform vec4 anus_o = vec4(0.0);
 uniform vec4 anus_d = vec4(0.0);
 uniform vec4 anus_p = vec4(0.0);
@@ -500,7 +500,12 @@ float anus_target_radius(float s) {
 	if (anus_p.x > 0.001 && R > 1e-6) {
 		float ds = s - ball_s;
 		if (abs(ds) <= R) t = sqrt(max(R * R - ds * ds, 0.0));
-		if (s < ball_s && s > -0.02) t = max(t, anus_p.y);
+		// t121u：anus_p.y < 0 = 杆在球的体内一侧（从口腔插入的内窥镜由肛门穿出：管从直肠里出来）
+		if (anus_p.y >= 0.0) {
+			if (s < ball_s && s > -0.02) t = max(t, anus_p.y);
+		} else if (s > ball_s && s < anus_p.w + 0.02) {
+			t = max(t, -anus_p.y);
+		}
 		t *= anus_p.x;
 	}
 	// 弹性张开：肛门口最大，沿直肠向里衰减

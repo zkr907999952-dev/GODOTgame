@@ -4,7 +4,7 @@
 shader_type spatial;
 render_mode world_vertex_coords, cull_back, diffuse_burley, specular_schlick_ggx;
 
-const int NPTS = 128;
+const int NPTS = 256;
 uniform vec4 pts[NPTS];
 uniform int npts = 2;
 uniform float radius = 0.0055;

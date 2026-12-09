@@ -34,7 +34,7 @@
 | `scripts/body/` | 角色动作表、外阴（`vulva/`、`vulva_flaps.gd`）、子宫脱垂（`prolapse/`） |
 | `scripts/vehicles/`、`scripts/weapons/` | 载具（检查床、跑车、战斗机）；武器 / 弹道 / 弹壳 / 弹道特写 |
 | `scripts/ui/` | 触屏控制、触屏布局码、武器轮盘、内窥镜 HUD（`endoscope_ui.gd`） |
-| `scripts/interact/endoscope_*.gd`、`shaders/endoscope_tube.gdshader` | 内窥镜（t117u），见第 12 节 |
+| `scripts/interact/endoscope_*.gd`、`shaders/endoscope_tube.gdshader` | 内窥镜（t117u / t121u / t123u），见第 12 节 |
 | `scripts/validate_headless.gd` | 无头总自检（角色、相机、碰撞、透视布局） |
 | `scripts/tests/` | 自检脚本，见第 3 节 |
 | `shaders/organ.gdshader` + `organ_vertex.gdshaderinc` + `organ_common.gdshaderinc` | **内脏着色器**：所有器官形变（蠕动、阴道撑开、子宫、扯肠 `gut_pull_*`、肠段高亮）都在 `organ_vertex.gdshaderinc`；自定义全精度 `light()` 在 `organ.gdshader` |
@@ -79,7 +79,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
   - 肠道 / 路线 / 扯肠：`v0446`（路线）、`v0447`（扯肠拉直）、`v0448`（分节）、`v0450`（透视四态 / 高亮）、`v0451`（扯出缝隙）、`v0456`（胃 / 食管）、`v0460`（真实 / 经典）、`v0461`（小肠排布）、`v0464`–`v0466`、`surgery_check`、`v0403`/`v0405`/`v0411`/`v0413`/`v0414`（手术）
   - 阴道 / 球杆 / 脱垂：`v0445`、`v0449`、`v0452`、`v0443`、`v0433`
   - 渲染 / 阴影 / 光照：`v0454`、`v0457`、`v0465`、`v0459`（第一人称头发影）
-  - 内窥镜：`v0472_endoscope_check`（headless；在 xvfb 下非 headless 运行时额外读回探头画面，本机会回退 OpenGL 兼容渲染）
+  - 内窥镜：`v0472_endoscope_check`（headless；在 xvfb 下非 headless 运行时额外读回探头画面，本机会回退 OpenGL 兼容渲染）、`v0473_endoscope_route_check`（全程路线 / 关口 / 张嘴 / 口腔插入 / 弯曲部）
 - **过时的测试要删**（用户要求，避免测试越攒越复杂）：行为被取代后，把断言改成新语义或删掉整个脚本，并在提交信息里说明。
 
 ## 4. 发布流程
@@ -231,7 +231,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 10. 待办与可能的后续
 
-- **内窥镜**：第一版（肛门）已做，见第 12 节；待办：真实模型、阴道 / 口腔插入、「冲撞」等交互。
+- **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部已做，见第 12 节；待办：真实模型、阴道插入、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
 - **胃小弯（角切迹）有棱面**：从极近处看内壁有少量折面。
 - 请用户真机确认：室内层纹是否消失（0.4.54）、内脏黑斑是否消失（0.4.65）、小肠两侧是否收成弧（0.4.66）。
@@ -279,46 +279,68 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - ⚠ **安全风险（需要用户决定）**：`android/signing/credentials.env` 和 `tifa-yufu-release.keystore` 从 0.2.22（de68a30）起**被提交进了公开仓库**。第 4 节「别碰密钥」的前提其实已经不成立：仓库是 PUBLIC，任何人都能拿到签名密钥。若要换密钥，会换证书指纹，已装旧版本的用户需先卸载；这是用户的决定，机器人不要擅自轮换，也不要在文档 / 日志 / 回复里写出密码。
 - 钢球联动「钢球拉出时悬挂子宫收回体内并接上脱垂」等 t106u 其余需求，0.4.17（`extracted_uterus_link.gd`）已有一版实现，是否满足以用户真机反馈为准。
 
-## 12. 内窥镜（t117u，第一版：功能优先，模型占位）
+## 12. 内窥镜（t117u 第一版；t121u 全程路线 / 关口 / 口腔插入 / 张嘴；t123u 弯曲部。模型仍是占位）
 
 ### 12.1 用法
-- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置（肛门可用，阴道 / 口腔显示「待开发」且禁用）→ 探头从肛门外 5 cm 开始。
-- 前进 / 后退：电脑滚轮（上 = 前进，1.5 cm / 格）；手机右侧「前进 / 后退」大按钮按住（8 cm/s）。深度追目标最大 0.3 m/s，路径两端截止。
-- 「切换·控制」（Tab / 手机模式键 → `player.toggle_play_mode`）在内窥镜里改为切换 `view_control`（不进第一人称）；开着时左键拖 / 单指划屏转探头（相对切线 yaw ±70°、pitch ±60°）。小窗旁「探头视角」按钮同一开关。
+- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置：**肛门**、**口腔**可用，阴道显示「待开发」且禁用。探头从入口外 5 cm 开始。
+- **全程路线（t121u）**：肛门 → 直肠 → 乙状 / 降 / 横 / 升结肠 → 盲肠 → **回盲瓣（关口）** → 回肠 → 空肠 → 十二指肠 → **幽门（关口）** → 胃 → 食管 → **喉部（关口）** → 咽喉 → 口腔 → 从嘴里穿出最多 15 cm。口腔插入是同一条路线反过来，最后从肛门穿出 15 cm（肛门被从里往外撑开）。路径长约 3.44 m（GutRoute 全长 3.27 m + 体外两段）。小肠用当前生效的布局（真实 / 经典，`organs.gut_route()`）；会话中切换小肠布局会换掉路线对象 → 内窥镜自动退出。
+- 前进 / 后退：电脑滚轮（上 = 前进，1.5 cm / 格）；手机右侧「前进 / 后退」大按钮按住：起步 8 cm/s，按住越久越快（`HOLD_ACCEL`，4 秒后 32 cm/s）。深度追目标最大 0.5 m/s，路径两端截止。
+- **关口**：推到关口前 6 mm 停住，继续推（滚轮 / 按住）的量变成**蓄力**（往深处约 12 cm 推量 ≈ 滚轮 8 格 / 按住约 1.4 秒；往回退阻力 ×0.45），蓄力时尖端最多再蹭 6 mm、挤压球与体表鼓包变大，探头小窗出现收紧的圆环 + 「蓄力 · 幽门」条；不推时蓄力每秒衰减 0.25、尖端慢慢退回。蓄满 → **突破**：以 1.2 m/s 冲过关口 2.5 cm、关口处挤压球瞬间放大 60%（0.35 s 回落）、探头画面抖动 0.3 s、小窗中央闪「突破 幽门」、手机 `Input.vibrate_handheld(60)`。两个方向、两个插入位置规则一致。
+- **张嘴**：插入管占着口腔时（肛门插入：尖端进入口腔段；口腔插入：尖端到唇前 2 cm 内）角色张嘴，离开后合上。
+- 「切换·控制」（Tab / 手机模式键 → `player.toggle_play_mode`）在内窥镜里改为切换 `view_control`（不进第一人称）；开着时左键拖 / 单指划屏转探头（相对切线 yaw ±70°、pitch ±60°），**插入管最后 8.5 cm 会真的弯过去**（t123u 弯曲部）。小窗旁「探头视角」按钮同一开关。
 - 退出：再按入口按钮（此时显示「退出内窥镜」，在左上）。附身切换前也会自动退出。内窥镜进行中 `GameRoot.can_toggle_surgery / can_toggle_vagina / can_enter_body_mode_from_observe / toggle_*` 都返回 false。
 
 ### 12.2 架构 / 文件
 | 文件 | 作用 |
 |---|---|
-| `scripts/interact/endoscope_mode.gd` | 会话控制器（`player.get_endoscope()`，`player.endoscope_active()`）：enter / exit、depth（静止弧长）/ hold / wheel / advance / set_depth_now、view_control 与 yaw/pitch、每帧 `_update`：尖端 / 摄像机 / 插入管 / 显示器 / 形变 / 环绕锚点；`location_text()`；占位模型与 SubViewport 都在 `_ensure_rig()` 里 |
-| `scripts/interact/endoscope_path.gd` | 路径：[体外起点, 入口, GutRoute 节点子集…]，s = 静止弧长；每帧只蒙皮子集（`GutRoute.skin_indices`，大肠约 110 点）；`position_at / tangent_at / segment_at / along_at / lumen_radius_at / route_arc_at / kind_at / sample_points` |
-| `scripts/interact/endoscope_sites.gd` | 插入位置表 `SITES` + `build_path(id, organs)` |
-| `scripts/ui/endoscope_ui.gd` | HUD：入口按钮、选择框、探头小窗（`TextureRect` 显示 `SubViewport` 纹理，叠加位置 / 深度文字）、手机前进 / 后退、探头视角按钮；控件挂在 HUD 根下（UI 缩放自动生效，`point_over_ui` 能挡触屏） |
-| `shaders/endoscope_tube.gdshader` | 插入管：静态圆管网格（128 点 × 2 圈 × 8 边），中心线 `pts[128]`（世界坐标）每帧写入，Catmull-Rom 插值；`world_vertex_coords`；引入 `safe_light.gdshaderinc` |
-| `shaders/organ_vertex.gdshaderinc` | `scope_tube`（大肠材质：x = 尖端 along，y = d along / d 米（朝肛门为正），z = 撑开半径，w = 开）→ `scope_tube_push` 在 `organ_pre_vertex_ax` 里按 CUSTOM0 径向撑开已插入段；`scope_sph`/`scope_sph_d`（所有肠管）→ `scope_sphere_offset` 在 `organ_offsets` 肠管分支里推开尖端附近的肠壁 / 肠袢 |
-| `shaders/skin_common.gdshaderinc` | `scope_skin` / `scope_skin_n` → `scope_skin_offset`：体表小鼓包 |
-| `scripts/organs/organ_rig.gd` | `set_scope_state(dict)` / `clear_scope_state()` / `scope_state_uniforms()`；`_set_scope_skin`（躯干截面 `_profile_at` 近似成椭圆，取离尖端最近点 + 法线，高 ≤ `SCOPE_SKIN_H` 7 mm、半径 32 mm，距离 3–7.5 cm 淡出）、`scope_skin_info`；`set_gut_route_suppressed`（内窥镜时隐藏路线显示，`gut_route_should_show` 返回 false） |
-| `scripts/organs/gut_route.gd` | `skin_indices(idx)`；路线显示从肠壁材质拷 uniform 时**跳过 `scope_*`**（否则路线中心线会被挤压球推开） |
-| `scripts/player_controller.gd` | 创建 `EndoscopeMode`；滚轮（`_try_handle_observe_wheel`）、`toggle_play_mode`、`_try_begin_interact` / `_update_interact_drag` / `_end_interact`（`_scope_drag`）三处挂钩 |
+| `scripts/interact/endoscope_mode.gd` | 会话控制器（`player.get_endoscope()`，`player.endoscope_active()`）：enter / exit、depth（静止弧长）/ hold（加速）/ wheel / advance / set_depth_now（瞬移，清关口状态）、关口 `_update_gates` / `_breakthrough`、弯曲 `_compute_bend` / `tube_position_at`、view_control 与 yaw/pitch、每帧 `_update`：尖端 / 摄像机（抖动）/ 插入管 / 显示器 / 形变 / 张嘴 / 环绕锚点；`location_text()`；占位模型与 SubViewport 都在 `_ensure_rig()` 里 |
+| `scripts/interact/endoscope_path.gd` | 路径：[体外起点, 入口, GutRoute 节点子集（间距 ≥ 8 mm，段交界两侧必留）…, 出口, 出口外 15 cm]，s = 静止弧长；每帧只蒙皮子集一次（`GutRoute.skin_indices`，约 400 点）；`gates`（关口 s，`GATE_DEFS` 按段交界识别，经典小肠里幽门后直接是 jejunum 也认）、`kind_range`（各肠管在路径上的 s 范围 + 两端 along）、`seg_range`；`position_at / tangent_at / segment_at / along_at / lumen_radius_at / route_arc_at / kind_at / is_outside / has_exit` |
+| `scripts/interact/endoscope_sites.gd` | 插入位置表 `SITES` + `build_path(id, organs)`：anus = 全部节点倒序 + 嘴出口；mouth = 正序 + 肛门出口。嘴的点 = 口腔第 0 个节点（蒙皮）沿 0→4 节点反方向外移 `LIP_OUT` 1.4 cm |
+| `scripts/ui/endoscope_ui.gd` | HUD：入口按钮、选择框、探头小窗（`TextureRect` 显示 `SubViewport` 纹理，叠加位置 / 深度文字、关口圆环 + 蓄力条 `GateOverlay`、突破闪字 `flash_label`）、手机前进 / 后退、探头视角按钮；控件挂在 HUD 根下 |
+| `shaders/endoscope_tube.gdshader` | 插入管：静态圆管网格（256 点 × 2 圈 × 8 边），中心线 `pts[256]`（世界坐标）每帧写入，Catmull-Rom；脚本 `NPTS` 必须同步。路径段 232 点：尖端最后 BEND_LEN + 2 cm 加密 28 点（弯曲部平滑），其余均匀（3.4 m 时约 1.5 cm 一点）；剩下 24 点给体外悬垂到显示器 |
+| `shaders/organ_vertex.gdshaderinc` | `scope_tube`（每种肠管材质各自一份：x = 尖端 along，y = d along / d 米（朝入口为正），z = 撑开半径，w = 开）→ `scope_tube_push` 按 CUSTOM0 径向撑开已插入段；整段已穿过的肠管 x = ±1000（整段撑开）；`scope_sph`/`scope_sph_d` → `scope_sphere_offset` 推开尖端附近的肠壁 / 肠袢 |
+| `shaders/organ_common.gdshaderinc` | `anus_target_radius`：`anus_p.y < 0` = 杆在球的**体内一侧**（口腔插入的探头从肛门穿出），否则同原来（杆在体外一侧） |
+| `shaders/skin_common.gdshaderinc` | `scope_skin` / `scope_skin_n` → `scope_skin_offset`：体表鼓包 |
+| `scripts/organs/organ_rig.gd` | `set_scope_state(dict)`（`tubes = {kind: Vector4}` 按 `organ_kind` 写材质；旧键 colon_along / along_per_m 仍可用）/ `clear_scope_state()` / `scope_state_uniforms()`（[大肠 tube, sph, sph_d]）/ `scope_tube_uniforms()`（各肠管）；`set_anus_insert(..., shaft_inward)` + `anus_shaft_inward`；`_set_scope_skin`；`set_gut_route_suppressed` |
+| `scripts/organs/gut_route.gd` | `skin_indices(idx)`；路线显示拷 uniform 时**跳过 `scope_*`** |
+| `scripts/player_controller.gd` | 创建 `EndoscopeMode`；滚轮、`toggle_play_mode`、拖动三处挂钩 |
 
-- 肛门撑开：直接用肛门金属球的 `OrganRig.set_anus_insert(球心深度, 先端部半径, 管半径 + 壁厚, mix)`，回缩弹簧照旧。值不变时 `set_scope_state` 不重写 uniform。
+- 撑开：肛门插入 = `set_anus_insert(尖端深度 - TIP_R, TIP_R, 管半径 + 壁厚, mix)`；口腔插入在尖端离肛门口 < 10 cm 时 `set_anus_insert(离肛门口体内深度 + TIP_R, ..., shaft_inward = true)`。值不变时 `set_scope_state` 不重写 uniform。
 - 层：插入管 / 先端部在 `1 << 11`，探头摄像机 `cull_mask` 去掉它和断面层（13/15/16）；探头灯 `light_cull_mask = ORGAN_LIGHT_LAYER`（1<<19），只照脏器。
-- 耗时（headless）：内窥镜每帧 ≈ 0.26 ms（`last_step_usec`），整帧 ≈ 2.4 ms；真机多一个 320×240 的 3D 视口渲染。
+- 耗时（headless，3.4 m 全程）：内窥镜每帧 ≈ 0.75 ms（`last_step_usec`，大头是蒙皮约 400 个路线节点），整帧 ≈ 7.3 ms；真机多一个 320×240 的 3D 视口渲染。要更省：调大 `EndoscopePath.NODE_STEP`。
 
-### 12.3 加新的插入位置（阴道 / 口腔）
-1. `endoscope_sites.gd` 的 `SITES` 把 `enabled` 改成 true；在 `build_path()` 里加一个 `match` 分支：给 `EndoscopePath.build(site, organs, route, 节点下标表, 入口静止点, 入口世界点函数, 入口轴函数)`。
-   - 口腔：节点 = GutRoute 0 → 末尾正序（`oral_cavity` 起，咽 → 食管 → 胃 → 十二指肠 → 小肠 → 大肠…，可截到想停的位置）；入口 = 第一个节点外侧（唇前），轴 = 前两个节点方向。
-   - 阴道：GutRoute 里没有阴道 / 宫腔中心线，要新建一条路线数据（`OrganRig.vagina_canal()` 给出 opening / cervix / axis，可在 EndoscopePath 旁加一种「非 GutRoute」的点源），撑开改用阴道的 `dilate_*`（球杆那套）。
-2. `endoscope_mode._push_deform()` 按 site 选择撑开方式（目前 anus → `set_anus_insert` + 大肠 `scope_tube`；胃 / 小肠的 along 空间不同，`scope_tube` 只写给 `organ_kind == "colon"` 的材质，要扩展时在 `set_scope_state` 里按 `kind_at()` 写对应材质）。
-3. `_frame_camera()` / 环绕锚点目前按肛门算，新位置要换成各自入口。
-4. `v0472_endoscope_check` 照肛门那段补测试。
+### 12.3 关键常量（`endoscope_mode.gd` 顶部，都有注释）
+| 常量 | 值 | 说明 |
+|---|---|---|
+| `SPOT_ENERGY` | 0.2 | 同轴探头灯能量（t121u 从 0.35 调暗；配合 `PROBE_EXPOSURE` 0.6 画面曝光，肠壁仍隐约可见）。想更亮 / 更暗只改这一个 |
+| `HOLD_SPEED` / `HOLD_ACCEL` / `HOLD_ACCEL_T` / `MOVE_SPEED` | 0.08 / 0.75 / 4 s / 0.5 | 按住速度 = HOLD_SPEED × (1 + min(按住秒数, 4) × 0.75) |
+| `GATE_STOP` / `GATE_PUSH` / `GATE_BACK_K` / `GATE_CREEP` / `GATE_DECAY` | 6 mm / 12 cm / 0.45 / 6 mm / 0.25 /s | 关口阻力与蓄力 |
+| `GATE_LURCH` / `BURST_SPEED` / `POP_TIME` / `POP_GAIN` / `STRAIN_GAIN` / `SHAKE_*` / `FLASH_TIME` | 2.5 cm / 1.2 m/s / 0.35 s / +60% / +60% / 0.3 s, 1.2 mm / 1.3 s | 突破效果 |
+| `BEND_LEN` / `BEND_PUSH` | 8.5 cm / 0.35 | 弯曲部长度；弯满时挤压球再加 管腔半径 × 0.35 |
+| `MOUTH_DOWN` / `MOUTH_UP` / `MOUTH_SPEED` | 13 mm / 3 mm / 2.5 /s | 张嘴 |
+| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` / `SCOPE_SKIN_FRONT` | 12 mm / 45 mm / 3.5–8.5 cm / 0.2 | 体表鼓包（t121u 加强：原 7 mm / 32 mm / 3–7.5 cm） |
 
-### 12.4 已知限制 / 下一步
+### 12.4 关口 / 弯曲 / 张嘴 / 体表鼓包的实现要点
+- **关口**（`_update_gates`）：每帧找「当前深度 → 目标深度」之间第一个关口（`_blocking_gate`）；挡住时目标被压回 `关口 s - 方向 × (GATE_STOP - 蓄力 × GATE_CREEP)`，多出的推量 / `GATE_PUSH`（往回 × `GATE_BACK_K`）加进 `gate_charge`。满 1 → `_breakthrough`：`bursting` 期间用 `BURST_SPEED`、不再判关口；`pop_t` / `shake_t` / `flash_t` 倒计时，UI 读 `gate_charge`、`gate_label()`、`flash_text`、`flash_alpha()`。信号 `gate_breakthrough(label)`。`set_depth_now` 是瞬移，会清关口状态。
+- **弯曲部**（t123u，`_compute_bend`）：视线 = 尖端切线转 yaw / pitch；转角 θ、转轴 = 切线 × 视线。弯曲段起点 B = path(depth - BEND_LEN)、起始切线 T_b，末端切线 = T_b 绕同一轴转 θ；等曲率圆弧 − 直线 = 偏移 `delta(u)`（13 个采样），`tube_position_at(s)` = 路径位置 + 偏移。尖端（`tip_world()`）/ 先端部 / 摄像机 / 灯 / 挤压球中心 / 体表鼓包都用弯曲后的尖端；`tip_world_straight()` 是不弯的。挤压球半径 += 管腔半径 × `BEND_PUSH` × 弯曲比例（θ / 70°），所以弯得越多、那一侧肠壁撑得越开（球边缘 `smooth_push` 平滑衰减）。插入管体内段（路径上）不受弯曲影响。
+- **张嘴**（`_update_mouth` / `_apply_mouth`）：**角色骨架没有下颌骨，也没有任何 blendshape**。用面部唇骨（`C_Head_a` 的子骨骼，没有任何脚本 / 动画在写）：下唇 / 下巴 16 根（`MOUTH_LOWER`：C_Chin、*_Dlip*、*_Dlipin*、*_Dlipout*）pose position 往头部「下」方向挪 13 mm，上唇 11 根（`MOUTH_UPPER`）往上 3 mm；方向 = `C_Neck_a → C_Head_a`，按父骨骼 rest 基换到父空间，米按骨架缩放换算。只在张嘴时写，合上后写回 rest。牙齿 / 舌头（`PC0002_01_Mouth_0`）不动，是近似的张嘴，不是下颌转动。
+- **口腔插入从肛门穿出**：见 12.2 撑开；`OrganRig.anus_instant_radius()` 同样认 `anus_shaft_inward`（回缩弹簧照旧）。
+- **体表鼓包**（`_set_scope_skin`）：只投到躯干截面椭圆的**前半**（`SCOPE_SKIN_FRONT`，腹壁一侧），距离按尖端到体表点的直线距离淡出。直肠 / 乙状结肠（贴骶骨、离前腹壁 > 8.5 cm）不再在屁股 / 背上鼓；蓄力时 `skin_k` 最多 ×1.5、突破瞬间再 ×1.4。食管在胸椎前、离前胸壁远，基本不鼓。
+
+### 12.5 加新的插入位置（阴道）
+1. `endoscope_sites.gd` 的 `SITES` 把 `enabled` 改成 true；在 `build_path()` 里加 `match` 分支：`EndoscopePath.build(site, route, 节点下标表, 入口静止点, 入口世界点函数, 入口轴函数[, 出口静止点, 出口函数, 出口轴函数])`。
+   - 阴道：GutRoute 里没有阴道 / 宫腔中心线，要新建一条路线数据（`OrganRig.vagina_canal()` 给出 opening / cervix / axis，可在 EndoscopePath 旁加一种「非 GutRoute」的点源），撑开改用阴道的 `dilate_*`（球杆那套）；宫颈可以作为关口（在 `GATE_DEFS` 之外直接往 `path.gates` 加 `{id, label, s}`）。
+2. `endoscope_mode._push_deform()` 按 site 选择撑开方式。
+3. `_frame_camera()` 按 site 取入口取景。
+4. 在 `v0473_endoscope_route_check` 照 `_site_checks` 补测试。
+
+### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
-- 位置文字：路线里盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；路径终点是回盲瓣口附近，没有进到盲肠囊底 / 阑尾。
-- 体表鼓包用躯干截面椭圆近似体表，骨盆区（直肠 / 乙状结肠，截面数据到头被截断）位置较粗；鼓包只作用在皮肤着色器（不含外阴柔体 / 手术壁材质），手术创口打开时与内窥镜互斥。
-- 插入管体内段沿静止路线（只跟蒙皮，不跟蠕动 / 腹部拖拽位移），极端形变时可能和肠壁有几毫米偏差；没做肠袢被推着延展（真实肠镜的「结袢」）。
+- 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
+- 张嘴是唇骨平移近似（没有下颌骨 / blendshape），牙齿不动；插入管穿过牙齿之间时可能与牙齿网格有少量穿插。
+- 体表鼓包用躯干截面椭圆近似（骨盆以下截面数据截断），只作用在皮肤着色器（不含外阴柔体 / 手术壁材质）。
+- 插入管体内段沿静止路线（只跟蒙皮），远离尖端处约 1.5 cm 一个中心线点，小肠急弯处管子可能切角；没做肠袢被推着延展（结袢）。
+- 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
 - 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
-- 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里探头画面能正常读回（平均亮度约 0.66，粉色肠壁），着色器能编译。Mobile 渲染器本身没跑过。
-
+- 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。

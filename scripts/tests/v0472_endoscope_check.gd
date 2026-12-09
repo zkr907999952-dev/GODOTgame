@@ -75,7 +75,8 @@ func _run() -> void:
 	var sb: Dictionary = ui.get("site_buttons")
 	_ok(picker.visible, "pressing 内窥镜 opens the insertion-site picker")
 	_ok(sb.has("anus") and not (sb["anus"] as Button).disabled, "肛门 is selectable")
-	_ok(sb.has("vagina") and (sb["vagina"] as Button).disabled and sb.has("mouth") and (sb["mouth"] as Button).disabled, "阴道 / 口腔 shown but disabled (待开发)")
+	_ok(sb.has("vagina") and (sb["vagina"] as Button).disabled, "阴道 shown but disabled (待开发)")
+	_ok(sb.has("mouth") and not (sb["mouth"] as Button).disabled, "口腔 is selectable (t121u)")
 	_ok(not bool(em.call("is_active")), "picker alone does not start the endoscope")
 	# 路线显示：先打开透视 + 路线，进入后应隐藏
 	organs.call("set_gut_route_enabled", true)
@@ -104,7 +105,7 @@ func _run() -> void:
 	_ok(vf.visible and vf.position.x > 1280.0 * 0.5 and vf.position.y < 200.0, "probe window at upper right (%s)" % vf.position)
 	# 4) 滚轮（经玩家输入路径）单调前进
 	var L := float(em.call("path_length"))
-	_ok(L > 0.5 and L < 2.2, "path length anus → cecum %.2f m" % L)
+	_ok(L > 2.5 and L < 4.2, "path length anus → mouth exit %.2f m (t121u full route)" % L)
 	var prev := float(em.get("depth"))
 	var mono := true
 	for i in 12:
@@ -155,7 +156,7 @@ func _run() -> void:
 	_ok(absf(float(em.get("depth_goal")) - L) < 1e-5, "advance clamps at the route end")
 	em.call("set_depth_now", L + 1.0)
 	_ok(absf(float(em.get("depth")) - L) < 1e-5, "depth clamps at route end")
-	_ok(str(em.call("location_text")) == "盲肠", "location at the end = 盲肠 (%s)" % str(em.call("location_text")))
+	_ok(str(em.call("location_text")) == "体外", "location at the end = 体外 (out of the mouth) (%s)" % str(em.call("location_text")))
 	em.call("advance", -50.0)
 	em.call("set_depth_now", -1.0)
 	_ok(float(em.get("depth")) == 0.0 and float(em.get("depth_goal")) == 0.0, "retract clamps at the outside start")
@@ -180,7 +181,7 @@ func _run() -> void:
 			last_i = maxi(last_i, oi)
 		var lt := str(em.call("location_text"))
 		names[lt] = true
-		if lt != "盲肠" and not all_names.has(lt):
+		if not ["盲肠", "十二指肠", "胃", "食管", "咽喉", "口腔", "体外"].has(lt) and not all_names.has(lt):
 			label_ok = false
 		s += 0.02
 	_ok(seq_ok and last_i == order.size() - 1, "route order rectum → sigmoid → descending → transverse → ascending")
@@ -270,13 +271,14 @@ func _run() -> void:
 		var segn := str(em.call("current_segment"))
 		if segn == "transverse" or segn == "ascending" or segn == "descending":
 			front_bulge = maxf(front_bulge, float(inf.get("height", 0.0)))
-		print("v0472: info depth %.2f %s skin h %.4f dist %.3f" % [s, segn, float(inf.get("height", 0.0)), float(inf.get("dist", -1.0))])
+		if s < 0.9:
+			print("v0472: info depth %.2f %s skin h %.4f dist %.3f" % [s, segn, float(inf.get("height", 0.0)), float(inf.get("dist", -1.0))])
 		if float(inf.get("height", 0.0)) > best:
 			best = float(inf.get("height", 0.0))
 			best_d = s
 			best_info = inf
 		s += 0.05
-	_ok(best > 0.003 and best <= 0.0101, "skin bulge over the tip, a few mm high (max %.4f m at depth %.2f)" % [best, best_d])
+	_ok(best > 0.009 and best <= 0.0201, "skin bulge over the tip, ~1.2 cm high (t121u stronger) (max %.4f m at depth %.2f)" % [best, best_d])
 	_ok(front_bulge > 0.002, "bulge also shows over the abdomen for descending / transverse / ascending colon (%.4f)" % front_bulge)
 	em.call("set_depth_now", best_d)
 	await _frames(1)
