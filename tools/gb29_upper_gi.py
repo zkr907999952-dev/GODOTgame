@@ -229,6 +229,9 @@ def wall_tube(C, R, T, N, B, along, kind, curv, duo_bw=None):
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
     inner = np.array(inner)
     outw = ((pos - ctr) * nrm).sum(1)
+    # t111u：Godot 正面 = 从相机看顺时针，与上面右手叉积相反。法线（外层朝外 / 内层朝腔内）已按右手算好，
+    # 这里只反转绕序，使外层从外面看、内层从腔内看都是正面（否则全是背面：法线被翻转 + organ.gdshader 背面压暗 0.55）。
+    idx = idx[:, [0, 2, 1]]
     bad_o = ((inner == 0) & (outw < 0)).mean(); bad_i = ((inner == 1) & (outw > 0)).mean()
     tg = np.array(tg); tg = tg - nrm * (tg * nrm).sum(1, keepdims=True)
     tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
