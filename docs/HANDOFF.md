@@ -426,9 +426,16 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ### 12.10 入口提前撑开 / 内脏显示回归（t139u）
 - **入口提前撑开**：`endoscope_mode._pre_dilate_ball(ball_c, d, R)`——尖端离入口 `DILATE_PRE_FAR`（4 cm）→ `DILATE_PRE_NEAR`（1 cm）内，把「虚拟球心」放到让入口（s = 4 mm）开口半径 = R × smoothstep 从 0 涨到 R 的位置（R = HEAD_CLEAR，阴道 + `VAG_SHAFT_ROOM`）；尖端到入口之前保持满开；进入后 `DILATE_PRE_HOLD`（6 mm）内平滑交还真实球心。肛门（`set_anus_insert`）、阴道（`set_canal_dilate` + 外口 `SphereInserter`）、口腔插入从肛门穿出（体内一侧，d = −体内深度）都用它。后退时同一条曲线反过来，入口随之闭合；回缩弹簧（肛门 `_tick_anus`、阴道 `_tick_dilate_recoil`、`SphereInserter.tick`）负责柔化。v0478 检查：体外 6 cm 闭合（< 0.8 mm）、3 cm 渐开（0 < r < 管净空）、1 cm 已 ≥ `SHAFT_CLEAR`（肛门 + 阴道 + 外口），后退 10 cm 重新闭合。
-- **内脏显示（真机「内窥时内脏不显示」）**：f6c2eac（0.4.69）→ 0.4.70 逐项排查——脏器网格可见 / 材质非空 / 全部着色器 uniform 有限（含 scope_line / scope_sph / dilate）；CPU 复刻形变所有顶点有限、最大位移 ≤ 3 cm；GL 兼容与 Vulkan Mobile（lavapipe，见下）下腹部像素在透视开 / 关间明显不同，内窥前后 / 三条路线 / 宫腔推到底都一样；新旧版本渲染结果可比。**没有复现，没找到根因。** 已做防护：`OrganRig.set_scope_state` 忽略含 NaN / inf / > 1e3 的状态。真机需要的信息：机型 / GPU、进内窥前是否正常、探头小窗（手机默认 x 4–46%、y 30–85%）是否把腹部挡住。
+- **内脏显示（真机「内窥时内脏不显示」）**：f6c2eac（0.4.69）→ 0.4.70 逐项排查——脏器网格可见 / 材质非空 / 全部着色器 uniform 有限（含 scope_line / scope_sph / dilate）；CPU 复刻形变所有顶点有限、最大位移 ≤ 3 cm；GL 兼容与 Vulkan Mobile（lavapipe，见下）下腹部像素在透视开 / 关间明显不同，内窥前后 / 三条路线 / 宫腔推到底都一样；新旧版本渲染结果可比。**没有复现，没找到根因。** 已做防护：`OrganRig.set_scope_state` 忽略含 NaN / inf / > 1e7 的状态。真机需要的信息：机型 / GPU、进内窥前是否正常、探头小窗（手机默认 x 4–46%、y 30–85%）是否把腹部挡住。
 - **本机跑 Vulkan Mobile**：Debian 的 `mesa-vulkan-drivers` deb 解到用户目录（`dpkg -x`），改 `lvp_icd.json` 的 `library_path`，`VK_ICD_FILENAMES=…/lvp_icd.json xvfb-run -a godot --rendering-method mobile --rendering-driver vulkan …`（lavapipe，慢，一轮约 3 分钟；FP16 光照 NaN 复现不了）。
 - **测试**：`v0479_endoscope_organs_visible_check`（headless：可见性 / uniform 有限 / 形变有限且 ≤ 8 cm，三条路线 × 深度 × 视角 + 宫腔推到底 + 退出后；有显示设备时再渲染对比透视开 / 关：`xvfb-run -a godot --rendering-driver opengl3 --fixed-fps 60 --path . -s res://scripts/tests/v0479_endoscope_organs_visible_check.gd`）。
+
+### 12.11 真机进内窥镜后脏器整体消失（t140u，0.4.70）
+- **现象**（用户真机截图）：进内窥镜前内脏正常；进入后透视开时皮肤完全不透明、内脏不显示，切「内脏显示」什么都没有；探头小窗（乙状结肠 16 cm）里是房间。图中第二个角色是镜子倒影（不是分身）。本机（GL 兼容 + Vulkan Mobile/lavapipe，站立 / 三条路线 / 强制 mobile 分支）**都复现不了**，渲染与 0.4.69 一致。
+- **已排除**（有证据）：形变 NaN / 位移失控（CPU 复刻 + uniform 有限性）、弯曲计算、透视 / 显示内脏状态、网格 visible / layers、探头相机 cull_mask、探头 SubViewport、镜子相机（共享 World3D，cull_mask 不含脏器层之外的东西）、`OS.has_feature("mobile")` 的各分支（强制为 true 渲染结果不变）、着色器编译（GL / lavapipe）。
+- **头号嫌疑（没法在本机证实）**：进入内窥镜那一刻才第一次在场景里出现 `SpotLight3D`（原有灯：平行光 + 全向灯；唯一的聚光灯是窥器 CanalLight）。Mobile 渲染器按灯数 / 类型特化管线，脏器材质要现编一份带「聚光灯分支」的新管线；0.4.70 脏器片元着色器因小肠黏膜（t128u，+131 行）变大，真机驱动可能编不过这份管线 → 脏器不画；皮肤不被聚光灯照（灯只照 ORGAN_LIGHT_LAYER）所以管线没变，透视窗口后面空空如也 → 「皮肤不透明」。这条能同时解释「进内窥前正常 / 进内窥后脏器全没 / 透视和内脏显示都空 / 0.4.70 才出现」。
+- **缓解**：`EndoscopeMode.probe_light_omni`（`OS.has_feature("mobile")` 时为 true，或环境变量 `ROUCHANG_PROBE_LIGHT=omni` 在桌面强制）→ 探头灯用 `OmniLight3D`（`_lamp`，先端部前 6 mm，范围 0.14、能量 0.8、衰减 0.4，只照脏器层，不投影）；桌面仍是聚光灯。`probe_light()` 返回当前灯。画面几乎一样（探头小窗亮度 / 脏器外观）。真机上若还是没有脏器 → 嫌疑不成立，需要日志（`adb logcat | grep -i -E "godot|vulkan|pipeline"`）和机型 / GPU。
+- **测试**：v0479 加 `_light_check`（每条路线进入后：灯存在、种类与 `probe_light_omni` 一致、omni 模式下没有 SpotLight3D、只照脏器层 / 暗 / 无阴影、在尖端 2 cm 内、mobile 构建必须是 omni）；v0472 / v0473 的灯检查改走 `probe_light()`。v0472–v0479 各跑两遍（默认 + `ROUCHANG_PROBE_LIGHT=omni`）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
