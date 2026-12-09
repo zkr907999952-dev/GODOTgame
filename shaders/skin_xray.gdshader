@@ -12,7 +12,7 @@ void fragment() {
 	// ALPHA_SCISSOR 走裁切管线，Forward+ / Mobile 都能正确写深度。fragment 里不能用 return。
 	float hole = xray_hole(v_ab);
 	float bw = ball_wound(v_ab);
-	bool cut = fp_clipped(v_wp, CAMERA_VISIBLE_LAYERS) || hole > 0.07 || bw > 0.55;
+	bool cut = fp_clipped(v_wp, CAMERA_VISIBLE_LAYERS) || hole > 0.07 || bw > 0.55 || anus_hole_cut(v_ab);
 	ALPHA = cut ? 0.0 : 1.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	if (!cut) {

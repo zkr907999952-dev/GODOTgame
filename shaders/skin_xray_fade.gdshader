@@ -11,6 +11,7 @@ void fragment() {
 	if (fp_clipped(v_wp, CAMERA_VISIBLE_LAYERS)) discard;
 	float hole = xray_hole(v_ab);
 	if (hole < 0.012) discard;
+	if (anus_hole_cut(v_ab)) discard;
 	float f = smoothstep(0.012, 1.0, hole);
 	skin_surface(UV, true, ALBEDO, METALLIC, ROUGHNESS, SPECULAR, AO, NORMAL_MAP, NORMAL_MAP_DEPTH);
 	ALBEDO *= mix(1.0, 0.5, f);

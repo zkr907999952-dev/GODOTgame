@@ -243,6 +243,25 @@ void vertex() {
 	v_wound = wound_tint_on > 0.5 ? clamp(1.0 - COLOR.g, 0.0, 1.0) : 0.0;
 }
 
+// t144u：肛门口「黏连」。躯干皮肤网格在肛门处是封闭的（没有开口，只有一圈褶皱顶点），撑开时所有顶点被径向推到 ≥ 目标半径
+// （anus_dilate_offset / smooth_push），但跨过中心的三角形仍然连着对侧顶点，变成一张盖住开口的膜 → 看不见直肠。
+// 被推开后的真实皮肤顶点都在 ≥ 目标半径处，开口里（< 0.7 × 目标半径）的片元只可能来自这些跨口三角形 → 裁掉（走 ALPHA_SCISSOR）。
+// p = 变形后的 ab 位置（v_ab）。返回 true = 在开口里。
+bool anus_hole_cut(vec3 p) {
+	if (anus_p.x <= 0.001 && anus_p.z <= 1e-5) return false;
+	vec3 ax = anus_d.xyz;
+	float al = length(ax);
+	if (al < 1e-5) return false;
+	ax /= al;
+	vec3 v = p - anus_o.xyz;
+	float s = dot(v, ax);
+	if (s < -0.004 || s > anus_p.w) return false;
+	float T = anus_target_radius(s);
+	if (!(T > 0.0015) || T > 0.05) return false;
+	float pr = length(v - ax * s);
+	return pr < T * 0.7;
+}
+
 void skin_surface(vec2 uv, bool front, inout vec3 albedo, inout float metal, inout float rough,
 		inout float spec, inout float ao, inout vec3 nmap, inout float nmap_depth) {
 	vec4 a = texture(albedo_tex, uv) * albedo_color;

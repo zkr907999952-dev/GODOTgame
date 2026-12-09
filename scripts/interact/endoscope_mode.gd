@@ -33,6 +33,10 @@ const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤
 const DILATE_PRE_FAR := 0.04      # t139u：入口提前撑开——尖端离入口 4 cm 时开始、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
 const DILATE_PRE_NEAR := 0.01
 const DILATE_PRE_HOLD := 0.006    # 尖端进入入口后 6 mm 内由「虚拟球」交棒给真实的先端部球
+## t144u（用户：肛门撑开过度）：肛门口单独的撑开半径——先端部 4.5 mm + 2 mm、插入管 3.9 mm + 1.6 mm（原来用 HEAD_CLEAR 9 / SHAFT_CLEAR 7 mm，开口直径 18 mm 太大）。
+## 直肠里面仍由 scope_tube（SHAFT_CLEAR）撑开，只有肛门环本身变小。
+const ANUS_HEAD_R := 0.0065
+const ANUS_SHAFT_R := 0.0055
 const CERV_LINE_R := 0.0052   # t132u：宫颈管段插入管折线半径（TUBE_R + 1.3 mm，宫颈壁薄不过度撑开）
 const TIP_R_REF := 0.0065        # 先端部面板（镜头 / 导光窗 / 钳道）原尺寸对应的半径，按 TIP_R 等比缩放
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
@@ -1053,17 +1057,17 @@ func _push_deform(tip: Vector3) -> void:
 	if o.has_method("set_anus_insert"):
 		if site == "anus":
 			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
-			var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, HEAD_CLEAR)
+			var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, ANUS_HEAD_R)
 			var mixv := 1.0 if d_in > -DILATE_PRE_FAR - 0.01 else 0.0
-			o.call("set_anus_insert", ball_c, HEAD_CLEAR, shaft_r, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
+			o.call("set_anus_insert", ball_c, ANUS_HEAD_R, ANUS_SHAFT_R, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
 		elif path.has_exit():
 			# 口腔插入：探头从肛门穿出。球心在尖端「体内一侧」TIP_R，杆在球的体内一侧（着色器负杆半径）
 			var in_d := path.exit_s - depth          # 尖端离肛门口的体内深度（<0 = 已穿出）
-			var ball_c := _pre_dilate_ball(in_d + TIP_R, -in_d, HEAD_CLEAR)   # t139u：从体内一侧接近肛门时同样提前撑开
+			var ball_c := _pre_dilate_ball(in_d + TIP_R, -in_d, ANUS_HEAD_R)   # t139u：从体内一侧接近肛门时同样提前撑开
 			var want := 1.0 if in_d < 0.10 else 0.0
 			_anus_exit_mix = want
 			if want > 0.0:
-				o.call("set_anus_insert", ball_c, HEAD_CLEAR, shaft_r, 1.0, true)
+				o.call("set_anus_insert", ball_c, ANUS_HEAD_R, ANUS_SHAFT_R, 1.0, true)
 			elif o.has_method("clear_anus_insert") and float(o.get("anus_mix")) > 0.0:
 				o.call("clear_anus_insert")
 	if not o.has_method("set_scope_state"):

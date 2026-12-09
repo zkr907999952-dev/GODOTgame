@@ -89,7 +89,7 @@ func _gut() -> void:
 	await _frames(3)
 	var p = em.get("path")
 	# t139u：入口提前撑开——尖端还在体外 1 cm 时开口已 ≥ 管净空；3 cm 外时在渐开；6 cm 外仍闭合；退出后平滑闭合
-	var sc := float(em.get("SHAFT_CLEAR"))
+	var sc := float(em.get("ANUS_SHAFT_R"))   # t144u：肛门环单独的（更小的）撑开半径
 	var prev := -1.0
 	for dd in [-0.06, -0.03, -0.01]:
 		em.call("set_depth_now", p.entry_s + dd)
@@ -111,7 +111,9 @@ func _gut() -> void:
 	em.call("set_depth_now", p.entry_s + 0.004)
 	await _frames(12)
 	var r_open := float(organs.call("anus_open_radius"))
-	_ok(r_open >= float(em.get("SHAFT_CLEAR")) * 0.95, "anus opening dilates around the probe head (open r %.4f)" % r_open)
+	_ok(r_open >= float(em.get("ANUS_SHAFT_R")) * 0.95, "anus opening dilates around the probe head (open r %.4f)" % r_open)
+	# t144u：不过度撑开——肛门口最多先端部 + 2 mm（≤ ANUS_HEAD_R + 0.5 mm 回弹），且仍 ≥ 先端部 + 1 mm
+	_ok(r_open <= float(em.get("ANUS_HEAD_R")) + 0.0005 and r_open >= float(em.get("TIP_R")) + 0.001, "anus opening not over-dilated (open r %.4f ≤ %.4f)" % [r_open, float(em.get("ANUS_HEAD_R")) + 0.0005])
 	em.call("set_view_control", true)
 	for dd in [0.12, 0.45, 1.3]:
 		for yp in [Vector2(0, 0), Vector2(60, 0), Vector2(-60, 0), Vector2(0, 50), Vector2(0, -50)]:

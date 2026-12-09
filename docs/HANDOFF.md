@@ -446,6 +446,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **缓解**：`EndoscopeMode.probe_light_omni`（`OS.has_feature("mobile")` 时为 true，或环境变量 `ROUCHANG_PROBE_LIGHT=omni` 在桌面强制）→ 探头灯用 `OmniLight3D`（`_lamp`，先端部前 6 mm，范围 0.14、能量 0.8、衰减 0.4，只照脏器层，不投影）；桌面仍是聚光灯。`probe_light()` 返回当前灯。画面几乎一样（探头小窗亮度 / 脏器外观）。真机上若还是没有脏器 → 嫌疑不成立，需要日志（`adb logcat | grep -i -E "godot|vulkan|pipeline"`）和机型 / GPU。
 - **测试**：v0479 加 `_light_check`（每条路线进入后：灯存在、种类与 `probe_light_omni` 一致、omni 模式下没有 SpotLight3D、只照脏器层 / 暗 / 无阴影、在尖端 2 cm 内、mobile 构建必须是 omni）；v0472 / v0473 的灯检查改走 `probe_light()`。v0472–v0479 各跑两遍（默认 + `ROUCHANG_PROBE_LIGHT=omni`）。
 
+### 12.12 t144u：肛门口 / 入口张开 / 速度 / 宫腔深度 / 关口破面
+- **肛门口「黏连」根因**：躯干皮肤网格（PurpleDress）在肛门处是**封闭的**（肛门 3 cm 内 0 条边界边，只有一圈褶皱顶点；直肠网格 Tjocktarm 末端倒是开口的）。`anus_dilate_offset` 把皮肤顶点径向推到 ≥ 目标半径，但跨过中心的三角形仍连着对侧顶点 → 一张膜横在开口上，看不见直肠（v0486 用 CPU 复刻测到 29 个跨口命中）。**修法**：`skin_common.gdshaderinc` `anus_hole_cut(v_ab)`——开口窗口内（s ∈ [−4 mm, 管长]）、半径 < 0.7 × `anus_target_radius(s)` 的皮肤片元裁掉（`skin_xray` 走原有 ALPHA_SCISSOR 的 cut、`skin_xray_fade` discard）。被推开后的真实皮肤顶点都 ≥ 目标半径，所以只裁跨口三角形，开口外不会出洞。没改模型拓扑（皮肤是蒙皮导入网格，切洞会牵动权重 / UV / 其它系统）。
+- **肛门撑开过度**：肛门环单独用 `ANUS_HEAD_R` 6.5 mm / `ANUS_SHAFT_R` 5.5 mm（原来 HEAD_CLEAR 9 / SHAFT_CLEAR 7 → 开口直径 18 mm）。直肠内仍由 scope_tube（SHAFT_CLEAR）撑开。v0478 / v0486 检查：1 cm 外已 ≥ ANUS_SHAFT_R；插入时开口 ≤ ANUS_HEAD_R + 0.5 mm 且 ≥ 先端部 + 1 mm。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
