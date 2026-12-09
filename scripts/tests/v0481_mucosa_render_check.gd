@@ -5,7 +5,7 @@ extends "res://scripts/tests/v0468_check.gd"
 ##   1) 像素全部有限、腔内没有纯黑洞（Mobile FP16 NaN 方块的症状）：中心区亮度最小值 > 0.012；
 ##   2) 黏膜开时亮度方差明显大于关（皱襞 + 微细节真的在起作用）：std_on > 1.25 × std_off；
 ##   3) 颜色是粉橙（R > G > B），且 R 均值不比关时暗太多（亮度别掉到看不见：mean_on ≥ 0.5 × mean_off）。
-##   xvfb-run -a godot --path . --rendering-driver opengl3 -s res://scripts/tests/v0481_mucosa_render_check.gd
+##   xvfb-run -a godot --path . --rendering-driver opengl3 -s res://scripts/tests/v0481_mucosa_render_check.gd   （V0481_SPOT=1 换成聚光灯；Vulkan Mobile 见 HANDOFF §12.10 的 lavapipe 做法）
 const Params := preload("res://scripts/organs/gut_mucosa_params.gd")
 
 
@@ -123,13 +123,25 @@ func _run() -> void:
 		cam.far = 0.4
 		vp.add_child(cam)
 		cam.look_at_from_position(p0, p0 + fwd, Vector3.UP if absf(fwd.y) < 0.95 else Vector3.RIGHT)
-		var lamp := OmniLight3D.new()
-		lamp.omni_range = 0.08
-		lamp.light_energy = 0.12
-		lamp.omni_attenuation = 0.5
+		var lamp: Light3D
+		if OS.get_environment("V0481_SPOT") == "1":
+			# 可选：聚光灯变体也走一遍（桌面探头灯 = 聚光灯；真机上聚光灯首次出现就是 0.4.70 脏器消失的触发条件）
+			var sp := SpotLight3D.new()
+			sp.spot_range = 0.08
+			sp.spot_angle = 70.0
+			sp.light_energy = 0.12
+			lamp = sp
+		else:
+			var om := OmniLight3D.new()
+			om.omni_range = 0.08
+			om.omni_attenuation = 0.5
+			om.light_energy = 0.12
+			lamp = om
 		lamp.shadow_enabled = false
 		vp.add_child(lamp)
 		lamp.global_position = p0 + fwd * 0.004
+		if lamp is SpotLight3D:
+			lamp.look_at(p0 + fwd * 0.05, Vector3.UP if absf(fwd.y) < 0.95 else Vector3.RIGHT)
 		var res := {}
 		for mode in ["on", "off"]:
 			var mat := ShaderMaterial.new()
