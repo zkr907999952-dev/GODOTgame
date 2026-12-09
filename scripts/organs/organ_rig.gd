@@ -6208,22 +6208,15 @@ func set_si_mode(mode: String, clear_pulls: bool = true) -> void:
 	_tick_gut_route()
 
 
-## t128u：小肠腔内黏膜（皱襞 / 绒毛 / 粉橙湿润，shaders/gut_mucosa.gdshaderinc）。只写给小肠材质（大肠 / 胃 / 食管 / 其它器官默认 mucosa_on = 0）；
-## 真实小肠网格每圈有 UV.x → 皱襞 + 绒毛；经典小肠网格的 UV 是贴图图集 → 只出皱襞（mucosa_villi = 0）。
-const SI_MUCOSA_LEN_REAL := 1862.0
-const SI_MUCOSA_LEN_CLASSIC := 1720.0
+## t128u / t144u：消化道腔内黏膜（shaders/gut_mucosa.gdshaderinc；参数表 = scripts/organs/gut_mucosa_params.gd）。
+## 小肠按真实 / 经典布局写（经典网格 UV 是贴图图集 → 只出皱襞）；大肠 / 胃 / 食管在建网格时写一次；其它器官 mucosa_on 保持 0。
+const GutMucosaParams := preload("res://scripts/organs/gut_mucosa_params.gd")
 
 
 func _apply_si_mucosa() -> void:
 	if _si_mi == null or not is_instance_valid(_si_mi):
 		return
-	var mat := _si_mi.material_override as ShaderMaterial
-	if mat == null:
-		return
-	var classic := si_mode == SI_MODE_CLASSIC
-	mat.set_shader_parameter("mucosa_on", 1.0)
-	mat.set_shader_parameter("mucosa_villi", 0.0 if classic else 1.0)
-	mat.set_shader_parameter("mucosa_len", SI_MUCOSA_LEN_CLASSIC if classic else SI_MUCOSA_LEN_REAL)
+	GutMucosaParams.apply(_si_mi.material_override as ShaderMaterial, "small_intestine", si_mode == SI_MODE_CLASSIC)
 
 
 func _route_dict_for_si_mode() -> Dictionary:
@@ -8427,6 +8420,8 @@ func _build_organs() -> bool:
 			if _si_mesh_realistic == null:
 				_si_mesh_realistic = e["mesh"]
 			_apply_si_mucosa()
+		elif kind in GutMucosaParams.KINDS:
+			GutMucosaParams.apply(mat, kind)
 		if kind == "uterus" or kind == "tube":
 			mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
 		# 0.4.36：附件刚体随宫体；阴道顶端拉伸只给阴道。

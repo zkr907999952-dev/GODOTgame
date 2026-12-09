@@ -201,13 +201,14 @@ void fragment() {
 		float veins = smoothstep(0.90, 0.995, 1.0 - min(v1, min(v2, v3)));
 		c = mix(c, c * vec3(0.78, 0.48, 0.50), veins * clamp(vessel_amp, 0.0, 1.0));
 	}
-	// t128u：小肠腔内（背面）= 粉橙湿润黏膜 + 环形皱襞 + 绒毛；外表面（正面）和其它器官不走这里。
-	bool mu_on = mucosa_on > 0.5 && !FRONT_FACING && is_gut;
+	// t128u / t144u：消化道腔内一侧（小肠 / 大肠 = 背面；胃 / 食管 = UV.x ≥ 50 的内层）= 粉橙湿润黏膜 + 皱襞 + 微细节 + 黏液膜；外表面和其它器官不走这里。
+	bool mu_on = mucosa_on > 0.5 && is_gut && (mucosa_mode > 0.5 ? UV.x > 50.0 : !FRONT_FACING);
 	float mu_rough = 0.0;
 	float mu_spec = 0.0;
+	float mu_film = 0.0;
 	if (mu_on) {
 		vec3 mu_c;
-		gut_mucosa(v_alg, UV.x, VERTEX, NORMAL, mu_c, mu_rough, mu_spec);
+		gut_mucosa(v_alg, UV.x, VERTEX, NORMAL, mu_c, mu_rough, mu_spec, mu_film);
 		c = mu_c * hurt_k;
 	} else if (!FRONT_FACING) {
 		c *= 0.55;
@@ -234,8 +235,8 @@ void fragment() {
 	float fres = pow(1.0 - ndv, 3.0);
 	EMISSION = c * (fres * 0.06 + wet * 0.035);
 	if (mu_on) {
-		// 绒毛绒面：掠射角处的柔和粉色边缘光
-		EMISSION += c * pow(1.0 - ndv, 2.0) * 0.10;
+		// 绒毛绒面 + 次表面透光感：掠射角处的柔和暖粉边缘光；黏液膜处略多一点自发光（湿亮）
+		EMISSION += c * vec3(1.0, 0.62, 0.55) * (pow(1.0 - ndv, 2.0) * 0.12 + mu_film * 0.03);
 	}
 	// 底板自发光：即使光照路径在真机上算出 0/NaN，肠管/脏器也不会落到 RGB(0,0,0)。
 	EMISSION = max(EMISSION, c * 0.03);

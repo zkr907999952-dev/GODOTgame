@@ -5,15 +5,17 @@ extends "res://scripts/tests/v0468_check.gd"
 ##      include 里没有 light() / 顶点函数（光照仍是 organ.gdshader 全精度带保护的 light()，v0465 / v0471），不改 VERTEX（内窥镜撑开 scope_tube 不受影响）；
 ##      着色器能解析：uniform 列表里有全部 mucosa / fold / villi 参数；
 ##   2) 参数合理：皱襞间距 5–8 mm 由密到疏、高度由高到低、比例由满到减、粉橙色；
-##   3) 材质：只有小肠材质 mucosa_on = 1（大肠 / 胃 / 食管 / 子宫 / 膀胱 / 输卵管 / 卵巢 / 阴道等全是 0 或未设置）；
-##      真实小肠：绒毛开、长度 = 路线长度（±2%）；切到经典小肠：绒毛关、长度 = 经典路线长度，仍只有小肠；切回真实后恢复；
+##   3) 材质（t144u 起）：小肠 / 大肠 / 胃 / 食管材质 mucosa_on = 1，子宫 / 膀胱 / 输卵管 / 卵巢 / 阴道等全是 0 或未设置；
+##      真实小肠：微细节开、长度 = 路线长度（±2%）；切到经典小肠：微细节关（只出皱襞）、长度 = 经典路线长度；切回真实后恢复；
 ##   4) 网格坐标假设：真实小肠 UV.x 0..1、UV.y × 40.08 mm ≈ 路线长度（皱襞间距按这个毫米数算）；
 ##   5) 有画面时（非 headless）：organ.gdshader 在真实渲染器下带着黏膜分支实例化 / 渲染数帧不报错。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0477_si_mucosa_check.gd
 ##   xvfb-run -a godot --path . --rendering-driver opengl3 -s res://scripts/tests/v0477_si_mucosa_check.gd
 
-const UNIFORMS := ["mucosa_on", "mucosa_villi", "mucosa_len", "mucosa_circ", "fold_period", "fold_height", "fold_cover",
-		"fold_strength", "villi_cell", "villi_height", "mucosa_color", "mucosa_wet"]
+const UNIFORMS := ["mucosa_on", "mucosa_mode", "mucosa_axis", "mucosa_len", "mucosa_circ", "mucosa_uscale", "mucosa_tile", "mucosa_micro",
+		"fold_period", "fold_height", "fold_cover", "fold_strength", "mucosa_color", "mucosa_wet", "mucosa_film", "mucosa_tex"]
+## t144u：全消化道都有黏膜（小肠 / 大肠 / 胃 / 食管）；其它器官仍然没有
+const GUT_KINDS := ["small_intestine", "colon", "stomach", "esophagus"]
 
 
 func _route_len(path: String) -> float:
@@ -46,10 +48,10 @@ func _run() -> void:
 	var org_src := FileAccess.get_file_as_string("res://shaders/organ.gdshader")
 	var inc_src := FileAccess.get_file_as_string("res://shaders/gut_mucosa.gdshaderinc")
 	_ok(org_src.find("gut_mucosa.gdshaderinc") >= 0, "organ.gdshader includes gut_mucosa.gdshaderinc")
-	_ok(org_src.find("mucosa_on > 0.5 && !FRONT_FACING && is_gut") >= 0, "mucosa branch only for mucosa_on, back faces (lumen side) and gut meshes")
+	_ok(org_src.find("mucosa_on > 0.5 && is_gut && (mucosa_mode > 0.5 ? UV.x > 50.0 : !FRONT_FACING)") >= 0, "mucosa branch only for mucosa_on, gut meshes and the lumen side (back faces / UV.x >= 50 inner layer)")
 	_ok(org_src.find("void light()") >= 0 and org_src.find("h2 > 1e-6") >= 0, "organ.gdshader keeps its guarded full-precision light()")
 	_ok(inc_src.find("void light()") < 0 and inc_src.find("void vertex()") < 0 and inc_src.find("VERTEX =") < 0, "include has no light() / vertex() / VERTEX write (wall deformation untouched)")
-	_ok(inc_src.find("fwidth") >= 0 and inc_src.find("sin(") >= 0 and inc_src.find("texture(") < 0, "procedural only (no texture fetch), villi fade with fwidth")
+	_ok(inc_src.find("sin(") >= 0 and inc_src.find("texture(mucosa_tex") >= 0, "folds are procedural, micro detail comes from the baked mucosa_tex")
 	var users := 0
 	var dir := DirAccess.open("res://shaders")
 	for f in dir.get_files():
@@ -93,23 +95,23 @@ func _run() -> void:
 	await _frames(2)
 	org.call("set_si_mode", "realistic")
 	await _frames(3)
-	var n_si := 0
-	var n_other_on := 0
-	var kinds := {}
+	var on_kinds := {}
+	var off_bad: Array = []
 	var si: MeshInstance3D = null
+	var kinds := {}
 	for m in org.organ_meshes:
 		var kd := str(m.get_meta("organ_kind", ""))
 		kinds[kd] = true
 		var on := _mucosa_of(m)
 		if kd == "small_intestine":
-			n_si += 1
 			si = m
-			_ok(on > 0.5, "small intestine material has mucosa_on")
+		if GUT_KINDS.has(kd):
+			_ok(on > 0.5, "%s material has mucosa_on" % kd)
+			on_kinds[kd] = int(on_kinds.get(kd, 0)) + 1
 		elif on > 0.5:
-			n_other_on += 1
-			push_error("v0477: mucosa on for kind " + kd)
-	_ok(n_si == 1 and n_other_on == 0, "mucosa only on the small intestine (si=%d, others on=%d, kinds=%s)" % [n_si, n_other_on, str(kinds.keys())])
-	_ok(kinds.has("colon") and kinds.has("stomach") and kinds.has("esophagus"), "colon / stomach / esophagus exist and are not mucosa")
+			off_bad.append(kd)
+	_ok(off_bad.is_empty(), "no mucosa on non-digestive organs (uterus / bladder / tube / ovary / vagina / other): %s" % str(off_bad))
+	_ok(on_kinds.size() == GUT_KINDS.size(), "mucosa on every digestive kind (%s)" % str(on_kinds))
 	if si == null:
 		_finish()
 		return
@@ -117,7 +119,7 @@ func _run() -> void:
 	var len_real := _route_len("res://assets/organs/gut_route.json")
 	var len_cl := _route_len("res://assets/organs/gut_route_si_classic.json")
 	var ml := float(mat.get_shader_parameter("mucosa_len"))
-	_ok(float(mat.get_shader_parameter("mucosa_villi")) > 0.5, "real small intestine: villi on")
+	_ok(float(mat.get_shader_parameter("mucosa_micro")) > 0.3, "real small intestine: villi micro detail on")
 	_ok(absf(ml - len_real) / len_real < 0.02, "real mucosa_len %.0f mm ≈ route %.0f mm (±2%%)" % [ml, len_real])
 	org.call("set_si_mode", "classic")
 	await _frames(3)
@@ -126,14 +128,17 @@ func _run() -> void:
 	for m in org.organ_meshes:
 		if _mucosa_of(m) > 0.5:
 			n_on += 1
-	_ok(n_on == 1 and _mucosa_of(si) > 0.5, "classic layout: still only the small intestine has mucosa (%d)" % n_on)
-	_ok(float(mat.get_shader_parameter("mucosa_villi")) < 0.5, "classic small intestine: folds only (its UV is a texture atlas)")
+	var n_expect := 0
+	for k in on_kinds:
+		n_expect += int(on_kinds[k])
+	_ok(n_on == n_expect and _mucosa_of(si) > 0.5, "classic layout: same set of mucosa meshes (%d)" % n_on)
+	_ok(absf(float(mat.get_shader_parameter("mucosa_micro"))) < 0.01, "classic small intestine: folds only (its UV is a texture atlas)")
 	ml = float(mat.get_shader_parameter("mucosa_len"))
 	_ok(absf(ml - len_cl) / len_cl < 0.02, "classic mucosa_len %.0f mm ≈ route %.0f mm (±2%%)" % [ml, len_cl])
 	org.call("set_si_mode", "realistic")
 	await _frames(3)
 	mat = si.material_override as ShaderMaterial
-	_ok(float(mat.get_shader_parameter("mucosa_villi")) > 0.5 and absf(float(mat.get_shader_parameter("mucosa_len")) - len_real) / len_real < 0.02, "back to the real layout: parameters restored")
+	_ok(float(mat.get_shader_parameter("mucosa_micro")) > 0.3 and absf(float(mat.get_shader_parameter("mucosa_len")) - len_real) / len_real < 0.02, "back to the real layout: parameters restored")
 
 	# 4) 网格坐标
 	var a: Array = _mesh_arrays(si)
@@ -157,7 +162,7 @@ func _run() -> void:
 		sm.shader = sh
 		sm.set_shader_parameter("is_gut", true)
 		sm.set_shader_parameter("mucosa_on", 1.0)
-		sm.set_shader_parameter("mucosa_villi", 1.0)
+		sm.set_shader_parameter("mucosa_tex", load("res://assets/organs/mucosa_micro.png"))
 		var cm := CylinderMesh.new()
 		cm.top_radius = 0.006
 		cm.bottom_radius = 0.006
