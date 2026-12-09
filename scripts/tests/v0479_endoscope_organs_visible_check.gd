@@ -222,7 +222,7 @@ func _run() -> void:
 			await _frames(6)
 			_state_check("vagina cavity pushed deep", true)
 			await _render_check("vagina cavity pushed deep")
-		em.call("exit")
+		em.call("force_off")
 		await _frames(20)
 		_state_check("after %s exit" % site, false)
 	await _render_check("after exit")

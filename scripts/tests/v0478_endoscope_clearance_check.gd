@@ -151,7 +151,7 @@ func _gut() -> void:
 			"colon flank tip (x %.3f / half-width %.3f): bulge projected onto the front (centre x %.3f, normal z %.2f, front weight %.2f, h %.4f)" % [t2.x, pr.x, c_ab.x, n_ab.z, fw, float(si["height"])])
 	else:
 		_ok(true, "colon flank tip: no bulge")
-	em.call("exit")
+	em.call("force_off")
 	await _frames(20)
 
 
@@ -255,5 +255,5 @@ func _vagina() -> void:
 		em.call("hold", 0)
 		em.call("set_depth_now", cl + 0.004)
 		await _frames(6)
-	em.call("exit")
+	em.call("force_off")
 	await _frames(10)

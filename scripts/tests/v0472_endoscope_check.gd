@@ -64,9 +64,12 @@ func _run() -> void:
 	var vb: Button = hud.get("_btn_vagina_enter")
 	var eb: Button = ui.get("btn_enter")
 	_ok(vb.visible and eb.visible, "阴道互动 and 内窥镜 buttons visible in observe view (vagina=%s endo=%s)" % [vb.visible, eb.visible])
-	var vr := Rect2(vb.position, Vector2(maxf(vb.size.x, vb.custom_minimum_size.x), maxf(vb.size.y, vb.custom_minimum_size.y)))
-	_ok(absf(eb.position.y - vb.position.y) < 1.0 and eb.position.x >= vr.end.x and eb.position.x - vr.end.x < 20.0,
-		"内窥镜 button sits right next to 阴道互动 (vagina end x=%.0f, endo x=%.0f)" % [vr.end.x, eb.position.x])
+	# t147u：入口常驻「透视」左边
+	var xb: Control = hud.get("_btn_xray")
+	var xrr := xb.get_global_rect()
+	var ebr := Rect2(eb.position, eb.size)
+	_ok(absf(ebr.position.y - xrr.position.y) < 1.0 and ebr.end.x <= xrr.position.x and xrr.position.x - ebr.end.x < 20.0,
+		"内窥镜 button sits right next to 透视 (xray x=%.0f, endo end x=%.0f)" % [xrr.position.x, ebr.end.x])
 	_ok(eb.text == "内窥镜", "button text 内窥镜")
 	# 2) 选择插入位置
 	eb.emit_signal("pressed")
@@ -328,8 +331,17 @@ func _run() -> void:
 	_ok(eb.visible and eb.text == "退出内窥镜", "button becomes 退出内窥镜")
 	_ok(not vb.visible, "阴道互动 hidden during endoscope")
 	eb.emit_signal("pressed")
-	await _frames(60)
-	_ok(not bool(em.call("is_active")), "exit")
+	await _frames(10)
+	# t147u：镜子在体内 → 退出模式只是「保持」，取出后才关机
+	_ok(not bool(em.call("is_active")) and bool(em.call("is_inserted")) and bool(em.get("held")), "exit keeps the scope inserted (held)")
+	_ok(not bool(player.call("is_body_mode_held")), "held: standing hold released (character free)")
+	em.call("extract")
+	for i in 60 * 20:
+		if not bool(em.call("is_powered")):
+			break
+		await process_frame
+	await _frames(5)
+	_ok(not bool(em.call("is_active")) and not bool(em.call("is_powered")), "extract → scope off")
 	_ok(float(organs.get("anus_mix")) == 0.0 and float(organs.call("anus_open_radius")) < 0.002, "anus closes (open r %.4f)" % float(organs.call("anus_open_radius")))
 	var u2: Array = organs.call("scope_state_uniforms")
 	_ok((u2[0] as Vector4) == Vector4.ZERO and (u2[1] as Vector4) == Vector4.ZERO, "scope uniforms cleared")

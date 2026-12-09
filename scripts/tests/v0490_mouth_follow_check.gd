@@ -157,7 +157,7 @@ func _run() -> void:
 	# 退出内窥镜：回到原位
 	em.call("set_depth_now", float(path.get("entry_s")) + 0.03)
 	await _frames(40)
-	em.call("exit")
+	em.call("force_off")
 	await _frames(3)
 	var after := _skinned(mouth_mi)
 	dmax = 0.0

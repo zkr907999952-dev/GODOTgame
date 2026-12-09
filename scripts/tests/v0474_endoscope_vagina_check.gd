@@ -262,7 +262,7 @@ func _scope_checks() -> void:
 	em.call("set_depth_now", 0.0)
 	await _frames(10)
 	_ok(str(em.call("location_text")) == "体外", "retracted back outside")
-	em.call("exit")
+	em.call("force_off")
 	await _frames(40)
 	var um := _rigid_mat("uterus")
 	var line: PackedVector4Array = um.get_shader_parameter("scope_line") if um else PackedVector4Array()

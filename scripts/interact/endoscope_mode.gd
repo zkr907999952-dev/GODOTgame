@@ -187,6 +187,7 @@ var extracting := false
 var fullscreen := false          # 由 endoscope_ui 设置（全屏观察）
 var _owns_camera := false        # 进入时角色是否处于「观察站立 / 检查床」：只有这时内窥镜接管环绕锚点 / 播放模式
 var _since_rotate := 0.0
+var recentering := false          # 自回正进行中（退出视角控制 / 全屏停手 / 退出模式 / 取出时触发；开始拖动即停）
 var _feed_frame := 0
 ## 预留（t148u）：将来内窥镜挂在角色身上的移动设备上，尾段末端接到这个节点（set_tail_anchor）。null = 自由尾段。
 var tail_anchor: Node3D = null
@@ -386,6 +387,7 @@ func toggle_view_control() -> void:
 		return
 	view_control = not view_control
 	_rotating = false
+	recentering = not view_control   # t147u：退出视角控制 → 慢慢回正
 	view_control_changed.emit(view_control)
 
 
@@ -595,6 +597,7 @@ func begin_rotate(_screen: Vector2) -> bool:
 	if not active or not view_control:
 		return false
 	_rotating = true
+	recentering = false
 	return true
 
 
@@ -608,7 +611,10 @@ func rotate_by_pixels(rel: Vector2) -> void:
 
 
 func end_rotate() -> void:
+	if _rotating and fullscreen:
+		recentering = true           # t150u：全屏里停手 RECENTER_DELAY 秒后回正
 	_rotating = false
+	_since_rotate = 0.0
 
 
 func is_rotating() -> bool:
@@ -1670,6 +1676,7 @@ func _detach() -> void:
 	_rotating = false
 	view_control = false
 	fullscreen = false
+	recentering = true
 	_release_player()
 	mode_changed.emit(false)
 	view_control_changed.emit(false)
@@ -1709,6 +1716,7 @@ func extract() -> bool:
 		view_control = false
 		_rotating = false
 		view_control_changed.emit(false)
+	recentering = true
 	depth_goal = 0.0
 	return true
 
@@ -1756,6 +1764,7 @@ func begin_free_rotate() -> bool:
 	if not active:
 		return false
 	_rotating = true
+	recentering = false
 	_since_rotate = 0.0
 	return true
 
@@ -1766,10 +1775,10 @@ func _recenter(delta: float) -> void:
 		_since_rotate = 0.0
 		return
 	_since_rotate += delta
-	var go := (not view_control and not fullscreen) or (fullscreen and _since_rotate >= RECENTER_DELAY)
-	if not go:
+	if not recentering or (fullscreen and _since_rotate < RECENTER_DELAY) or (view_control and not fullscreen):
 		return
 	if yaw == 0.0 and pitch == 0.0:
+		recentering = false
 		return
 	var k := 1.0 - exp(-RECENTER_RATE * delta)
 	yaw = lerpf(yaw, 0.0, k)

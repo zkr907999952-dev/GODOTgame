@@ -173,7 +173,7 @@ func _site_checks(site: String) -> void:
 	# 退出复原
 	em.call("set_depth_now", L)
 	await _frames(30)
-	em.call("exit")
+	em.call("force_off")
 	await _frames(60)
 	_ok(not bool(em.call("is_active")), "[%s] exit" % site)
 	_ok(float(organs.get("anus_mix")) == 0.0 and float(organs.call("anus_open_radius")) < 0.002 and not bool(organs.get("anus_shaft_inward")), "[%s] anus restored" % site)
@@ -307,7 +307,7 @@ func _bend_checks() -> void:
 	await _frames(2)
 	var dr := (em.call("tip_world") as Vector3).distance_to(em.call("tip_world_straight"))
 	_ok(dr < 1e-4, "[bend] reset view → tube straight again (%.6f, yaw %.3f pitch %.3f)" % [dr, float(em.get("yaw")), float(em.get("pitch"))])
-	em.call("exit")
+	em.call("force_off")
 	await _frames(10)
 
 

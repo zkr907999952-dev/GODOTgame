@@ -41,7 +41,7 @@ func _pct(r: Rect2, v: Vector2) -> String:
 
 func _top_controls() -> Dictionary:
 	var out := {}
-	for pair in [["设置", "_btn_settings"], ["地图", "_btn_map"], ["载具", "_btn_vehicle"], ["摄像机", "_btn_camera"], ["互动", "_btn_interact"], ["提示", "_status"]]:
+	for pair in [["设置", "_btn_settings"], ["透视", "_btn_xray"], ["地图", "_btn_map"], ["载具", "_btn_vehicle"], ["摄像机", "_btn_camera"], ["互动", "_btn_interact"], ["提示", "_status"]]:
 		var c := hud.get(pair[1]) as Control
 		if c and c.is_visible_in_tree():
 			out[pair[0]] = _r(c)
@@ -77,13 +77,13 @@ func _safe_area_checks() -> void:
 	await _frames(6)
 	var v: Vector2 = root.get_visible_rect().size
 	var area := Rect2(Vector2(safe.x, safe.y), Vector2(v.x - safe.x - safe.z, v.y - safe.y - safe.w))
-	for pair in [["probe window", ui.get("view_frame")], ["前进", ui.get("btn_fwd")], ["后退", ui.get("btn_back")], ["退出内窥镜", ui.get("btn_enter")], ["探头视角", ui.get("btn_view_ctl")]]:
+	for pair in [["probe window", ui.get("view_frame")], ["前进", ui.get("btn_fwd")], ["后退", ui.get("btn_back")], ["取出内窥镜", ui.get("btn_extract")], ["退出内窥镜", ui.get("btn_enter")], ["探头视角", ui.get("btn_view_ctl")]]:
 		var r := _r(pair[1] as Control)
 		_ok(area.encloses(r), "[safe area L90 T30 R70 B40] %s inside safe area (%s)" % [pair[0], _pct(r, v)])
 		print("v0476: info [safe] ", pair[0], " ", r, " probe ", _r(ui.get("view_frame")), " safe ", hud.get("_safe"))
-		if pair[0] in ["退出内窥镜", "探头视角"]:
+		if pair[0] in ["取出内窥镜", "退出内窥镜", "探头视角"]:
 			_ok(not r.intersects(_r(ui.get("view_frame"))), "[safe area] %s not overlapping the probe window" % pair[0])
-	em.call("exit")
+	em.call("force_off")
 
 
 func _send(ev: InputEvent) -> void:
@@ -122,7 +122,7 @@ func _drag_checks() -> void:
 	_ok(moved.distance_to(Vector2(300, -60)) < 3.0, "finger drag moves the probe window by the drag amount (%s)" % str(moved))
 	var ratio: Vector2 = ui.get("view_ratio")
 	_ok(ratio.x >= 0.0, "dragged position remembered (ratio %s)" % str(ratio))
-	em.call("exit")
+	em.call("force_off")
 	await _frames(3)
 	ui.call("choose_site", "anus")
 	await _frames(4)
@@ -160,7 +160,7 @@ func _drag_checks() -> void:
 	await _frames(3)
 	vr = _r(vf)
 	_ok(vr.position.x / v2.x < 0.06 and absf(vr.position.y / v2.y - 0.30) < 0.02, "reset → mobile default on the left (%s)" % _pct(vr, v2))
-	em.call("exit")
+	em.call("force_off")
 
 
 func _layout_case(wsz: Vector2i, mobile: bool) -> void:
@@ -179,7 +179,7 @@ func _layout_case(wsz: Vector2i, mobile: bool) -> void:
 	var vf: Control = ui.get("view_frame")
 	var fwd: Control = ui.get("btn_fwd")
 	var back: Control = ui.get("btn_back")
-	var ex: Control = ui.get("btn_enter")
+	var ex: Control = ui.get("btn_extract")   # t147u：左上这一行现在是「取出内窥镜 / 探头视角」，「退出内窥镜」常驻透视左边
 	var vc: Control = ui.get("btn_view_ctl")
 	var vr := _r(vf)
 	var screen := Rect2(Vector2.ZERO, v)
@@ -199,14 +199,14 @@ func _layout_case(wsz: Vector2i, mobile: bool) -> void:
 	var tops := _top_controls()
 	for k in tops:
 		print("v0476: info [%s] %s %s" % [tag, k, _pct(tops[k], v)])
-	for nm in ["退出内窥镜", "探头视角"]:
-		var c: Control = ex if nm == "退出内窥镜" else vc
+	for nm in ["取出内窥镜", "探头视角", "退出内窥镜"]:
+		var c: Control = ex if nm == "取出内窥镜" else (vc if nm == "探头视角" else ui.get("btn_enter"))
 		var cr := _r(c)
 		var hit := []
 		for k in tops:
 			if cr.intersects(tops[k]):
 				hit.append(k)
-		for other in ([vc] if nm == "退出内窥镜" else []):
+		for other in ([vc] if nm == "取出内窥镜" else []):
 			if cr.intersects(_r(other)):
 				hit.append("探头视角")
 		if cr.intersects(vr):
@@ -215,7 +215,7 @@ func _layout_case(wsz: Vector2i, mobile: bool) -> void:
 			if hb.visible and cr.intersects(_r(hb)):
 				hit.append(hb.name)
 		_ok(c.visible and screen.encloses(cr) and hit.is_empty(), "[%s] %s no overlap %s (%s)" % [tag, nm, str(hit), _pct(cr, v)])
-	em.call("exit")
+	em.call("force_off")
 	await _frames(4)
 
 

@@ -71,7 +71,7 @@ func _run() -> void:
 		await _frames(6)
 		var step := float(em.get("depth")) - d_in
 		_ok(step <= 0.12 * 0.1 + 1e-4, "[%s] wheel step catches up slowly (%.4f m in 0.1 s)" % [site, step])
-		em.call("exit")
+		em.call("force_off")
 		await _frames(10)
 	print("v0485_endoscope_speed_check: fails=%d" % fails)
 	quit(1 if fails > 0 else 0)

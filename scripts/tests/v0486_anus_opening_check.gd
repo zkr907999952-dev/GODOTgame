@@ -185,7 +185,7 @@ func _run() -> void:
 					hits_uncut += 1
 	_ok(hits > 0, "without the cut the deformed skin spans the opening (membrane hits %d = the 黏连 root cause)" % hits)
 	_ok(hits_uncut == 0, "every membrane fragment inside the opening is cut (uncut %d)" % hits_uncut)
-	em.call("exit")
+	em.call("force_off")
 	await _frames(240)
 	A_P = mat.get_shader_parameter("anus_p")
 	_ok(not _cut(org + ax * 0.002), "cut disabled after the probe is out (anus_p %s)" % str(A_P))

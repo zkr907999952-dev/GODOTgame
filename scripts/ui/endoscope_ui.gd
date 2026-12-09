@@ -293,6 +293,8 @@ func set_fullscreen(on: bool) -> void:
 		em.set("fullscreen", on)
 		if not on and em.has_method("end_rotate"):
 			em.call("end_rotate")
+			if not bool(em.get("view_control")):
+				em.set("recentering", true)
 
 
 func toggle_fullscreen() -> void:
