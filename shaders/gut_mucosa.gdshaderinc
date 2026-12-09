@@ -51,24 +51,22 @@ void gut_mucosa(float along, float uraw, vec3 vtx, inout vec3 nrm, out vec3 col,
 	float sl = (fold_period.y - p0) / max(mucosa_len, 1.0) * (1.0 - mucosa_axis);
 	float ph = xp / (p0 + 0.5 * sl * xp);
 	float p_here = p0 + sl * xp;
-	float uu = 6.2831853 * u;
-	float o = mix(uu, x * 0.12, mucosa_axis);                 // 另一个方向上的变化（环弯曲 / 不完整）
-	float phw = ph + 0.10 * sin(2.0 * o + 2.5 * sin(ph * 0.9));
+	// 贴图：斜率 + 高度（细节）与黏液膜遮罩（另一个缩放，打破重复；遮罩同时让皱襞环弯曲 / 局部缺口，不再额外算 sin）
+	vec2 tc = vec2(u * mucosa_circ, x) / mucosa_tile;
+	vec4 mt = texture(mucosa_tex, tc);
+	float mask = texture(mucosa_tex, tc * 0.25 + vec2(0.37, 0.11)).a;
+	float phw = ph + (mask - 0.5) * 0.45;
 	float fi = mod(floor(phw), mix(100000.0, mucosa_circ / p0, mucosa_axis));   // 纵向皱襞：绕一圈整数道，缝处编号回绕
-	float ff = phw - fi;
+	float ff = phw - floor(phw);
 	float hr = mu_h11(fi + 1.0);
 	float hr2 = mu_h11(fi * 1.7 + 11.0);
 	float ridge = mix(fold_height.x, fold_height.y, t) * (0.65 + 0.35 * hr2) * step(hr, mix(fold_cover.x, fold_cover.y, t));
 	ridge *= 1.0 - 0.7 * smoothstep(0.93, 1.0, along);        // 出口 / 瓣前渐消
-	ridge *= mix(1.0, smoothstep(-0.2, 0.6, sin(o + 6.2831853 * hr2)), 0.15 + 0.5 * t) * fold_strength;
+	ridge *= mix(1.0, smoothstep(0.25, 0.65, mask), 0.15 + 0.5 * t) * fold_strength;   // 远端：不完整的环
 	float sn = sin(3.14159265 * ff);
 	float bump = sn * sn * (3.0 - 2.0 * sn);
 	float slope_f = clamp(ridge * 6.0 * sn * (1.0 - sn) * 3.14159265 * cos(3.14159265 * ff) / p_here, -1.6, 1.6);
 
-	// 贴图：斜率 + 高度（细节）与黏液膜遮罩（另一个缩放，打破重复）
-	vec2 tc = vec2(u * mucosa_circ, x) / mucosa_tile;
-	vec4 mt = texture(mucosa_tex, tc);
-	float mask = texture(mucosa_tex, tc * 0.25 + vec2(0.37, 0.11)).a;
 	float wf = clamp(ridge, 0.0, 1.0);
 	film = clamp(mucosa_film * smoothstep(0.30, 0.75, mask + (1.0 - bump) * wf * 0.35), 0.0, 1.0);   // 黏液积在沟里
 	float mg = mucosa_micro * (1.0 - 0.75 * film);            // 黏液膜盖住微细节
