@@ -110,10 +110,17 @@ func build() -> Dictionary:
 	for mi in organs.call("viscera_meshes", "vagina"):
 		vag_p.append_array(_verts(mi))
 	var main_nodes: Array = []
-	main_nodes.append(_node(opening, "vagina", 0.006, vag))
+	# t132u：阴道段放在「通道直轴」上 —— 外口 = 阴道网格沿 introitus→os 分 10 箱的第一箱质心（同 OrganRig._fit_vagina_canal_posed，
+	# 也就是金属球 / set_canal_dilate 撑开的中心），直线连到宫颈外口 os。以前外口用 introitus、中间用分箱质心，
+	# 和撑开轴差 4–14 mm，插入管从阴道壁里穿过去。运行时 endoscope_sites 还会每帧把阴道段钉到蒙皮后的通道轴上。
+	var vopen := opening
+	var vb := _bin_line(vag_p, opening, os, 10, 6)
+	if not vb.is_empty():
+		vopen = vb[0][0]
+	main_nodes.append(_node(vopen, "vagina", 0.006, vag))
 	for e in _bin_line(vag_p, opening, os, 8):
 		if float(e[2]) > 0.08 and float(e[2]) < 0.92:
-			main_nodes.append(_node(e[0], "vagina", clampf(float(e[1]) * 0.6, 0.004, 0.012), vag))
+			main_nodes.append(_node(vopen.lerp(os, float(e[2])), "vagina", clampf(float(e[1]) * 0.6, 0.004, 0.012), vag))
 	# 宫腔中线：os → 离 os 最远的宫腔顶点（宫底）
 	var cav := _mesh("uterus_cavity")
 	var cav_p := _verts(cav)
@@ -169,7 +176,9 @@ func build() -> Dictionary:
 			if p.distance_squared_to(fim) < near.distance_squared_to(fim):
 				near = p
 		var oc := _centroid(op)
-		tube_nodes.append(_node(near + (fim - near) * 0.25, "ovary", 0.003, om))
+		# t132u：末节点留在卵巢表面外 ≥ 6 mm（顶卵巢时挤压球心在卵巢外 → 表面被顶凹，不会被劈开）
+		var gap := fim.distance_to(near)
+		tube_nodes.append(_node(near + (fim - near).normalized() * minf(maxf(gap * 0.25, 0.006), gap * 0.8), "ovary", 0.003, om))
 		out[key] = tube_nodes
 		out["ovary_" + ("l" if side == 1 else "r")] = _node(oc, "ovary", 0.008, om)
 		print("repro_route: %s%s n=%d horn=%s fimbria=%s ovary gap %.4f" % [tag, "输卵管", tube_nodes.size(), horn, fim, fim.distance_to(near)])
@@ -260,4 +269,65 @@ func _geodesic_line(m: MeshInstance3D, horn: Vector3) -> Array:
 				rs += P[i].distance_to(c)
 		out.append([c, rs / float(cnt[k])])
 	print("repro_route: tube geodesic length %.3f m, %d bins" % [dmax, out.size()])
+	# t132u：测地分箱在弯管上是斜切片，质心会偏到弯的内侧 / 管外。按「投影到当前中线上的弧长」重新分箱 2 轮，质心回到管腔中心。
+	for it2 in 2:
+		out = _refine_line(P, dist, out)
 	return out
+
+
+func _refine_line(P: PackedVector3Array, dist: PackedFloat32Array, line: Array) -> Array:
+	var n := line.size()
+	if n < 3:
+		return line
+	var L := PackedFloat32Array()
+	L.append(0.0)
+	for k in range(1, n):
+		L.append(L[k - 1] + (line[k][0] as Vector3).distance_to(line[k - 1][0]))
+	var tot := L[n - 1]
+	var acc: Array = []
+	var cnt: Array = []
+	var rs: Array = []
+	for k in n:
+		acc.append(Vector3.ZERO)
+		cnt.append(0)
+		rs.append(0.0)
+	var proj := PackedFloat32Array()
+	proj.resize(P.size())
+	for i in P.size():
+		proj[i] = -1.0
+		if dist[i] == INF:
+			continue
+		var best := INF
+		var bs := 0.0
+		for k in n - 1:
+			var a: Vector3 = line[k][0]
+			var b: Vector3 = line[k + 1][0]
+			var q := Geometry3D.get_closest_point_to_segment(P[i], a, b)
+			var d := P[i].distance_squared_to(q)
+			if d < best:
+				best = d
+				bs = L[k] + a.distance_to(q)
+		proj[i] = bs
+		var kk := clampi(int(round(bs / maxf(tot, 1e-6) * float(n - 1))), 0, n - 1)
+		acc[kk] += P[i]
+		cnt[kk] += 1
+	var out: Array = []
+	for k in n:
+		if int(cnt[k]) < 3:
+			continue
+		out.append([acc[k] / float(cnt[k]), 0.0, k])
+	for e in out:
+		var c: Vector3 = e[0]
+		var r := 0.0
+		var m := 0
+		for i in P.size():
+			if proj[i] < 0.0:
+				continue
+			if clampi(int(round(proj[i] / maxf(tot, 1e-6) * float(n - 1))), 0, n - 1) == int(e[2]):
+				r += P[i].distance_to(c)
+				m += 1
+		e[1] = r / float(maxi(m, 1))
+	var res: Array = []
+	for e in out:
+		res.append([e[0], e[1]])
+	return res

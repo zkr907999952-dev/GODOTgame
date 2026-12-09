@@ -80,14 +80,42 @@ static func build_vagina_path(organs: Node, side: String = ""):
 			nodes.append(i)
 	var i0: int = main_ids[0]
 	var i2: int = main_ids[mini(2, main_ids.size() - 1)]
-	var entry_fn := func() -> Vector3: return rr.skin_indices(PackedInt32Array([i0]))[0]
+	# t132u：入口 / 阴道段钉在 OrganRig.vagina_canal()（蒙皮后的通道：外口 + 直轴，金属球和 set_canal_dilate 用的同一条），
+	# 以前用路线节点，外口差 1.4 cm、阴道里偏 4–9 mm → 管从阴道壁 / 外阴里穿过去、入口撑开对不上。
+	var canal_fn := func() -> Array:
+		var c: Dictionary = organs.call("vagina_canal") if organs.has_method("vagina_canal") else {}
+		if c.is_empty():
+			return []
+		var fr: Transform3D = organs.get("_frame")
+		var ax: Vector3 = (fr.basis * (c["axis_ab"] as Vector3)).normalized()
+		return [fr * (c["opening_ab"] as Vector3), ax, float(c.get("length", 0.06))]
+	var entry_fn := func() -> Vector3:
+		var c: Array = canal_fn.call()
+		return c[0] if not c.is_empty() else rr.skin_indices(PackedInt32Array([i0]))[0]
 	var axis_fn := func() -> Vector3:
+		var c: Array = canal_fn.call()
+		if not c.is_empty():
+			return c[1]
 		var pp: PackedVector3Array = rr.skin_indices(PackedInt32Array([i0, i2]))
 		var d := pp[1] - pp[0]
 		return d.normalized() if d.length_squared() > 1e-10 else Vector3.UP
 	var p = EndoscopePathScript.new()
 	if not p.build("vagina", rr, nodes, rr.P[i0], entry_fn, axis_fn):
 		return null
+	var vag_ks := PackedInt32Array()
+	for k in p.idx.size():
+		if str(rr.SEG[p.idx[k]]) == "vagina":
+			vag_ks.append(k + 2)
+	p.post_fn = func(pts: PackedVector3Array) -> PackedVector3Array:
+		var c: Array = canal_fn.call()
+		if c.is_empty():
+			return pts
+		var o: Vector3 = c[0]
+		var ax: Vector3 = c[1]
+		var L: float = c[2]
+		for k in vag_ks:
+			pts[k] = o + ax * clampf((pts[k] - o).dot(ax), 0.0, L)
+		return pts
 	return p
 
 

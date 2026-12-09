@@ -38,6 +38,8 @@ var seg_range: Dictionary = {}   # 路线段名 -> [s_min, s_max]
 var _posed := PackedVector3Array()
 var _posed_frame := -1
 var _inner_k0 := 2               # 体内节点在 _posed 里的起始下标
+## t132u：可选的每帧后处理（PackedVector3Array -> PackedVector3Array），阴道路径用它把阴道段钉到通道轴（撑开中心）上
+var post_fn: Callable
 
 
 ## nodes：GutRoute 下标，按前进顺序；entry_rest / exit_rest：入口 / 出口的静止（绑定）坐标。
@@ -156,6 +158,8 @@ func posed() -> PackedVector3Array:
 	if not tail_fns.is_empty():
 		_posed[S.size() - 2] = tail_fns[0].call()
 		_posed[S.size() - 1] = tail_fns[1].call()
+	if post_fn.is_valid():
+		_posed = post_fn.call(_posed)
 	return _posed
 
 
