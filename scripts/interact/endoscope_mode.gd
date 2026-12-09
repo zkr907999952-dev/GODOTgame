@@ -31,7 +31,12 @@ const WALL := 0.0015             # 撑开时保留的壁厚
 ## 只要求 ≥ 管 / 先端部半径 + 壁厚（净空正确），v0478 守着。
 const SHAFT_CLEAR := 0.007       # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径（= 原 5.5 mm 管 + 1.5 mm 壁厚）
 const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤压球下限 = 原 6.5 + 2.5 mm；入口扩张的「球」）
-const DILATE_PRE_FAR := 0.04      # t139u：入口提前撑开——尖端离入口 4 cm 时开始、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
+const DILATE_PRE_FAR := 0.05      # t139u：入口提前撑开——尖端离入口 5 cm 时开始（t144u 4 → 5 cm，更缓；路线起点就在入口外 5 cm，进内窥镜时入口是闭合的）、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
+## t144u（用户：阴道和肛门缓慢逐渐地张开）：开口程度 f（0..1）随时间平滑跟随按距离算出的目标，满开至少要 DILATE_OPEN_TIME 秒，
+## 闭合同样慢（DILATE_CLOSE_TIME）；输出再过一次 smoothstep（起步 / 收尾都缓）。开口没到 DILATE_GATE_F 之前，尖端在入口前 1 cm 等着（不会顶着还没张开的入口进去）。
+const DILATE_OPEN_TIME := 1.6
+const DILATE_CLOSE_TIME := 1.2
+const DILATE_GATE_F := 0.97
 const DILATE_PRE_NEAR := 0.01
 const DILATE_PRE_HOLD := 0.006    # 尖端进入入口后 6 mm 内由「虚拟球」交棒给真实的先端部球
 ## t144u（用户：肛门撑开过度）：肛门口单独的撑开半径——先端部 4.5 mm + 2 mm、插入管 3.9 mm + 1.6 mm（原来用 HEAD_CLEAR 9 / SHAFT_CLEAR 7 mm，开口直径 18 mm 太大）。
@@ -272,6 +277,8 @@ func enter(p_site: String = "anus") -> bool:
 				_tube_paths[sd] = tp
 	align_k = 0.0
 	align_side = ""
+	_open_f = 0.0          # t144u：入口从闭合开始，随推进慢慢张开
+	_open_snap = false
 	tent = 0.0
 	ovary_push = 0.0
 	_attach_player()
@@ -432,6 +439,27 @@ func wheel(steps: float) -> void:
 	advance(steps * WHEEL_STEP)
 
 
+## t144u：入口还没张开到 DILATE_GATE_F → 尖端停在入口前 DILATE_PRE_NEAR 等（肛门 / 阴道插入；口腔插入没有入口撑开）。
+## 不吞掉用户的推进：目标深度保留（最多领先停止点 10 cm），只把实际深度卡在停止点，张开后以 MOVE_SPEED 继续走。
+func _entry_wait_stop() -> float:
+	if path == null or not (site == "anus" or site == "vagina") or path != _entry_path():
+		return INF
+	var stop := float(path.entry_s) - DILATE_PRE_NEAR + 0.001
+	if depth <= stop + 1e-5 and depth_goal > stop and _open_f < DILATE_GATE_F:
+		return stop
+	return INF
+
+
+func _gate_entry_open() -> void:
+	var stop := _entry_wait_stop()
+	if stop < INF:
+		depth_goal = minf(depth_goal, stop + 0.10)
+
+
+func _entry_path():
+	return _canal_path if site == "vagina" else path
+
+
 ## t144u：深度减速系数（入口 1.0 → 路线末端 DEPTH_SLOW_K，线性）。
 func depth_speed_k() -> float:
 	var L := path_length()
@@ -456,6 +484,7 @@ func set_depth_now(d: float) -> void:
 		return
 	depth = clampf(d, 0.0, path_length())
 	depth_goal = depth
+	_open_snap = true   # t144u：瞬移时入口开口直接跳到目标
 	# 瞬移：关口状态清零
 	gate_charge = 0.0
 	gate_cur = -1
@@ -671,7 +700,10 @@ func _update(delta: float) -> void:
 			_update_gates(delta)
 		if site == "vagina":
 			_update_vagina_phase(delta)
+		_gate_entry_open()
+		var wait_stop := INF if extracting else _entry_wait_stop()
 		depth = move_toward(depth, depth_goal, (EXTRACT_SPEED if extracting else (BURST_SPEED if bursting else MOVE_SPEED * depth_speed_k())) * delta)
+		depth = minf(depth, wait_stop)
 		_recenter(delta)
 		# t124u：按住时目标会越过 burst_target —— 越过（按突破方向）也算结束，否则 bursting 一直挂着、后面的关口被跳过
 		if bursting and (absf(depth - burst_target) < 1e-4 or (depth - burst_target) * float(_burst_dir) > 0.0):
@@ -1117,17 +1149,18 @@ func _push_deform(tip: Vector3) -> void:
 	if o.has_method("set_anus_insert"):
 		if site == "anus":
 			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
-			var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, ANUS_HEAD_R)
-			var mixv := 1.0 if d_in > -DILATE_PRE_FAR - 0.01 else 0.0
-			o.call("set_anus_insert", ball_c, ANUS_HEAD_R, ANUS_SHAFT_R, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
+			var eb := _entry_ball(d_in - TIP_R, d_in, ANUS_HEAD_R, _step_open(d_in))
+			var mixv := 1.0 if eb.y > 1e-4 else 0.0
+			o.call("set_anus_insert", eb.x, eb.y, ANUS_SHAFT_R if d_in >= 0.0 else 0.0, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
 		elif path.has_exit():
 			# 口腔插入：探头从肛门穿出。球心在尖端「体内一侧」TIP_R，杆在球的体内一侧（着色器负杆半径）
 			var in_d := path.exit_s - depth          # 尖端离肛门口的体内深度（<0 = 已穿出）
-			var ball_c := _pre_dilate_ball(in_d + TIP_R, -in_d, ANUS_HEAD_R)   # t139u：从体内一侧接近肛门时同样提前撑开
+			# t139u：从体内一侧接近肛门时同样提前撑开（按距离，不做时间平滑：口腔路线没有入口等待）
+			var eb := _entry_ball(in_d + TIP_R, -in_d, ANUS_HEAD_R, smoothstep(0.0, 1.0, _open_target(-in_d)))
 			var want := 1.0 if in_d < 0.10 else 0.0
 			_anus_exit_mix = want
 			if want > 0.0:
-				o.call("set_anus_insert", ball_c, ANUS_HEAD_R, ANUS_SHAFT_R, 1.0, true)
+				o.call("set_anus_insert", eb.x, eb.y, ANUS_SHAFT_R if in_d <= 0.0 else 0.0, 1.0 if eb.y > 1e-4 else 0.0, true)
 			elif o.has_method("clear_anus_insert") and float(o.get("anus_mix")) > 0.0:
 				o.call("clear_anus_insert")
 	if not o.has_method("set_scope_state"):
@@ -1167,13 +1200,45 @@ func _push_deform(tip: Vector3) -> void:
 ## R = 先端部球半径。尖端离入口 DILATE_PRE_FAR → DILATE_PRE_NEAR 内，把「虚拟球心」放到让入口（s = 4 mm 处）的开口半径
 ## = R × smoothstep(…) 平滑从 0 涨到 R 的位置；尖端到入口之前一直保持满开；进入入口后 DILATE_PRE_HOLD 内再平滑交还真实球心。
 ## 进 / 退用同一条曲线（后退时反过来，入口随之平滑闭合，回缩弹簧再柔化）。
-func _pre_dilate_ball(ball_c: float, d: float, R: float) -> float:
-	var r := R * smoothstep(-DILATE_PRE_FAR, -DILATE_PRE_NEAR, d)
-	var virt := 0.004 - sqrt(maxf(R * R - r * r, 0.0))
+var _open_f := 0.0          # t144u：当前入口开口程度（时间平滑后，0..1）
+var _open_snap := true      # set_depth_now / enter 后直接跳到目标（测试 / 瞬移）
+
+
+## t144u：按距离的目标开口程度（0..1）
+func _open_target(d: float) -> float:
+	return 1.0 if d >= 0.0 else smoothstep(-DILATE_PRE_FAR, -DILATE_PRE_NEAR, d)
+
+
+## t144u：每帧推进开口程度（时间平滑），返回平滑后输出的开口比例
+func _step_open(d: float) -> float:
+	var want := _open_target(d)
+	var dt := get_process_delta_time() if is_inside_tree() else 0.016
+	if _open_snap:
+		_open_f = want
+		_open_snap = false
+	elif want > _open_f:
+		_open_f = minf(want, _open_f + dt / DILATE_OPEN_TIME)
+	else:
+		_open_f = maxf(want, _open_f - dt / DILATE_CLOSE_TIME)
+	return smoothstep(0.0, 1.0, _open_f)
+
+
+func open_fraction() -> float:
+	return _open_f
+
+
+## t144u：入口「球」（沿通道的球心位置, 半径）。尖端还在体外（d < 0）：球心放在入口平面内侧 ENTRY_S0、半径 = R × 开口比例 fo
+## ——任何截面都 ≤ 开口半径，入口从 0 平滑张开，外面不会提前鼓出（t139u 的虚拟球心放在入口外侧，入口平面以外的截面比
+## 「入口 4 mm 处」还大，6 cm 外看似闭合时肛门口其实已张开约 6 mm，开口一开就是一跳）。尖端进入后 DILATE_PRE_HOLD 内
+## 球心平滑交给真实先端部球（ball_c）。
+const ENTRY_S0 := 0.002
+
+
+func _entry_ball(ball_c: float, d: float, R: float, fo: float) -> Vector2:
+	if d < 0.0:
+		return Vector2(ENTRY_S0, R * clampf(fo, 0.0, 1.0))
 	var t := smoothstep(0.0, DILATE_PRE_HOLD, d)
-	if d >= 0.0:
-		return lerpf(0.004, ball_c, t)
-	return minf(virt, 0.004)
+	return Vector2(lerpf(ENTRY_S0, ball_c, t), R * maxf(clampf(fo, 0.0, 1.0), t))
 
 
 ## t124u 阴道插入：阴道撑开（同金属球 set_canal_dilate + 外口 SphereInserter）+ 生殖道刚体网格的插入管折线 / 尖端球
@@ -1192,19 +1257,23 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		var axis_ab: Vector3 = canal.get("axis_ab", Vector3.UP)
 		var up_ab: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
 		var clen := float(canal.get("length", 0.08))
-		var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, HEAD_CLEAR + VAG_SHAFT_ROOM)
-		var mixv := 1.0 if d_in > -DILATE_PRE_FAR - 0.01 else 0.0
+		var fo := _step_open(d_in)
+		var eb := _entry_ball(d_in - TIP_R, d_in, HEAD_CLEAR, fo)
+		var ball_c := eb.x
+		var mixv := 1.0 if eb.y > 1e-4 else 0.0
 		# t132u：先端部过阴道时按 HEAD_CLEAR 撑开（同金属球：球过去时撑大、之后箍住插入管）
-		var r := HEAD_CLEAR if ball_c < clen else shaft_r
+		# t144u：体外阶段球半径 = HEAD_CLEAR × 开口比例（缓慢逐渐张开），杆不超过球
+		var r := eb.y if ball_c < clen else shaft_r
+		var sh := shaft_r if d_in >= 0.0 else minf(shaft_r, eb.y)
 		var bd := minf(ball_c, clen)
 		if mixv > 0.0:
-			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, shaft_r + VAG_SHAFT_ROOM, 0.0, clen)
+			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, sh + VAG_SHAFT_ROOM, 0.0, clen)
 		else:
 			o.call("clear_canal_dilate")
 		if o.get("vulva") and o.vulva.has_method("set_inserter"):
 			if _inserter == null:
 				_inserter = InserterScript.new()
-			_inserter.configure(ball_c, HEAD_CLEAR if ball_c < 0.03 else shaft_r, shaft_r, axis_ab, up_ab, mixv)
+			_inserter.configure(ball_c, eb.y if ball_c < 0.03 else shaft_r, sh, axis_ab, up_ab, mixv)
 			_inserter.call("tick", get_process_delta_time() if is_inside_tree() else 0.016)
 			o.vulva.call("set_inserter", _inserter if bool(_inserter.call("is_active")) else null)
 	# 宫腔：顶起宫壁。t132u：不再用 set_uterus_ball（只在快到壁时才开、球心在尖端后面，推深了会被尖端穿出）；

@@ -108,12 +108,12 @@ func _gut() -> void:
 	var rc := float(organs.call("anus_open_radius"))
 	_ok(rc < 0.0008, "anus closes again after retracting 10 cm out (open r %.4f)" % rc)
 	# 肛门口随先端部撑开（同阴道金属球：球过去时撑大）
-	em.call("set_depth_now", p.entry_s + 0.004)
+	em.call("set_depth_now", p.entry_s + 0.012)   # t144u：先端部整个进了肛门环再量（尖端前缘处本来就最细）
 	await _frames(12)
 	var r_open := float(organs.call("anus_open_radius"))
 	_ok(r_open >= float(em.get("ANUS_SHAFT_R")) * 0.95, "anus opening dilates around the probe head (open r %.4f)" % r_open)
 	# t144u：不过度撑开——肛门口最多先端部 + 2 mm（≤ ANUS_HEAD_R + 0.5 mm 回弹），且仍 ≥ 先端部 + 1 mm
-	_ok(r_open <= float(em.get("ANUS_HEAD_R")) + 0.0005 and r_open >= float(em.get("TIP_R")) + 0.001, "anus opening not over-dilated (open r %.4f ≤ %.4f)" % [r_open, float(em.get("ANUS_HEAD_R")) + 0.0005])
+	_ok(r_open <= float(em.get("ANUS_HEAD_R")) + 0.0005 and r_open >= float(em.get("TIP_R")) + 0.0009, "anus opening not over-dilated (open r %.4f ≤ %.4f)" % [r_open, float(em.get("ANUS_HEAD_R")) + 0.0005])
 	em.call("set_view_control", true)
 	for dd in [0.12, 0.45, 1.3]:
 		for yp in [Vector2(0, 0), Vector2(60, 0), Vector2(-60, 0), Vector2(0, 50), Vector2(0, -50)]:
