@@ -145,6 +145,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
   | `tools/gb36_lower_stomach.py` | 胃整体下移到横结肠上方（0.4.66） | 已并入基线资源（02cce7e 里已含）；t126u 起胃位置由 gb39 决定 |
   | `tools/gb39_real_gut_layout.py` + `gb39_stomach_medial.py` | **当前真实布局总管线**（t126u）：从 git `02cce7e` 取 gb38 之前的资源 → 胃 / 食管变换（更低、更靠内）→ 十二指肠紧凑 C 环 + 空回肠单层薄片（复用 gb32/gb36 的绳索压实，掩膜换成前凸薄壳）→ gb38（E0_RING 自动）→ 经典小肠起点跟随新幽门 → gb37。确定性（种子 2），一条命令 `python3 tools/gb39_real_gut_layout.py` | **改真实布局就改它的常量再整条重跑** |
   | `tools/gb38_cecum_ileocecal.py` | 盲肠重做 + 回盲部（回肠末端与大肠共用一圈顶点）+ 阑尾，就地后处理当前包与路线（t112u） | **在用；gb26/32/36 重跑后要重新跑，再跑 gb37** |
+  | `shaders/gut_mucosa.gdshaderinc` | 小肠腔内黏膜（t128u）：皱襞 / 绒毛 / 粉橙湿润，被 `organ.gdshader` 引入，见第 7 节第 14 条 | 改外观就改它顶部的默认值 |
   | `tools/gb37_smooth_seams.py` | 平滑管子 UV 缝 / 大肠接口的分裂法线（t111u） | **每次重建网格后必跑** |
   | `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
   | `tools/gb27_si_layout.py` | 0.4.53 格点排布（已被取代，印刷电路板式，用户否决） | **过时** |
@@ -234,6 +235,16 @@ godot --headless --path . --script res://scripts/validate_headless.gd
    - **经典小肠**：`si_classic.bin` / `gut_route_si_classic.json` 起点 6 cm 内（按 CUSTOM0 along）平滑跟随胃的变换，其余不动；幽门 → 经典首节点 7.5 mm（之前 7.8 mm），经典小肠（3 cm 以外）离胃 8.4 mm。
    - **净距**（顶点采样）：小肠—子宫附件 ≥ 6.9 mm（右输卵管）、—子宫 13.3 mm；小肠—前腹壁 19 mm、侧壁 44 mm；十二指肠—大肠 5.0 mm、—胃 5.6 mm；十二指肠过中线处 z ≥ 0.045；胃—侧壁 27.6、前 22.8、后 44.2 mm；回盲部尾巴到其它肠袢 1.9 mm。肝 / 胰 / 脾 / 肾没有模型，无法算。
    - **测试**：新增 `v0475_real_gut_layout_check`（胃位置、十二指肠 C 形、薄片深度、经典起点跟随）；`v0466` 上部半宽上限 0.055 → 0.057（薄片两侧略铺开，0.0554）。内窥镜路线不用改：`EndoscopePath` 运行时从 GutRoute 读节点、按段名识别幽门 / 回盲瓣关口。
+
+14. **小肠内壁黏膜**（t128u，`shaders/gut_mucosa.gdshaderinc` + `organ.gdshader` 里一个分支）：内窥镜探头镜头里小肠腔内看起来像真的——环形皱襞、绒毛绒面、粉橙湿润黏膜。
+   - **渲染在哪**：腔内壁就是 `organ.gdshader` 的**背面**（真实小肠外面是正面，v0468 断言过绕序；`cull_disabled` 下引擎对背面翻转 NORMAL → 朝腔内）。不是 `scope_wall`（那是子宫外膜的壁厚 uniform）。着色器里 `mucosa_on > 0.5 && !FRONT_FACING && is_gut` 才走黏膜；其它一律照旧（外表面、透视 / 内脏模式、大肠、胃、食管、子宫等 `mucosa_on` 默认 0）。**没有改 `endoscope_*`、`scope_*` 着色器和 `organ_vertex.gdshaderinc`**，管壁撑开（`scope_tube` / `scope_sph`）原样工作。
+   - **纯片元**：不加几何、不加贴图、不动顶点。坐标：沿路线毫米 `x = along × mucosa_len`（`along` = CUSTOM0.x，顶点里写进 `varying v_alg`），绕圈 `u = UV.x`。表面方向用 `dFdx/dFdy` 反解 ∂P/∂x、∂P/∂u（不依赖网格切线），再把高度场斜率扰动到 NORMAL；扰动后与原法线点积 < 0.15 或任何量退化就保留原法线（Mobile FP16 NaN 防护同第 1 条）。光照仍是 `organ.gdshader` 自带的全精度带保护的 `light()`（v0465 / v0471），include 里没有 `light()`。
+   - **皱襞（Kerckring）**：间距 `fold_period` 5 mm（十二指肠 / 空肠起点）→ 8 mm（回肠末端），相位 = ∫dx/p(x)（对数式，处处精确）；高度 `fold_height` 1.25 → 0.20 mm（`t = smoothstep(0.08, 1, along)`，空肠高而密、回肠低而疏）；出现比例 `fold_cover` 1.0 → 0.5（回肠里一部分环缺席）；每道皱襞高度随机 ±、有轻微波动（`wob`）和不完整的环（远端回肠更多）；回盲瓣前（along > 0.93）渐消。十二指肠也有（同一张网格，按空肠起点值）。
+   - **绒毛**（只真实小肠，`mucosa_villi = 1`）：0.55 mm 六角错位格子上的小圆丘，只出法线倾斜 + 明暗（根暗尖亮），像素覆盖 > 0.3 格时按 `fwidth` 渐隐防闪烁。**经典小肠网格的 UV 是贴图图集、没有绕圈坐标 → 只出皱襞**（`mucosa_villi = 0`，`mucosa_len` 1720）。
+   - **颜色 / 湿润**：`mucosa_color` 粉橙（0.90, 0.52, 0.45），沟里暗偏红、脊顶略亮；粗糙度 ≈ 0.26（脊顶更低）、高光 0.55，掠射角柔和边缘光（天鹅绒）。**没有用新的光照输出**（不碰清漆 / 次表面，Mobile 会编译失败）。
+   - **参数入口**：`organ_rig._apply_si_mucosa()`（建网格时和 `set_si_mode` 里调用）写 `mucosa_on` / `mucosa_villi` / `mucosa_len`（真实 1862 / 经典 1720，≈ 各自路线长度）；其余 uniform 用着色器默认值，要调外观改 `gut_mucosa.gdshaderinc` 顶部的默认值即可。真实小肠网格 UV.y × 40.08 mm ≈ 路线长度（`mucosa_len` 要跟着路线长度改，v0477 校验 ±2%）。
+   - **未做**：大肠袋（haustra）提示没做（大肠网格的 UV 是平铺贴图，没有可靠的沿 / 绕坐标）；顶点位移 / 视差没用（外表面共用顶点，会连带改外观）。只在腹腔内窥镜镜头里看得到；**未真机验证**，真机 Mobile 上绒毛 / 皱襞的强度可能要调（`fold_strength`、`villi_height`）。
+   - **测试**：新增 `v0477_si_mucosa_check`（headless：着色器引入关系 / 分支条件 / 无 light()、顶点写入 / uniform 列表 / 默认参数 / 只有小肠材质 `mucosa_on = 1`、经典 ↔ 真实切换参数、UV 与路线长度；有画面时在真实渲染器实例化——`xvfb-run -a godot --path . --rendering-driver opengl3 -s res://scripts/tests/v0477_si_mucosa_check.gd`，着色器编译错误只会出现在 stderr 的 `SHADER ERROR`，测试本身抓不到，请看一眼输出）。
 
 ### 透视四态
 `GameRoot.cycle_xray_mode`（X 键与手机按钮共用）：透视 + 显示路线 → 不透视 → 透视不显示路线 → 内脏模式（只显示内脏）→ 回到第一个。按钮文字「透视+路径」「透视关」「透视」「内脏」。设置里「透视显示肠道路线」开关与之同步。手术 X 光保持 0.4.19 行为。
