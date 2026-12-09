@@ -22,6 +22,17 @@ var _bound: Node = null
 ## t121u 关口：探头画面上的收紧圆环 + 「蓄力」条 + 关口名；突破时中间闪「突破 幽门」
 var gate_overlay: Control
 var flash_label: Label
+## t132u：探头画面 = 可拖拽悬浮窗。拖动后记住位置（按可用区域的比例，换分辨率 / 旋转屏幕也保持相对位置），本次运行内一直保留；
+## 手机默认放左侧（用户图示 x 4–46%、y 30–85%），电脑默认右上（原来的位置）。
+var view_grip: Label
+var view_ratio := Vector2(-1, -1)
+var _view_drag := false
+var _view_drag_off := Vector2.ZERO
+const VIEW_MOBILE_RECT := Rect2(0.04, 0.30, 0.42, 0.55)
+## t132u：右侧 ▲前进 / ▼后退（用户图示：前进 y 50–65%、后退 y 70–88%，x 86–98%）
+const HOLD_X := Vector2(0.86, 0.98)
+const HOLD_FWD_Y := Vector2(0.50, 0.65)
+const HOLD_BACK_Y := Vector2(0.70, 0.88)
 
 
 class GateOverlay extends Control:
@@ -102,7 +113,8 @@ func setup(p_hud: Node, root: Control) -> void:
 	view_frame = PanelContainer.new()
 	view_frame.name = "EndoscopeViewFrame"
 	view_frame.visible = false
-	view_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_frame.mouse_filter = Control.MOUSE_FILTER_STOP   # t132u：可拖拽
+	view_frame.gui_input.connect(_on_view_gui_input)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.92)
 	sb.border_color = Color(0.55, 0.6, 0.68, 0.9)
@@ -125,6 +137,15 @@ func setup(p_hud: Node, root: Control) -> void:
 	location_label.add_theme_constant_override("outline_size", 5)
 	location_label.position = Vector2(8, 6)
 	view.add_child(location_label)
+	view_grip = Label.new()
+	view_grip.name = "EndoscopeViewGrip"
+	view_grip.text = "⠿ 拖动"
+	view_grip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view_grip.add_theme_font_size_override("font_size", 13)
+	view_grip.add_theme_color_override("font_color", Color(0.8, 0.85, 0.92, 0.85))
+	view_grip.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	view_grip.add_theme_constant_override("outline_size", 4)
+	view.add_child(view_grip)
 	info_label = Label.new()
 	info_label.name = "EndoscopeInfo"
 	info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -152,9 +173,9 @@ func setup(p_hud: Node, root: Control) -> void:
 	view.add_child(flash_label)
 	root.add_child(view_frame)
 	# 前进 / 后退（按住）
-	btn_fwd = hud.call("_make_chrome_button", "前进")
+	btn_fwd = hud.call("_make_chrome_button", "▲\n前进")
 	btn_fwd.name = "EndoscopeForward"
-	btn_back = hud.call("_make_chrome_button", "后退")
+	btn_back = hud.call("_make_chrome_button", "▼\n后退")
 	btn_back.name = "EndoscopeBackward"
 	for pair in [[btn_fwd, 1], [btn_back, -1]]:
 		var b: Button = pair[0]
@@ -265,6 +286,122 @@ func _entry_visible() -> bool:
 	return true
 
 
+## t132u：内窥镜进行中左上的「退出内窥镜 / 探头视角」放到顶栏按钮和提示文字下面（原来在顶栏那一行，和 设置 / 地图 重合）。
+func _active_top_left(sl: float, st: float) -> Vector2:
+	var y := st
+	for key in ["_btn_settings", "_btn_map", "_btn_vehicle", "_status"]:
+		var c := hud.get(key) as Control
+		if c and c.is_visible_in_tree():
+			y = maxf(y, c.get_global_rect().end.y + 8.0)
+	var tc: Node = hud.get("_touch")
+	if tc and bool(hud.get("touch_ui")) and tc.has_method("buttons"):
+		var b: Dictionary = tc.call("buttons")
+		if b.has("mode"):
+			y = maxf(y, (b["mode"][0] as Rect2).end.y + 8.0)
+	return Vector2(sl, y)
+
+
+func _safe_rect(v: Vector2, safe: Vector4, margin: float) -> Rect2:
+	return Rect2(Vector2(safe.x + margin, safe.y + margin), Vector2(v.x - safe.x - safe.z - 2.0 * margin, v.y - safe.y - safe.w - 2.0 * margin))
+
+
+## 返回探头画面内容尺寸 vs（窗口 = vs + 6）。
+func _layout_view(touch: bool, v: Vector2, safe: Vector4, sl: float, st: float) -> Vector2:
+	var area := _safe_rect(v, safe, 6.0)
+	var fs: Vector2
+	if touch:
+		fs = Vector2(VIEW_MOBILE_RECT.size.x * v.x, VIEW_MOBILE_RECT.size.y * v.y)
+	else:
+		fs = Vector2(326, 246)
+	fs = fs.min(area.size)
+	var pos: Vector2
+	if view_ratio.x >= 0.0:
+		pos = area.position + view_ratio * (area.size - fs)
+	elif touch:
+		pos = Vector2(VIEW_MOBILE_RECT.position.x * v.x, VIEW_MOBILE_RECT.position.y * v.y)
+	else:
+		var right := v.x - safe.z - 16.0
+		pos = Vector2(right - fs.x, st + 52.0)
+	pos = _clamp_to(pos, fs, area)
+	view_frame.position = pos
+	view_frame.size = fs
+	var vs := fs - Vector2(6, 6)
+	view.custom_minimum_size = vs
+	return vs
+
+
+func _clamp_to(pos: Vector2, sz: Vector2, area: Rect2) -> Vector2:
+	return Vector2(clampf(pos.x, area.position.x, maxf(area.position.x, area.end.x - sz.x)),
+		clampf(pos.y, area.position.y, maxf(area.position.y, area.end.y - sz.y)))
+
+
+func _store_view_ratio() -> void:
+	var v: Vector2 = hud.get_viewport().get_visible_rect().size
+	var safe: Vector4 = hud.get("_safe")
+	var area := _safe_rect(v, safe, 6.0)
+	var free := area.size - view_frame.size
+	view_ratio = Vector2(
+		clampf((view_frame.position.x - area.position.x) / free.x, 0.0, 1.0) if free.x > 1.0 else 0.0,
+		clampf((view_frame.position.y - area.position.y) / free.y, 0.0, 1.0) if free.y > 1.0 else 0.0)
+
+
+## t132u：拖动悬浮窗（鼠标左键 / 手指）。窗口内的控件都是 IGNORE，事件落到窗口本身。
+## GUI 事件的 position 是窗口本地坐标 → 经画布变换换成 HudRoot 坐标。
+func _on_view_gui_input(ev: InputEvent) -> void:
+	var xf := view_frame.get_global_transform_with_canvas()
+	var area := _safe_rect(hud.get_viewport().get_visible_rect().size, hud.get("_safe"), 6.0)
+	var local := Vector2.ZERO
+	var is_press := false
+	var pressed := false
+	var is_move := false
+	if ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		local = (ev as InputEventMouseButton).position
+		is_press = true
+		pressed = (ev as InputEventMouseButton).pressed
+	elif ev is InputEventScreenTouch:
+		local = (ev as InputEventScreenTouch).position
+		is_press = true
+		pressed = (ev as InputEventScreenTouch).pressed
+	elif ev is InputEventMouseMotion and _view_drag:
+		local = (ev as InputEventMouseMotion).position
+		is_move = true
+	elif ev is InputEventScreenDrag and _view_drag:
+		local = (ev as InputEventScreenDrag).position
+		is_move = true
+	else:
+		return
+	var canvas_p := xf * local
+	if is_press:
+		_view_drag = pressed
+		if pressed:
+			_view_drag_off = canvas_p - view_frame.global_position
+		else:
+			_store_view_ratio()
+	elif is_move:
+		var par := view_frame.get_parent() as Control
+		var parent_xf := par.get_global_transform_with_canvas() if par else Transform2D.IDENTITY
+		view_frame.position = _clamp_to(parent_xf.affine_inverse() * (canvas_p - _view_drag_off), view_frame.size, area)
+		_store_view_ratio()
+	view_frame.accept_event()
+
+
+## t132u：右侧 ▲前进（上）/ ▼后退（下），按屏幕比例定位，始终完整在安全区内。
+func _layout_hold_buttons(v: Vector2, safe: Vector4) -> void:
+	var area := _safe_rect(v, safe, 8.0)
+	var bw := clampf(v.x * (HOLD_X.y - HOLD_X.x), 96.0, 300.0)
+	var fh := clampf(v.y * (HOLD_FWD_Y.y - HOLD_FWD_Y.x), 60.0, 240.0)
+	var bh := clampf(v.y * (HOLD_BACK_Y.y - HOLD_BACK_Y.x), 60.0, 260.0)
+	var x := clampf(HOLD_X.x * v.x, area.position.x, area.end.x - bw)
+	var fy := clampf(HOLD_FWD_Y.x * v.y, area.position.y, area.end.y - fh - bh - 8.0)
+	var by := minf(maxf(HOLD_BACK_Y.x * v.y, fy + fh + 8.0), area.end.y - bh)
+	for pair in [[btn_fwd, Vector2(bw, fh), Vector2(x, fy)], [btn_back, Vector2(bw, bh), Vector2(x, by)]]:
+		var b: Button = pair[0]
+		b.custom_minimum_size = pair[1]
+		b.size = pair[1]
+		b.position = pair[2]
+		b.add_theme_font_size_override("font_size", int(clampf(fh * 0.3, 18.0, 40.0)))
+
+
 func _process(_dt: float) -> void:
 	if hud == null:
 		return
@@ -283,7 +420,7 @@ func _process(_dt: float) -> void:
 		btn_enter.custom_minimum_size = (Vector2(150, 40) if touch else Vector2(120, 32)) if active else (Vector2(110, 40) if touch else Vector2(90, 32))
 		var vb: Button = hud.get("_btn_vagina_enter")
 		if active:
-			btn_enter.position = Vector2(sl, st)
+			btn_enter.position = _active_top_left(sl, st)
 		elif vb and vb.visible:
 			btn_enter.position = Vector2(vb.position.x + maxf(vb.size.x, vb.custom_minimum_size.x) + 8.0, vb.position.y)
 		else:
@@ -305,13 +442,12 @@ func _process(_dt: float) -> void:
 	if not active:
 		return
 	var em := endoscope()
-	# 探头画面：右上，顶栏按钮下面
-	var vs := Vector2(288, 216) if touch else Vector2(320, 240)
 	var right := v.x - safe.z - 16.0
-	var top := st + (64.0 if touch else 52.0)
-	view_frame.position = Vector2(right - vs.x - 6.0, top)
-	view_frame.size = vs + Vector2(6, 6)
-	view.custom_minimum_size = vs
+	# t132u：探头画面可拖拽悬浮窗
+	var vs := _layout_view(touch, v, safe, sl, st)
+	if view_grip:
+		var gw := view_grip.get_combined_minimum_size().x
+		view_grip.position = Vector2(vs.x - gw - 6.0, 6.0)
 	if view.texture == null:
 		view.texture = em.call("probe_texture")
 	location_label.text = str(em.call("location_text"))
@@ -332,11 +468,19 @@ func _process(_dt: float) -> void:
 	btn_view_ctl.set_pressed_no_signal(bool(em.get("view_control")))
 	hud.call("_style_button", btn_view_ctl, bool(em.get("view_control")))
 	btn_view_ctl.custom_minimum_size = Vector2(110, 40) if touch else Vector2(96, 32)
-	btn_view_ctl.position = Vector2(sl + (166.0 if touch else 132.0), st)
+	btn_view_ctl.position = Vector2(btn_enter.position.x + maxf(btn_enter.size.x, btn_enter.custom_minimum_size.x) + 8.0, btn_enter.position.y)
+	if touch and view_ratio.x < 0.0:
+		# 手机默认探头画面从 30% 高度开始：这一行要塞在它上面（缩小高度、减小间隙）
+		var limit := VIEW_MOBILE_RECT.position.y * v.y - 4.0
+		var top_y := btn_enter.position.y
+		var bh := maxf(btn_enter.size.y, btn_enter.custom_minimum_size.y)
+		if top_y + bh > limit and top_y > st:
+			top_y = maxf(top_y - 4.0, st)
+		if top_y + bh > limit:
+			bh = clampf(limit - top_y, 28.0, bh)
+		for b in [btn_enter, btn_view_ctl]:
+			b.custom_minimum_size = Vector2(b.custom_minimum_size.x, bh)
+			b.size = Vector2(b.size.x, bh)
+			b.position = Vector2(b.position.x, top_y)
 	if show_hold:
-		var bs := Vector2(120, 84)
-		var y0 := top + vs.y + 20.0
-		btn_fwd.custom_minimum_size = bs
-		btn_back.custom_minimum_size = bs
-		btn_fwd.position = Vector2(right - bs.x, y0)
-		btn_back.position = Vector2(right - bs.x, y0 + bs.y + 12.0)
+		_layout_hold_buttons(v, safe)
