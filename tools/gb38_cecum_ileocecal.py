@@ -41,23 +41,24 @@ UV_REP_S = 0.04
 UV_REP_A = 0.04
 
 # ---- 设计参数（绑定空间：x 负 = 人体右侧，y 向上，z 向前）
-POUCH_BOTTOM = np.array([-0.0595, 0.9435, 0.0730])
-R_POUCH = 0.0215         # 盲肠半径（升结肠 17 mm）
+POUCH_BOTTOM = np.array([-0.0610, 0.9665, 0.0715])
+R_POUCH = 0.0178         # 盲肠半径（升结肠 17 mm；t115u 由 21.5 缩小）
 R_ASC = 0.0170
 VALVE_Y = 0.9825         # 回盲瓣中心高度（盲端以上约 3.4 cm）
 VALVE_DIR = np.array([0.88, 0.0, -0.47])   # 内侧偏后（+x 内侧，-z 后）
 R_COLLAR = 0.0072        # 瓣口环（领口）半径
 R_CUT_VALVE = 0.0105
-LIFT = 0.0010
+LIFT = 0.0003
+PRE_GB38_REV = '02cce7e'   # gb38 之前最后一个提交（t111u）
 DIR_Z = 0.30
 TAIL_RB = (0.008, 0.010, 0.012, 0.015)
 TAIL_YT = (0.955, 0.962, 0.970, 0.978, 0.986)
-APP_Y = 0.976
+APP_Y = 0.981
 APP_DIR = np.array([0.42, -0.10, -0.90])   # 后内侧
-R_APP = 0.0036
-APP_LEN = 0.066
-R_APP_BASE = 0.0048
-R_CUT_APP = 0.0060
+R_APP = 0.0025
+APP_LEN = 0.040
+R_APP_BASE = 0.0034
+R_CUT_APP = 0.0046
 
 
 def unit(v):
@@ -197,7 +198,7 @@ def build_cecum_rings(old, K, appendix_dir_world, y_app):
     def R_of(s):
         s = np.asarray(s, float)
         cap = np.sqrt(np.clip(1 - ((s_h - s) / s_h) ** 2, 0, 1)) * R_POUCH
-        taper = R_POUCH + (R_ASC - R_POUCH) * smoothstep(0.040, L, s)
+        taper = R_POUCH + (R_ASC - R_POUCH) * smoothstep(0.020, L, s)
         return np.where(s < s_h, cap, taper)
     # 取环：半球部分按极角等分，其后每 2.5 mm
     s_rings = []
@@ -652,7 +653,7 @@ def stage2(raw, he, ms, route, ctx):
 
     # ---- 回肠末端新路径（小肠网格）→ 末端环 W
     e_h, e_v = circle_basis(n_e)
-    lift = 0.0010
+    lift = LIFT
     P_w = P_e + n_e * lift
     tail = build_si_tail(sm, ctx['plan'])
     log("小肠新尾巴 %d 圈，路径长 %.1f mm，最小弯曲半径 %.1f mm，表面净距 %.1f mm" % (len(tail['rings']), tail['len'] * 1000, tail['min_bend'] * 1000, tail['clr'] * 1000))
@@ -1123,13 +1124,29 @@ def update_route(route, ctx, col, tail, a_E0, bW, wW):
     Ca = S['Ca']
     step = max(1, len(Ca) // 14)
     R['ileocecal'] = {'p': [round(float(x), 5) for x in ctx['P_e']], 'n': [round(float(x), 4) for x in ctx['n_e']],
-                      'collar_r': R_COLLAR}
+                      'collar_r': R_COLLAR, 'lift': LIFT}
     R['appendix'] = {'root': [round(float(x), 5) for x in S['P_a']], 'tip': [round(float(x), 5) for x in S['A_tip']],
                      'length': APP_LEN, 'radius': R_APP, 'path': [[round(float(x), 5) for x in Ca[i]] for i in range(0, len(Ca), step)]}
     return R
 
 
 def main(argv):
+    """用法：
+      python3 tools/gb38_cecum_ileocecal.py [pack_in] [route_in] [pack_out] [route_out]   就地应用（只能跑一次）
+      python3 tools/gb38_cecum_ileocecal.py --rebuild [REV]   （t115u）从 git 里 gb38 之前的资源（默认 02cce7e = t111u 提交）
+          取出 organs_mesh.bin / gut_route.json 作为输入，按当前脚本参数重新生成并覆盖工作区资源。改了几何常量要重调时用它。
+      之后都要跑 python3 tools/gb37_smooth_seams.py 。
+    """
+    if len(argv) > 1 and argv[1] == '--rebuild':
+        import subprocess
+        import tempfile
+        rev = argv[2] if len(argv) > 2 else PRE_GB38_REV
+        tmp = Path(tempfile.mkdtemp(prefix='gb38_'))
+        for rel in ('assets/organs/organs_mesh.bin', 'assets/organs/gut_route.json'):
+            data = subprocess.check_output(['git', 'show', '%s:%s' % (rev, rel)], cwd=ROOT)
+            (tmp / Path(rel).name).write_bytes(data)
+        argv = [argv[0], str(tmp / 'organs_mesh.bin'), str(tmp / 'gut_route.json'),
+                str(ROOT / 'assets/organs/organs_mesh.bin'), str(ROOT / 'assets/organs/gut_route.json')]
     pack_in = Path(argv[1]) if len(argv) > 1 else ROOT / 'assets/organs/organs_mesh.bin'
     route_in = Path(argv[2]) if len(argv) > 2 else ROOT / 'assets/organs/gut_route.json'
     pack_out = Path(argv[3]) if len(argv) > 3 else pack_in

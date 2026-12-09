@@ -2,9 +2,9 @@ extends "res://scripts/tests/v0468_check.gd"
 ## t112u：真实布局小肠末端和大肠在回盲部接上；盲肠重做（圆钝盲端、比升结肠粗）；阑尾。
 ##   1) 真实小肠末端环 W 与大肠网格里的环 W 逐点重合（间隙 < 0.05 mm），末端环外的小肠顶点不穿进盲肠（≥ 0.9 mm）；
 ##   2) 盲肠 / 阑尾 / 小肠尾巴不穿进邻近的子宫附件（≥ 1.5 mm）；
-##   3) 阑尾：路线 JSON 有 appendix 元数据（长 5–9 cm、半径 3–5 mm），大肠网格里有 uv.x >= 3 的阑尾顶点，
-##      根部与盲肠壁间隙 < 2.5 mm，尖端离根 ≥ 4 cm；
-##   4) 盲肠：最低点在瓣口以下 ≥ 3 cm，路线里盲肠段半径 > 升结肠半径；
+##   3) 阑尾：路线 JSON 有 appendix 元数据（长 3–5 cm、半径 2–3 mm），大肠网格里有 uv.x >= 3 的阑尾顶点，
+##      根部与盲肠壁间隙 < 2.5 mm，尖端离根 > 2.5 cm（t115u 缩小）；
+##   4) 盲肠：最低点在瓣口以下 3–4.5 cm，水平切片宽度与升结肠相当（0.98–1.3 倍）；
 ##   5) 路线：真实模式小肠末节点是 ileocecal / along=1，与首个大肠节点相距 < 3 cm；along 单调；
 ##      经典小肠模式下路线仍可用，结肠网格在瓣口处是封闭的（经典小肠不依赖回盲环）。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0470_ileocecal_check.gd
@@ -33,7 +33,7 @@ func _run() -> void:
 	_ok(d.has("ileocecal") and d.has("appendix"), "route json carries ileocecal + appendix metadata")
 	var P_e := Vector3(float(d["ileocecal"]["p"][0]), float(d["ileocecal"]["p"][1]), float(d["ileocecal"]["p"][2]))
 	var n_e := Vector3(float(d["ileocecal"]["n"][0]), float(d["ileocecal"]["n"][1]), float(d["ileocecal"]["n"][2]))
-	var P_w := P_e + n_e * 0.001
+	var P_w := P_e + n_e * float(d["ileocecal"].get("lift", 0.001))
 	# 含盲肠的大肠网格：离瓣口最近的那一段
 	var cec: MeshInstance3D = null
 	var near_d := INF
@@ -93,8 +93,8 @@ func _run() -> void:
 	_ok(worst_adn > 0.0015, "cecum/appendix/ileum tail keep clear of adnexa: %.2f mm (> 1.5)" % (worst_adn * 1000.0))
 	# 3) 阑尾
 	var ap: Dictionary = d["appendix"]
-	_ok(float(ap["length"]) >= 0.05 and float(ap["length"]) <= 0.09, "appendix length %.1f cm in 5-9" % (float(ap["length"]) * 100.0))
-	_ok(float(ap["radius"]) >= 0.003 and float(ap["radius"]) <= 0.005, "appendix radius %.1f mm in 3-5" % (float(ap["radius"]) * 1000.0))
+	_ok(float(ap["length"]) >= 0.03 and float(ap["length"]) <= 0.05, "appendix length %.1f cm in 3-5" % (float(ap["length"]) * 100.0))
+	_ok(float(ap["radius"]) >= 0.002 and float(ap["radius"]) <= 0.003, "appendix radius %.1f mm in 2-3" % (float(ap["radius"]) * 1000.0))
 	var app_v := PackedVector3Array()
 	var body_v := PackedVector3Array()
 	for i in CV.size():
@@ -105,22 +105,22 @@ func _run() -> void:
 	_ok(app_v.size() > 200, "appendix vertices in colon mesh: %d" % app_v.size())
 	var root_p := Vector3(float(ap["root"][0]), float(ap["root"][1]), float(ap["root"][2]))
 	var tip_p := Vector3(float(ap["tip"][0]), float(ap["tip"][1]), float(ap["tip"][2]))
-	_ok(root_p.distance_to(tip_p) > 0.04, "appendix tip is %.1f cm from root (> 4)" % (root_p.distance_to(tip_p) * 100.0))
+	_ok(root_p.distance_to(tip_p) > 0.025, "appendix tip is %.1f cm from root (> 2.5)" % (root_p.distance_to(tip_p) * 100.0))
 	var gap_a := _min_gap(app_v, body_v, root_p, 0.012)
 	_ok(gap_a < 0.0025, "appendix base fused to cecum wall: gap %.2f mm (< 2.5)" % (gap_a * 1000.0))
 	var tipmax := 0.0
 	for p in app_v:
 		tipmax = maxf(tipmax, p.distance_to(root_p))
-	_ok(tipmax > 0.05, "appendix mesh reaches %.1f cm from the root (> 5)" % (tipmax * 100.0))
+	_ok(tipmax > 0.025 and tipmax < 0.05, "appendix mesh reaches %.1f cm from the root (2.5-5)" % (tipmax * 100.0))
 	# 4) 盲肠
 	low = INF
 	for p in body_v:
 		low = minf(low, p.y)
-	_ok(low < P_e.y - 0.03, "cecum pouch extends %.1f cm below the ileocecal valve (>= 3)" % ((P_e.y - low) * 100.0))
+	_ok(low < P_e.y - 0.03 and low > P_e.y - 0.045, "cecum pouch extends %.1f cm below the ileocecal valve (3-4.5)" % ((P_e.y - low) * 100.0))
 	# 盲肠比升结肠粗：同样「水平切片」里（管轴近似竖直），盲肠最宽处 / 升结肠
-	var w_cec := _slab_width(body_v, low + 0.021)
+	var w_cec := _slab_width(body_v, low + 0.0178)
 	var w_asc := _slab_width(body_v, P_e.y + 0.04)
-	_ok(w_cec > w_asc * 1.15, "cecum slab width %.1f mm > 1.15 x ascending colon %.1f mm" % [w_cec * 1000.0, w_asc * 1000.0])
+	_ok(w_cec >= w_asc * 0.98 and w_cec <= w_asc * 1.30, "cecum slab width %.1f mm about equal to / slightly wider than ascending colon %.1f mm (0.98-1.30x)" % [w_cec * 1000.0, w_asc * 1000.0])
 	var R: Array = d["nodes"]
 	# 5) 路线
 	var last_si: Dictionary = {}
