@@ -212,7 +212,7 @@ func _run() -> void:
 		print("v0472: info probe view mean lum %.3f center %s" % [lum, cc])
 		_ok(lum > 0.02 and lum < 0.95, "probe view renders the gut interior (mean lum %.3f)" % lum)
 	var spot: SpotLight3D = em.get("_spot")
-	_ok(spot != null and spot.light_energy <= 0.5 and not spot.shadow_enabled and (-spot.global_transform.basis.z).dot(-cam.global_transform.basis.z) > 0.999, "dim coaxial spot light")
+	_ok(spot != null and spot.light_energy <= 1.0 and spot.spot_attenuation <= 0.5 and not spot.shadow_enabled and (-spot.global_transform.basis.z).dot(-cam.global_transform.basis.z) > 0.999, "dim coaxial spot light")
 	# 7) 切换·控制 → 转探头
 	_ok(not bool(player.call("_try_begin_interact", Vector2(640, 400))), "drag does nothing to the probe without view control")
 	player.call("toggle_play_mode")

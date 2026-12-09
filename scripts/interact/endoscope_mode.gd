@@ -73,7 +73,11 @@ const SECTION_BITS := (1 << 13) | (1 << 15) | (1 << 16)
 const NPTS := 256                # 与 endoscope_tube.gdshader 的 NPTS 一致
 const NPTS_PATH := 232           # 路径段（尖端 → 体外起点）点数，其余给体外悬垂段
 const NPTS_BEND := 28            # 其中尖端最后 BEND_LEN + 2 cm 的加密点数（弯曲部）
-const SPOT_ENERGY := 0.2         # t121u：同轴照明能量（0.35 → 0.2，暗、近处才看得清肠壁）
+const SPOT_ENERGY := 0.8         # t132u：同轴照明能量。配合 SPOT_DECAY 0.4（原 1.2）：距离衰减变缓，近处不再过曝成白盘。
+                                 #   等效亮度（能量 × 距离^-衰减）：5 mm ≈ 6.6（原 0.2/1.2 ≈ 116）、3 cm ≈ 3.2（原 13）、8 cm ≈ 2.2（原 4.2）
+const SPOT_DECAY := 0.4          # t132u：距离衰减指数（spot_attenuation），越小近远亮度越平
+const SPOT_ANGLE := 75.0         # t132u：光锥半角（原 55°）
+const SPOT_ANGLE_ATTEN := 0.6    # t132u：锥内角向衰减（<1 = 从中心开始渐暗，没有平顶亮斑）
 const PROBE_EXPOSURE := 0.6      # 探头画面曝光倍率
 
 var player: Node
@@ -1294,11 +1298,12 @@ func _ensure_rig() -> void:
 	_spot.light_energy = SPOT_ENERGY
 	_spot.light_color = Color(1.0, 0.97, 0.92)
 	_spot.spot_range = 0.14
-	_spot.spot_angle = 55.0
-	_spot.spot_attenuation = 1.2
+	_spot.spot_angle = SPOT_ANGLE
+	_spot.spot_attenuation = SPOT_DECAY
+	_spot.spot_angle_attenuation = SPOT_ANGLE_ATTEN
 	_spot.shadow_enabled = false
 	_spot.light_cull_mask = ORGAN_LIGHT_LAYER
-	_spot.light_specular = 0.3
+	_spot.light_specular = 0.1
 	_tip.add_child(_spot)
 	# 探头画面
 	_viewport = SubViewport.new()

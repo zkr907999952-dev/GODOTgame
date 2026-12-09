@@ -46,7 +46,7 @@ func _run() -> void:
 	if em == null:
 		_finish()
 		return
-	_ok(absf(float(em.get("SPOT_ENERGY")) - 0.2) < 1e-6, "SPOT_ENERGY = 0.2 (dimmer)")
+	_ok(absf(float(em.get("SPOT_ENERGY")) - 0.8) < 1e-6 and absf(float(em.get("SPOT_DECAY")) - 0.4) < 1e-6, "t132u soft probe light (SPOT_ENERGY 0.8, decay 0.4)")
 	_ok(float(organs.get("SCOPE_SKIN_H")) >= 0.0105 and float(organs.get("SCOPE_SKIN_R")) >= 0.04, "skin bulge stronger / wider (h %.3f r %.3f)" % [float(organs.get("SCOPE_SKIN_H")), float(organs.get("SCOPE_SKIN_R"))])
 	await _site_checks("anus")
 	await _site_checks("mouth")
