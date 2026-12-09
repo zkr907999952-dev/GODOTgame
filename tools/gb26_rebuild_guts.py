@@ -382,6 +382,11 @@ def fill_mesh(m, pos, ctr, uv, along, idx, ref_pos, ref_bone, ref_wt, tv):
     flip = ((pos - ctr) * nrm).sum(1).mean() < 0
     if flip:
         idx = idx[:, [0, 2, 1]]; nrm = -nrm
+    # t109u（大肠 / 真实小肠偏暗根因）：Godot 的正面是「从相机看顺时针」，与上面右手叉积的朝向相反。
+    # 顶点法线朝外时，若三角形绕序也按右手朝外，从外面看到的是背面：引擎把背面的 NORMAL 翻向管内，
+    # 且 organ.gdshader 的 `if (!FRONT_FACING) c *= 0.55` 再压暗 → 整体发暗。
+    # 经典小肠（0.4.46 前）绕序相反，外面是正面，所以不黑。这里只反转绕序、保留朝外的顶点法线，与经典一致。
+    idx = idx[:, [0, 2, 1]]
     tg = tv - nrm * (tv * nrm).sum(1, keepdims=True)
     tg = tg / np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
     nn = nearest(ref_pos, pos)

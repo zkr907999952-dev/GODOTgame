@@ -15,6 +15,11 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 未发布：大肠 / 真实小肠偏暗修复（t109u）
+
+- **根因**：Godot 正面 = 从相机看顺时针，与右手叉积相反。0.4.46 重建的大肠 / 真实小肠圆管绕序按右手叉积朝外 → 从外面看是**背面**：引擎把背面 NORMAL 翻向管内，加上 `organ.gdshader` 的背面压暗 `c *= 0.55`，整体发暗。经典小肠绕序相反，外面是正面。没有加任何光照。
+- **修法**：`assets/organs/organs_mesh.bin` 中大肠两段 + 真实小肠只反转三角形索引绕序，顶点 / 法线 / 切线 / UV / CUSTOM0 不变；`tools/gb26_rebuild_guts.py` `fill_mesh` 同步。新增 `v0468_check`（绕序朝向 + Xvfb 亮度比）。
+
 ## 0.4.67
 
 - **扯肠改回 0.4.62 之前的状态（t166u）**：撤销 0.4.62 的 Bezier/Hermite 位移曲线方案（删除 `gut_pull_curve.gd`，还原 `organ_rig.set_gut_pull`、`surgery_system` 与 `organ_vertex.gdshaderinc`），回到 0.4.61 的「直线段 + smoothstep 混合」，同时去掉 0.4.63 对曲线的收紧参数；删除过时的 v0462，v0447 还原旧断言。
