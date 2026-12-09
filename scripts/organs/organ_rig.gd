@@ -4984,7 +4984,8 @@ func set_scope_state(st: Dictionary) -> void:
 		var t_ab: Vector3 = _frame.affine_inverse() * tip
 		var r := float(st.get("sph_r", 0.0))
 		if r > 1e-5:
-			sph = Vector4(t_ab.x, t_ab.y, t_ab.z, r)
+			var c_ab: Vector3 = _frame.affine_inverse() * (st.get("sph_c", tip) as Vector3)   # t132u：球心可偏离尖端
+			sph = Vector4(c_ab.x, c_ab.y, c_ab.z, r)
 			sphd = Vector4(0.0, 0.0, 0.0, float(st.get("soft", 0.004)))
 		var ca := float(st.get("colon_along", -1.0))
 		var k := float(st.get("along_per_m", 0.0))
@@ -4998,18 +4999,16 @@ func set_scope_state(st: Dictionary) -> void:
 	# t124u：生殖道（宫体 / 宫腔 / 输卵管 / 卵巢）——st["rigid"] = true 时才写（阴道内窥镜）；line = 尖端后方插入管折线（世界，w = 半径）
 	var rigid_on := not st.is_empty() and bool(st.get("rigid", false))
 	var line := PackedVector4Array()
-	line.resize(6)
+	line.resize(SCOPE_LINE_N)
 	var rsph := Vector4.ZERO
 	if rigid_on:
-		var src: Array = st.get("line", [])
-		for k in mini(src.size(), 6):
-			var q: Vector4 = src[k]
-			var qa: Vector3 = _frame.affine_inverse() * Vector3(q.x, q.y, q.z)
-			line[k] = Vector4(qa.x, qa.y, qa.z, q.w)
+		line = _scope_line_ab(st.get("line", []))
 		if bool(st.get("rigid_sph", true)):
 			rsph = sph
+	# t132u：肠管的插入管折线（弯曲部），w = 撑开半径；空 = 关
+	var gline := _scope_line_ab(st.get("gut_line", []) if not st.is_empty() else [])
 	var gut_on := bool(st.get("gut", true))   # t124u 阴道插入：肠管不吃尖端球
-	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on]
+	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on, gline]
 	if snap == _scope_last:
 		return
 	_scope_last = snap
@@ -5030,6 +5029,22 @@ func set_scope_state(st: Dictionary) -> void:
 		mat.set_shader_parameter("scope_tube", tubes.get(kind, Vector4.ZERO))
 		mat.set_shader_parameter("scope_sph", sph if gut_on else Vector4.ZERO)
 		mat.set_shader_parameter("scope_sph_d", sphd)
+		mat.set_shader_parameter("scope_line", gline if gut_on else _scope_line_ab([]))
+
+
+const SCOPE_LINE_N := 12   # 与 organ_vertex.gdshaderinc 的 SCOPE_LINE_N 一致
+
+
+## 世界坐标折线（Vector4，w = 半径）→ 腹部坐标、补齐 SCOPE_LINE_N（多余的 w = 0 = 不用）。
+func _scope_line_ab(src: Array) -> PackedVector4Array:
+	var line := PackedVector4Array()
+	line.resize(SCOPE_LINE_N)
+	var fi := _frame.affine_inverse()
+	for k in mini(src.size(), SCOPE_LINE_N):
+		var q: Vector4 = src[k]
+		var qa: Vector3 = fi * Vector3(q.x, q.y, q.z)
+		line[k] = Vector4(qa.x, qa.y, qa.z, q.w)
+	return line
 
 
 ## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
@@ -5038,8 +5053,9 @@ func set_scope_state(st: Dictionary) -> void:
 const SCOPE_SKIN_H := 0.012     # t121u：0.007 → 0.012（用户要更明显）
 const SCOPE_SKIN_R := 0.045     # t121u：0.032 → 0.045
 const SCOPE_SKIN_FADE := Vector2(0.035, 0.085)
-const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限
-const SCOPE_SKIN_PROBE_REF := 0.0045   # t132u：鼓包高度 / 半径按 st["probe_r"]（先端部半径）÷ 这个值缩放（当前探头 = 1×）
+const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限（t132u 起不再用：改为向前投影）
+const SCOPE_SKIN_XMAX := 0.8    # t132u：鼓包中心 x 最多到躯干半宽的 80%
+const SCOPE_SKIN_FRONT_N := Vector2(0.4, 0.8)    # t132u：尖端 |x| / 躯干半宽 0.4 → 0.8：鼓包强度 1 → 0（侧腹不鼓）
 var _scope_skin_last := [Vector4.ZERO, Vector4.ZERO]
 var scope_skin_info: Dictionary = {}
 
@@ -5058,21 +5074,24 @@ func _set_scope_skin(st: Dictionary) -> void:
 		if q.length_squared() < 1e-8:
 			q = Vector2(0.0, 1.0)
 		q = q.normalized()
-		if q.y < SCOPE_SKIN_FRONT:
-			var qx := sqrt(1.0 - SCOPE_SKIN_FRONT * SCOPE_SKIN_FRONT)
-			q = Vector2(qx * signf(q.x), SCOPE_SKIN_FRONT) if absf(q.x) > 1e-4 else Vector2(0.0, 1.0)
+		# t132u：鼓包只出现在腹部正面。尖端沿身体前方（+z）投到前腹壁（x = 尖端 x，限在 ±SCOPE_SKIN_XMAX a），
+		# 再按离中线的程度加权（|x| ≤ 0.4a 满强度，到 0.8a 淡为 0；侧腹不鼓）。以前「椭圆上最近点」会把盆腔深处 / 靠外侧的尖端
+		# 甩到侧腹、胯部（用户截图里左侧腰胯鼓起来）。
+		var qx2 := clampf(t.x / a, -SCOPE_SKIN_XMAX, SCOPE_SKIN_XMAX)
+		q = Vector2(qx2, sqrt(1.0 - qx2 * qx2))
 		var sp := Vector3(q.x * a, t.y, zc + q.y * b)
 		var nrm := Vector3(q.x / a, 0.0, q.y / b).normalized()
 		var dist := (sp - t).length()
 		# t124u：阴道插入（子宫 / 输卵管在盆腔深处，离前腹壁 12–16 cm）给 skin_fade 远一些的淡出区间，skin_k 允许到 1.6
 		var fade: Vector2 = st.get("skin_fade", SCOPE_SKIN_FADE)
 		var kmax := 1.6 if st.has("skin_fade") else 1.0
-		var pk := clampf(float(st.get("probe_r", SCOPE_SKIN_PROBE_REF)) / SCOPE_SKIN_PROBE_REF, 0.3, 3.0)
-		var h := SCOPE_SKIN_H * pk * (1.0 - smoothstep(fade.x, fade.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, kmax)
+		# 正面权重：投影点离中线越远（参数角越偏向侧面）越弱，躯干半宽 40% 内满强度、80% 处为 0
+		var front_w := 1.0 - smoothstep(SCOPE_SKIN_FRONT_N.x, SCOPE_SKIN_FRONT_N.y, absf(t.x / a))
+		var h := front_w * SCOPE_SKIN_H * (1.0 - smoothstep(fade.x, fade.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, kmax)
 		if h > 1e-5:
 			c4 = Vector4(sp.x, sp.y, sp.z, h)
-			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R * sqrt(pk))
-		scope_skin_info = {"center_world": _frame * sp, "normal_world": (_frame.basis * nrm).normalized(), "height": h, "dist": dist}
+			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
+		scope_skin_info = {"center_world": _frame * sp, "normal_world": (_frame.basis * nrm).normalized(), "height": h, "dist": dist, "front_w": front_w, "normal_ab": nrm}
 	var snap := [c4, n4]
 	if snap == _scope_skin_last:
 		return

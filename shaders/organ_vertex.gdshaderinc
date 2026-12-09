@@ -142,7 +142,8 @@ uniform vec4 scope_sph = vec4(0.0);
 uniform vec4 scope_sph_d = vec4(0.0);
 // t124u 生殖道（宫体 / 宫腔 / 输卵管 / 卵巢，rigid 分支）：scope_line = 探头尖端后方的插入管折线（ab，w = 撑开半径，w ≤ 0 = 该点不用），
 // 按到折线的距离把壁推到半径外（宫颈管 / 输卵管被插入管撑开）；scope_wall = 该网格额外壁厚（子宫外膜 = 壁厚，内膜 / 输卵管 = 0）。
-const int SCOPE_LINE_N = 6;
+// t132u：6 → 12 点（输卵管全程 / 宫腔里的插入管都撑开）；肠管也用（弯曲部那一段插入管，scope_wall = 0）。
+const int SCOPE_LINE_N = 12;
 uniform vec4 scope_line[SCOPE_LINE_N];
 uniform float scope_wall = 0.0;
 
@@ -406,6 +407,10 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		off += fol;
 		off += rod_offset(l + off);
 		off += anus_dilate_offset(l + off, 0.0015);
+		// t132u：弯曲部插入管（偏离路线中心线）把肠壁沿管推开
+		if (scope_line[0].w > 0.0) {
+			off += scope_line_offset(l + off);
+		}
 		off += scope_sphere_offset(l + off);
 	} else if (is_uterus || rigid_follow) {
 		// 顶升宫体/附件只走刚体实例变换；宫体/宫腔只保留被球（和杆）撑开。
@@ -413,10 +418,14 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 			off += uterus_ball_offset(l + off);
 		}
 		// t124u：阴道内窥镜插入管 / 尖端撑开宫颈管、输卵管，顶动卵巢
+		// t132u：先球后折线。球心总在原腔内（宫腔顶壁时球心留在壁内侧、半径伸到尖端前），先把前壁整体顶成帐篷；
+		// 以前先折线后球：伸出原腔的那段管先把前壁从中间劈开推向两边，再被球推成横跨球面的长三角形（宫壁被「切开」）。
+		off += scope_sphere_offset(l + off);
 		if (scope_line[0].w > 0.0) {
+			// 推两遍：弯曲处（输卵管）按最近一段推开的顶点可能仍在相邻段的圆柱里，第二遍补齐
+			off += scope_line_offset(l + off);
 			off += scope_line_offset(l + off);
 		}
-		off += scope_sphere_offset(l + off);
 		// 附件：子宫端跟宫体走，远端按到宫体的距离部分滞留回原位（韧带牵拉）。
 		if (rigid_follow && adnexa_lag.x > 1e-4) {
 			vec3 pr = (uter_carry_inv * vec4(l, 1.0)).xyz;

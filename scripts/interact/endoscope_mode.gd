@@ -26,8 +26,11 @@ const TUBE_R := 0.0039           # t132u：插入管半径（原 5.5 mm，用户
 const TIP_R := 0.0045            # t132u：先端部半径（原 6.5 mm，同比例 −30%）
 const TIP_LEN := 0.024           # 先端部长度
 const WALL := 0.0015             # 撑开时保留的壁厚
-const SHAFT_CLEAR := TUBE_R + WALL          # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径
-const HEAD_CLEAR := TIP_R + WALL + 0.001    # 先端部处的最小撑开半径（尖端挤压球下限、入口扩张的「球」）
+## t132u（用户更正）：撑开 / 入口扩张 / 鼓包强度和管子粗细解耦 —— 管子变细只改外观，撑开保持原来的强度（固定常量），
+## 只要求 ≥ 管 / 先端部半径 + 壁厚（净空正确），v0478 守着。
+const SHAFT_CLEAR := 0.007       # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径（= 原 5.5 mm 管 + 1.5 mm 壁厚）
+const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤压球下限 = 原 6.5 + 2.5 mm；入口扩张的「球」）
+const CERV_LINE_R := 0.0052   # t132u：宫颈管段插入管折线半径（TUBE_R + 1.3 mm，宫颈壁薄不过度撑开）
 const TIP_R_REF := 0.0065        # 先端部面板（镜头 / 导光窗 / 钳道）原尺寸对应的半径，按 TIP_R 等比缩放
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
 const HOLD_SPEED := 0.08         # 按住前进 / 后退（米 / 秒，起步）
@@ -51,13 +54,18 @@ const FLASH_TIME := 1.3
 ## t123u 弯曲部：view_control 转向时插入管最后 BEND_LEN 弯向视线方向（等曲率圆弧），先端部 / 摄像机 / 灯在弯曲后的尖端
 const BEND_LEN := 0.085
 const BEND_PUSH := 0.35          # 弯满（YAW_MAX）时挤压球再加 管腔半径 × BEND_PUSH
+const BEND_OFF_K := 0.45         # t132u：弯曲部尖端横向偏离路线最多 = max(管腔半径, SHAFT_CLEAR) × 这个值（尖端和挤压球心留在原肠腔里，
+                                 #   挤压球才是「从腔内往外」推；球心一旦到了壁上，壁会被劈成两半、三角形横穿肠腔 = 穿模）
+const BEND_OFF_VAG := 0.0015     # 阴道 / 宫颈段：几乎不横移（阴道壁只沿通道轴被撑开），视角原地转
+const BEND_VIEW_SHIFT := 0.35    # t132u：挤压球球心往视线方向挪 半径 × 这个值 × 弯曲比例（转向那一侧肠壁被撑得更开）
+const SCOPE_LINE_N := 12         # 与 organ_vertex.gdshaderinc / OrganRig.SCOPE_LINE_N 一致
 ## t121u 张嘴：探头 / 插入管在口腔里时下唇 / 下巴骨骼往下、上唇往上（角色没有下颌骨和口型 blendshape）
 const MOUTH_DOWN := 0.013        # 下唇 / 下巴下移（米）
 const MOUTH_UP := 0.003          # 上唇上移（米）
 const MOUTH_SPEED := 2.5         # 张 / 合速度（每秒）
 ## t124u 阴道插入：宫腔内自由模式 / 顶起宫壁 / 输卵管自动靠齐 / 顶卵巢
 const CAV_MAX := 0.07            # 过宫颈内口后最多再进多远（米，实际还受宫壁距离 + TENT_MAX 限制）
-const TENT_MAX := 0.012          # 顶起宫壁最多顶出多远（米）
+const TENT_MAX := 0.015          # 顶起宫壁最多顶出多远（米；t132u 12 → 15 mm，尖端球保证任何深度都包住尖端）
 const TENT_R := 0.009            # 顶起宫壁的球半径（球前缘 = 尖端前 2 mm）
 const CAV_YAW_MAX := deg_to_rad(110.0)   # 宫腔里视角范围更大
 const CAV_PITCH_MAX := deg_to_rad(85.0)
@@ -723,6 +731,14 @@ func _compute_bend() -> void:
 		_tip_pos = straight
 		return
 	bend_frac = clampf(th / YAW_MAX, 0.0, 1.0)
+	# t132u：弯曲部不能弯出管腔 —— 等曲率圆弧尖端横向偏移 = lb (1 - cos θ) / θ，限制到 max(管腔半径, SHAFT_CLEAR) × BEND_OFF_K
+	# （原来 8.5 cm 弯 70° 横移 4.6 cm，探头 / 摄像机直接到了肠外 → 转视角穿模）。视线照样转满，弯曲段变短。
+	var lat_k := (1.0 - cos(th)) / th
+	if lat_k > 1e-6:
+		var max_off := maxf(path.lumen_radius_at(depth), SHAFT_CLEAR) * BEND_OFF_K
+		if site == "vagina" and path.segment_at(depth) in ["vagina", "cervix"]:
+			max_off = BEND_OFF_VAG
+		lb = clampf(max_off / lat_k, 0.003, lb)
 	var axis := t_tip.cross(d_view).normalized()
 	var t_b := path.tangent_at(depth - lb)
 	var d_b := t_b.rotated(axis, th) if axis.length_squared() > 0.5 else t_b
@@ -844,7 +860,7 @@ func _wall_dist(base: Vector3, aim: Vector3) -> float:
 		_cav_pts = PackedVector3Array()
 		if _organs and _organs.has_method("viscera_meshes"):
 			for mi in _organs.call("viscera_meshes", "uterus_cavity"):
-				_cav_pts.append_array(_organs.call("_posed_organ_world_step", mi, true, 24))
+				_cav_pts.append_array(_organs.call("_posed_organ_world_step", mi, true, 4))   # t132u：24 → 4，壁距更准
 	var best := INF
 	var far := 0.0
 	var tn := tan(deg_to_rad(15.0))
@@ -1008,7 +1024,7 @@ func _push_deform(tip: Vector3) -> void:
 			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
 			var ball_c := d_in - TIP_R
 			var mixv := 1.0 if d_in > -0.004 else 0.0
-			o.call("set_anus_insert", ball_c, TIP_R, shaft_r, mixv)
+			o.call("set_anus_insert", ball_c, HEAD_CLEAR, shaft_r, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
 		elif path.has_exit():
 			# 口腔插入：探头从肛门穿出。球心在尖端「体内一侧」TIP_R，杆在球的体内一侧（着色器负杆半径）
 			var in_d := path.exit_s - depth          # 尖端离肛门口的体内深度（<0 = 已穿出）
@@ -1016,7 +1032,7 @@ func _push_deform(tip: Vector3) -> void:
 			var want := 1.0 if in_d < 0.10 else 0.0
 			_anus_exit_mix = want
 			if want > 0.0:
-				o.call("set_anus_insert", ball_c, TIP_R, shaft_r, 1.0, true)
+				o.call("set_anus_insert", ball_c, HEAD_CLEAR, shaft_r, 1.0, true)
 			elif o.has_method("clear_anus_insert") and float(o.get("anus_mix")) > 0.0:
 				o.call("clear_anus_insert")
 	if not o.has_method("set_scope_state"):
@@ -1026,15 +1042,21 @@ func _push_deform(tip: Vector3) -> void:
 	if not inside and tubes.is_empty():
 		o.call("set_scope_state", {})
 		return
-	var st := {"tip": tip, "soft": 0.006, "clear_r": shaft_r, "tubes": tubes, "probe_r": TIP_R}
+	var st := {"tip": tip, "soft": 0.006, "clear_r": shaft_r, "tubes": tubes}
 	if inside:
 		var lr: float = path.lumen_radius_at(depth)
 		var fade := clampf(d_in / 0.01, 0.0, 1.0)
 		if path.has_exit():
 			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
 		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
-		var r := maxf(lr * 1.12, HEAD_CLEAR) * strain + lr * BEND_PUSH * bend_frac
+		var r := maxf(lr * 1.12, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
 		st["sph_r"] = r * fade
+		# t132u：转向时球心往视线方向挪（那一侧肠壁撑得更开），尖端背面仍留 ≥ HEAD_CLEAR
+		var shift := minf(r * BEND_VIEW_SHIFT * bend_frac, minf(maxf(r - HEAD_CLEAR, 0.0), maxf(lr, SHAFT_CLEAR) * 0.25))
+		st["sph_c"] = tip + view_dir() * shift
+		# 弯曲部的插入管偏离路线中心线：沿管铺折线把肠壁推开（scope_line，肠管材质）
+		if not _bend_delta.is_empty():
+			st["gut_line"] = _line_points(maxf(_bend_base_s - 0.015, path.entry_s), shaft_r)
 		# skin_k：体表鼓包淡入（刚进入的 3 cm 内不鼓，避免肛周皮肤被顶起）；蓄力 / 突破时更鼓
 		var sk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
 		if path.has_exit():
@@ -1064,7 +1086,8 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		var clen := float(canal.get("length", 0.08))
 		var ball_c := d_in - TIP_R
 		var mixv := 1.0 if d_in > -0.004 else 0.0
-		var r := TIP_R if ball_c < clen else shaft_r
+		# t132u：先端部过阴道时按 HEAD_CLEAR 撑开（同金属球：球过去时撑大、之后箍住插入管）
+		var r := HEAD_CLEAR if ball_c < clen else shaft_r
 		var bd := minf(ball_c, clen)
 		if mixv > 0.0:
 			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, shaft_r + VAG_SHAFT_ROOM, 0.0, clen)
@@ -1073,27 +1096,27 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		if o.get("vulva") and o.vulva.has_method("set_inserter"):
 			if _inserter == null:
 				_inserter = InserterScript.new()
-			_inserter.configure(ball_c, TIP_R if ball_c < 0.03 else shaft_r, shaft_r, axis_ab, up_ab, mixv)
+			_inserter.configure(ball_c, HEAD_CLEAR if ball_c < 0.03 else shaft_r, shaft_r, axis_ab, up_ab, mixv)
 			_inserter.call("tick", get_process_delta_time() if is_inside_tree() else 0.016)
 			o.vulva.call("set_inserter", _inserter if bool(_inserter.call("is_active")) else null)
-	# 宫腔：顶起宫壁
+	# 宫腔：顶起宫壁。t132u：不再用 set_uterus_ball（只在快到壁时才开、球心在尖端后面，推深了会被尖端穿出）；
+	# 改成宫腔里始终开着的尖端球（scope_sph，球心 = 尖端，半径 ≥ HEAD_CLEAR，顶得越深越大）——任何深度 / 任何视角
+	# 尖端周围都至少有 HEAD_CLEAR 的净空，宫腔膜和子宫外膜（+ 壁厚）一起被顶起。
 	var cav := in_cavity()
 	tent = 0.0
+	var aim := view_dir()
+	var sph_c := tip
+	var cav_r := HEAD_CLEAR
 	if cav:
-		var base := cavity_base_world()
-		var aim := view_dir()
-		var wall := _wall_dist(base, aim)
+		var wall := _wall_dist(cavity_base_world(), aim)
 		var cd := cav_depth()
-		tent = clampf(cd + 0.002 - wall, 0.0, TENT_MAX + 0.002)
-		if cd + 0.002 > wall - TENT_R * 0.6:
-			var fr: Transform3D = o.get("_frame")
-			var c_ab: Vector3 = fr.affine_inverse() * (tip + aim * 0.002 - aim * TENT_R)
-			o.call("set_uterus_ball", c_ab, TENT_R, 1.0, o.call("uterus_shell_wall") if o.has_method("uterus_shell_wall") else 0.0028)
-			_uball_on = true
-		elif _uball_on:
-			o.call("clear_uterus_ball")
-			_uball_on = false
-	elif _uball_on:
+		tent = clampf(cd + HEAD_CLEAR - wall, 0.0, TENT_MAX + HEAD_CLEAR)
+		# 球心留在原宫腔里（离壁 ≥ HEAD_CLEAR + 2 mm），半径伸到尖端前 HEAD_CLEAR：前壁被整体顶成帐篷（从腔内往外推），
+		# 顶多深都包住尖端（尖端到球面 ≥ HEAD_CLEAR）
+		var c_d := clampf(minf(cd, wall - HEAD_CLEAR - 0.002), 0.0, cd)
+		sph_c = cavity_base_world() + aim * c_d
+		cav_r = (cd - c_d) + HEAD_CLEAR
+	if _uball_on:
 		o.call("clear_uterus_ball")
 		_uball_on = false
 	# 卵巢：输卵管路径末端继续推
@@ -1104,25 +1127,53 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		return
 	var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
 	var lr: float = path.lumen_radius_at(minf(depth, path.length()))
-	var line := []
 	var cerv_s := -1.0
 	for g in path.gates:
 		if str(g["id"]) == "cervix":
 			cerv_s = float(g["s"])
-	for k in 6:
-		var sk := depth - 0.012 * float(k)
-		if sk < cerv_s - 0.012 or sk < path.entry_s:
-			break
-		var q := tube_position_at(sk)
-		line.append(Vector4(q.x, q.y, q.z, shaft_r))
+	# t132u：插入管折线从尖端一直铺到宫颈外口前 1.5 cm（最多 SCOPE_LINE_N 点，间距 ≥ 8 mm）：
+	# 宫颈管 / 宫腔里的那段管 / 整条输卵管都被撑开（以前只有尖端后 6 cm）
+	var line := _line_points(maxf(cerv_s - 0.015, path.entry_s) if cerv_s > 0.0 else path.entry_s, shaft_r)
 	var fade := clampf(d_in / 0.01, 0.0, 1.0)
-	var st := {"tip": tip, "soft": 0.005, "clear_r": shaft_r, "tubes": {}, "rigid": true, "line": line, "probe_r": TIP_R,
-		"rigid_sph": not cav, "gut": false}
-	st["sph_r"] = (maxf(lr * 1.12, HEAD_CLEAR) * strain + ovary_push * 0.6) * fade
+	# 尖端球：阴道段不推宫体（阴道壁由 set_canal_dilate 撑开），以前球在阴道里就把宫颈表面往外推、和阴道穹窿脱开。
+	# 宫颈管里也不用球：球把内口 / 外口唇一圈压到球面上会折叠翻面（宫颈口「破裂」）；宫颈管只用插入管折线（圆柱，
+	# 沿管轴径向推开，外口唇不折叠）。球只在宫腔（顶壁）和输卵管 / 卵巢里用。
+	var r_sph := 0.0
+	if cav:
+		r_sph = cav_r * strain
+	elif path != _canal_path:
+		r_sph = maxf(lr * 1.12, HEAD_CLEAR) * strain + ovary_push
+		if ovary_push > 0.0:
+			# 顶卵巢：球心停在输卵管路径末端（卵巢外），半径随推入量变大 → 卵巢表面被顶凹（不被劈开）
+			sph_c = path.position_at(path.length())
+	var st := {"tip": tip, "soft": 0.005, "clear_r": shaft_r, "tubes": {}, "rigid": true, "line": line,
+		"rigid_sph": r_sph > 0.0, "gut": false}
+	st["sph_r"] = r_sph * fade
+	st["sph_c"] = sph_c
 	var skk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
 	st["skin_fade"] = SKIN_FADE_VAG
-	st["skin_k"] = skk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME) + 0.6 * tent / TENT_MAX + 0.4 * ovary_push / OVARY_PUSH_MAX)
+	st["skin_k"] = skk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME) + 0.6 * minf(tent / TENT_MAX, 1.0) + 0.4 * ovary_push / OVARY_PUSH_MAX)
 	o.call("set_scope_state", st)
+
+
+## t132u：尖端 → s_lo 的插入管折线（弯曲后的中心线，Vector4 w = 半径），最多 SCOPE_LINE_N 点、间距 ≥ 8 mm。
+func _line_points(s_lo: float, radius: float) -> Array:
+	var out := []
+	var span := depth - s_lo
+	if span < 0.002:
+		return out
+	var n := clampi(int(ceil(span / 0.008)) + 1, 2, SCOPE_LINE_N)
+	# 点距向尖端加密（幂 1.6）：输卵管等弯曲细腔里折线弦不会切出腔壁；后段（宫腔/宫颈）较直，点可稀
+	var pw := 1.6 if span > 0.008 * float(SCOPE_LINE_N - 1) else 1.0
+	for k in n:
+		var sk := depth - span * pow(float(k) / float(n - 1), pw)
+		var q := tube_position_at(sk)
+		var rk := radius
+		# 宫颈管壁薄：按 SHAFT_CLEAR 撑开会把子宫外表面一起压扁翻面；这里只撑到 CERV_LINE_R（仍 > TUBE_R）
+		if site == "vagina" and path.segment_at(sk) == "cervix":
+			rk = minf(radius, CERV_LINE_R)
+		out.append(Vector4(q.x, q.y, q.z, rk))
+	return out
 
 
 func _frame_camera() -> void:

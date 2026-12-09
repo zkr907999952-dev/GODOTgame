@@ -275,7 +275,8 @@ func _bend_checks() -> void:
 	var tip: Vector3 = em.call("tip_world")
 	var straight: Vector3 = em.call("tip_world_straight")
 	var off := tip.distance_to(straight)
-	_ok(off > 0.02 and straight.distance_to(t_straight) < 2e-3, "[bend] tip bends sideways %.3f m toward the view" % off)
+	# t132u：弯曲侧移按肠腔半径限幅（尖端 / 镜头不出腔），只要求明显侧移
+	_ok(off > 0.004 and straight.distance_to(t_straight) < 2e-3, "[bend] tip bends sideways %.3f m toward the view" % off)
 	var vd: Vector3 = em.call("view_dir")
 	_ok((tip - straight).normalized().dot(vd) > 0.2, "[bend] bend goes toward the view direction")
 	var cam: Camera3D = em.call("probe_camera")
@@ -290,7 +291,9 @@ func _bend_checks() -> void:
 	var u: Vector4 = organs.call("scope_state_uniforms")[1]
 	var fr: Transform3D = organs.get("_frame")
 	var c_w := fr * Vector3(u.x, u.y, u.z)
-	_ok(c_w.distance_to(tip) < 1e-3 and u.w > r_straight * 1.1, "[bend] wall push centred on the bent tip and stronger (r %.4f vs %.4f)" % [u.w, r_straight])
+	# t132u：球心可往视线方向挪 ≤ r - HEAD_CLEAR（视线侧撑得更开），尖端仍在球内且离球面 ≥ HEAD_CLEAR
+	var c_off := c_w.distance_to(tip)
+	_ok(c_off <= maxf(u.w - float(em.get("HEAD_CLEAR")), 0.0) + 1e-4 and (c_w - tip).dot(vd) >= -1e-4 and u.w > r_straight * 1.1, "[bend] wall push around the bent tip (shifted %.4f toward the view) and stronger (r %.4f vs %.4f)" % [c_off, u.w, r_straight])
 	em.set("yaw", deg_to_rad(20.0))
 	await _frames(2)
 	var u_small: Vector4 = organs.call("scope_state_uniforms")[1]
