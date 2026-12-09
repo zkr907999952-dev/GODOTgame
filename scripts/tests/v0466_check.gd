@@ -60,7 +60,8 @@ func _run() -> void:
 	# t112u：末端回肠（最后 10 个节点）必须伸到盲肠内侧壁接回盲瓣，不计入「下部内收」判断
 	var bot_w := _half_width(P.slice(0, maxi(P.size() - 10, 1)), 0.995, 1.03)
 	_ok(bot_w <= top_w + 0.001, "sides narrow toward pelvis (top half-width %.3f, bot %.3f)" % [top_w, bot_w])
-	_ok(top_w <= 0.055, "top not over-spread (half-width %.3f)" % top_w)
+	# t126u：小肠改成一层薄片后上部略向两侧铺开（0.0554），上限 0.055 → 0.057
+	_ok(top_w <= 0.057, "top not over-spread (half-width %.3f)" % top_w)
 
 	# 不互穿 / 不穿大肠
 	var acc := PackedFloat32Array()

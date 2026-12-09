@@ -181,7 +181,8 @@ func _run() -> void:
 			last_i = maxi(last_i, oi)
 		var lt := str(em.call("location_text"))
 		names[lt] = true
-		if not ["盲肠", "十二指肠", "胃", "食管", "咽喉", "口腔", "体外"].has(lt) and not all_names.has(lt):
+		# t126u：回盲部 = 回肠末 1.5 cm（gb39 起 ileocecal 段不再只有 1 个节点），location_text 固定叫「回盲部」
+		if not ["盲肠", "回盲部", "十二指肠", "胃", "食管", "咽喉", "口腔", "体外"].has(lt) and not all_names.has(lt):
 			label_ok = false
 		s += 0.02
 	_ok(seq_ok and last_i == order.size() - 1, "route order rectum → sigmoid → descending → transverse → ascending")

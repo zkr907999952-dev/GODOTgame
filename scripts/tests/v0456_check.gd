@@ -80,7 +80,8 @@ func _check_meshes(org: Node) -> void:
 		r_lo = minf(r_lo, ri)
 		r_hi = maxf(r_hi, ri)
 	print("v0456 stomach mid ring: wall min %.1f mm, lumen radius %.1f..%.1f mm" % [min_wall * 1000.0, r_lo * 1000.0, r_hi * 1000.0])
-	_ok(min_wall > 0.0035, "stomach wall is thick (%.1f mm)" % (min_wall * 1000.0))
+	# t126u：胃整体均匀缩放 0.96（gb39_stomach_medial），壁厚同比 3.6 → 3.4 mm；下限 3.5 → 3.2 mm
+	_ok(min_wall > 0.0032, "stomach wall is thick (%.1f mm)" % (min_wall * 1000.0))
 	_ok(r_hi - r_lo > 0.003, "stomach lumen has rugae folds (%.1f mm relief)" % ((r_hi - r_lo) * 1000.0))
 	# 食管末环 = 胃首环（贲门无缝）
 	var ea := _arrays(emi)
