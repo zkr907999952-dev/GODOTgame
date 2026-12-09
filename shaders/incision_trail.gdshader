@@ -4,6 +4,8 @@ render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specula
 
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/surgery_pull.gdshaderinc"
+#define SAFE_LIGHT_F0 0.04
+#include "res://shaders/safe_light.gdshaderinc"
 
 uniform float surface_lift = 0.0016;
 // 0.3.6：比 0.3.5 更浅、更淡的红色涂鸦。脚本 TRAIL_COLOR_* 与此保持一致。

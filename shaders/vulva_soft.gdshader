@@ -5,6 +5,8 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque, specular_schlick_ggx;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#define SAFE_LIGHT_F0 0.0282
+#include "res://shaders/safe_light.gdshaderinc"
 
 uniform vec4 mucosa_color : source_color = vec4(0.81, 0.60, 0.57, 1.0);
 uniform float roughness_v = 0.50;

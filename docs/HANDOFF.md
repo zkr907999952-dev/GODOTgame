@@ -204,6 +204,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
    - **验证**：`v0470_ileocecal_check`（环 W 逐点重合 < 0.05 mm、小肠尾巴不穿进盲肠 ≥ 0.9 mm、与子宫附件 ≥ 1.5 mm、阑尾元数据 / 顶点 / 根部缝合、盲肠比升结肠宽 15% 以上且瓣口下 ≥ 3 cm、路线连续单调、经典模式瓣口封闭）；`v0468_check` 仍全过；`v0466_check` 的「下部两侧内收」排除最后 10 个节点（末端回肠必须伸到盲肠内侧壁，t112u）。
    - **与周围的间隙**（脚本输出）：小肠尾巴到其它小肠袢 ≥ 5.6 mm，盲肠 / 阑尾到右侧卵巢 ≥ 5.1 mm、到输卵管 ≥ 3.6 mm（旧盲肠是 3.8 mm，附件是刚体跟随，不参与肠蠕动）。
    - ⚠ 重跑 `gb26 / gb32 / gb36` 会还原这一步：之后要重新跑 `gb38`（它在路线 note 含 `gb38` 时拒绝再跑）→ `gb37`。**调几何常量重生成**（t115u）：`python3 tools/gb38_cecum_ileocecal.py --rebuild [REV]`，从 git 里 gb38 之前的资源（默认 `02cce7e`）取输入、按当前常量重新生成并覆盖工作区的 `organs_mesh.bin` / `gut_route.json`，然后 `python3 tools/gb37_smooth_seams.py` → `v0468` / `v0470` / `v0446` / `v0448` / `v0456` / `v0466`。脚本里的几何常量（`POUCH_BOTTOM`、`R_POUCH`、`E0_RING`、`APP_*`、`TAIL_*`）是按当前真实小肠布局和附件位置调的，布局变了要重新调。
+12. **光源在表面背后时的纯黑小方块**（t115u，上游 godot#124969）：真机上手臂出现边缘锐利、随相机旋转移动的纯黑方块。机理同第 1 条：Mobile 内置 `light_compute()` 在 NdotL 检查之前就算 `normalize(V+L)`（FP16），`L ≈ -V`（相机正对光源方向看）时 NaN，该像素纯黑；位置 = 光源在屏幕上的投影（所以像飘在前面、转视角就移动，不是 3D 物体），只在 Adreno 等 FP16 真机上出现，桌面 / lavapipe 复现不了。0.4.65 只修了脏器；皮肤（手臂在 `PurpleDress` 网格里）、手术壁、外阴、切口轨迹还在用内置光照。**修法**：`shaders/safe_light.gdshaderinc`（先 `#define SAFE_LIGHT_F0 0.16*SPECULAR²` 再 include；着色器里不要再写别的 `light()`）；新增的受光自定义着色器一律引入它（或 `unshaded` / `specular_disabled`）。改不了 `light()` 的 StandardMaterial3D 只能 `specular_mode = SPECULAR_DISABLED`：`OrganRig.harden_mobile_materials()` 仅在真机对角色网格（眼睛除外）做；地图 / 载具 / 武器 / 拳臂刺刀道具的 StandardMaterial3D **未处理**，是残余风险。排查要点（别重走）：网格法线 / 切线 / 顶点都无 NaN 与零向量（`v0471` 校验）；`msaa_3d=1`、环境 glow / SSAO 都关着，不是后处理扩散；场景里没有 Decal / 反射探针 / 可见的小道具方块（无头扫描过所有可见 VisualInstance3D）；Label3D 路线标签是 billboard 文字，不是黑块来源。测试 `v0471_black_square_check`。
 
 ### 透视四态
 `GameRoot.cycle_xray_mode`（X 键与手机按钮共用）：透视 + 显示路线 → 不透视 → 透视不显示路线 → 内脏模式（只显示内脏）→ 回到第一个。按钮文字「透视+路径」「透视关」「透视」「内脏」。设置里「透视显示肠道路线」开关与之同步。手术 X 光保持 0.4.19 行为。
@@ -269,6 +270,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ### 11.4 已知问题 / 老失败（2026-12-09 在 0cda22a 上实测）
 - ⚠ **`v0426_possess_independence_check` 失败 1 条**：「entering it closes B's surgery but keeps the incision」——即用户报告的「子宫扯出 / 手术后再进阴道互动，剖开的腹壁又还原了」（t106u）。原因：外阴软体每帧重写 Dress 网格，把手术换上的「去掉腹部的网格」盖回完整腹壁。旧检出备份里有未提交的修法（手术改为让 `vulva_flaps` 做 `set_body_index_filter` 过滤三角，而不换网格；`restore_body` 清除过滤；`is_body_pristine` 同步），见 `/home/box/old-checkout-uncommitted-20261209.patch`。**这是下一步该优先修的 bug。**
+- **残余（t115u）**：FP16 光照黑块只修了角色 / 脏器 / 手术相关着色器；场景里其余 StandardMaterial3D 光源恰好在背后时仍可能出现，见第 7 节第 12 条。真机未验证。
 - `v0452_check` 的「ball-out frame under 8 ms」是耗时断言，机器负载高时 10–12 ms 会失败，单独跑也偏慢（本机约 10.8 ms）；不是逻辑回归。
 - 第 8 节列出的老失败（v0403 / v0405 / v0411 / v0413 / v0414 / validate_headless 的 camera panel）本次未重跑；`validate_headless` 本次无 FAIL 行。
 - 本次通过：`v0465`、`v0466`、`surgery_check`、`v0427_retractor_grab`、`v0429_ui_scale`、`validate_headless`。`import` 无脚本解析错误。

@@ -15,6 +15,14 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 未发布：手臂上随视角移动的纯黑小方块（t115u）
+
+- **现象**：真机（Android Mobile 渲染器）角色手臂上有一个边缘锐利、约 10–30 px 的纯黑方块，旋转视角时它在屏幕上移动，看起来像飘在手臂前面。
+- **根因**：Godot 4.5+ Mobile 渲染器内置光照 `light_compute()` 是显式半精度，并且在 NdotL 检查之前就算 `H = normalize(V + L)`。光源在表面背后（相机正对光源方向看过去，`L ≈ -V`）时 `V+L` 在 FP16 下溢为 0 → NaN → 该像素纯黑，位置就是光源在屏幕上的投影，所以不是 3D 物体，而是光源方向上的黑块，落在哪个表面就黑在哪个表面（上游 godotengine/godot#124969，Adreno 730/750 复现，Mali 无）。0.4.65 只给脏器着色器写了全精度 `light()`，皮肤（含手臂，`PurpleDress` 网格）一直在用内置光照。
+- **修复**：新增 `shaders/safe_light.gdshaderinc`（与 `organ.gdshader` 同一套带保护的全精度 `light()`），`skin_xray` / `skin_xray_fade` / `surgery_wall` / `vulva_soft` / `incision_trail` 引入；`skid_mark` 改为 `specular_disabled`；`OrganRig.harden_mobile_materials()`（仅真机）把角色上的 StandardMaterial3D（头 / 发 / 嘴 / 饰品，眼睛除外）镜面设为 `SPECULAR_DISABLED`（这是上游确认的规避办法，改不了 `light()` 的材质只能这样）。桌面外观不变。
+- **测试**：新增 `v0471_black_square_check`（所有受光着色器必须有带保护的 `light()`、角色网格无 NaN / 零法线 / 零切线、真机材质加固幂等、真实渲染器能编译）；`v0465`、`surgery_check` 通过。
+- 没有真机验证（本机无 FP16 GPU）；场景里其余 StandardMaterial3D（地图、载具、武器、拳臂 / 刺刀道具）未处理，光源恰好在它们背后时理论上还会出现同类小黑块。
+
 ## 未发布：盲肠 / 阑尾缩小（t115u）
 
 - 手机截图里盲肠囊袋臃肿、阑尾又长又粗。`tools/gb38_cecum_ileocecal.py` 参数缩小后重新生成：盲肠半径 21.5 → 17.8 mm（比升结肠 17 mm 略宽），盲端在瓣口下 6 cm → 3.9 cm；阑尾 6.6 → 4.0 cm、半径 3.6 → 2.5 mm；环 W 高出盲肠壁 1.0 → 0.3 mm（经典小肠模式下的小凸起基本消失）。回肠与盲肠仍共用同一圈顶点（间隙 0），瓣口、绕序、路线连续不变；与右卵巢 ≥ 5.1 mm、输卵管 ≥ 3.6 mm。

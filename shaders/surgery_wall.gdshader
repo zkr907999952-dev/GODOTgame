@@ -4,6 +4,8 @@ render_mode blend_mix, cull_disabled, depth_draw_opaque, diffuse_burley, specula
 
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/surgery_pull.gdshaderinc"
+#define SAFE_LIGHT_F0 0.0125
+#include "res://shaders/safe_light.gdshaderinc"
 
 uniform vec4 albedo_color : source_color = vec4(0.72, 0.28, 0.26, 1.0);
 uniform float roughness = 0.55;

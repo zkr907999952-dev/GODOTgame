@@ -4,6 +4,8 @@ render_mode blend_mix, cull_back, depth_draw_never, diffuse_burley, specular_sch
 
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/skin_common.gdshaderinc"
+#define SAFE_LIGHT_F0 0.0207
+#include "res://shaders/safe_light.gdshaderinc"
 
 void fragment() {
 	if (fp_clipped(v_wp, CAMERA_VISIBLE_LAYERS)) discard;

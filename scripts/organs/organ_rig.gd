@@ -288,6 +288,7 @@ func setup(skel: Skeleton3D) -> bool:
 	_fit_hit_ellipsoid()
 	_build_organ_aabbs()
 	_install_skin_xray()
+	harden_mobile_materials(false)
 	_build_vulva_flaps()
 	if not _build_organs():
 		return false
@@ -7719,6 +7720,34 @@ func _is_torso_skin(mi: MeshInstance3D) -> bool:
 	if "hair" in low or "_007_" in mi.name or "_eye" in low or "mouth" in low or "head" in low or "charm" in low:
 		return false
 	return "dress" in low or "skin" in low
+
+
+## 0.4.69（t115u）：Mobile 渲染器 FP16 光照 NaN（上游 godot#124969）→ 光源在表面背后时屏幕上出现纯黑小方块，随相机旋转移动。
+## 自定义着色器（皮肤 / 手术壁 / 外阴 / 切口轨迹 / 脏器）已用 shaders/safe_light.gdshaderinc 或 organ.gdshader 的全精度 light()；
+## 角色上的 StandardMaterial3D（头 / 发 / 嘴 / 饰品）改不了 light()，真机上把镜面模式设为 SPECULAR_DISABLED（上游确认的规避：
+## 内置 light_compute 在 Schlick-GGX 或 Burley 下才算 normalize(V+L)；眼睛保留高光，面积极小）。桌面不动。
+## force=true 供测试在桌面模拟；返回被改的材质数。
+func harden_mobile_materials(force: bool = false) -> int:
+	if _skel == null or not (force or OS.has_feature("mobile")):
+		return 0
+	var done := {}
+	for n in _skel.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or skin_meshes.has(mi):
+			continue
+		if "eye" in mi.name.to_lower():
+			continue
+		if mi.material_override is BaseMaterial3D:
+			var mo := mi.material_override as BaseMaterial3D
+			if mo.specular_mode != BaseMaterial3D.SPECULAR_DISABLED:
+				mo.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+				done[mo] = true
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(i) as BaseMaterial3D
+			if m != null and m.specular_mode != BaseMaterial3D.SPECULAR_DISABLED:
+				m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+				done[m] = true
+	return done.size()
 
 
 func _install_skin_xray() -> void:
