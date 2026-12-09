@@ -1,0 +1,324 @@
+# 接手指南（HANDOFF）
+
+给后续接手的机器人：先读完本页再动手，能省掉大量摸索。  
+仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
+每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
+
+---
+
+## 1. 项目概览
+
+- **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
+- **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.68 = vc111）。
+- **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
+
+## 2. 目录与关键文件地图
+
+入口场景：`scenes/main.tscn`（`project.godot` 的 `run/main_scene`），根脚本 `scripts/game_root.gd`。
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/game_root.gd` | 地图切换（房间 / 城市）、**统一按键路由 KEYMAP**、`cycle_xray_mode` / `apply_xray_mode`（透视四态） |
+| `scripts/player_controller.gd`（3400 行） | 展示 / 控制双模式、相机、第一人称、头发影子副本 `_ShadowProxy`、内脏模式的渲染层切换 |
+| `scripts/hud.gd`（5700 行） | 全部 HUD 面板：设置 / 互动 / 摄像机 / 地图；肠段状态矩阵；小肠「真实 / 经典」两个大按钮（`SiModeBox`） |
+| `scripts/game_settings.gd` | 设置持久化（`user://settings.cfg`），含 `si_mode` |
+| `scripts/lighting_rig.gd` | 房间 / 城市光照；移动端阴影 bias 常量 |
+| `scripts/organs/organ_rig.gd`（8400 行） | **体内脏器总管**：加载 `organs_mesh.bin`、蒙皮、蠕动、透视窗口、阴道 / 子宫形变、扯肠 uniform（`set_gut_pull` / `set_gut_eaten`）、肠段高亮、`set_si_mode`、`gut_route()` / `gut_segments()` |
+| `scripts/organs/gut_route.gd` | 肠道中心路线（口腔→肛门，约 2.5 m）：`sample(s)`、段名、路线显示管 |
+| `scripts/organs/gut_segments.gd` | 肠段分节框架（每节 hp / 压力 / 断裂 / 穿孔 / 内容物），HUD 矩阵的数据源 |
+| `scripts/surgery/surgery_system.gd`（9800 行） | 手术模式：切口、层状腹壁、皮瓣、**扯肠（`_new_gut_pull`、`_update_gut_pull_fx`、`_update_guts`）** |
+| `scripts/surgery/gut_rope.gd` | 扯出体外的肠袢（Verlet 链，带路线细管） |
+| `scripts/surgery/soft_organ.gd` / `surgery_geom.gd` / `adnexa_chain.gd` / `hang_grab.gd` | 子宫 / 膀胱动态链、腹网格切割、输卵管链、悬垂物抓取 |
+| `scripts/interact/` | 球杆工具、肛门球、断面图（`cross_section_view`）、阴道模式 |
+| `scripts/body/` | 角色动作表、外阴（`vulva/`、`vulva_flaps.gd`）、子宫脱垂（`prolapse/`） |
+| `scripts/vehicles/`、`scripts/weapons/` | 载具（检查床、跑车、战斗机）；武器 / 弹道 / 弹壳 / 弹道特写 |
+| `scripts/ui/` | 触屏控制、触屏布局码、武器轮盘、内窥镜 HUD（`endoscope_ui.gd`） |
+| `scripts/interact/endoscope_*.gd`、`shaders/endoscope_tube.gdshader` | 内窥镜（t117u），见第 12 节 |
+| `scripts/validate_headless.gd` | 无头总自检（角色、相机、碰撞、透视布局） |
+| `scripts/tests/` | 自检脚本，见第 3 节 |
+| `shaders/organ.gdshader` + `organ_vertex.gdshaderinc` + `organ_common.gdshaderinc` | **内脏着色器**：所有器官形变（蠕动、阴道撑开、子宫、扯肠 `gut_pull_*`、肠段高亮）都在 `organ_vertex.gdshaderinc`；自定义全精度 `light()` 在 `organ.gdshader` |
+| `shaders/section_*.gdshader`、`surgery_wall.gdshader` | 断面图 / 手术切口壁 |
+| `shaders/gut_route.gdshader` | 肠道路线显示管 |
+| `assets/organs/organs_mesh.bin` | **器官网格包**（gzip 的 ORGN 格式，不是 Godot 资源；字段顺序见 `tools/gb25_pack.py` 与 `organ_rig._parse_organ_pack`） |
+| `assets/organs/gut_route.json` | 当前（真实模式）肠道中心路线 + 分段 |
+| `assets/organs/si_classic.bin`、`gut_route_si_classic.json` | 经典模式小肠网格 + 路线（0.4.46 前原模型，约 1.72 m） |
+| `assets/organs/organs_meta.json`、`*_tile_*.png` | 器官元数据（躯干截面轮廓等）；程序化无缝贴图 |
+| `android/signing/` | 正式签名与导出脚本，**不要碰密钥**，见第 4 节 |
+| `docs/` | 专题设计文档（器官移植、阴道、武器、伤口、触屏等），按需查 |
+| `tools/` | 资源生成脚本（Python / Blender），见第 6 节 |
+
+> `.godot/`、`build/`、`*.apk` 已被忽略，不要提交。`.gd.uid` 文件要随脚本一起提交（Godot 4.7 生成）。
+
+## 3. 环境与工具链
+
+- **Godot 4.7.2**：实际二进制 `/home/box/godot/Godot_v4.7.2-stable_linux.x86_64`，已软链为 `godot`（`/home/box/bin/godot`）。（`/opt/godot` 在当前机器上不存在，导出脚本也会回退到 `/home/box/godot`。）
+- **JDK 17**：`/home/box/jdk-17`；**Android SDK**：`/home/box/android-sdk`（build-tools 36.0.0）。一次性加载：`source /home/box/.godot-dev-env.sh`。
+- 机器无 GPU：xvfb 下是 llvmpipe 软渲染，只能验证逻辑和大致外观，**复现不了真机 Vulkan Mobile 的半精度问题**。
+- 新 worktree 第一次跑要先导入资源：`godot --headless --path . --import`（或直接在已有 `.godot/` 的主工作区跑）。
+
+### 跑测试
+
+```bash
+cd <repo>
+# 常规：无头（绝大多数断言）
+godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0466_check.gd
+# 结尾打印 "<name>: fails=N"，退出码 = (N>0)。
+# 需要真实渲染（截图 / 着色器）：xvfb
+xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 -s res://scripts/tests/fix_check.gd
+# 模拟手机 Mobile 渲染器（lavapipe；见各脚本头部的用法注释）
+xvfb-run -a godot --path . --rendering-method mobile -s res://scripts/tests/mobile_xray_check.gd
+# 无头总自检
+godot --headless --path . --script res://scripts/validate_headless.gd
+```
+
+- 测试脚本是**继承链**：`v0457` extends `v0451` extends … extends `v0402`（共用 `_boot` / `_ok` / `_frames` / `_phys`）。改基类会影响很多测试；新增测试照最近的 `v04xx_check.gd` 抄。
+- 每个版本新增一个 `vNNNN_check.gd`（版本号 0.4.NN → `v04NN`）。
+- 跑测试很慢（单个几分钟），大批量放后台：`nohup ... > /workspace/notes/xxx.log 2>&1 &`，轮询日志，别让一次工具调用超时。
+- **标准回归**：本次改动的聚焦测试 + 2–3 个相关旧测试。常用组合：
+  - 肠道 / 路线 / 扯肠：`v0446`（路线）、`v0447`（扯肠拉直）、`v0448`（分节）、`v0450`（透视四态 / 高亮）、`v0451`（扯出缝隙）、`v0456`（胃 / 食管）、`v0460`（真实 / 经典）、`v0461`（小肠排布）、`v0464`–`v0466`、`surgery_check`、`v0403`/`v0405`/`v0411`/`v0413`/`v0414`（手术）
+  - 阴道 / 球杆 / 脱垂：`v0445`、`v0449`、`v0452`、`v0443`、`v0433`
+  - 渲染 / 阴影 / 光照：`v0454`、`v0457`、`v0465`、`v0459`（第一人称头发影）
+  - 内窥镜：`v0472_endoscope_check`（headless；在 xvfb 下非 headless 运行时额外读回探头画面，本机会回退 OpenGL 兼容渲染）
+- **过时的测试要删**（用户要求，避免测试越攒越复杂）：行为被取代后，把断言改成新语义或删掉整个脚本，并在提交信息里说明。
+
+## 4. 发布流程
+
+1. **版本号**：只改 `export_presets.cfg` 的 `version/code`（每版 +1）和 `version/name`（如 `0.4.NN`）；README 顶部加该版本小节；新测试 `scripts/tests/v0467_check.gd`（含 `.uid`）。提交信息格式：`0.4.NN: 简述 (tNNu); vNNNN; vcNNN`。**纯文档提交不改版本号 / versionCode。**
+2. **推送**：`git fetch && git rebase origin/main`，取下一个**空闲**版本号和 versionCode，再 `git push origin HEAD:main`。PAT 在 `~/.git-credentials`，**绝不回显**。
+3. **只在用户要求时打包 APK**，并把直链发给用户：
+   ```bash
+   cd <repo>
+   android/signing/export-android-release.sh 0.4.NN        # 约几分钟；产物在 build/android/，文件名是中文「蒂法玉腹沙盒-0.4.NN-android-arm64.apk」
+   cp "build/android/蒂法玉腹沙盒-0.4.NN-android-arm64.apk" build/android/TifaYufuSandbox-0.4.NN-android-arm64.apk   # 改成英文名再上传
+   ```
+   脚本结尾会自动打印 `verified ... v1=ok v2=ok v3=true cert=1c0810c2...`。**验收标准**：apksigner 的 v2、v3 都为 true，证书 SHA-256 以 `1c0810c2` 开头（完整 `1c0810c2c165f37f429e05910abf797880de2516a9d5afcc297e1b72c70cba3d`）。不符就不要发布。
+4. **发布到 GitHub Release**（tag `android-<ver>`，用 API，token 只在 shell 里读取、不打印）：
+   ```bash
+   TOK=$(sed -n 's#^https://[^:]*:\([^@]*\)@github.com.*#\1#p' ~/.git-credentials | head -1)
+   REPO=zkr907999952-dev/GODOTgame; VER=0.4.NN; SHA=$(git rev-parse HEAD)
+   # 先写 payload.json：{"tag_name":"android-0.4.NN","target_commitish":"<SHA>","name":"android-0.4.NN","body":"...","draft":false,"prerelease":false}
+   curl -s -X POST -H "Authorization: token $TOK" -H "Accept: application/vnd.github+json" \
+     https://api.github.com/repos/$REPO/releases -d @payload.json | jq -r '.id,.upload_url'
+   curl -s -X POST -H "Authorization: token $TOK" -H "Content-Type: application/vnd.android.package-archive" \
+     --data-binary @build/android/TifaYufuSandbox-$VER-android-arm64.apk \
+     "https://uploads.github.com/repos/$REPO/releases/<RELEASE_ID>/assets?name=TifaYufuSandbox-$VER-android-arm64.apk" | jq -r '.browser_download_url'
+   ```
+   直链格式：`https://github.com/zkr907999952-dev/GODOTgame/releases/download/android-<ver>/TifaYufuSandbox-<ver>-android-arm64.apk`。`gh` 没登录，别用。
+5. **签名**：`android/signing/` 的密钥和 `credentials.env` 不要读出来、不要改、不要打印。旧证书（0.2.6–0.2.14）与现证书不同，用户装旧包需先卸载。
+6. **多人并行**：两个执行者共用仓库时，各开 git worktree（`git worktree add /workspace/projects/GODOTgame-xxx origin/main`），推送前 fetch + rebase，**每次推送前重新取下一个空闲版本号**；冲突时代码以对方已推的为准。纯文档提交不抢版本号。
+
+## 5. 铁律与用户偏好
+
+**沟通**
+- 用中文，简洁，不重复，**不发截图**（省用量）。
+- 每推送一个版本就**立刻回复**这版完成了什么，不要攒一批再报。
+- 只在用户要求时打包 APK，并给直链。只分析不改的请求，报告结论后让用户决定。
+- 真机相关的改动（着色器、Mobile 渲染）请用户在真机确认，别说「已修好」，说「待真机确认」。
+
+**测试**
+- 跑聚焦测试 + 2–3 项相关回归；过时 / 无用的测试要删，不要让测试集越来越复杂。
+- **新功能不能破坏手术扯肠等已有功能**（用户强调：可以优化，不能出 bug）。
+
+**游戏规则 / 代码约束**
+- 球杆是**刚性杠杆**：角度限制向腹部 **55°**，向背部 / 左 / 右各 **10°**（`ball_rod_tool.gd` 的 `MAX_TILT_ANT/POST/LAT`）。别放宽、别做柔性杆。
+- **不做每帧网格重建**：形变走着色器 uniform（脏标记 + `uniform_flush.gd` 帧末统一写入）。
+- **手术透视保持 0.4.19 的行为**，不要动。
+- **禁止 skip-recompute**（0.4.43 给球杆 / 阴道 / 脱垂做了「空闲跳过重算」，把物理弄坏，0.4.44 已撤回，永远别再用）。
+- **外部参考来源（网址、素材）不放进项目**；只能记在 `/workspace/notes/`。贴图用 `tools/gb29_make_tiles.py` 程序化生成，无外部素材。
+- 子执行者读不到私有附件路径：用户发来的图 / 文件先复制到 `/workspace/notes/` 再交给子执行者。
+- 不回显 PAT，不碰签名密钥。
+
+## 6. 消化道与小肠
+
+### 6.1 资源与生成
+- **路线**：口腔 → 咽 → 食管（颈 / 胸 / 腹段）→ 贲门 → 胃底 → 胃体 → 胃窦 → 幽门 → 十二指肠（球部 / 降部 / 水平部 / 升部）→ 空肠 → 回肠（空:回 ≈ 2:3）→ 回盲部 → 升 / 横 / 降 / 乙状结肠 → 直肠 → 肛管，全长约 2.5 m。`gut_route.json` 存路线点（P / R 半径 / K 类别 / 段名）；`GutRoute.sample(s)` 按弧长取点。
+- **分节**（`gut_segments.gd`）：每个解剖名词内从 1 起编号（空肠7、横结肠2）；矩阵分组：食管 8 节、胃 6 节、十二指肠（单独一组）、小肠（空 / 回 / 回盲）、大肠。点矩阵方块 → 模型上对应肠段高亮（`OrganRig.set_gut_highlight`，着色器 uniform，不重建网格）。
+- **资源改动只通过脚本**，别手改 `.bin`：
+  | 脚本 | 作用 | 状态 |
+  |---|---|---|
+  | `tools/gb25_pack.py` | ORGN 包读写库 | 在用 |
+  | `tools/gb26_rebuild_guts.py` + `gb26_gut_lib.py` | 肠道重建成连续圆管 + 导出路线（0.4.46） | 在用（被其它脚本当库用） |
+  | `tools/gb29_upper_gi.py`、`gb29_make_tiles.py` | 程序化生成胃 + 食管、无缝贴图 | 在用 |
+  | `tools/gb32_si_natural.py` | 小肠自然密铺（粗控制链 + PBD 压实 + B 样条）；是 `gb36` 的库 | **在用（库）** |
+  | `tools/gb36_si_arch.py` | **当前真实模式小肠**：蛋形 / 穹顶掩膜，约 2.10 m、中位 6.3 mm（0.4.66） | **当前生成器** |
+  | `tools/gb36_lower_stomach.py` | 胃整体下移到横结肠上方（0.4.66） | 在用（一次性后处理） |
+  | `tools/gb38_cecum_ileocecal.py` | 盲肠重做 + 回盲部（回肠末端与大肠共用一圈顶点）+ 阑尾，就地后处理当前包与路线（t112u） | **在用；gb26/32/36 重跑后要重新跑，再跑 gb37** |
+  | `tools/gb37_smooth_seams.py` | 平滑管子 UV 缝 / 大肠接口的分裂法线（t111u） | **每次重建网格后必跑** |
+  | `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
+  | `tools/gb27_si_layout.py` | 0.4.53 格点排布（已被取代，印刷电路板式，用户否决） | **过时** |
+  | `tools/bake_organs.py`（Blender） | 网页脏器摆进腹腔的最初烘焙 | 极少再跑 |
+- ⚠ 这些脚本以 `/workspace/notes/wip/organs_mesh.pre_gb*.bin`、`gut_route.pre_gb*.json`（各阶段备份，不在仓库里）为输入，`gb32_si_natural.py` 在备份不存在时会退回读仓库当前资源（结果叠加在当前资源上）；`gb36_lower_stomach.py` 的用法是 `python3 tools/gb36_lower_stomach.py SRC_PACK SRC_ROUTE OUT_PACK OUT_ROUTE`；重跑前先备份 `assets/organs/` 并看脚本顶部的环境变量（`GB323_SRC_PACK` / `GB323_SRC_ROUTE` 等）。生成后必须跑 `v0446`/`v0448`/`v0456`/`v0461`/`v0466`。
+- 生成脚本把「路线节点、分节、网格、权重」一起改，改完总要重跑路线 / 分节测试，别只看外观。
+
+### 6.2 真实 / 经典两种小肠模式
+- 设置面板第一屏「触屏操作」正下方两个大按钮「真实（密铺）」/「经典」（`GameSettings.si_mode`，默认真实；`OrganRig.set_si_mode` 只换一次小肠网格并把路线里的 `small_intestine` 节点换成经典路线；食管 / 胃 / 大肠不动；剖面拷贝跟着更新）。
+- 经典 = `si_classic.bin`（9878 顶点，约 1.72 m，无十二指肠 C 环，与 0.4.45 一致）。**用户喜欢经典的布局**，真实模式要往经典的「紧凑一团、两侧向内收成弧、填满大肠框」靠。测试 `v0460`、`v0466` 守这个切换。
+
+### 6.3 扯肠机制（以回退后的状态为准）
+- 手术钳夹小肠（`SurgerySystem._new_gut_pull`）→ 一段肠袢变成体外 `GutRope`（Verlet 链，两端锚在体内，从创口穿出）；体内对应区间用着色器「隐藏窗口」（`OrganRig.set_gut_eaten`）渐隐，**体外段就是体内对应肠段**（绳的 `CUSTOM0.x` 按被隐藏区间映射到真实沿程位置，所以高亮 / 路线 / 名称都穿过体外段）。
+- 夹点两侧的体内肠管沿拉出方向被「逐渐扯直」：`SurgerySystem._update_gut_pull_fx` → `OrganRig.set_gut_pull` → 着色器 `organ_vertex.gdshaderinc` 的 `gut_pull_*` uniform（直线段 + smoothstep 混合；强度随拉出长度平滑增长；不重建网格）。
+- **0.4.62 的 Bezier 平滑曲线（`gut_pull_curve.gd`，用户觉得「太诡异」）已在 0.4.67 回退**，回到 0.4.61 的直线 + smoothstep 扯直（0.4.63 对曲线的收紧参数一并去掉）。回退后：`gut_pull_curve.gd` 和 `v0462_check` 已删除，`v0447_check` 恢复旧语义。**体外肠绳半径（`gut_rope.gd`）约 0.0053，与变细后的体内小肠（≈6.2 mm）同径。**不要再引入 CPU 曲线表 / 大圆角方案**，除非用户重新要求。
+- 小肠才扯直；大肠沿用原逻辑。多点扯出取最新一处做拉直。放回 / 恢复 / 清空要复位（`clear_gut_eaten`）。
+- 缝隙：体内被隐藏段用硬边、锚点往体内重叠 3 mm、绳两端不收细、半径与体内一致（`v0451` 守这条）。
+
+### 6.4 小肠排布：历史上失败过的方案（别重走）
+目标：1.35 m 以上、管径 ≈ 19 mm（后来 6–7 mm）的小肠塞进前后只有约 6.4 cm 深的腹腔，还要同时满足弯半径 ≥ 管半径、不互穿、不穿大肠、外缘贴大肠框。
+1. **格点路径 + 绕行**（0.4.55，`gb27`）：太规则像印刷电路板 → 否决。
+2. **参数曲线扇形 / 线圈 + 松弛**：弯半径 0.5 mm、松弛后穿过结肠。
+3. **G1 圆弧链逐段生长**：接缝处出现尖角。
+4. **稀疏航点 + 圆角**：航点被碰撞过滤，只剩约 0.3 m。
+5. **圆角修补（fillet fix）**：松弛后又出尖角。
+6. **随机游走 + 可压缩绳 + 平滑**：平滑把长度缩到 0.66 m，且自距 13.9 mm < 20.2 mm。
+7. ✅ **粗控制链（12 mm 节距、转角 ≤ 52°）+ PBD 压实 + 三次 B 样条**（0.4.61，`gb32_si_natural.py`），在放大 1.5 倍的腹腔里随机游走再整体缩回（绳不能穿过自己）；挤的地方用 `clearance_radius` 局部收细。
+8. ✅ 0.4.64–0.4.66：更细（中位 6.3–6.6 mm）、更长（≈ 2.0–2.1 m）、**蛋形 + 前方穹顶掩膜**（`gb36_si_arch.py`），上缘贴横结肠，两侧向内收；胃下移 `gb36_lower_stomach.py`。
+- 这些根因共通：空间不够。能用的办法是「保持长度，局部收细管径 / 允许小重叠」。
+
+### 6.5 小肠多处扯出（t110u，2026-12-09）
+- **需求**：手术里小肠应能扯出**三处**（三根各自独立的体外肠袢，来自小肠沿程的不同位置）。
+- **根因（手机）**：手机手术钳要点住满 1 秒才夹取，计时在 `_update_forceps_anim` 里：`_fc_pressing and not _fc_active and touch_pick` 到 1 秒就调 `_begin_forceps`。而 `_begin_forceps` 新建小肠 / 大肠肠袢后会调 `_update_guts(0.0)` 初始化绳，`_update_guts` 开头又调 `_update_forceps_anim`。当时 `_fc_pressing` 还是 true、`_fc_active` 还没被 `_start_forceps_grip` 置 true → **递归再次 `_begin_forceps`**，在同一帧里同一位置连建 4 根 along 相同的小肠（堆栈实测），正好占满旧上限 `GUT_MAX_PULLS = 4`。之后再长按只能重夹旧绳 → 用户看到「只能扯出一次」。电脑是按下即夹，不走长按计时，所以电脑上原本就能多处。
+- **修法**：长按到点时**先**清 `_fc_pressing` / `_fc_press_t`，并加 `_fc_begin_guard` 防重入，再调 `_begin_forceps`。`GUT_MAX_PULLS` 4 → **3**（只数小肠，大肠另有「只能一处」逻辑）。
+- **选点行为**：`_begin_forceps` 用 `ray_pick_viscera` 取射线打到的**可见**体内小肠，`gut_along_near` 得该处 along → 每根绳有自己的 `along` / `hide_iv`。已被扯出的段在体内被隐藏（`gut_eaten`），射线会穿过它打到更深处的另一段小肠，所以**在同一点反复夹也会扯出不同 along 的段**（实测中心点：0.478 → 0.185）。已扯出的体外肠袢若正好挡在射线上且更靠前，会变成「重夹旧绳」。
+- **现状 / 风险**：三根绳的创口出口都取「离夹点最近的创缘顶点」，同一创口里出口几乎重合，三根肠袢从创口同一处出来、靠重力 / 互碰分开；如果用户希望三处从创口不同位置出来，需要按绳序号沿创缘错开锚点（未做）。体内「扯直」效果（`set_gut_pull`）仍只对最新一处生效（单组 uniform）。隐藏窗口着色器最多 4 个，3 处够用；相邻两处的隐藏区间可能合并成一个。
+- **测试**：`scripts/tests/v0469_three_si_pulls_check.gd`（手机长按 + 电脑两条路径：一次按只新建 1 处；三处各自独立绳、along 互不相同；第 4 处被拒；放回一处后可再扯一处）。
+
+## 7. 渲染陷阱（手机和桌面不一样）
+
+1. **Mobile 渲染器 FP16 light NaN → 内脏纯黑斑**（0.4.65，最难的一个）：Godot 4.5+ Mobile 渲染器把内置 `light_compute()` 改成显式半精度，`H = normalize(V+L)` 在光源位于表面背后、掠射时得 NaN，GGX 高光 NaN → 片元纯黑，NaN×0 仍是 NaN，所以自发光底板、关法线贴图都无效；桌面 / lavapipe 走 FP32 复现不了。**修法：`shaders/organ.gdshader` 里自定义全精度、带保护的 `light()`**（Burley 漫反射 + Schlick-GGX，V+L→0、衰减溢出、结果非有限都兜底）。别删这个 `light()`；测试 `v0465` 守着。新着色器同样要避免依赖引擎内置半精度光照。
+2. **法线 / 切线清洗**（0.4.57、0.4.63）：着色器不写 `NORMAL_MAP`（内置路径对插值后的切线 normalize，接缝处为 0 → NaN），改手动 TBN；退化切线保留几何法线；真机 `nmap_on = false`（`organ_rig.gd` 里 `OS.has_feature("mobile")`）。网格法线 / 切线必须有限、单位长、正交（`v0465` 校验）。
+3. **室内皮肤层纹 = 阴影痤疮**（0.4.54）：Mobile 阴影图集小、16 位深度、硬阴影，室内主光仰角低。`lighting_rig.gd` 移动端 `shadow_bias` 0.03、`normal_bias` 2.0；室外太阳移动端 0.05 / 2.5。桌面常量不动。
+4. **皮瓣外表面不接收阴影**（`disable_receive_shadows`），器官自己 `cast_shadow` 关。
+5. **第一人称头发影子**（0.4.59）：头发本体 `cast_shadow` 关（性能，0.4.43）；第一人称时头 / 发对主相机隐藏，所以另建一个**只投影的克隆体**（`_ShadowProxy`，`SHADOWS_ONLY`），第一人称才显示。第三人称无头发影，不增加开销。内脏模式要把它也归入身体表层一起隐藏。
+6. 内脏模式（四态之一）靠**渲染层 3** 隐藏身体表层，不改 `visible`；退出时逐个还原 layers 与相机 / 灯光掩码。
+7. xvfb 的 OpenGL 兼容渲染 ≠ 真机 Vulkan Mobile；着色器改动只能检查语法 / 逻辑，请用户真机确认。
+8. **三角形绕序 vs Godot 正面 → 大肠 / 真实小肠整体偏暗**（t109u）：Godot 的正面是「从相机看顺时针」，与右手叉积 `(b-a)×(c-a)` 的朝向**相反**（已用 FRONT_FACING 着色器实测）。看背面时引擎会把 `NORMAL` 翻到背面一侧，`organ.gdshader` 还有 `if (!FRONT_FACING) c *= 0.55`。0.4.46 重建肠道（`tools/gb26_rebuild_guts.py` `fill_mesh`）把绕序调成「右手叉积朝外」，结果外表面从外面看是背面 → 法线朝管内、再乘 0.55 → 整体发暗。经典小肠（0.4.46 前原模型）绕序相反所以不黑。材质、贴图、顶点法线三者本来就与经典相同（真实 / 经典共用同一个 MeshInstance 的材质）。**修法：只反转大肠两段 + 真实小肠的三角形绕序（索引交换），顶点法线、切线、CUSTOM0 不动**；生成器 `fill_mesh` 同步改为输出这种绕序。实测（Xvfb 兼容渲染，内脏模式，背面机位差分掩膜平均亮度 / 经典小肠）：修复前 大肠 0.42–0.52、真实小肠 0.58；修复后 大肠 ≈0.93–0.95、真实小肠 ≈1.0。测试 `v0468_check`。体外肠绳 `gut_rope.gd` 绕序本来就是外面 = 正面。
+   - **t111u 补：胃 / 食管同样中招，已修。** 它们是双层壁（外层 uv.x < 50，法线朝外；内层 uv.x ≥ 50，法线朝腔内）。原先**整个网格全是背面**（正面法向与顶点法线一致的面积占比 0.000），所以从外面看外层是背面、从腔内看内层也是背面（引擎翻法线 + 压暗 0.55）。修法同样是整体反转两层的索引绕序（外层从外面看是正面，内层从腔内看是正面），顶点法线不动；`tools/gb29_upper_gi.py` 在算完法线后反转绕序。胃的平均亮度 / 经典小肠：0.38–0.44 → 1.05–1.08。
+   - **判断绕序对不对的通用办法**：`-(b-a)×(c-a)`（Godot 正面法向）与顶点法线之和同向的面积占比应 ≈ 1（`v0468_check` 的 `_front_vs_normal`，不依赖肠道路线，对内层壁也适用）。新生成任何管状网格都先算法线再反转绕序。
+9. **UV 缝上的分裂法线**（t111u）：`gb26 tube()` 每圈多放一个重复顶点（th 含 0 和 2π），法线按各自相邻面累加，缝上两侧只看到半边面。真实小肠 703 个环、法线最多差 25°，高光里沿管一条纵线；大肠 / 胃 / 食管也有（大肠最多 54°）；经典小肠是 0。`tools/gb37_smooth_seams.py` 把「位置相同 + 同层 + 夹角 < 60°」的顶点法线取平均、切线重新正交化（大肠两半的接口一起焊）；> 60° 的真折边（胃 / 食管内外层端环）不动。**任何生成器（gb26 / gb29 / gb32 / gb36）重建网格后都要再跑一遍 gb37**，再跑 `v0468_check`（`_seam_normal_split` ≤ 3°）。
+10. 消化道全面评估（t111u）结论，免得重复查：食管-胃、大肠两半的接缝间隙 0.00 mm；小肠起点（十二指肠球部）与幽门最近 0.68 mm（设计上重叠）；胃壁内外层最薄处约 0.13 mm（1% 分位 0.86 mm，中位 4 mm，仅贲门 / 小弯附近很薄，深度精度下不会 z-fight，但别再把壁做更薄）；断面图用的 `section_cap` / `section_cavity` 是 `cull_disabled`，与绕序无关；路线显示管是 unshaded；体外肠绳的材质是同一个 organ 着色器实例（带全精度 `light()`），绕序正确；肠段高亮不依赖法线。
+
+11. **回盲部 / 盲肠 / 阑尾**（t112u，`tools/gb38_cecum_ileocecal.py`）：
+   - **原问题**：真实小肠末端 `(-0.030, 0.992, 0.074)` 悬在盲肠细尖（半径 11 mm 的斜向小管）旁边，路线靠一段 3.5 mm 的「桥」节点糊过去，模型上并没接上；盲肠比升结肠（17 mm）还细，没有圆钝盲端，也没有阑尾。
+   - **做法**（就地后处理，不是重建；生成器输入备份仍不在仓库里）：① 大肠近端（含盲肠的那段，`Tjocktarm…0.001`）丢掉旧第 0–19 圈，沿新中心线重建「圆钝盲端（半球，R 17.8 mm）+ 收到升结肠 17 mm」（t115u：原 21.5 mm 太臃肿，盲端从瓣口下 6 cm 缩到 3.9 cm），第 20 圈起沿用旧顶点；haustra 公式沿用 gb26，三条结肠带向阑尾根部收拢。② 回盲部：在盲肠内侧壁挖孔（射线求交得瓣口，清理成单一边界环），孔边界用 zipper 三角带缝到「小肠末端环 W」（16 点）上，环内是向腔内凸起的回盲瓣乳头圆顶（所以经典小肠模式下盲肠仍是封闭的）。③ 真实小肠第 692 圈之后重建：沿旧路径延续 → 圆弧（Rb 8–10 mm）→ ≥ 8 mm 直线垂直插入盲肠壁，末 12 mm 略喇叭口外翻；**末端环 W 的顶点与大肠网格里的环 W 逐点重合（间隙 0）**，法线取两边平均，skin 权重一致。④ 阑尾：盲肠后内侧（瓣口下约 2.5 cm）长出，4.0 cm、半径 2.5 mm（根部 3.4 mm），尖端圆钝（t115u：原 6.6 cm / 3.6 mm），与盲肠壁同样用 zipper 缝合，并入大肠近端网格（`uv.x ≥ 3` 的顶点就是阑尾）。⑤ `gut_route.json`：小肠末端节点换新路径（最后一个节点 = 环 W 中心，`seg=ileocecal`，`a=1`）；大肠起点 = 瓣口 → 盲肠腔中心（每 ≤ 4 mm 一个过渡节点，路线连续，最大步长 4 mm）→ 盲肠中心线 → 旧第 20 圈；新增顶层字段 `ileocecal {p,n,collar_r}`、`appendix {root,tip,length,radius,path}`；`colon_len / si_len` 重新计算；`note` 含 `gb38`（脚本据此拒绝重复运行）。
+   - **t115u 缩小**：`R_POUCH` 21.5→17.8 mm（比升结肠 17 mm 略宽）、`POUCH_BOTTOM` y 0.9435→0.9665（盲端在瓣口下 3.9 cm）、`APP_LEN` 6.6→4.0 cm、`R_APP` 3.6→2.5 mm、`LIFT`（环 W 高出盲肠壁）1.0→0.3 mm（经典小肠模式下领口凸起基本看不出）；路线 `ileocecal.lift` 记录 LIFT，`v0470` 读它。
+   - **CUSTOM0 约定**：新环 along 由旧第 20 圈 along 线性外推；小肠新尾巴 along 线性到 1.0；**环 W 的径向 rad 缩到 0.2 倍**（蠕动 / 扯出位移 = rad × k，两个网格的 along 不同，缩小后接缝处最多错开 ≈ 0.3 mm）；大肠里环 W 的 along 取瓣口处的结肠 along（避免被结肠 / 直肠的 gut_eat 窗口 [.., 1.0] 误藏）。
+   - **接缝变化的取舍**：旧第 20 圈之后的网格、路线、`gut_route_si_classic.json`（经典小肠，只含 SI 节点，运行时替换路线里的 small_intestine 节点）都没动；经典小肠末端仍贴在升结肠壁上，离新瓣口约 7 mm。
+   - **验证**：`v0470_ileocecal_check`（环 W 逐点重合 < 0.05 mm、小肠尾巴不穿进盲肠 ≥ 0.9 mm、与子宫附件 ≥ 1.5 mm、阑尾元数据 / 顶点 / 根部缝合、盲肠比升结肠宽 15% 以上且瓣口下 ≥ 3 cm、路线连续单调、经典模式瓣口封闭）；`v0468_check` 仍全过；`v0466_check` 的「下部两侧内收」排除最后 10 个节点（末端回肠必须伸到盲肠内侧壁，t112u）。
+   - **与周围的间隙**（脚本输出）：小肠尾巴到其它小肠袢 ≥ 5.6 mm，盲肠 / 阑尾到右侧卵巢 ≥ 5.1 mm、到输卵管 ≥ 3.6 mm（旧盲肠是 3.8 mm，附件是刚体跟随，不参与肠蠕动）。
+   - ⚠ 重跑 `gb26 / gb32 / gb36` 会还原这一步：之后要重新跑 `gb38`（它在路线 note 含 `gb38` 时拒绝再跑）→ `gb37`。**调几何常量重生成**（t115u）：`python3 tools/gb38_cecum_ileocecal.py --rebuild [REV]`，从 git 里 gb38 之前的资源（默认 `02cce7e`）取输入、按当前常量重新生成并覆盖工作区的 `organs_mesh.bin` / `gut_route.json`，然后 `python3 tools/gb37_smooth_seams.py` → `v0468` / `v0470` / `v0446` / `v0448` / `v0456` / `v0466`。脚本里的几何常量（`POUCH_BOTTOM`、`R_POUCH`、`E0_RING`、`APP_*`、`TAIL_*`）是按当前真实小肠布局和附件位置调的，布局变了要重新调。
+12. **光源在表面背后时的纯黑小方块**（t115u，上游 godot#124969）：真机上手臂出现边缘锐利、随相机旋转移动的纯黑方块。机理同第 1 条：Mobile 内置 `light_compute()` 在 NdotL 检查之前就算 `normalize(V+L)`（FP16），`L ≈ -V`（相机正对光源方向看）时 NaN，该像素纯黑；位置 = 光源在屏幕上的投影（所以像飘在前面、转视角就移动，不是 3D 物体），只在 Adreno 等 FP16 真机上出现，桌面 / lavapipe 复现不了。0.4.65 只修了脏器；皮肤（手臂在 `PurpleDress` 网格里）、手术壁、外阴、切口轨迹还在用内置光照。**修法**：`shaders/safe_light.gdshaderinc`（先 `#define SAFE_LIGHT_F0 0.16*SPECULAR²` 再 include；着色器里不要再写别的 `light()`）；新增的受光自定义着色器一律引入它（或 `unshaded` / `specular_disabled`）。改不了 `light()` 的 StandardMaterial3D 只能 `specular_mode = SPECULAR_DISABLED`：`OrganRig.harden_mobile_materials()` 仅在真机对角色网格（眼睛除外）做；地图 / 载具 / 武器 / 拳臂刺刀道具的 StandardMaterial3D **未处理**，是残余风险。排查要点（别重走）：网格法线 / 切线 / 顶点都无 NaN 与零向量（`v0471` 校验）；`msaa_3d=1`、环境 glow / SSAO 都关着，不是后处理扩散；场景里没有 Decal / 反射探针 / 可见的小道具方块（无头扫描过所有可见 VisualInstance3D）；Label3D 路线标签是 billboard 文字，不是黑块来源。测试 `v0471_black_square_check`。
+
+### 透视四态
+`GameRoot.cycle_xray_mode`（X 键与手机按钮共用）：透视 + 显示路线 → 不透视 → 透视不显示路线 → 内脏模式（只显示内脏）→ 回到第一个。按钮文字「透视+路径」「透视关」「透视」「内脏」。设置里「透视显示肠道路线」开关与之同步。手术 X 光保持 0.4.19 行为。
+
+## 8. 已知老失败测试（不是新引入的回归）
+
+对比基线时，下列失败与历史完全一致，**不要当成自己引入的**：
+- `v0403`：1 条；`v0405`：1 条（xvfb 下再多 1 条时序问题）；`v0411`：4 条；`v0413`：1 条；`v0414`：2 条。
+- `validate_headless`：「camera panel」（点摄像机按钮开面板）失败。
+- 判断是不是回归：在干净的基线 worktree（`git worktree add .../base <上一个版本提交>`）上同样跑一遍，对比失败清单。
+- 修老失败不是当前任务；若顺手修了，要在提交里说明。
+
+## 9. 长任务工作方式
+
+- 执行者大约 **50 分钟会被中断**。长任务要：
+  1. 在 `/workspace/notes/gbNN_progress.md` 写进度笔记（做到哪、试过什么失败、下一步、测试结果、提交哈希）；
+  2. 每个可用阶段做 **WIP 提交**（`WIP 0.4.NN: ...`），发布前合并成一个版本提交；
+  3. 实验脚本放 `/workspace/notes/wip/`，别散在仓库里。
+- **接手时先**：`git status`、`git log --oneline -10`、读 `/workspace/notes/` 里最新的 `gb*_progress.md`、`git worktree list`（别删别人的 worktree）、`ps` 看有没有残留进程占 CPU 或互相覆盖日志。
+- 工作区里别人（或上一个执行者）的未提交改动**不要动**；需要并行就开新 worktree。
+- 诊断脚本（`zdiag_*.gd`）只用于调试，用完删掉，不要提交。
+
+## 10. 待办与可能的后续
+
+- **内窥镜**：第一版（肛门）已做，见第 12 节；待办：真实模型、阴道 / 口腔插入、「冲撞」等交互。
+- **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
+- **胃小弯（角切迹）有棱面**：从极近处看内壁有少量折面。
+- 请用户真机确认：室内层纹是否消失（0.4.54）、内脏黑斑是否消失（0.4.65）、小肠两侧是否收成弧（0.4.66）。
+- 已知残余：床上 24 mm 球 20° / 40° 前倾、深约 5 cm 处阴道壁可能露出球边（0.4.50）。
+
+## 11. 接手补充（2026-12-09，游戏开发助手重新克隆后核对；以本页前文为准，这里只记差异与新增）
+
+### 11.1 本机（当前这台 box）的实际路径
+- 本地仓库：`/home/box/GODOTgame`（第 1 行写的 `/workspace/projects/GODOTgame` 是另一台机器的路径，换机器要自己确认）。旧检出备份在 `/home/box/GODOTgame-backup-20261209`（含 0.4.16 前的未提交实验，别删）。
+- Godot：`/home/box/godot/Godot_v4.7.2-stable_linux.x86_64`（**没有** `/opt/godot`，`godot` 也不在 PATH；用法：`G=/home/box/godot/Godot_v4.7.2-stable_linux.x86_64; $G --headless --path . ...`）。
+- JDK：`/home/box/jdk-21`（**不是** 17；导出脚本会自动找 `/home/box/jdk-21`），Android SDK：`/home/box/android-sdk`。`/home/box/.godot-dev-env.sh` 在本机不存在，脚本里 source 它是带 `-f` 判断的，可忽略。
+- GitHub：本机 `gh` 已登录 `zkr907999952-dev`（第 4 节说 gh 没登录、PAT 在 `~/.git-credentials` 是另一台机器的情况）；`git push` 直接可用，发 Release 可用 `gh release create`，或沿用第 4 节的 API 写法。无论哪种，**不要回显任何 token / 密码**。
+- 新克隆后第一次必须 `godot --headless --path . --import`（约 45 秒，会生成被 `.gitignore` 忽略的 glTF 贴图旁文件，之后 `git status` 应保持干净）。
+
+### 11.2 阴道互动 / 手术 / 分身 / 断面图 / UI 缩放：文件地图
+| 主题 | 文件 | 说明 |
+|---|---|---|
+| 阴道互动入口 | `scripts/interact/vagina_mode.gd`、`vagina_tool.gd`、`vagina_tool_registry.gd` | 控制器按「当前受控身体」取对象（`GameRoot.vagina_mode_of(body)`），不要缓存最初那具身体（分身附身 bug 的根源，a83593e 修过） |
+| 球杆 / 扩张器 | `scripts/interact/ball_rod_tool.gd`、`scripts/surgery/speculum_tool.gd`、`speculum_mesh.gd`、`scripts/organs/insert_tools.gd` | 球杆刚性杠杆；顶宫底后整只子宫沿轴上推（上限 200 mm，9e509cb）；内外壁同步移动保持壁厚 |
+| 外阴 / 阴唇 | `scripts/body/vulva_flaps.gd`、`scripts/body/vulva/*` | 阴唇按插入物实际截面做带滞后的动态撑开；**它每帧会写 Dress 身体网格**，所以手术换网格要避让（见 11.4 的 v0426 失败） |
+| 子宫脱垂 | `scripts/body/prolapse/*`（控制器 `prolapse_controller.gd`） | 状态机 none / driven / hanging / reducing，设计见 `docs/uterine_prolapse.md` |
+| 手术扯出子宫 | `scripts/surgery/soft_organ.gd`、`hang_grab.gd`、`surgery_system.gd`、`scripts/interact/extracted_uterus_link.gd` | 悬挂阴道管从体内阴道顶端穿创口接到宫颈（61d6650、c809d51）；钢球插入联动由 `extracted_uterus_link.gd`（0.4.17）负责 |
+| 断面图 | `scripts/interact/cross_section_view.gd`、`shaders/section_*.gdshader`（含 `section_cavity.gdshader`） | 现行方案：GPU 实心切片 + 体腔着色器（ed511a3 起，0.4.16 改为按体表网格判定体腔）。`scripts/interact/section_contour_fill.gd`（CPU 轮廓填充）**当前没有任何引用，是死代码**，要用先确认再恢复 |
+| 分身 / 附身 | `scripts/possession.gd`、`scripts/clone_doll.gd` | 附身 = 把 Body / SoftLoco / OrganRig / SurgerySystem / Ragdoll 整体在 Player 与分身间换挂；血量按身份（主角 1000、分身 100）不跟身体走；描边高亮只在附身切换菜单打开时显示（0f28ea7） |
+| UI 缩放 | `scripts/game_settings.gd`（`ui_scale`，0=按平台默认：手机 80%、电脑 100%，范围 50–150%）、`scripts/hud.gd` 设置面板滑块、测试 `v0429_ui_scale_check` | 通过 Window.content_scale_factor 生效，不影响 3D 分辨率 |
+| 拉钩 | `surgery_system.gd` 的拉钩拖动、测试 `v0427_retractor_grab_check` | 拿取工具 / 互动工具 / 手术空手都能拖已放置的拉钩（25b6c81） |
+
+### 11.3 提交与发布补充（用户明确的规则，叠加在第 4、5 节上）
+- 只在 `/home/box/GODOTgame` 里改；每次提交只 `git add` 自己改的路径（多个执行者并行时**禁止** `git add -A`、禁止 stash / reset / checkout 别人的改动）；推送前 `git pull --rebase`，**永不 force-push**。
+- 不要提交：Godot 乱出的 `.uid` 噪声（但新脚本自己的 `.uid` 要提交）、`organs_mesh.pre_*.bin`、`tools/__pycache__`。
+- **只有用户明确说「打包」才打 APK 并发 Release**，一次许可只管一批；只打 arm64。安卓包名固定 `com.zkr907999952.rouchang`（不要改）。
+- Release 资产文件名 `TifaYufuSandbox-X.Y.Z-android-arm64.apk`，资产标签 `蒂法玉腹沙盒-X.Y.Z-android-arm64.apk`，Release 标题「蒂法玉腹沙盒 X.Y.Z」，正文中文。正式官方名只写「蒂法玉腹沙盒」，不要再用旧简称「玉腹模拟器」。
+- 证书 SHA-256 必须是 `1c0810c2c165f37f429e05910abf797880de2516a9d5afcc297e1b72c70cba3d`；`export_presets.cfg` 里签名密钥字段保持为空，密码只通过环境变量（`credentials.env`）传入，**绝不打印**。导出脚本带 apksigner 校验：v2 必须通过、META-INF 必须有 RSA/DSA/EC 文件、证书指纹必须一致（minSdk 24 下 `v1: false` 是正常的）。
+- 开发时不发截图验证；用无头测试，必要时 Xvfb 读回像素，但不把截图发给用户。成人内容允许。
+- Android 渲染器：现在是 Godot 默认 Mobile，不要重新加 `forward_plus` 设置，也不要重做 HUD 布局提交 d49c3c6，除非用户要求。
+- **0.4.68 发布实测流程（本机）**：`export JAVA_HOME=/home/box/jdk-21 PATH=/home/box/jdk-21/bin:$PATH GODOT=/home/box/godot/Godot_v4.7.2-stable_linux.x86_64` → `android/signing/export-android-release.sh 0.4.NN`（约 20 秒）→ 复制成英文名 `TifaYufuSandbox-0.4.NN-android-arm64.apk` → 先推版本号提交再打 tag `android-0.4.NN` 推送 → `gh release create android-0.4.NN --verify-tag --title "蒂法玉腹沙盒 0.4.NN" --notes-file <中文说明>` → `gh release upload` 上传 APK → 资产标签 `gh` 不能直接设，用 `gh api -X PATCH repos/zkr907999952-dev/GODOTgame/releases/assets/<ASSET_ID> -f label="蒂法玉腹沙盒-0.4.NN-android-arm64.apk"`。
+- **每次更新都要同步更新文档**（本页、README 版本小节、相关 `docs/*.md`），让下一个机器人能直接接手。
+
+### 11.4 已知问题 / 老失败（2026-12-09 在 0cda22a 上实测）
+- ⚠ **`v0426_possess_independence_check` 失败 1 条**：「entering it closes B's surgery but keeps the incision」——即用户报告的「子宫扯出 / 手术后再进阴道互动，剖开的腹壁又还原了」（t106u）。原因：外阴软体每帧重写 Dress 网格，把手术换上的「去掉腹部的网格」盖回完整腹壁。旧检出备份里有未提交的修法（手术改为让 `vulva_flaps` 做 `set_body_index_filter` 过滤三角，而不换网格；`restore_body` 清除过滤；`is_body_pristine` 同步），见 `/home/box/old-checkout-uncommitted-20261209.patch`。**这是下一步该优先修的 bug。**
+- **残余（t115u）**：FP16 光照黑块只修了角色 / 脏器 / 手术相关着色器；场景里其余 StandardMaterial3D 光源恰好在背后时仍可能出现，见第 7 节第 12 条。真机未验证。
+- `v0452_check` 的「ball-out frame under 8 ms」是耗时断言，机器负载高时 10–12 ms 会失败，单独跑也偏慢（本机约 10.8 ms）；不是逻辑回归。
+- 第 8 节列出的老失败（v0403 / v0405 / v0411 / v0413 / v0414 / validate_headless 的 camera panel）本次未重跑；`validate_headless` 本次无 FAIL 行。
+- 本次通过：`v0465`、`v0466`、`surgery_check`、`v0427_retractor_grab`、`v0429_ui_scale`、`validate_headless`。`import` 无脚本解析错误。
+- ⚠ **安全风险（需要用户决定）**：`android/signing/credentials.env` 和 `tifa-yufu-release.keystore` 从 0.2.22（de68a30）起**被提交进了公开仓库**。第 4 节「别碰密钥」的前提其实已经不成立：仓库是 PUBLIC，任何人都能拿到签名密钥。若要换密钥，会换证书指纹，已装旧版本的用户需先卸载；这是用户的决定，机器人不要擅自轮换，也不要在文档 / 日志 / 回复里写出密码。
+- 钢球联动「钢球拉出时悬挂子宫收回体内并接上脱垂」等 t106u 其余需求，0.4.17（`extracted_uterus_link.gd`）已有一版实现，是否满足以用户真机反馈为准。
+
+## 12. 内窥镜（t117u，第一版：功能优先，模型占位）
+
+### 12.1 用法
+- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置（肛门可用，阴道 / 口腔显示「待开发」且禁用）→ 探头从肛门外 5 cm 开始。
+- 前进 / 后退：电脑滚轮（上 = 前进，1.5 cm / 格）；手机右侧「前进 / 后退」大按钮按住（8 cm/s）。深度追目标最大 0.3 m/s，路径两端截止。
+- 「切换·控制」（Tab / 手机模式键 → `player.toggle_play_mode`）在内窥镜里改为切换 `view_control`（不进第一人称）；开着时左键拖 / 单指划屏转探头（相对切线 yaw ±70°、pitch ±60°）。小窗旁「探头视角」按钮同一开关。
+- 退出：再按入口按钮（此时显示「退出内窥镜」，在左上）。附身切换前也会自动退出。内窥镜进行中 `GameRoot.can_toggle_surgery / can_toggle_vagina / can_enter_body_mode_from_observe / toggle_*` 都返回 false。
+
+### 12.2 架构 / 文件
+| 文件 | 作用 |
+|---|---|
+| `scripts/interact/endoscope_mode.gd` | 会话控制器（`player.get_endoscope()`，`player.endoscope_active()`）：enter / exit、depth（静止弧长）/ hold / wheel / advance / set_depth_now、view_control 与 yaw/pitch、每帧 `_update`：尖端 / 摄像机 / 插入管 / 显示器 / 形变 / 环绕锚点；`location_text()`；占位模型与 SubViewport 都在 `_ensure_rig()` 里 |
+| `scripts/interact/endoscope_path.gd` | 路径：[体外起点, 入口, GutRoute 节点子集…]，s = 静止弧长；每帧只蒙皮子集（`GutRoute.skin_indices`，大肠约 110 点）；`position_at / tangent_at / segment_at / along_at / lumen_radius_at / route_arc_at / kind_at / sample_points` |
+| `scripts/interact/endoscope_sites.gd` | 插入位置表 `SITES` + `build_path(id, organs)` |
+| `scripts/ui/endoscope_ui.gd` | HUD：入口按钮、选择框、探头小窗（`TextureRect` 显示 `SubViewport` 纹理，叠加位置 / 深度文字）、手机前进 / 后退、探头视角按钮；控件挂在 HUD 根下（UI 缩放自动生效，`point_over_ui` 能挡触屏） |
+| `shaders/endoscope_tube.gdshader` | 插入管：静态圆管网格（128 点 × 2 圈 × 8 边），中心线 `pts[128]`（世界坐标）每帧写入，Catmull-Rom 插值；`world_vertex_coords`；引入 `safe_light.gdshaderinc` |
+| `shaders/organ_vertex.gdshaderinc` | `scope_tube`（大肠材质：x = 尖端 along，y = d along / d 米（朝肛门为正），z = 撑开半径，w = 开）→ `scope_tube_push` 在 `organ_pre_vertex_ax` 里按 CUSTOM0 径向撑开已插入段；`scope_sph`/`scope_sph_d`（所有肠管）→ `scope_sphere_offset` 在 `organ_offsets` 肠管分支里推开尖端附近的肠壁 / 肠袢 |
+| `shaders/skin_common.gdshaderinc` | `scope_skin` / `scope_skin_n` → `scope_skin_offset`：体表小鼓包 |
+| `scripts/organs/organ_rig.gd` | `set_scope_state(dict)` / `clear_scope_state()` / `scope_state_uniforms()`；`_set_scope_skin`（躯干截面 `_profile_at` 近似成椭圆，取离尖端最近点 + 法线，高 ≤ `SCOPE_SKIN_H` 7 mm、半径 32 mm，距离 3–7.5 cm 淡出）、`scope_skin_info`；`set_gut_route_suppressed`（内窥镜时隐藏路线显示，`gut_route_should_show` 返回 false） |
+| `scripts/organs/gut_route.gd` | `skin_indices(idx)`；路线显示从肠壁材质拷 uniform 时**跳过 `scope_*`**（否则路线中心线会被挤压球推开） |
+| `scripts/player_controller.gd` | 创建 `EndoscopeMode`；滚轮（`_try_handle_observe_wheel`）、`toggle_play_mode`、`_try_begin_interact` / `_update_interact_drag` / `_end_interact`（`_scope_drag`）三处挂钩 |
+
+- 肛门撑开：直接用肛门金属球的 `OrganRig.set_anus_insert(球心深度, 先端部半径, 管半径 + 壁厚, mix)`，回缩弹簧照旧。值不变时 `set_scope_state` 不重写 uniform。
+- 层：插入管 / 先端部在 `1 << 11`，探头摄像机 `cull_mask` 去掉它和断面层（13/15/16）；探头灯 `light_cull_mask = ORGAN_LIGHT_LAYER`（1<<19），只照脏器。
+- 耗时（headless）：内窥镜每帧 ≈ 0.26 ms（`last_step_usec`），整帧 ≈ 2.4 ms；真机多一个 320×240 的 3D 视口渲染。
+
+### 12.3 加新的插入位置（阴道 / 口腔）
+1. `endoscope_sites.gd` 的 `SITES` 把 `enabled` 改成 true；在 `build_path()` 里加一个 `match` 分支：给 `EndoscopePath.build(site, organs, route, 节点下标表, 入口静止点, 入口世界点函数, 入口轴函数)`。
+   - 口腔：节点 = GutRoute 0 → 末尾正序（`oral_cavity` 起，咽 → 食管 → 胃 → 十二指肠 → 小肠 → 大肠…，可截到想停的位置）；入口 = 第一个节点外侧（唇前），轴 = 前两个节点方向。
+   - 阴道：GutRoute 里没有阴道 / 宫腔中心线，要新建一条路线数据（`OrganRig.vagina_canal()` 给出 opening / cervix / axis，可在 EndoscopePath 旁加一种「非 GutRoute」的点源），撑开改用阴道的 `dilate_*`（球杆那套）。
+2. `endoscope_mode._push_deform()` 按 site 选择撑开方式（目前 anus → `set_anus_insert` + 大肠 `scope_tube`；胃 / 小肠的 along 空间不同，`scope_tube` 只写给 `organ_kind == "colon"` 的材质，要扩展时在 `set_scope_state` 里按 `kind_at()` 写对应材质）。
+3. `_frame_camera()` / 环绕锚点目前按肛门算，新位置要换成各自入口。
+4. `v0472_endoscope_check` 照肛门那段补测试。
+
+### 12.4 已知限制 / 下一步
+- 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
+- 位置文字：路线里盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；路径终点是回盲瓣口附近，没有进到盲肠囊底 / 阑尾。
+- 体表鼓包用躯干截面椭圆近似体表，骨盆区（直肠 / 乙状结肠，截面数据到头被截断）位置较粗；鼓包只作用在皮肤着色器（不含外阴柔体 / 手术壁材质），手术创口打开时与内窥镜互斥。
+- 插入管体内段沿静止路线（只跟蒙皮，不跟蠕动 / 腹部拖拽位移），极端形变时可能和肠壁有几毫米偏差；没做肠袢被推着延展（真实肠镜的「结袢」）。
+- 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
+- 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
+- 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里探头画面能正常读回（平均亮度约 0.66，粉色肠壁），着色器能编译。Mobile 渲染器本身没跑过。
+

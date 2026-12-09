@@ -51,6 +51,9 @@ var _btn_cut_confirm: Button
 var _surgery_bar: HBoxContainer
 var _surgery_cut_bar: HBoxContainer
 var _btn_vagina_enter: Button
+## t117u 内窥镜 HUD（scripts/ui/endoscope_ui.gd）
+const EndoscopeUIScript := preload("res://scripts/ui/endoscope_ui.gd")
+var endoscope_ui: Node = null
 var _btn_vagina_exit: Button
 var _btn_cam_free: Button
 var _btn_cam_introitus: Button
@@ -102,6 +105,9 @@ var _interact_status: Label
 var _mode_buttons: Dictionary = {}  # id -> Button
 var _chk_xray: CheckButton
 var _chk_gut_route: CheckButton
+var _opt_si_mode: OptionButton  # 0.4.64 起不用，改用下面两个按钮
+var _btn_si_realistic: Button
+var _btn_si_classic: Button
 var _xray_slider: HSlider
 var _xray_value: Label
 var _chk_organs: CheckButton
@@ -393,6 +399,10 @@ func _build_ui() -> void:
 	move_child(_touch, 0)  # 画在 HUD 面板下面
 	_build_surgery_ui(root)
 	_build_vagina_ui(root)
+	endoscope_ui = EndoscopeUIScript.new()
+	endoscope_ui.name = "EndoscopeUI"
+	add_child(endoscope_ui)
+	endoscope_ui.call("setup", self, root)
 	get_viewport().size_changed.connect(_apply_layout)
 	call_deferred("_apply_layout")
 
@@ -1612,6 +1622,46 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
 	v.add_child(_chk_touch)
 
+	# 0.4.60 / 0.4.63 / 0.4.64：小肠模式置顶，两个大按钮（真机第一屏必见）。
+	var si_box := VBoxContainer.new()
+	si_box.name = "SiModeBox"
+	si_box.add_theme_constant_override("separation", 4)
+	var si_l := Label.new()
+	si_l.text = "小肠模式"
+	si_l.add_theme_font_size_override("font_size", 15)
+	si_l.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	si_box.add_child(si_l)
+	var si_row := HBoxContainer.new()
+	si_row.add_theme_constant_override("separation", 8)
+	si_row.name = "SiModeOption"  # 测试仍按此名找
+	_btn_si_realistic = Button.new()
+	_btn_si_realistic.name = "SiModeRealistic"
+	_btn_si_realistic.text = "真实（密铺）"
+	_btn_si_realistic.toggle_mode = true
+	_btn_si_realistic.button_pressed = true
+	_btn_si_realistic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_si_realistic.custom_minimum_size = Vector2(0, 40)
+	_btn_si_realistic.pressed.connect(func(): _on_si_mode_selected(0))
+	si_row.add_child(_btn_si_realistic)
+	_btn_si_classic = Button.new()
+	_btn_si_classic.name = "SiModeClassic"
+	_btn_si_classic.text = "经典"
+	_btn_si_classic.toggle_mode = true
+	_btn_si_classic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_si_classic.custom_minimum_size = Vector2(0, 40)
+	_btn_si_classic.pressed.connect(func(): _on_si_mode_selected(1))
+	si_row.add_child(_btn_si_classic)
+	si_box.add_child(si_row)
+	var si_hint := Label.new()
+	si_hint.name = "SiModeHint"
+	si_hint.text = "经典 = 0.4.46 前原小肠模型（约 1.72 m）"
+	si_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	si_hint.add_theme_font_size_override("font_size", 11)
+	si_hint.add_theme_color_override("font_color", Color(0.70, 0.74, 0.80))
+	si_box.add_child(si_hint)
+	v.add_child(si_box)
+	_opt_si_mode = null  # 改用两个按钮；保留变量以免旧引用崩
+
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
 	_flight_mode_row = VBoxContainer.new()
 	_flight_mode_row.add_theme_constant_override("separation", 4)
@@ -1954,6 +2004,10 @@ func _build_interact_panel() -> PanelContainer:
 const GutSegCols := 4
 var _gut_seg_toggle: CheckButton
 var _gut_seg_panel: VBoxContainer
+var _gut_seg_grid_duo: GridContainer
+var _gut_seg_grid_eso: GridContainer
+var _gut_seg_grid_sto: GridContainer
+var _gut_seg_sel := -1
 var _gut_seg_grid_small: GridContainer
 var _gut_seg_grid_colon: GridContainer
 var _gut_seg_info: Label
@@ -1974,8 +2028,21 @@ func _build_gut_seg_box(v: VBoxContainer) -> void:
 	_gut_seg_panel.visible = false
 	_gut_seg_panel.add_theme_constant_override("separation", 4)
 	v.add_child(_gut_seg_panel)
+	_gut_seg_grid_eso = _gut_seg_group(_gut_seg_panel, "食管（口腔 → 咽 → 食管）", "GutSegGridEso")
+	_gut_seg_grid_sto = _gut_seg_group(_gut_seg_panel, "胃（贲门 → 幽门）", "GutSegGridStomach")
+	var l0 := Label.new()
+	l0.text = "十二指肠（球部 → 升部）"
+	l0.add_theme_font_size_override("font_size", 13)
+	l0.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_gut_seg_panel.add_child(l0)
+	_gut_seg_grid_duo = GridContainer.new()
+	_gut_seg_grid_duo.name = "GutSegGridDuo"
+	_gut_seg_grid_duo.columns = GutSegCols
+	_gut_seg_grid_duo.add_theme_constant_override("h_separation", 3)
+	_gut_seg_grid_duo.add_theme_constant_override("v_separation", 3)
+	_gut_seg_panel.add_child(_gut_seg_grid_duo)
 	var l1 := Label.new()
-	l1.text = "小肠（入口 → 回盲部）"
+	l1.text = "小肠（空肠 → 回肠 → 回盲部）"
 	l1.add_theme_font_size_override("font_size", 13)
 	l1.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
 	_gut_seg_panel.add_child(l1)
@@ -2006,19 +2073,37 @@ func _build_gut_seg_box(v: VBoxContainer) -> void:
 	_gut_seg_panel.add_child(_gut_seg_info)
 
 
+func _gut_seg_group(parent: Control, title: String, grid_name: String) -> GridContainer:
+	var lb := Label.new()
+	lb.text = title
+	lb.add_theme_font_size_override("font_size", 13)
+	lb.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	parent.add_child(lb)
+	var g := GridContainer.new()
+	g.name = grid_name
+	g.columns = GutSegCols
+	g.add_theme_constant_override("h_separation", 3)
+	g.add_theme_constant_override("v_separation", 3)
+	parent.add_child(g)
+	return g
+
+
 func _on_gut_seg_toggled(on: bool) -> void:
 	if _gut_seg_panel == null:
 		return
 	_gut_seg_panel.visible = on
 	if on:
 		_rebuild_gut_seg_cells()
-	elif _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
+	else:
+		_gut_seg_select(-1)
+	if not on and _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
 		_gut_seg_src.changed.disconnect(_on_gut_seg_changed)
 		_gut_seg_src = null
 
 
 func _rebuild_gut_seg_cells() -> void:
-	for g in [_gut_seg_grid_small, _gut_seg_grid_colon]:
+	_gut_seg_select(-1)
+	for g in [_gut_seg_grid_eso, _gut_seg_grid_sto, _gut_seg_grid_duo, _gut_seg_grid_small, _gut_seg_grid_colon]:
 		for c in (g as Node).get_children():
 			(g as Node).remove_child(c)
 			c.queue_free()
@@ -2046,7 +2131,17 @@ func _rebuild_gut_seg_cells() -> void:
 		b.add_theme_color_override("font_pressed_color", Color(0, 0, 0))
 		b.tooltip_text = str(r["name"])
 		b.pressed.connect(_on_gut_seg_pressed.bind(id))
-		(_gut_seg_grid_small if r["kind"] == "small_intestine" else _gut_seg_grid_colon).add_child(b)
+		var grid: GridContainer = _gut_seg_grid_colon
+		match str(r["group"]):
+			"esophagus":
+				grid = _gut_seg_grid_eso
+			"stomach":
+				grid = _gut_seg_grid_sto
+			"duodenum":
+				grid = _gut_seg_grid_duo
+			"small_intestine":
+				grid = _gut_seg_grid_small
+		grid.add_child(b)
 		_gut_seg_cells[id] = b
 		_paint_gut_seg_cell(id)
 
@@ -2060,8 +2155,9 @@ func _paint_gut_seg_cell(id: int) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = col
 	sb.set_corner_radius_all(4)
-	sb.set_border_width_all(2 if (r["ruptured"] or r["perforated"]) else 1)
-	sb.border_color = Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0)
+	var sel := id == _gut_seg_sel
+	sb.set_border_width_all(3 if sel else (2 if (r["ruptured"] or r["perforated"]) else 1))
+	sb.border_color = Color(1.0, 0.95, 0.3) if sel else (Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0))
 	b.add_theme_stylebox_override("normal", sb)
 	var hv := sb.duplicate() as StyleBoxFlat
 	hv.bg_color = col.lightened(0.18)
@@ -2085,6 +2181,26 @@ func _on_gut_seg_changed(id: int) -> void:
 func _on_gut_seg_pressed(id: int) -> void:
 	if _gut_seg_src != null and _gut_seg_info != null:
 		_gut_seg_info.text = _gut_seg_src.describe(id)
+	# 0.4.51：点方块 → 模型上对应肠段高亮（along 区间 + shader uniform）；再点同一块 / 点别的块取消 / 切换
+	_gut_seg_select(-1 if id == _gut_seg_sel else id)
+
+
+func _gut_seg_select(id: int) -> void:
+	var prev := _gut_seg_sel
+	_gut_seg_sel = id
+	var o := _target_org()
+	if id < 0 or _gut_seg_src == null:
+		_gut_seg_sel = -1
+		if o and o.has_method("clear_gut_highlight"):
+			o.call("clear_gut_highlight")
+	else:
+		var r: Dictionary = _gut_seg_src.record(id)
+		if o and o.has_method("set_gut_highlight") and not r.is_empty():
+			o.call("set_gut_highlight", str(r["kind"]), float(r["along0"]), float(r["along1"]))
+	if prev >= 0:
+		_paint_gut_seg_cell(prev)
+	if _gut_seg_sel >= 0:
+		_paint_gut_seg_cell(_gut_seg_sel)
 
 
 ## 当前互动目标的 OrganRig（最近点过的本体 / 分身）；参数类设置一律写本体（分身每帧同步）。
@@ -2626,6 +2742,13 @@ func _toggle_panel(id: PanelId) -> void:
 	_panel_weapon.visible = id == PanelId.WEAPON
 	if _panel_vehicle:
 		_panel_vehicle.visible = id == PanelId.VEHICLE
+	if id == PanelId.SETTINGS:
+		# 0.4.64：打开设置时滚到顶部，保证「小肠模式」在第一屏
+		var sc := _panel_scroll(_panel_settings)
+		if sc:
+			sc.scroll_vertical = 0
+		_touchify(_panel_settings, touch_ui)
+		_sync_si_mode_ui()
 	if id == PanelId.WEAPON:
 		_wui.call("rebuild")
 		_touchify(_panel_weapon, touch_ui)
@@ -2792,6 +2915,7 @@ func _sync_from_systems() -> void:
 		if _chk_xray:
 			_chk_xray.set_pressed_no_signal(bool(org.get("xray_enabled")))
 		_sync_xray_chrome()
+		_sync_si_mode_ui()
 		if _xray_slider:
 			_xray_slider.set_value_no_signal(float(org.get("xray_amount")))
 		if _xray_value:
@@ -2835,8 +2959,25 @@ func _org() -> Node:
 	return null
 
 
-func _on_chrome_xray(on: bool) -> void:
-	_on_xray_toggled(on)
+func _on_chrome_xray(_on: bool) -> void:
+	# 0.4.51：三态循环（透视无路径 → 透视有路径 → 不透视）
+	var g := _game()
+	if g and g.has_method("cycle_xray_mode"):
+		g.call("cycle_xray_mode")
+	else:
+		_on_xray_toggled(_on)
+	_sync_xray_chrome()
+
+
+## 外部（game_root）改了透视 / 路径状态后同步所有相关 UI。
+func sync_xray_ui() -> void:
+	_sync_si_mode_ui()
+	var o := _org()
+	if o:
+		if _chk_xray:
+			_chk_xray.set_pressed_no_signal(bool(o.get("xray_enabled")))
+		if _chk_gut_route:
+			_chk_gut_route.set_pressed_no_signal(bool(o.get("gut_route_enabled")))
 	_sync_xray_chrome()
 
 
@@ -2849,12 +2990,61 @@ func _sync_xray_chrome() -> void:
 		on = bool(o.get("xray_enabled"))
 	_btn_xray.set_pressed_no_signal(on)
 	_style_button(_btn_xray, on)
+	# 0.4.58 四态文字：透视+路径 / 透视关 / 透视 / 内脏
+	if o != null and "viscera_only" in o and bool(o.get("viscera_only")):
+		_btn_xray.set_pressed_no_signal(true)
+		_style_button(_btn_xray, true)
+		_btn_xray.text = "内脏"
+		return
+	var route := on and o != null and bool(o.get("gut_route_enabled"))
+	_btn_xray.text = ("透视+路径" if route else "透视") if on else "透视关"
+
+
+func _sync_si_mode_ui() -> void:
+	if _btn_si_realistic == null or _btn_si_classic == null:
+		return
+	var mode := "realistic"
+	var gs = _settings()
+	if gs and "si_mode" in gs:
+		mode = str(gs.get("si_mode"))
+	else:
+		var o := _org()
+		if o and o.has_method("get_si_mode"):
+			mode = str(o.call("get_si_mode"))
+	var classic := mode in ["classic", "经典"]
+	_btn_si_realistic.set_pressed_no_signal(not classic)
+	_btn_si_classic.set_pressed_no_signal(classic)
+	_style_button(_btn_si_realistic, not classic)
+	_style_button(_btn_si_classic, classic)
+
+
+func _on_si_mode_selected(idx: int) -> void:
+	var mode := "classic" if int(idx) == 1 else "realistic"
+	var gs = _settings()
+	if gs and gs.has_method("set_si_mode"):
+		gs.call("set_si_mode", mode)
+	var g := _game()
+	if g and g.has_method("all_organ_rigs"):
+		for r in g.call("all_organ_rigs"):
+			if r and r.has_method("set_si_mode"):
+				r.call("set_si_mode", mode, true)
+	else:
+		var o := _org()
+		if o and o.has_method("set_si_mode"):
+			o.call("set_si_mode", mode, true)
 
 
 func _on_gut_route_toggled(on: bool) -> void:
-	var o := _org()
-	if o and o.has_method("set_gut_route_enabled"):
-		o.call("set_gut_route_enabled", on)
+	var g := _game()
+	if g and g.has_method("all_organ_rigs"):
+		for r in g.call("all_organ_rigs"):
+			if r and r.has_method("set_gut_route_enabled"):
+				r.call("set_gut_route_enabled", on)
+	else:
+		var o := _org()
+		if o and o.has_method("set_gut_route_enabled"):
+			o.call("set_gut_route_enabled", on)
+	_sync_xray_chrome()
 
 
 func _on_xray_toggled(on: bool) -> void:
@@ -4779,7 +4969,7 @@ func _refresh_surgery_ui() -> void:
 	if _btn_surgery_enter:
 		# T-11 / T-15：角色观察视角（站在地上）也显示，按下以当前站姿直接进入（不上检查床）。
 		var obs_s := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
-		_btn_surgery_enter.visible = (on_bed or obs_s) and not special and not is_map_open()
+		_btn_surgery_enter.visible = (on_bed or obs_s) and not special and not is_map_open() and not is_endoscope_active()
 		_btn_surgery_enter.position = Vector2(sl, st + 56.0)
 		_btn_surgery_enter.custom_minimum_size = Vector2(120, 40) if touch_ui else Vector2(100, 32)
 	if _btn_surgery_exit:
@@ -4968,6 +5158,10 @@ func _vagina() -> Node:
 	if _player and _player.has_method("get_vagina_mode"):
 		return _player.call("get_vagina_mode")
 	return null
+
+
+func is_endoscope_active() -> bool:
+	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
 
 
 func is_vagina_active() -> bool:
@@ -5364,7 +5558,7 @@ func _refresh_vagina_ui() -> void:
 	var st := _safe.y + 16.0
 	if _btn_vagina_enter:
 		var obs_v := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
-		_btn_vagina_enter.visible = (on_bed or obs_v) and not active and not surgery_on and not is_map_open()
+		_btn_vagina_enter.visible = (on_bed or obs_v) and not active and not surgery_on and not is_map_open() and not is_endoscope_active()
 		var enter_x := sl + (128.0 if touch_ui else 112.0)
 		if _btn_surgery_enter and _btn_surgery_enter.visible:
 			enter_x = _btn_surgery_enter.position.x + maxf(_btn_surgery_enter.size.x, _btn_surgery_enter.custom_minimum_size.x) + 8.0

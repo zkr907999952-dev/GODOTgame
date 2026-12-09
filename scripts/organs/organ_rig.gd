@@ -8,6 +8,11 @@ extends Node
 
 const PACK_PATH := "res://assets/organs/organs_mesh.bin"
 const META_PATH := "res://assets/organs/organs_meta.json"
+## 0.4.60（GB-32.2）：经典模式小肠（0.4.46 重建前原 Tunntarm）+ 对应中心路线。
+const SI_CLASSIC_PACK := "res://assets/organs/si_classic.bin"
+const SI_CLASSIC_ROUTE := "res://assets/organs/gut_route_si_classic.json"
+const SI_MODE_REALISTIC := "realistic"
+const SI_MODE_CLASSIC := "classic"
 const SKIN_SHADER := preload("res://shaders/skin_xray.gdshader")
 const SKIN_FADE_SHADER := preload("res://shaders/skin_xray_fade.gdshader")
 const ORGAN_SHADER := preload("res://shaders/organ.gdshader")
@@ -15,7 +20,11 @@ const RING_SHADER := preload("res://shaders/fx_ring.gdshader")
 const TEX := {
 	0: ["res://assets/organs/colon_tile_albedo.png", "res://assets/organs/colon_tile_normal.png"],
 	1: ["res://assets/organs/small_tile_albedo.png", "res://assets/organs/small_tile_normal.png"],
+	2: ["res://assets/organs/stomach_tile_albedo.png", "res://assets/organs/stomach_tile_normal.png"],
+	3: ["res://assets/organs/esophagus_tile_albedo.png", "res://assets/organs/esophagus_tile_normal.png"],
 }
+## 0.4.56（GB-29）上消化道：胃 / 食管（tools/gb29_upper_gi.py 程序化生成，双层壁：外浆膜 + 内黏膜，UV.x ≥ 50 = 内壁）
+const UPPER_GI_KINDS := ["esophagus", "stomach"]
 ## 网页默认 abdomenXray = 0.38（X 键在 0 / 0.38 间切换）
 const XRAY_DEFAULT := 0.38
 ## 光照层：腹内补光只照脏器
@@ -36,6 +45,18 @@ var _xray_sphere_ab: Vector3 = Vector3.ZERO
 var _xray_sphere_r: float = 0.0
 var _xray_sphere_k: float = 1.0
 var show_organs: bool = true
+## 0.4.58（GB-33）内脏模式：隐藏皮肤 / 头发 / 衣物 / 手术腹网 / 腹腔袋 / 断面壁 / 皮瓣等身体表层，
+## 只显示内脏（不透明正常材质，照常蒙皮跟随骨骼）。用渲染层实现：身体表层网格临时只放到
+## VISCERA_BODY_LAYER，主视图相机与灯光阴影投射掩码去掉这一层；断面相机只看自己的断面层，不受影响。
+const VISCERA_BODY_LAYER := 1 << 2
+var viscera_only: bool = false
+## 0.4.60：小肠模式（真实=当前重建管；经典=0.4.46 前原模型）。默认真实。
+var si_mode: String = SI_MODE_REALISTIC
+var _si_mi: MeshInstance3D = null
+var _vb_saved_layers: Dictionary = {}   # instance id -> 原 layers
+var _vb_saved_nodes: Dictionary = {}    # instance id -> WeakRef
+var _vb_cam_saved: Dictionary = {}
+var _vb_light_saved: Dictionary = {}
 var interact_mode: String = "drag"
 var strike_force: float = 0.52
 var strike_range: float = 0.32
@@ -212,6 +233,10 @@ var secondary: RefCounted = null
 ## 由分身 / 本体按 RefCounted 共享的已解析脏器网格缓存
 static var _organ_cache: Array = []
 static var _organ_bones: Array = []
+static var _si_mesh_realistic: ArrayMesh = null
+static var _si_mesh_classic: ArrayMesh = null
+static var _si_route_classic_nodes: Array = []
+static var _classic_si_tried: bool = false
 static var _colon_cache: Variant = null
 static var _navel_plane_cache: Variant = null
 
@@ -263,6 +288,7 @@ func setup(skel: Skeleton3D) -> bool:
 	_fit_hit_ellipsoid()
 	_build_organ_aabbs()
 	_install_skin_xray()
+	harden_mobile_materials(false)
 	_build_vulva_flaps()
 	if not _build_organs():
 		return false
@@ -270,6 +296,7 @@ func setup(skel: Skeleton3D) -> bool:
 	_setup_tools()
 	_navel_plane_z = _compute_navel_plane()
 	ready_ok = true
+	call_deferred("_apply_saved_si_mode")
 	_update_frame()
 	# Park hidden FX quads at the navel (tiny) so body AABB checks stay valid.
 	for q in [_ring, _poke, _marker, _arm, _knife, _knife_long]:
@@ -2586,6 +2613,23 @@ func _update_vagina_cervix_link_now() -> void:
 		if not rest.is_empty():
 			var open_ab: Vector3 = rest.get("opening_ab", Vector3.ZERO)
 			var cerv_ab: Vector3 = rest.get("cervix_ab", Vector3.ZERO)
+			var tool_len := float(rest.get("length", 0.0))
+			# GB-28b：球还在阴道中段（杆尖离修正通道顶端 > 2.6 cm）或已明显过宫颈（球前缘 = 杆尖，超出修正通道长度 0–1.2 cm 渐入）时，link 的区间（顶端 1 cm 一圈）改按阴道网格自己的通道量，
+			# 否则顶端一圈落在区间外，跟随场（床上轴差 ~10°）和宫颈位移差 7–18 mm，顶端离开宫颈。球还在穹窿 / 顶着宫颈时仍用修正通道（顶端按跟随场包住球）。
+			var mk_past := smoothstep(0.0, 0.012, _follow_o.w - tool_len)
+			var mk_far := 1.0 - smoothstep(tool_len - 0.026, tool_len - 0.014, _follow_o.w)  # 球还在阴道中段：离顶端远，不用包球
+			var mk := maxf(mk_past, mk_far)
+			var ball_past := mk_past > 0.0 and rod_pelvis_fix_active()  # 只影响检查床上的球杆，床外行为不变
+			if mk > 0.0 and rod_pelvis_fix_active():
+				var rm := canal_rest_mesh()
+				if not rm.is_empty():
+					var om: Vector3 = rm["opening_ab"]
+					open_ab = open_ab.lerp(om, mk)
+					var axm: Vector3 = (rm["cervix_ab"] as Vector3) - om
+					var lm := axm.length()
+					var lf := (cerv_ab - (rest["opening_ab"] as Vector3)).length()
+					var ax_mix: Vector3 = ((cerv_ab - (rest["opening_ab"] as Vector3)) / maxf(lf, 1e-6)).lerp(axm / maxf(lm, 1e-6), mk)
+					open_ab = cerv_ab - ax_mix.normalized() * lerpf(lf, lm, mk)
 			var ax: Vector3 = cerv_ab - open_ab
 			var L := ax.length()
 			if L >= 0.01:
@@ -2597,7 +2641,8 @@ func _update_vagina_cervix_link_now() -> void:
 					delta_w += _frame.basis * _fundus_axis_ab.normalized() * _fundus_lift
 				var delta_ab: Vector3 = _frame.basis.inverse() * delta_w
 				var field := canal_stir_offset_at(cerv_ab)
-				if (delta_ab - field).length_squared() > 1e-10:
+				# 球已明显过宫颈时，宫颈点上的跟随场正好等于宫颈位移也要开 link（顶端一圈顶点的跟随场不等于宫颈位移）。
+				if (delta_ab - field).length_squared() > 1e-10 or (ball_past and delta_ab.length_squared() > 1e-10):
 					var start_s := 0.0
 					var tip := _follow_o.w
 					if tip > 1e-5:
@@ -4215,10 +4260,127 @@ func prolapse_offset_ab(p: Vector3) -> Vector4:
 
 ## 阴道开口 / 宫颈 / 轴（朝宫颈），同时给腹部局部和世界坐标。
 ## 外口优先用 mouth_loop 中心，宫颈端对齐 UterusCavity 的 os_center，与内腔拉链和阴道拉伸兼容。
-func canal_rest() -> Dictionary:
+## GB-28b：阴道网格自身的静止通道（不含床上骨盆修正，canal_rest() 在床上球杆激活时会改成对齐阴唇口的通道）。
+func canal_rest_mesh() -> Dictionary:
 	if _canal_rest.is_empty():
 		_canal_rest = _fit_vagina_canal_rest()
 	return _canal_rest
+
+
+func canal_rest() -> Dictionary:
+	if _canal_rest.is_empty():
+		_canal_rest = _fit_vagina_canal_rest()
+	if _rod_pelvis_fix and not _canal_rest.is_empty():
+		var fx := _canal_rest_pelvis_fixed()
+		if not fx.is_empty():
+			return fx
+	return _canal_rest
+
+
+## GB-28：检查床（截石位）上骨盆相对脊柱骨架（腹部刚体坐标系）有位移，休息外口 = frame * 静止外口会落在阴唇开口后方约 2–3 cm。
+## 球杆工具在床上激活时打开本开关：canal_rest() 的外口改用蒙皮后的外口环（阴唇张开处）。
+## 宫颈端（os）不动，轴 = 外口 → os。只在球杆工具激活且在检查床上时生效；其它工具 / 非床场景 / 肛门金属球 / 脱垂 / 拉肠都不走这条。
+var _rod_pelvis_fix := false
+var _pelvis_fix_cache: Dictionary = {}
+var _pelvis_fix_stamp := -1
+var _mouth_vidx := PackedInt32Array()
+var _mouth_pts := PackedVector3Array()
+var _mouth_vidx_mesh := 0
+
+
+func set_rod_pelvis_fix(on: bool) -> void:
+	if _rod_pelvis_fix == on:
+		return
+	_rod_pelvis_fix = on
+	_pelvis_fix_stamp = -1
+	_pelvis_fix_cache = {}
+
+
+func rod_pelvis_fix_active() -> bool:
+	return _rod_pelvis_fix
+
+
+## 蒙皮后的外口（世界）：与 _introitus_rest 同一组外口环点（偏前一半），取对应顶点的当前蒙皮位置。失败返回 Vector3.INF。
+func introitus_posed_world() -> Vector3:
+	if vulva == null or _skel == null or not ("flaps_mi" in vulva) or vulva.flaps_mi == null:
+		return Vector3.INF
+	var mi: MeshInstance3D = vulva.flaps_mi
+	if mi.mesh == null or not meta.has("vagina") or not (meta["vagina"] is Dictionary):
+		return Vector3.INF
+	var src := _skin_source(mi)
+	var P: PackedVector3Array = src["P"]
+	var mid := mi.mesh.get_instance_id()
+	if _mouth_vidx.is_empty() or _mouth_vidx_mesh != mid:
+		_mouth_vidx = PackedInt32Array()
+		_mouth_pts = PackedVector3Array()
+		_mouth_vidx_mesh = mid
+		var mouth := PackedVector3Array()
+		for q in ((meta["vagina"] as Dictionary).get("mouth_loop", []) as Array):
+			if q is Array and q.size() >= 3:
+				mouth.append(Vector3(float(q[0]), float(q[1]), float(q[2])))
+		if mouth.size() < 3:
+			return Vector3.INF
+		var zs: Array = []
+		for p in mouth:
+			zs.append(p.z)
+		zs.sort()
+		var med := float(zs[zs.size() / 2])
+		for p2 in mouth:
+			if p2.z < med - 1e-6:
+				continue
+			var bi := -1
+			var bd := 1.44e-4  # 12 mm
+			for i in P.size():
+				var d := P[i].distance_squared_to(p2)
+				if d < bd:
+					bd = d
+					bi = i
+			if bi >= 0:
+				_mouth_vidx.append(bi)
+				_mouth_pts.append(p2)
+	if _mouth_vidx.is_empty():
+		return Vector3.INF
+	var pw := _posed_organ_world(mi, false)
+	var acc := Vector3.ZERO
+	# 外口环点与最近蒙皮顶点有几毫米的绑定偏差：取该顶点的「蒙皮位移」（蒙皮位置 − 刚体框架位置）加到外口环点的框架位置上。
+	for k in _mouth_vidx.size():
+		var i2 := _mouth_vidx[k]
+		if i2 >= pw.size():
+			return Vector3.INF
+		var rigid_v: Vector3 = _frame * (P[i2] - _navel_rest)
+		acc += _frame * (_mouth_pts[k] - _navel_rest) + (pw[i2] - rigid_v)
+	return acc / float(_mouth_vidx.size())
+
+
+func _canal_rest_pelvis_fixed() -> Dictionary:
+	var stamp := Engine.get_process_frames()
+	if stamp == _pelvis_fix_stamp:
+		return _pelvis_fix_cache
+	_pelvis_fix_stamp = stamp
+	_pelvis_fix_cache = {}
+	var w := introitus_posed_world()
+	if not w.is_finite():
+		return _pelvis_fix_cache
+	# 外口移到阴唇开口，宫颈端（宫体 os）不动：杆从阴唇口进、仍打到真正的宫颈 / 子宫，轴 = 外口 → os；
+	# 阴道管由原有的跟随场 / 顶端接宫颈（canal_link）贴到杆上。
+	var cervix_ab: Vector3 = _canal_rest["cervix_ab"]
+	var opening_ab: Vector3 = _frame.affine_inverse() * w
+	var axis := cervix_ab - opening_ab
+	var length := axis.length()
+	if not axis.is_finite() or length < 0.03 or opening_ab.distance_to(_canal_rest["opening_ab"] as Vector3) > 0.08:
+		return _pelvis_fix_cache
+	axis /= length
+	var up := Vector3.RIGHT.cross(axis)
+	if up.length_squared() < 1e-6:
+		up = Vector3(0, 0, 1) - axis * axis.z
+	var d := _canal_rest.duplicate()
+	d["opening_ab"] = opening_ab
+	d["cervix_ab"] = cervix_ab
+	d["axis_ab"] = axis
+	d["up_ab"] = up.normalized()
+	d["length"] = length
+	_pelvis_fix_cache = d
+	return d
 
 
 func canal_inward_axis_ab() -> Vector3:
@@ -4797,6 +4959,94 @@ func _tick_anus(dt: float) -> void:
 			m.set_shader_parameter("anus_p", up)
 
 
+## ---- t117u 内窥镜：探头撑开大肠 + 尖端挤压周围肠管（着色器 scope_tube / scope_sph，见 organ_vertex.gdshaderinc）。
+## st 为空 = 关闭。键：tip（世界）、sph_r（挤压球半径 m，0 = 不挤）、soft、colon_along（尖端在大肠里的 along，<0 = 还没进大肠）、
+## along_per_m（d along / d 米，朝肛门为正）、clear_r（插入管撑开半径）。值没变就不重写 uniform。
+var _scope_last: Array = []
+
+
+func set_scope_state(st: Dictionary) -> void:
+	_update_frame()
+	var tube := Vector4.ZERO
+	var sph := Vector4.ZERO
+	var sphd := Vector4.ZERO
+	if not st.is_empty():
+		var tip: Vector3 = st.get("tip", Vector3.ZERO)
+		var t_ab: Vector3 = _frame.affine_inverse() * tip
+		var r := float(st.get("sph_r", 0.0))
+		if r > 1e-5:
+			sph = Vector4(t_ab.x, t_ab.y, t_ab.z, r)
+			sphd = Vector4(0.0, 0.0, 0.0, float(st.get("soft", 0.004)))
+		var ca := float(st.get("colon_along", -1.0))
+		var k := float(st.get("along_per_m", 0.0))
+		if ca >= 0.0 and absf(k) > 1e-6:
+			tube = Vector4(ca, k, float(st.get("clear_r", 0.0)), 1.0)
+	_set_scope_skin(st)
+	var snap := [tube, sph, sphd, organ_meshes.size()]
+	if snap == _scope_last:
+		return
+	_scope_last = snap
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null or not bool(mat.get_shader_parameter("is_gut")):
+			continue
+		var is_colon := str(mi.get_meta("organ_kind", "")) == "colon"
+		mat.set_shader_parameter("scope_tube", tube if is_colon else Vector4.ZERO)
+		mat.set_shader_parameter("scope_sph", sph)
+		mat.set_shader_parameter("scope_sph_d", sphd)
+
+
+## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
+## 尖端离体表 ≤ 3 cm 时满高（SCOPE_SKIN_H），7.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
+const SCOPE_SKIN_H := 0.007
+const SCOPE_SKIN_R := 0.032
+var _scope_skin_last := [Vector4.ZERO, Vector4.ZERO]
+var scope_skin_info: Dictionary = {}
+
+
+func _set_scope_skin(st: Dictionary) -> void:
+	var c4 := Vector4.ZERO
+	var n4 := Vector4(0.0, 0.0, 1.0, SCOPE_SKIN_R)
+	scope_skin_info = {}
+	if not st.is_empty() and float(st.get("skin_k", 1.0)) > 0.0:
+		var t: Vector3 = _frame.affine_inverse() * (st.get("tip", Vector3.ZERO) as Vector3)
+		var pr := _profile_at(t.y)
+		var a := maxf(pr.x, 0.02)
+		var zc := 0.5 * (pr.y + pr.z)
+		var b := maxf(0.5 * (pr.y - pr.z), 0.02)
+		var q := Vector2(t.x / a, (t.z - zc) / b)
+		if q.length_squared() < 1e-8:
+			q = Vector2(0.0, 1.0)
+		q = q.normalized()
+		var sp := Vector3(q.x * a, t.y, zc + q.y * b)
+		var nrm := Vector3(q.x / a, 0.0, q.y / b).normalized()
+		var dist := maxf(0.0, (sp - t).dot(nrm))
+		var h := SCOPE_SKIN_H * (1.0 - smoothstep(0.03, 0.075, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, 1.0)
+		if h > 1e-5:
+			c4 = Vector4(sp.x, sp.y, sp.z, h)
+			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
+		scope_skin_info = {"center_world": _frame * sp, "normal_world": (_frame.basis * nrm).normalized(), "height": h, "dist": dist}
+	var snap := [c4, n4]
+	if snap == _scope_skin_last:
+		return
+	_scope_skin_last = snap
+	for m in _skin_mats:
+		if m:
+			m.set_shader_parameter("scope_skin", c4)
+			m.set_shader_parameter("scope_skin_n", n4)
+
+
+func clear_scope_state() -> void:
+	set_scope_state({})
+
+
+## 当前写进着色器的内窥镜状态（测试用）：[scope_tube, scope_sph, scope_sph_d]。
+func scope_state_uniforms() -> Array:
+	if _scope_last.is_empty():
+		return [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
+	return [_scope_last[0], _scope_last[1], _scope_last[2]]
+
+
 ## 玩家看见的阴道外口（世界坐标）：通道外口偏前中心，不是外阴最低点。
 func visible_introitus_world() -> Vector3:
 	_update_frame()
@@ -4821,6 +5071,10 @@ func _classify_organ(matname: String, mname: String, is_gut: bool, tex_id: int, 
 		return "ovary"
 	if ln.find("vagin") >= 0:
 		return "vagina"
+	if ln.find("stomach") >= 0:
+		return "stomach"
+	if ln.find("esophag") >= 0:
+		return "esophagus"
 	if is_gut:
 		if tex_id == 0 or ln.find("tjock") >= 0 or ln.find("colon") >= 0:
 			return "colon"
@@ -5133,7 +5387,7 @@ func _ensure_viscera_pick_cache() -> void:
 		if mesh_i == null or mesh_i.mesh == null:
 			continue
 		var kind := str(mesh_i.get_meta("organ_kind", ""))
-		if kind == "" or kind == "other" or kind == "uterus_cavity" or kind == "vagina":
+		if kind == "" or kind == "other" or kind == "uterus_cavity" or kind == "vagina" or kind in UPPER_GI_KINDS:
 			continue
 		var arr: Array = mesh_i.mesh.surface_get_arrays(0)
 		var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -5572,12 +5826,12 @@ func merge_hide_intervals(ivs: Array) -> Array:
 	return out
 
 
-func intervals_to_eat_windows(ivs: Array) -> Array:
+func intervals_to_eat_windows(ivs: Array, hard_fade: float = 0.0) -> Array:
 	var wins: Array = []
 	for it in merge_hide_intervals(ivs):
 		var v: Vector2 = it
-		# xy = [lo, hi]，与着色器单侧淡出一致。
-		wins.append(Vector4(v.x, v.y, 1.0, 0.0))
+		# xy = [lo, hi]，与着色器单侧淡出一致；w > 0 = 硬边淡出宽度（along）。
+		wins.append(Vector4(v.x, v.y, 1.0, maxf(hard_fade, 0.0)))
 	return wins
 
 
@@ -5602,7 +5856,7 @@ func gut_hide_mask(kind: String, steps: int = 48) -> PackedFloat32Array:
 		var eat := 0.0
 		for w in wins:
 			if w.z > 0.0 and w.y - w.x > 1e-6:
-				var fade := maxf((w.y - w.x) * 0.16, 0.012)
+				var fade := w.w if w.w > 0.0 else maxf((w.y - w.x) * 0.16, 0.012)
 				var k_lo := 1.0 if w.x <= 0.001 else smoothstep(w.x, w.x + fade, along)
 				var k_hi := 1.0 if w.y >= 0.999 else (1.0 - smoothstep(w.y - fade, w.y, along))
 				eat = maxf(eat, k_lo * k_hi * clampf(w.z, 0.0, 1.0))
@@ -5628,7 +5882,7 @@ func is_gut_along_hidden(kind: String, along: float, thresh: float = 0.50) -> bo
 	for w in wins:
 		if w.z <= 0.0 or w.y - w.x <= 1e-6:
 			continue
-		var fade := maxf((w.y - w.x) * 0.16, 0.012)
+		var fade := w.w if w.w > 0.0 else maxf((w.y - w.x) * 0.16, 0.012)
 		var k_lo := 1.0 if w.x <= 0.001 else smoothstep(w.x, w.x + fade, along)
 		var k_hi := 1.0 if w.y >= 0.999 else (1.0 - smoothstep(w.y - fade, w.y, along))
 		eat = maxf(eat, k_lo * k_hi * clampf(w.z, 0.0, 1.0))
@@ -5692,6 +5946,51 @@ func gut_along_near_uncached(kind: String, world_pt: Vector3) -> float:
 	return clampf(best_a, 0.0, 1.0)
 
 
+## 0.4.51 肠段高亮（along 区间 + shader uniform，不重建网格）：kind = small_intestine / colon。
+var _gut_hl := {}
+
+
+func set_gut_highlight(kind: String, along_lo: float, along_hi: float) -> void:
+	_gut_hl = {"kind": kind, "lo": minf(along_lo, along_hi), "hi": maxf(along_lo, along_hi)}
+	_push_gut_hl()
+
+
+func clear_gut_highlight() -> void:
+	if _gut_hl.is_empty():
+		return
+	_gut_hl = {}
+	_push_gut_hl()
+
+
+func gut_highlight_state() -> Dictionary:
+	return _gut_hl
+
+
+func _push_gut_hl() -> void:
+	var kind_hl := str(_gut_hl.get("kind", ""))
+	var v := Vector4.ZERO
+	if not _gut_hl.is_empty():
+		v = Vector4(float(_gut_hl["lo"]), float(_gut_hl["hi"]), 1.0, 0.0)
+	var done := {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		if kind == "colon" or kind == "small_intestine" or kind in UPPER_GI_KINDS:
+			mat.set_shader_parameter("gut_hl", v if kind == kind_hl else Vector4.ZERO)
+			done[mat] = true
+	# 悬挂肠绳共用的小肠材质（可能是副本）：按贴图名判断小肠 / 大肠
+	for m in _organ_mats:
+		var sm := m as ShaderMaterial
+		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
+			continue
+		var tex = sm.get_shader_parameter("albedo_tex")
+		var is_small := tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0
+		var rope_hl := (kind_hl == "small_intestine" or kind_hl == "colon") and ((kind_hl == "small_intestine") == is_small)
+		sm.set_shader_parameter("gut_hl", v if rope_hl else Vector4.ZERO)
+
+
 func _apply_gut_eat() -> void:
 	var empty := PackedVector4Array()
 	empty.resize(4)
@@ -5746,6 +6045,330 @@ func debug_skin_xray() -> float:
 		if m:
 			return float(m.get_shader_parameter("xray"))
 	return -1.0
+
+
+## ---- 0.4.58（GB-33）内脏模式 ----
+
+# ------------------------------------------------------------------ 0.4.60 小肠模式（真实 / 经典）
+func get_si_mode() -> String:
+	return si_mode
+
+
+func is_si_classic() -> bool:
+	return si_mode == SI_MODE_CLASSIC
+
+
+func _normalize_si_mode(mode: String) -> String:
+	var m := str(mode).strip_edges().to_lower()
+	if m in ["classic", "经典", "class"]:
+		return SI_MODE_CLASSIC
+	return SI_MODE_REALISTIC
+
+
+func _apply_saved_si_mode() -> void:
+	var st: Node = get_tree().root.find_child("GameSettings", true, false) if get_tree() else null
+	if st == null or not ("si_mode" in st):
+		return
+	set_si_mode(str(st.get("si_mode")), false)
+
+
+## 切换小肠网格 + 路线。clear_pulls：运行时切换时清掉已扯出的肠；启动加载时传 false。
+func set_si_mode(mode: String, clear_pulls: bool = true) -> void:
+	var m := _normalize_si_mode(mode)
+	_ensure_classic_si()
+	var target: ArrayMesh = _si_mesh_classic if m == SI_MODE_CLASSIC else _si_mesh_realistic
+	if m == SI_MODE_CLASSIC and target == null:
+		push_warning("organs: classic SI mesh missing, keep realistic")
+		m = SI_MODE_REALISTIC
+		target = _si_mesh_realistic
+	var mesh_same := _si_mi != null and is_instance_valid(_si_mi) and _si_mi.mesh == target
+	if m == si_mode and mesh_same and (_gut_route != null and bool(_gut_route.ok)):
+		return
+	si_mode = m
+	if _si_mi != null and is_instance_valid(_si_mi) and target != null:
+		_si_mi.mesh = target
+	if clear_pulls:
+		clear_gut_eaten()
+		var surg := _surgery()
+		if surg and surg.has_method("restore_extracted_organs"):
+			surg.call("restore_extracted_organs")
+	_build_gut_route()
+	_tick_gut_route()
+
+
+func _route_dict_for_si_mode() -> Dictionary:
+	if not FileAccess.file_exists(GutRouteScript.ROUTE_PATH):
+		return {}
+	var d = JSON.parse_string(FileAccess.get_file_as_string(GutRouteScript.ROUTE_PATH))
+	if not (d is Dictionary) or not d.has("nodes"):
+		return {}
+	if si_mode != SI_MODE_CLASSIC:
+		return d
+	_ensure_classic_si()
+	if _si_route_classic_nodes.is_empty():
+		return d
+	var out_nodes: Array = []
+	var inserted := false
+	for n in d["nodes"]:
+		if str(n.get("m", "")) == "small_intestine":
+			if not inserted:
+				out_nodes.append_array(_si_route_classic_nodes)
+				inserted = true
+			continue
+		out_nodes.append(n)
+	if not inserted:
+		var tmp: Array = []
+		for n2 in out_nodes:
+			if not inserted and str(n2.get("m", "")) == "colon":
+				tmp.append_array(_si_route_classic_nodes)
+				inserted = true
+			tmp.append(n2)
+		if not inserted:
+			tmp.append_array(_si_route_classic_nodes)
+		out_nodes = tmp
+	var out: Dictionary = d.duplicate(true)
+	out["nodes"] = out_nodes
+	return out
+
+
+static func _ensure_classic_si() -> void:
+	if _classic_si_tried:
+		return
+	_classic_si_tried = true
+	if FileAccess.file_exists(SI_CLASSIC_ROUTE):
+		var rd = JSON.parse_string(FileAccess.get_file_as_string(SI_CLASSIC_ROUTE))
+		if rd is Dictionary and rd.has("nodes"):
+			_si_route_classic_nodes = rd["nodes"]
+	if not FileAccess.file_exists(SI_CLASSIC_PACK):
+		push_warning("organs: classic SI pack missing " + SI_CLASSIC_PACK)
+		return
+	var raw := FileAccess.get_file_as_bytes(SI_CLASSIC_PACK)
+	if raw.is_empty():
+		return
+	var buf := raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	if buf.size() < 16 or buf.slice(0, 4).get_string_from_ascii() != "ORGN":
+		push_warning("organs: bad classic SI pack")
+		return
+	var rd_s := func(o: int) -> Array:
+		var n := buf.decode_u16(o)
+		return [buf.slice(o + 2, o + 2 + n).get_string_from_utf8(), o + 2 + n]
+	var off := 8
+	var nb := buf.decode_u32(off)
+	off += 4
+	for _i in nb:
+		var r: Array = rd_s.call(off)
+		off = int(r[1])
+	var mesh_count := buf.decode_u32(off)
+	off += 4
+	if mesh_count < 1:
+		return
+	var r1: Array = rd_s.call(off)
+	off = int(r1[1])
+	var r2: Array = rd_s.call(off)
+	off = int(r2[1])
+	off += 2  # group + tex
+	off += 16  # color
+	var vc := buf.decode_u32(off)
+	var ic := buf.decode_u32(off + 4)
+	off += 8
+	var pos_f := buf.slice(off, off + vc * 12).to_float32_array()
+	off += vc * 12
+	var nrm_f := buf.slice(off, off + vc * 12).to_float32_array()
+	off += vc * 12
+	var tan_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var uv_f := buf.slice(off, off + vc * 8).to_float32_array()
+	off += vc * 8
+	var bone_b := buf.slice(off, off + vc * 4)
+	off += vc * 4
+	var wt_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var cust_f := buf.slice(off, off + vc * 16).to_float32_array()
+	off += vc * 16
+	var idx_i := buf.slice(off, off + ic * 4).to_int32_array()
+	var verts := PackedVector3Array()
+	verts.resize(vc)
+	var nrms := PackedVector3Array()
+	nrms.resize(vc)
+	var uvs := PackedVector2Array()
+	uvs.resize(vc)
+	var bones := PackedInt32Array()
+	bones.resize(vc * 4)
+	for i in vc:
+		var j := i * 3
+		verts[i] = Vector3(pos_f[j], pos_f[j + 1], pos_f[j + 2])
+		nrms[i] = Vector3(nrm_f[j], nrm_f[j + 1], nrm_f[j + 2])
+		uvs[i] = Vector2(uv_f[i * 2], uv_f[i * 2 + 1])
+	for i in vc * 4:
+		bones[i] = bone_b[i]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = nrms
+	arrays[Mesh.ARRAY_TANGENT] = tan_f
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = wt_f
+	arrays[Mesh.ARRAY_CUSTOM0] = cust_f
+	arrays[Mesh.ARRAY_INDEX] = idx_i
+	var am := ArrayMesh.new()
+	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	_si_mesh_classic = am
+
+
+func set_viscera_only(on: bool) -> void:
+	if viscera_only == on:
+		if on:
+			_sync_viscera_only()
+		return
+	viscera_only = on
+	if on:
+		_sync_viscera_only()
+	else:
+		_restore_viscera_only()
+	_tick_gut_route()
+
+
+func is_viscera_only() -> bool:
+	return viscera_only
+
+
+func _vb_shader_path(m: Material) -> String:
+	if m is ShaderMaterial and (m as ShaderMaterial).shader:
+		return (m as ShaderMaterial).shader.resource_path.get_file()
+	return ""
+
+
+## 身体表层（要在内脏模式隐藏）：皮肤 / 头发 / 头 / 眼 / 嘴 / 饰品 / 外阴 / 手术腹网 / 腹腔袋 / 断面壁 / 皮瓣 / 第一人称只投影副本。
+## 内脏（organ.gdshader）、肠道路线、扯出的肠绳、工具、断面拷贝不算。
+func _vb_is_body_surface(vi: VisualInstance3D) -> bool:
+	var n := String(vi.name)
+	if n.begins_with("Section"):
+		return false
+	if vi is Decal:
+		return true
+	var mi := vi as MeshInstance3D
+	if mi == null:
+		return false
+	if mi in organ_meshes:
+		return false
+	var low := n.to_lower()
+	if n.begins_with("GutRoute") or n.begins_with("Gut_") or n.begins_with("Pelvis_"):
+		return false
+	var shaders: Array[String] = []
+	shaders.append(_vb_shader_path(mi.material_override))
+	if mi.mesh:
+		for i in mi.mesh.get_surface_count():
+			shaders.append(_vb_shader_path(mi.get_active_material(i)))
+	for s in shaders:
+		if s == "organ.gdshader" or s == "gut_route.gdshader":
+			return false
+	for s2 in shaders:
+		if s2 == "skin_xray.gdshader" or s2 == "skin_xray_fade.gdshader" or s2 == "surgery_wall.gdshader" or s2 == "vulva_soft.gdshader":
+			return true
+	if n.ends_with("_ShadowProxy") or n == "FlapMesh" or low.begins_with("incision"):
+		return true
+	if "hair" in low or "_007_" in n or "_eye" in low or "mouth" in low or "head" in low or "charm" in low:
+		return true
+	if "purpledress" in low or "_skin_" in low or "vulva" in low:
+		return true
+	return false
+
+
+func _vb_roots() -> Array:
+	var roots: Array = []
+	if _skel:
+		roots.append(_skel)
+	var host := get_parent()
+	if host:
+		var par := host.get_parent()
+		if par:
+			for c in par.get_children():
+				if c != host and (String(c.name).begins_with("SurgeryFlap") or c is RigidBody3D and String(c.name).findn("flap") >= 0):
+					roots.append(c)
+	var surg := _surgery()
+	if surg:
+		var fn = surg.get("flap_node")
+		if fn is Node and is_instance_valid(fn) and fn not in roots:
+			roots.append(fn)
+	return roots
+
+
+func _vb_collect() -> Array:
+	var out: Array = []
+	var seen := {}
+	for r in _vb_roots():
+		var list: Array = (r as Node).find_children("*", "VisualInstance3D", true, false)
+		if r is VisualInstance3D:
+			list.append(r)
+		for n in list:
+			var vi := n as VisualInstance3D
+			if vi == null or seen.has(vi.get_instance_id()):
+				continue
+			seen[vi.get_instance_id()] = true
+			if _vb_is_body_surface(vi):
+				out.append(vi)
+	return out
+
+
+func _vb_is_section_camera(cam: Camera3D) -> bool:
+	var sec := SECTION_LAYER_BITS
+	return (int(cam.cull_mask) & ~sec) == 0
+
+
+const SECTION_LAYER_BITS := (1 << 15) | (1 << 16) | (1 << 13)
+
+
+func _sync_viscera_only() -> void:
+	if not viscera_only:
+		return
+	for vi in _vb_collect():
+		var id: int = vi.get_instance_id()
+		if vi.layers == VISCERA_BODY_LAYER:
+			continue
+		_vb_saved_layers[id] = int(vi.layers)
+		_vb_saved_nodes[id] = weakref(vi)
+		vi.layers = VISCERA_BODY_LAYER
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	for c in tree.root.find_children("*", "Camera3D", true, false):
+		var cam := c as Camera3D
+		if cam == null or _vb_is_section_camera(cam):
+			continue
+		if (int(cam.cull_mask) & VISCERA_BODY_LAYER) != 0:
+			_vb_cam_saved[cam.get_instance_id()] = weakref(cam)
+			cam.cull_mask = int(cam.cull_mask) & ~VISCERA_BODY_LAYER
+	for l in tree.root.find_children("*", "Light3D", true, false):
+		var li := l as Light3D
+		if li == null:
+			continue
+		if (int(li.shadow_caster_mask) & VISCERA_BODY_LAYER) != 0:
+			_vb_light_saved[li.get_instance_id()] = weakref(li)
+			li.shadow_caster_mask = int(li.shadow_caster_mask) & ~VISCERA_BODY_LAYER
+
+
+func _restore_viscera_only() -> void:
+	for id in _vb_saved_nodes.keys():
+		var w: WeakRef = _vb_saved_nodes[id]
+		var vi = w.get_ref() if w else null
+		if vi is VisualInstance3D and is_instance_valid(vi):
+			(vi as VisualInstance3D).layers = int(_vb_saved_layers[id])
+	_vb_saved_nodes.clear()
+	_vb_saved_layers.clear()
+	for id2 in _vb_cam_saved.keys():
+		var w2: WeakRef = _vb_cam_saved[id2]
+		var cam = w2.get_ref() if w2 else null
+		if cam is Camera3D and is_instance_valid(cam):
+			(cam as Camera3D).cull_mask = int((cam as Camera3D).cull_mask) | VISCERA_BODY_LAYER
+	_vb_cam_saved.clear()
+	for id3 in _vb_light_saved.keys():
+		var w3: WeakRef = _vb_light_saved[id3]
+		var li = w3.get_ref() if w3 else null
+		if li is Light3D and is_instance_valid(li):
+			(li as Light3D).shadow_caster_mask = int((li as Light3D).shadow_caster_mask) | VISCERA_BODY_LAYER
+	_vb_light_saved.clear()
 
 
 func set_xray_enabled(on: bool) -> void:
@@ -6651,6 +7274,8 @@ func step(delta: float) -> void:
 		_update_fx()
 		_update_props()
 		_tick_gut_route()
+		if viscera_only:
+			_sync_viscera_only()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
 		return
 	_time += dt
@@ -6673,6 +7298,8 @@ func step(delta: float) -> void:
 	_update_fx()
 	_update_props()
 	_tick_gut_route()
+	if viscera_only:
+		_sync_viscera_only()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 
 
@@ -7183,6 +7810,34 @@ func _is_torso_skin(mi: MeshInstance3D) -> bool:
 	return "dress" in low or "skin" in low
 
 
+## 0.4.69（t115u）：Mobile 渲染器 FP16 光照 NaN（上游 godot#124969）→ 光源在表面背后时屏幕上出现纯黑小方块，随相机旋转移动。
+## 自定义着色器（皮肤 / 手术壁 / 外阴 / 切口轨迹 / 脏器）已用 shaders/safe_light.gdshaderinc 或 organ.gdshader 的全精度 light()；
+## 角色上的 StandardMaterial3D（头 / 发 / 嘴 / 饰品）改不了 light()，真机上把镜面模式设为 SPECULAR_DISABLED（上游确认的规避：
+## 内置 light_compute 在 Schlick-GGX 或 Burley 下才算 normalize(V+L)；眼睛保留高光，面积极小）。桌面不动。
+## force=true 供测试在桌面模拟；返回被改的材质数。
+func harden_mobile_materials(force: bool = false) -> int:
+	if _skel == null or not (force or OS.has_feature("mobile")):
+		return 0
+	var done := {}
+	for n in _skel.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or skin_meshes.has(mi):
+			continue
+		if "eye" in mi.name.to_lower():
+			continue
+		if mi.material_override is BaseMaterial3D:
+			var mo := mi.material_override as BaseMaterial3D
+			if mo.specular_mode != BaseMaterial3D.SPECULAR_DISABLED:
+				mo.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+				done[mo] = true
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(i) as BaseMaterial3D
+			if m != null and m.specular_mode != BaseMaterial3D.SPECULAR_DISABLED:
+				m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+				done[m] = true
+	return done.size()
+
+
 func _install_skin_xray() -> void:
 	var xr: Dictionary = meta.get("xray", {})
 	for n in _skel.find_children("*", "MeshInstance3D", true, false):
@@ -7550,6 +8205,13 @@ func _build_organs() -> bool:
 			if idx >= 0:
 				pose = _skel.get_bone_global_rest(idx).affine_inverse()
 		skin.add_named_bind(bn, pose)
+	# 0.4.56：骨骼表末尾追加的颈 / 头骨只给胃 / 食管用；其它器官仍用只含髋 / 脊柱骨的蒙皮（与以前完全一样）。
+	var skin_full := skin
+	var n_base := _organ_bones.find("C_Neck_a")
+	if n_base > 0:
+		skin = Skin.new()
+		for bi2 in n_base:
+			skin.add_named_bind(skin_full.get_bind_name(bi2), skin_full.get_bind_pose(bi2))
 	var tex_cache := {}
 	for e in _organ_cache:
 		var mname: String = e["name"]
@@ -7567,12 +8229,19 @@ func _build_organs() -> bool:
 			mat.set_shader_parameter("use_tex", true)
 			mat.set_shader_parameter("albedo_tex", tex_cache[tex_id][0])
 			mat.set_shader_parameter("normal_tex", tex_cache[tex_id][1])
+			# 0.4.63（t153u）：真机 Mobile 关掉内脏法线贴图（黑斑兜底），桌面保留（着色器里已改为手动、带退化保护的 TBN）。
+			mat.set_shader_parameter("nmap_on", not OS.has_feature("mobile"))
 			var bc := Color(1, 1, 1, 1)
 			var ln0 := (str(matname) + " " + str(mname)).to_lower()
 			if ln0.find("vagin") >= 0 or ln0.find("vulva") >= 0 or ln0.find("labia") >= 0 or ln0.find("endometr") >= 0:
 				bc = Color(0.92, 0.84, 0.82, 1.0)
 			mat.set_shader_parameter("base_color", bc)
 			mat.set_shader_parameter("roughness", 0.48)
+			if ln0.find("stomach") >= 0 or ln0.find("esophag") >= 0:
+				# 浆膜粉 + 湿润；内壁黏膜偏红（UV.x ≥ 50 的内层顶点）
+				mat.set_shader_parameter("roughness", 0.40)
+				mat.set_shader_parameter("wet", 0.55)
+				mat.set_shader_parameter("inner_tint", Color(0.86, 0.52, 0.52) if ln0.find("stomach") >= 0 else Color(0.90, 0.62, 0.62))
 		else:
 			# 网页 polishOrgans：无贴图时颜色向 #c4786a 靠 12%
 			var c := Color(col.r, col.g, col.b, 1.0).lerp(Color("#c4786a"), 0.12)
@@ -7613,7 +8282,7 @@ func _build_organs() -> bool:
 		mi.name = ("Gut_" if is_gut else "Pelvis_") + mname.validate_node_name().replace(" ", "_")
 		mi.mesh = e["mesh"]
 		mi.material_override = mat
-		mi.skin = skin
+		mi.skin = skin_full if (str(matname) + " " + str(mname)).to_lower().find("stomach") >= 0 or (str(matname) + " " + str(mname)).to_lower().find("esophag") >= 0 else skin
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.layers = 1 | ORGAN_LIGHT_LAYER
 		mi.extra_cull_margin = 0.5
@@ -7623,6 +8292,10 @@ func _build_organs() -> bool:
 		mi.set_meta("is_cavity", (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0)
 		var kind := _classify_organ(matname, mname, is_gut, tex_id, is_uter, bool(mi.get_meta("is_cavity")))
 		mi.set_meta("organ_kind", kind)
+		if kind == "small_intestine":
+			_si_mi = mi
+			if _si_mesh_realistic == null:
+				_si_mesh_realistic = e["mesh"]
 		if kind == "uterus" or kind == "tube":
 			mat.set_shader_parameter("base_color", Color(0.80, 0.37, 0.34, 1.0))
 		# 0.4.36：附件刚体随宫体；阴道顶端拉伸只给阴道。
@@ -7651,12 +8324,17 @@ var _gut_route = null
 
 func _build_gut_route() -> void:
 	if _gut_route != null:
-		for mi in _gut_route.display_meshes():
-			if is_instance_valid(mi):
-				mi.queue_free()
+		if _gut_route.has_method("clear_display"):
+			_gut_route.clear_display()
+		else:
+			for mi in _gut_route.display_meshes():
+				if is_instance_valid(mi):
+					mi.queue_free()
 	_gut_route = GutRouteScript.new()
-	if _gut_route.load_data():
+	var d := _route_dict_for_si_mode()
+	if not d.is_empty() and _gut_route.load_from_dict(d):
 		_gut_route.build_display(self, _skel)
+	_gut_segments = null
 
 
 func gut_route():
@@ -7684,8 +8362,22 @@ func set_gut_route_enabled(on: bool) -> void:
 	_tick_gut_route()
 
 
-## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏。
+## t117u：内窥镜进行中临时隐藏路线显示管和标签（不改用户的路线开关，退出时恢复）。
+var gut_route_suppressed := false
+
+
+func set_gut_route_suppressed(on: bool) -> void:
+	gut_route_suppressed = on
+	_tick_gut_route()
+
+
+## 显示条件：开关开 + 腹部透视开（透视量 > 0.05）+ 显示内脏；内窥镜进行中不显示。
 func gut_route_should_show() -> bool:
+	if gut_route_suppressed:
+		return false
+	# 0.4.58：内脏模式默认不显示路线（从「透视不显示路径」进入）；设置里的路线开关仍可在内脏模式下打开。
+	if viscera_only:
+		return gut_route_enabled and show_organs
 	return gut_route_enabled and xray_enabled and xray_amount > 0.05 and show_organs
 
 

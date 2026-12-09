@@ -4000,6 +4000,8 @@ func _flap_skin_material() -> Material:
 	var src: Material = _dress.get_active_material(0) if _dress else null
 	var m := StandardMaterial3D.new()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 0.4.57：皮瓣用 StandardMaterial3D 会收太阳阴影；Mobile 硬阴影在近景切面挤出纯黑斑。
+	m.disable_receive_shadows = true
 	m.roughness = 0.62
 	m.metallic = 0.0
 	m.metallic_specular = 0.32
@@ -4021,6 +4023,7 @@ func _flap_skin_material() -> Material:
 	elif src is StandardMaterial3D:
 		var dup := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 		dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+		dup.disable_receive_shadows = true
 		_flap_skin_mat = dup
 		return dup
 	_flap_skin_mat = m
@@ -5048,7 +5051,7 @@ func _sync_gut_hide() -> void:
 			merged = _organs.call("merge_hide_intervals", both) if _organs.has_method("merge_hide_intervals") else merged
 		_gut_hide_acc[kind2] = merged
 		if _organs.has_method("intervals_to_eat_windows"):
-			by[kind2] = _organs.call("intervals_to_eat_windows", merged)
+			by[kind2] = _organs.call("intervals_to_eat_windows", merged, GUT_SI_HARD_FADE if kind2 == "small_intestine" else 0.0)
 		else:
 			by[kind2] = merged
 	if sig == _gut_hide_sig:
@@ -5062,8 +5065,10 @@ func _sync_gut_hide() -> void:
 
 ## 0.4.47 钳夹拉小肠的体内效果：夹点两侧的体内肠管沿拉出方向逐渐被扯直（着色器），随 fed_len 加长；
 ## 同时把体外悬挂的肠袢登记进肠道路线（路线细管跟着绳走，与体内路线在创口处衔接）。
-const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len
-const GUT_PULL_STRAIGHT_FULL := 0.15     # 扯直强度满的 fed_len
+const GUT_PULL_STRAIGHT_FED0 := 0.05     # 开始扯直的 fed_len（= 夹住时的初始长度）
+const GUT_PULL_STRAIGHT_FULL := 0.08     # 0.4.53：扯直强度满的 fed_len（0.15 → 0.08：体内断端更快贴到创口，接上体外肠段）
+const GUT_SI_HARD_FADE := 0.004          # 0.4.53：小肠隐藏窗口硬边宽度（along，约 5 mm），断端整管径、不收尖
+const GUT_SEAM_OVERLAP := 0.003          # 0.4.53：体内断端越过锚点伸进体外肠段的长度（m），接缝无空隙
 const GUT_PULL_TAIL_MIN := 0.04          # 直线段长度（m）随 fed 由此增长到 MAX
 const GUT_PULL_TAIL_MAX := 0.14
 var _gut_pull_fx_on := false
@@ -5091,6 +5096,22 @@ func _update_gut_pull_fx() -> void:
 			hang.append({"kind": kind, "along": along, "rope": rope})
 		rope.set("route_color", col)
 		rope.set("route_show", show)
+		# 0.4.53：体外肠段 = 体内被扯出的那段（同一 along / 肠段名 / 状态）：绳两端对应隐藏窗口两端，中间按弧长线性。
+		var iv_r: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(along, along)
+		if iv_r.y < iv_r.x:
+			iv_r = Vector2(along, along)
+		var al_a := iv_r.x
+		var al_b := iv_r.y
+		if gr != null and bool(gr.ok):
+			var s_lo: Dictionary = gr.call("sample_along", kind, iv_r.x, true)
+			var s_hi: Dictionary = gr.call("sample_along", kind, iv_r.y, true)
+			if not s_lo.is_empty() and not s_hi.is_empty():
+				var raa: Vector3 = rope.get("anchor_a")
+				var rab: Vector3 = rope.get("anchor_b")
+				if raa.distance_to(s_lo["pos"]) + rab.distance_to(s_hi["pos"]) > rab.distance_to(s_lo["pos"]) + raa.distance_to(s_hi["pos"]):
+					al_a = iv_r.y
+					al_b = iv_r.x
+		rope.call("set_along_span", al_a, al_b)
 		if chosen.is_empty() and kind == "small_intestine":
 			chosen = g
 	if gr != null and bool(gr.ok):
@@ -5111,10 +5132,9 @@ func _update_gut_pull_fx() -> void:
 			_gut_pull_fx_on = false
 		return
 	var plen := maxf(float(_organs.call("gut_path_length", "small_intestine")), 0.08)
-	var width := iv.y - iv.x
-	var fade := maxf(width * 0.16, 0.012)
-	var lo_e := iv.x + fade if iv.x > 0.001 else -1.0
-	var hi_e := iv.y - fade if iv.y < 0.999 else 2.0
+	# 0.4.53：断端 = 隐藏窗口边界本身（硬边），扯直后整管径的断端正好落在锚点，与体外肠段相接。
+	var lo_e := iv.x if iv.x > 0.001 else -1.0
+	var hi_e := iv.y if iv.y < 0.999 else 2.0
 	var prog := clampf((fed - GUT_PULL_STRAIGHT_FED0) / 0.5, 0.0, 1.0)
 	var tail := lerpf(GUT_PULL_TAIL_MIN, GUT_PULL_TAIL_MAX, prog) / plen
 	var aa: Vector3 = rope2.get("anchor_a")
@@ -5140,8 +5160,11 @@ func _update_gut_pull_fx() -> void:
 	var tp: Dictionary = gr.call("sample_along", "small_intestine", minf(hi_e + tail, 1.0), true)
 	var d_m := _gut_pull_dir(a_m, e_m, tm["pos"] if not tm.is_empty() else a_m + Vector3.DOWN)
 	var d_p := _gut_pull_dir(a_p, e_p, tp["pos"] if not tp.is_empty() else a_p + Vector3.DOWN)
+	# 断端沿拉直方向往外多伸 GUT_SEAM_OVERLAP，套进体外肠段的端口（两者同管径），接缝处不留空隙。
+	var am2 := a_m - d_m * GUT_SEAM_OVERLAP
+	var ap2 := a_p - d_p * GUT_SEAM_OVERLAP
 	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
-		"a_m": a_m, "a_p": a_p, "d_m": d_m, "d_p": d_p})
+		"a_m": am2, "a_p": ap2, "d_m": d_m, "d_p": d_p})
 	_gut_pull_fx_on = true
 
 
@@ -5151,7 +5174,7 @@ func _gut_pull_dir(anchor: Vector3, exit_p: Vector3, target: Vector3) -> Vector3
 	var d2 := target - anchor
 	d1 = d1.normalized() if d1.length_squared() > 1e-10 else Vector3.DOWN
 	d2 = d2.normalized() if d2.length_squared() > 1e-10 else d1
-	var d := d1 * 0.6 + d2 * 0.4
+	var d := d1 * 0.85 + d2 * 0.15   # 0.4.53：0.6/0.4 → 0.85/0.15，断端切线与体外肠段的第一段（锚点 → 出口）基本同向
 	return d.normalized() if d.length_squared() > 1e-10 else d1
 
 
@@ -5209,7 +5232,7 @@ const GUT_ANCHOR_SPREAD := 0.011  # 肠袢两端锚点相距 2.2cm
 const GUT_PULL_MAX := 1.2         # 一次最多扯出 1.2m
 const SI_HIDE_RATE := 0.48        # 小肠体内隐藏长度 / 已扯出长度（略快于 0.35，仍远慢于 1.0）
 const GUT_PICK_DIST := 0.014
-const GUT_MAX_PULLS := 4
+const GUT_MAX_PULLS := 3         # t110u：小肠最多扯出三处（4 → 3）
 ## 0.4.05：手术钳子选项「扯出」/「放回」。放回：把肠袢拖到它的创口锚点附近松手，约 1 秒内一节节缩回体内。
 const PUTBACK_RADIUS := 0.045
 const PUTBACK_TIME := 1.0
@@ -5284,6 +5307,7 @@ var _fc_preview_valid := false
 var _fc_preview_pt := Vector3.ZERO
 var forceps_hover_usec: int = 0
 var _fc_pressing := false
+var _fc_begin_guard := false   # t110u：长按触发夹取期间禁止递归再次触发
 var _fc_press_t := 0.0
 var _fc_press_origin := Vector3.ZERO
 var _fc_press_dir := Vector3.DOWN
@@ -5553,10 +5577,16 @@ func _update_forceps_anim(dt: float) -> void:
 			_hide_forceps_marker()
 		return
 	# 手机长按计时不依赖钳子模型是否已创建。
-	if _fc_pressing and not _fc_active and touch_pick:
+	if _fc_pressing and not _fc_active and touch_pick and not _fc_begin_guard:
 		_fc_press_t += dt
 		if _fc_press_t + 1e-4 >= FORCEPS_LONGPRESS:
+			# t110u：先结束长按计时再夹取。_begin_forceps 新建小肠 / 大肠时会调 _update_guts(0) 初始化绳，
+			# 它又回到这里；以前 _fc_pressing 仍为 true，于是同一次长按递归新建 4 根同一处的小肠（占满上限）。
+			_fc_pressing = false
+			_fc_press_t = 0.0
+			_fc_begin_guard = true
 			_begin_forceps(_fc_press_origin, _fc_press_dir)
+			_fc_begin_guard = false
 	if not _fc_active and _fc_preview_valid and tool == "forceps":
 		_fc_target = 0.0
 		_fc_hide_t = 0.3

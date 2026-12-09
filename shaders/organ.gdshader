@@ -12,7 +12,11 @@ uniform bool use_tex = false;
 uniform vec4 base_color : source_color = vec4(0.77, 0.47, 0.42, 1.0);
 uniform float roughness = 0.48;
 uniform float normal_scale = 0.9;
+// 0.4.63：法线贴图开关。真机 Mobile 默认关（organ_rig 按平台设），桌面开。
+uniform bool nmap_on = true;
 uniform float wet = 0.45;
+// 0.4.56（GB-29）：胃 / 食管内壁（UV.x ≥ 50）乘黏膜色；其它器官 UV.x < 50，不受影响。
+uniform vec3 inner_tint : source_color = vec3(1.0);
 uniform float vessel_amp = 0.0;
 // 子宫渐进物理化：沿宫颈→宫底的 along 大于 cut 的静态网格隐藏，交给柔体。
 uniform float uterus_phys_on = 0.0;
@@ -28,11 +32,19 @@ varying float v_eat;
 varying float v_phys_hide;
 varying float v_deform;
 varying float v_smooth_n;
+// 0.4.51 肠段高亮：gut_hl = (along 下界, 上界, 强度, 0)，按 CUSTOM0.x（体内 along；悬挂肠段也写体内对应 along）判断。
+uniform vec4 gut_hl = vec4(0.0);
+varying float v_hl;
 
 void vertex() {
 	v_eat = 0.0;
 	v_phys_hide = 0.0;
 	v_smooth_n = 0.0;
+	v_hl = 0.0;
+	if (is_gut && gut_hl.z > 0.0) {
+		// 体内网格与体外悬挂肠段（GutRope，CUSTOM0.x = 对应的体内 along）同一判断
+		v_hl = step(gut_hl.x, CUSTOM0.x) * step(CUSTOM0.x, gut_hl.y);
+	}
 	float eat0 = 0.0;
 	VERTEX = organ_pre_vertex_ax(VERTEX, CUSTOM0, is_gut ? cross(NORMAL, TANGENT) : vec3(0.0), eat0);
 	v_eat = eat0;
@@ -118,21 +130,54 @@ void fragment() {
 	vec3 c = base_color.rgb;
 	if (use_tex) {
 		c = texture(albedo_tex, UV).rgb * base_color.rgb;
-		NORMAL_MAP = texture(normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = normal_scale;
+		if (UV.x > 50.0) {
+			c *= inner_tint;
+		}
 	}
+	bool nmap_ok = use_tex && nmap_on && v_deform < 0.5;
 	if (v_deform > 0.5 && v_smooth_n > 0.5) {
-		NORMAL_MAP_DEPTH = 0.0;
 	} else if (v_deform > 0.5) {
 		// 扩张/脱垂后用屏幕空间导数重算法线，避免原 NORMAL/NORMAL_MAP 和变形后的面打架、破面发黑。
-		vec3 ng = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
-		if (length(ng) > 1e-5) {
+		vec3 ng = cross(dFdx(VERTEX), dFdy(VERTEX));
+		float ng2 = dot(ng, ng);
+		if (ng2 > 1e-10) {
+			ng *= inversesqrt(ng2);
 			if (dot(ng, NORMAL) < 0.0) {
 				ng = -ng;
 			}
 			NORMAL = ng;
 		}
-		NORMAL_MAP_DEPTH = 0.0;
+	}
+	// 0.4.57：真机 Mobile 半精度下蒙皮+法线贴图偶发 NORMAL 非有限/接近 0，
+	// GGX 高光算出 NaN → 片元纯黑斑（桌面/llvmpipe 复现不了）。比较式对 NaN 为假。
+	{
+		float n2 = dot(NORMAL, NORMAL);
+		if (!(n2 > 1e-8)) {
+			NORMAL = vec3(0.0, 0.0, 1.0);
+			nmap_ok = false;
+		} else {
+			NORMAL *= inversesqrt(n2);
+		}
+	}
+	// 0.4.63（t153u 黑斑）：不再写 NORMAL_MAP。引擎内置的法线贴图路径会 normalize(插值 TANGENT/BINORMAL)，
+	// 切线在接缝 / 变形处插值到 0 时得 NaN，即使 NORMAL_MAP_DEPTH = 0 也会 0×NaN = NaN → 光照 NaN → 纯黑 (0,0,0)。
+	// 这里手动做 TBN，切线 / 副切线 / 结果任何一个退化或非有限就保留几何法线。
+	if (nmap_ok) {
+		vec3 nm = texture(normal_tex, UV).rgb * 2.0 - 1.0;
+		nm.z = sqrt(max(0.0, 1.0 - dot(nm.xy, nm.xy)));
+		float t2 = dot(TANGENT, TANGENT);
+		float b2 = dot(BINORMAL, BINORMAL);
+		if (t2 > 1e-6 && b2 > 1e-6) {
+			vec3 pn = TANGENT * (inversesqrt(t2) * nm.x) + BINORMAL * (inversesqrt(b2) * nm.y) + NORMAL * nm.z;
+			pn = mix(NORMAL, pn, clamp(normal_scale, 0.0, 1.5));
+			float p2 = dot(pn, pn);
+			if (p2 > 1e-6 && p2 < 1e6) {
+				pn *= inversesqrt(p2);
+				if (dot(pn, NORMAL) > 0.05) {
+					NORMAL = pn;
+				}
+			}
+		}
 	}
 	float hurt = 0.0;
 	for (int i = 0; i < 12; i++) {
@@ -152,12 +197,79 @@ void fragment() {
 		c = mix(c, c * vec3(0.78, 0.48, 0.50), veins * clamp(vessel_amp, 0.0, 1.0));
 	}
 	if (!FRONT_FACING) c *= 0.55;
+	if (v_hl > 0.5) {
+		c = mix(c, vec3(1.0, 0.86, 0.22), 0.5 * clamp(gut_hl.z, 0.0, 1.0));
+	}
+	// 0.4.57：掐掉可能的 NaN 颜色，避免写入纯黑。
+	c = max(c, vec3(0.0));
+	if (!(dot(c, c) >= 0.0)) {
+		c = base_color.rgb;
+	}
 	ALBEDO = c;
 	METALLIC = 0.0;
 	// Mobile 渲染器没有清漆层和皮下散射：写了那些内置输出会导致整段 shader 在真机上编译失败，
 	// 内脏回退成原来的不透明材质，透视窗口里什么也看不见。用粗糙度 + 微弱自发光近似湿润感。
 	ROUGHNESS = clamp(roughness * (1.0 - wet * 0.28), 0.18, 0.95);
 	SPECULAR = 0.55;
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fres = pow(1.0 - ndv, 3.0);
 	EMISSION = c * (fres * 0.06 + wet * 0.035);
+	// 底板自发光：即使光照路径在真机上算出 0/NaN，肠管/脏器也不会落到 RGB(0,0,0)。
+	EMISSION = max(EMISSION, c * 0.03);
+	if (v_hl > 0.5) {
+		EMISSION += vec3(1.0, 0.75, 0.12) * 0.42 * clamp(gut_hl.z, 0.0, 1.0);
+	}
+}
+
+// 0.4.65（t164u 黑影根因）：Godot 4.5+ Mobile 渲染器的内置光照 light_compute() 用显式 FP16（PR #107119）。
+// 其中 H = normalize(V + L) 在光源位于表面「背后」（L ≈ -V，BellyLight 就埋在肠团中间）时 V+L 在半精度下下溢为 0，
+// normalize 得 NaN → GGX 高光 NaN → 整个片元输出 (0,0,0)；NaN×0 仍是 NaN，所以自发光底板 / light_specular=0 都救不回来
+// （上游 godotengine/godot#124969，Adreno/Mali 等报告 FP16 的真机才出现，lavapipe 走 FP32 复现不了）。
+// 用户 light() 代码保持全精度：这里按引擎同一套 Burley 漫反射 + Schlick-GGX 高光重写，并对 V+L、衰减、结果做有限值保护。
+void light() {
+	vec3 n = NORMAL;
+	vec3 l = LIGHT;
+	vec3 v = VIEW;
+	float ndl = dot(n, l);
+	float att = ATTENUATION;
+	vec3 lc = LIGHT_COLOR;
+	bool ok = ndl > 0.0 && att > 0.0 && att < 1e4 && dot(lc, lc) < 1e8;
+	if (ok) {
+		float cndl = min(ndl, 1.0);
+		float cndv = clamp(dot(n, v), 1e-4, 1.0);
+		vec3 hv = v + l;
+		float h2 = dot(hv, hv);
+		float cldh = 0.0;
+		float cndh = 0.0;
+		bool spec_ok = h2 > 1e-6;
+		if (spec_ok) {
+			vec3 h = hv * inversesqrt(h2);
+			cldh = clamp(dot(l, h), 0.0, 1.0);
+			cndh = clamp(dot(n, h), 0.0, 1.0);
+		}
+		float r = clamp(ROUGHNESS, 0.05, 1.0);
+		float fd90m1 = 2.0 * cldh * cldh * r - 0.5;
+		float fv = 1.0 - cndv;
+		float fl = 1.0 - cndl;
+		float fdv = 1.0 + fd90m1 * fv * fv * fv * fv * fv;
+		float fdl = 1.0 + fd90m1 * fl * fl * fl * fl * fl;
+		vec3 dl = lc * att * ((1.0 / PI) * fdv * fdl * cndl);
+		if (dot(dl, dl) >= 0.0 && dot(dl, dl) < 1e8) {
+			DIFFUSE_LIGHT += dl;
+		}
+		if (spec_ok) {
+			float a = r * r;
+			float ah = cndh * a;
+			float kd = a / max(1.0 - cndh * cndh + ah * ah, 1e-7);
+			float D = kd * kd * (1.0 / PI);
+			float G = 0.5 / max(mix(2.0 * cndl * cndv, cndl + cndv, a), 1e-5);
+			float f0 = 0.0484;
+			float lh5 = pow(1.0 - cldh, 5.0);
+			float F = f0 + (1.0 - f0) * lh5;
+			vec3 sl = lc * att * (cndl * D * G * F * SPECULAR_AMOUNT);
+			if (dot(sl, sl) >= 0.0 && dot(sl, sl) < 1e8) {
+				SPECULAR_LIGHT += sl;
+			}
+		}
+	}
 }

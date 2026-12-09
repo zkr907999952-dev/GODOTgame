@@ -1,6 +1,6 @@
 extends RefCounted
 ## 0.4.48 肠段分节框架：把肠道路线（GutRoute）切成一节一节，每节带自己的状态，供后续损伤 / 穿孔 / 内容物 / 压力 / 肠镜等功能读写。
-## - 顺序 = 小肠入口 → 肛管：十二指肠球部 / 降部 / 水平部 / 升部 → 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。
+## - 顺序 = 口腔 → 肛管（0.4.56 起前接 口腔 / 咽 / 食管颈胸腹段 / 贲门 / 胃底 / 胃体 / 胃窦 / 幽门）：十二指肠球部 / 降部 / 水平部 / 升部 → 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。
 ## - 段名 = 解剖学名词 + 数字序号（每个名词内从 1 开始）：十二指肠降部2、空肠7、回肠12、横结肠3 …；route_seg 与 GutRoute 段名一一对应（映射）。
 ## - 小肠分得密（目标每节约 SMALL_LEN），大肠分得疏（约 COLON_LEN）。
 ## - 每节属性：hp 生命值 0..100（默认 100）、pressure 压力 0..100（默认 0 = 静息）、ruptured 是否断裂、perforated 是否破损穿孔、
@@ -12,6 +12,10 @@ signal changed(id: int)
 
 const SMALL_LEN := 0.035          # 小肠每节目标长度（m，静止弧长）
 const COLON_LEN := 0.075          # 大肠每节目标长度（m）
+const ESOPHAGUS_LEN := 0.045      # 口腔 / 咽 / 食管每节目标长度（m）
+const STOMACH_LEN := 0.030        # 胃每节目标长度（m）
+const KIND_LABEL := {"esophagus": "食管", "stomach": "胃", "small_intestine": "小肠", "colon": "大肠"}
+const SEG_LEN := {"esophagus": ESOPHAGUS_LEN, "stomach": STOMACH_LEN, "small_intestine": SMALL_LEN, "colon": COLON_LEN}
 const HP_MAX := 100.0
 const CONTENT_EMPTY := "empty"    # 空
 const CONTENT_CHYME := "chyme"    # 食糜
@@ -76,7 +80,7 @@ func build(route) -> bool:
 		var s0: float = route.S[i0]
 		var s1: float = route.S[i1]
 		var kind: String = route.K[i0]
-		var target := SMALL_LEN if kind == "small_intestine" else COLON_LEN
+		var target := float(SEG_LEN.get(kind, COLON_LEN))
 		var cnt := maxi(1, int(round((s1 - s0) / target)))
 		var base_name := str(label.get(sg2, sg2))
 		for k in cnt:
@@ -86,6 +90,7 @@ func build(route) -> bool:
 			name_count[base_name] = idx
 			var rec := {
 				"id": segs.size(), "name": "%s%d" % [base_name, idx], "kind": kind, "route_seg": sg2, "index": idx,
+				"group": "duodenum" if str(sg2).begins_with("duodenum") else kind,
 				"s0": a0, "s1": a1,
 				"along0": _along_at(route, a0), "along1": _along_at(route, a1),
 				"hp": HP_MAX, "pressure": 0.0, "ruptured": false, "perforated": false, "content": CONTENT_EMPTY, "extra": {},
@@ -113,6 +118,23 @@ func count(kind: String = "") -> int:
 		if r["kind"] == kind:
 			c += 1
 	return c
+
+
+## 矩阵分组：esophagus（口腔、咽、食管）/ stomach（贲门 → 幽门）/ duodenum（十二指肠）/ small_intestine（空肠、回肠、回盲部）/ colon（大肠）
+func count_group(group: String) -> int:
+	var c := 0
+	for r in segs:
+		if r["group"] == group:
+			c += 1
+	return c
+
+
+func ids_group(group: String) -> Array:
+	var out: Array = []
+	for r in segs:
+		if r["group"] == group:
+			out.append(int(r["id"]))
+	return out
 
 
 func ids(kind: String = "") -> Array:
@@ -238,7 +260,7 @@ func describe(id: int) -> String:
 	if r.is_empty():
 		return ""
 	return "%s（%s）\n生命值 %d / 100　压力 %d\n断裂：%s　穿孔：%s\n内容物：%s" % [
-		r["name"], "小肠" if r["kind"] == "small_intestine" else "大肠", int(round(float(r["hp"]))), int(round(float(r["pressure"]))),
+		r["name"], KIND_LABEL.get(r["kind"], "大肠"), int(round(float(r["hp"]))), int(round(float(r["pressure"]))),
 		"是" if r["ruptured"] else "否", "是" if r["perforated"] else "否", CONTENT_LABEL.get(r["content"], r["content"])]
 
 

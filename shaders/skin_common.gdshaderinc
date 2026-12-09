@@ -149,6 +149,21 @@ vec3 fist_offset(vec3 l) {
 	return o;
 }
 
+// t117u 内窥镜：探头尖端在体表投影处的小圆鼓包（ab 坐标）。scope_skin.xyz = 离尖端最近的体表点，w = 鼓起高度（0 = 关）；
+// scope_skin_n.xyz = 该处向外法线，w = 鼓包半径。OrganRig.set_scope_state 按尖端到体表的距离淡入淡出。
+uniform vec4 scope_skin = vec4(0.0);
+uniform vec4 scope_skin_n = vec4(0.0, 0.0, 1.0, 0.03);
+
+vec3 scope_skin_offset(vec3 l) {
+	if (scope_skin.w <= 1e-6) return vec3(0.0);
+	vec3 d = l - scope_skin.xyz;
+	// 只鼓同一侧的皮肤（法线方向上离开太远的另一面不动）
+	float dn = dot(d, scope_skin_n.xyz);
+	if (abs(dn) > scope_skin_n.w) return vec3(0.0);
+	float b = smoother(length(d), scope_skin_n.w);
+	return scope_skin_n.xyz * (scope_skin.w * b);
+}
+
 // 肚脐形变（网页 navel-morph.ts applyNavelMorph）：杏仁形开口向内凹陷成管，开口外 0.32 圈渐隐。
 // navel_m = (hx, hy, D, cap)，navel_s = (squeeze, planeZ)，均为 ab-local（原点 = 肚脐）
 uniform float navel_on = 0.0;
@@ -216,6 +231,7 @@ void vertex() {
 	vec3 pull = surgery_pull_offset(l);
 	vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;
 	off += anus_dilate_offset(l + off, 0.0);
+	off += scope_skin_offset(l);
 	l += off;
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;

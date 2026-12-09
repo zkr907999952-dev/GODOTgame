@@ -132,6 +132,46 @@ float pulse(float along, vec3 clk, float amp) {
 	return shape * (0.16 + amp * 0.42);
 }
 
+// t117u 内窥镜（scripts/interact/endoscope_mode.gd → OrganRig.set_scope_state）：
+// scope_tube 只写给大肠材质（along 是大肠自己的 CUSTOM0.x）：x = 探头尖端 along，y = d(along)/d(米，沿路线朝肛门为正)，
+//   z = 插入管撑开半径（管半径 + 壁厚），w = 开关。探头身后（已插入段）的肠腔径向撑到 ≥ z，尖端前 1.2 cm 平滑过渡。
+// scope_sph / scope_sph_d 写给所有肠管材质：探头尖端的挤压球（腹部坐标 ab），xyz = 球心，w = 半径（0 = 关）；
+//   scope_sph_d.w = 软过渡宽度。尖端处的肠壁局部鼓起，贴着的其它肠袢被推开。
+uniform vec4 scope_tube = vec4(0.0);
+uniform vec4 scope_sph = vec4(0.0);
+uniform vec4 scope_sph_d = vec4(0.0);
+
+vec3 scope_tube_push(vec3 v, vec4 c0, vec3 rad) {
+	float k = scope_tube.y;
+	if (abs(k) < 1e-6) {
+		return v;
+	}
+	float dm = (c0.x - scope_tube.x) / k;
+	float w = smoothstep(-0.012, 0.0, dm);
+	if (w <= 0.0) {
+		return v;
+	}
+	float rl = length(rad);
+	if (rl < 1e-5) {
+		return v;
+	}
+	return v + rad / rl * (smooth_push(rl, scope_tube.z, 0.003) * w);
+}
+
+vec3 scope_sphere_offset(vec3 p) {
+	float R = scope_sph.w;
+	if (R <= 1e-5) {
+		return vec3(0.0);
+	}
+	vec3 v = p - scope_sph.xyz;
+	float d = length(v);
+	float soft = max(scope_sph_d.w, 0.002);
+	if (d >= R + soft || d < 1e-6) {
+		return vec3(0.0);
+	}
+	return v / d * smooth_push(d, R, soft);
+}
+
 float gut_eat_k(float along) {
 	float eat = 0.0;
 	for (int i = 0; i < 4; i++) {
@@ -139,7 +179,8 @@ float gut_eat_k(float along) {
 		float hi = gut_eat[i].y;
 		float s = gut_eat[i].z;
 		if (s > 0.0 && hi - lo > 1e-6) {
-			float fade = max((hi - lo) * 0.16, 0.012);
+			// w > 0：硬边（0.4.53 手术扯出的小肠：切口两端整管径到头，接体外肠段，不再收成尖头）
+			float fade = gut_eat[i].w > 0.0 ? gut_eat[i].w : max((hi - lo) * 0.16, 0.012);
 			float k_lo = lo <= 0.001 ? 1.0 : smoothstep(lo, lo + fade, along);
 			float k_hi = hi >= 0.999 ? 1.0 : (1.0 - smoothstep(hi - fade, hi, along));
 			eat = max(eat, k_lo * k_hi * clamp(s, 0.0, 1.0));
@@ -237,6 +278,9 @@ vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 		// 半径收到中线，被扯出的那段从体内模型上消失。
 		v -= rad * eat;
 	}
+	if (is_gut && scope_tube.w > 0.5) {
+		v = scope_tube_push(v, c0, rad);
+	}
 	// 宫体/宫腔/附件只走实例变换，不被软球撑开。
 	if (!is_uterus && !rigid_follow) {
 		v = soft_ball_push(v);
@@ -326,6 +370,7 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		off += fol;
 		off += rod_offset(l + off);
 		off += anus_dilate_offset(l + off, 0.0015);
+		off += scope_sphere_offset(l + off);
 	} else if (is_uterus || rigid_follow) {
 		// 顶升宫体/附件只走刚体实例变换；宫体/宫腔只保留被球（和杆）撑开。
 		if (is_uterus) {

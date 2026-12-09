@@ -17,6 +17,20 @@ const ROOM_BG := Color("#1a1614")
 const CITY_BG := Color("#7eafd0")
 ## 只照角色（player 把所有身体网格加到这一层），用于第一人称补光，不会在墙上打出光斑。
 const CHAR_LIGHT_LAYER := 1 << 17
+const KEY_BIAS := 0.02
+const KEY_NORMAL_BIAS := 0.6
+const KEY_BIAS_MOBILE := 0.03
+const KEY_NORMAL_BIAS_MOBILE := 2.0
+## 0.4.57：室外太阳在 Mobile 上同样抬 bias（室内主光已在 0.4.54 抬过）。
+## 开腹近景时皮瓣 StandardMaterial3D / 伤口唇缘会收阴影；16 位硬阴影 + 强太阳易在切面挤出死黑斑。
+const SUN_BIAS := 0.03
+const SUN_NORMAL_BIAS := 1.0
+const SUN_BIAS_MOBILE := 0.05
+const SUN_NORMAL_BIAS_MOBILE := 2.5
+
+
+static func is_mobile_shadow() -> bool:
+	return OS.has_feature("mobile") or OS.has_feature("android")
 
 var current: String = ""
 var room_env: Environment
@@ -130,8 +144,11 @@ func _build_room_lights() -> Node3D:
 	var key := _dir_light("Key", c + Vector3(-1.9, 1.85, -2.2), c, Color("#fff1e0"), 0.6)
 	key.light_specular = 0.55
 	key.shadow_enabled = true
-	key.shadow_bias = 0.02
-	key.shadow_normal_bias = 0.6
+	# 安卓走 Mobile 渲染器：方向光阴影图集默认只有 2048、软阴影过滤质量为 0（硬阴影）、深度 16 位，
+	# 低仰角的主光会在皮肤等弧面上产生阴影痤疮（一圈圈等高线条纹）。室外太阳仰角高、normal bias 1.0 不受影响。
+	# 只给移动端加大 bias / normal bias（只是常数，不增加开销）；桌面保持原值。
+	key.shadow_bias = KEY_BIAS_MOBILE if is_mobile_shadow() else KEY_BIAS
+	key.shadow_normal_bias = KEY_NORMAL_BIAS_MOBILE if is_mobile_shadow() else KEY_NORMAL_BIAS
 	key.shadow_blur = 1.6
 	key.shadow_opacity = 0.82
 	key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -159,8 +176,8 @@ func _build_city_lights() -> Node3D:
 	# 网页 CityLights：太阳 (80,140,40) #fff4d6 1.35 + 天光 (-50,40,-30) #8eb4d8 0.28
 	var sun := _dir_light("Sun", Vector3(80, 140, 40), Vector3.ZERO, Color("#fff4d6"), 0.95)
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.0
+	sun.shadow_bias = SUN_BIAS_MOBILE if is_mobile_shadow() else SUN_BIAS
+	sun.shadow_normal_bias = SUN_NORMAL_BIAS_MOBILE if is_mobile_shadow() else SUN_NORMAL_BIAS
 	sun.shadow_blur = 1.3
 	sun.shadow_opacity = 0.78
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS

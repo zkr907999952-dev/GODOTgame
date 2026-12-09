@@ -236,6 +236,10 @@ func possess(c: Node) -> String:
 	var pvm: Node = player.call("get_vagina_mode") if player.has_method("get_vagina_mode") else null
 	if pvm and bool(pvm.call("is_active")):
 		pvm.call("exit")
+	# t117u：内窥镜会话绑定当前身体，附身前退出（撑开 / 挤压在原身体上复原）。
+	var pen: Node = player.call("get_endoscope") if player.has_method("get_endoscope") else null
+	if pen and bool(pen.call("is_active")):
+		pen.call("exit")
 	# 1) 进行中的手术先退出（切口保留，persist）
 	for s in [player.call("get_surgery"), c.call("get_surgery")]:
 		if s and bool(s.call("is_active")):

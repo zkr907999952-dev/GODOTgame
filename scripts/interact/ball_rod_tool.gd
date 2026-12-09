@@ -125,6 +125,7 @@ func activate() -> void:
 	_pivot_slide = Vector3.ZERO
 	_lat_applied = Vector3.ZERO
 	_tilts_from_input = false
+	_update_pelvis_fix()
 	_set_initial_pose()
 	dragging = false
 	_have_prev_tip = false
@@ -133,13 +134,26 @@ func activate() -> void:
 	_fundus_lift = 0.0
 	precision_mode = false
 	angle_lock = true
+	_update_pelvis_fix()
 	if _root:
 		_root.visible = true
 	_sync_pose(0.0)
 	_apply_deform()
 
 
+## GB-28：检查床上把休息外口对到阴唇张开处（见 OrganRig.set_rod_pelvis_fix）；非床场景保持原样。
+func _update_pelvis_fix() -> void:
+	if organs == null or not organs.has_method("set_rod_pelvis_fix"):
+		return
+	var on := false
+	if mode and mode.has_method("_on_bed"):
+		on = bool(mode.call("_on_bed"))
+	organs.call("set_rod_pelvis_fix", on)
+
+
 func deactivate() -> void:
+	if organs and is_instance_valid(organs) and organs.has_method("set_rod_pelvis_fix"):
+		organs.call("set_rod_pelvis_fix", false)
 	if caught:
 		_release_catch(false)
 	if _link:
@@ -1068,6 +1082,11 @@ func _up_world() -> Vector3:
 
 
 func _canal_length() -> float:
+	# GB-28：床上修正打开时，外口→宫颈 os 的长度以修正后的休息通道为准（外口移到了阴唇开口）。
+	if organs and organs.has_method("rod_pelvis_fix_active") and bool(organs.call("rod_pelvis_fix_active")) and organs.has_method("canal_rest"):
+		var fx: Dictionary = organs.call("canal_rest")
+		if fx.has("length"):
+			return maxf(float(fx["length"]), 0.03)
 	var d := {}
 	if organs and organs.has_method("vagina_canal"):
 		d = organs.call("vagina_canal")
@@ -1084,6 +1103,10 @@ func _pointer_max_along() -> float:
 
 
 func _cervix_world() -> Vector3:
+	if organs and organs.has_method("rod_pelvis_fix_active") and bool(organs.call("rod_pelvis_fix_active")) and organs.has_method("canal_rest") and organs.has_method("abdomen_frame"):
+		var fx: Dictionary = organs.call("canal_rest")
+		if fx.has("cervix_ab"):
+			return (organs.call("abdomen_frame") as Transform3D) * (fx["cervix_ab"] as Vector3)
 	if mode and mode.has_method("cervix_world"):
 		return mode.call("cervix_world")
 	return _opening_world() + _axis_world() * 0.055

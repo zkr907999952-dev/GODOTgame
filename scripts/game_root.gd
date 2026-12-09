@@ -293,7 +293,7 @@ func run_action(action: String, key: int = 0) -> void:
 		"hide_ui":
 			_hud.call("toggle_ui_hidden")
 		"xray":
-			toggle_xray()
+			cycle_xray_mode()
 		"breath":
 			var sec: RefCounted = _player.call("get_secondary")
 			if sec:
@@ -640,6 +640,9 @@ func apply_xray_enabled(on: bool) -> void:
 	for o in all_organ_rigs():
 		if o and o.has_method("set_xray_enabled"):
 			o.call("set_xray_enabled", on)
+		# 0.4.58：设置里直接开关「腹部透视」= 离开内脏模式。
+		if o and o.has_method("set_viscera_only"):
+			o.call("set_viscera_only", false)
 
 
 func apply_xray_amount(v: float) -> void:
@@ -652,6 +655,56 @@ func apply_show_organs(on: bool) -> void:
 	for o in all_organ_rigs():
 		if o and o.has_method("set_show_organs"):
 			o.call("set_show_organs", on)
+
+
+## 0.4.58（GB-33）：X 键 / 透视按钮四态循环：
+## 1 透视+路径 → 2 不透视 → 0 透视·不显示路径 → 3 内脏模式 → 1 …
+## 0/1/2 沿用 0.4.51 编号；3 = 内脏模式（隐藏身体表层，只显示不透明内脏，默认不显示路线）。
+## 状态由 viscera_only + xray_enabled + gut_route_enabled 推出（设置里的「腹部透视」和「透视显示肠道路线」开关随之同步）。
+const XRAY_MODE_NEXT := {1: 2, 2: 0, 0: 3, 3: 1}
+
+
+func xray_mode_of(org: Node) -> int:
+	if org == null:
+		return 2
+	if "viscera_only" in org and bool(org.get("viscera_only")):
+		return 3
+	if not bool(org.get("xray_enabled")):
+		return 2
+	return 1 if bool(org.get("gut_route_enabled")) else 0
+
+
+func apply_xray_mode(mode: int) -> void:
+	if mode < 0 or mode > 3:
+		mode = posmod(mode, 4)
+	var vis := mode == 3
+	var on := mode != 2
+	for o in all_organ_rigs():
+		if o == null:
+			continue
+		if o.has_method("set_viscera_only"):
+			o.call("set_viscera_only", vis)
+		if vis:
+			# 内脏模式：身体表层整体隐藏，透视开关本身不动；路线默认关。
+			if o.has_method("set_gut_route_enabled"):
+				o.call("set_gut_route_enabled", false)
+			continue
+		if o.has_method("set_xray_enabled"):
+			o.call("set_xray_enabled", on)
+		if o.has_method("set_gut_route_enabled") and mode != 2:
+			o.call("set_gut_route_enabled", mode == 1)
+	if _hud and _hud.has_method("sync_xray_ui"):
+		_hud.call("sync_xray_ui")
+
+
+func cycle_xray_mode() -> void:
+	var org: Node = _player.call("get_organs") if _player and _player.has_method("get_organs") else null
+	if org == null:
+		return
+	apply_xray_mode(int(XRAY_MODE_NEXT.get(xray_mode_of(org), 1)))
+	apply_xray_amount(float(org.get("xray_amount")))
+	if org.get("show_organs") != null:
+		apply_show_organs(bool(org.get("show_organs")))
 
 
 func toggle_xray() -> void:
@@ -814,7 +867,14 @@ func surgery_system_of(host: Node = null) -> Node:
 	return null
 
 
+## t117u：内窥镜进行中不允许再进手术 / 阴道互动（先退出内窥镜）。
+func _endoscope_on() -> bool:
+	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
+
+
 func can_toggle_surgery() -> bool:
+	if _endoscope_on():
+		return false
 	var host := surgery_subject()
 	if host == null:
 		return false
@@ -830,6 +890,8 @@ func can_toggle_surgery() -> bool:
 
 
 func toggle_surgery() -> bool:
+	if _endoscope_on():
+		return false
 	if not can_toggle_surgery() and can_enter_body_mode_from_observe():
 		return enter_mode_from_observe("surgery")
 	var host := surgery_subject()
@@ -870,6 +932,8 @@ func vagina_mode_of(host: Node = null) -> Node:
 
 
 func can_toggle_vagina() -> bool:
+	if _endoscope_on():
+		return false
 	var host := surgery_subject()
 	if host == null:
 		return false
@@ -888,6 +952,8 @@ func toggle_vagina() -> bool:
 	var pvm := _player_vagina()
 	if pvm and bool(pvm.call("is_active")):
 		pvm.call("exit")
+		return false
+	if _endoscope_on():
 		return false
 	if not can_toggle_vagina() and can_enter_body_mode_from_observe():
 		return enter_mode_from_observe("vagina")
@@ -909,6 +975,8 @@ var _observe_mode_pending: String = ""
 
 func can_enter_body_mode_from_observe() -> bool:
 	if _player == null or vehicle_system == null:
+		return false
+	if _endoscope_on():
 		return false
 	if _player.has_method("is_dead") and bool(_player.call("is_dead")):
 		return false

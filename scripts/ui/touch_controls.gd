@@ -412,6 +412,9 @@ func _default_item(id: String) -> Dictionary:
 			return {"center": c, "size": Vector2(STICK_SIZE, STICK_SIZE), "label": "摇杆"}
 		"mode":
 			var label := "切换·观察" if _fp() else "切换·控制"
+			# t117u：内窥镜里「切换·控制」= 探头视角控制开关
+			if player and player.has_method("get_endoscope") and player.call("get_endoscope") and bool(player.call("get_endoscope").get("view_control")):
+				label = "切换·观察"
 			return {"center": Vector2(v.x * 0.5, top + 22.0), "size": Vector2(112, 44), "label": label}
 		"vcam":
 			var first := false

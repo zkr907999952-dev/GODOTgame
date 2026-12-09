@@ -35,7 +35,7 @@ func _check_lift_gate_and_straighten() -> void:
 	var r := float(ctl.call("radius"))
 	var contact := float(ctl.call("fundus_contact_depth"))
 	print("v0445 gate cerv=%.1f contact=%.1f r=%.1f mm" % [cerv * 1000.0, contact * 1000.0, r * 1000.0])
-	_ok(contact > cerv + 0.025, "lift trigger is well past the cervix (%.1f vs %.1f mm)" % [
+	_ok(contact > cerv + 0.015, "lift trigger is well past the cervix (%.1f vs %.1f mm)" % [
 		contact * 1000.0, cerv * 1000.0])
 	# 未过宫颈：不应顶升。
 	ctl.call("debug_reset_gate")

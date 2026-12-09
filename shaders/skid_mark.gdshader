@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, shadows_disabled;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, shadows_disabled, specular_disabled;
 
 uniform vec3 u_color : source_color = vec3(0.04, 0.04, 0.045);
 uniform sampler2D u_tex : source_color, filter_linear_mipmap, repeat_enable;

@@ -4,6 +4,8 @@ render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_g
 
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/skin_common.gdshaderinc"
+#define SAFE_LIGHT_F0 0.0207
+#include "res://shaders/safe_light.gdshaderinc"
 
 void fragment() {
 	// Mobile 深度预通道对 fragment 丢弃像素往往不打孔，透视窗口被不透明深度挡住、内脏全被挡住。
