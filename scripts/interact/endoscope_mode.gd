@@ -732,7 +732,8 @@ func _update(delta: float) -> void:
 	if active and _owns_camera and player and player.has_method("set_orbit_anchor_world") and _organs:
 		player.call("set_orbit_anchor_world", path.position_at(path.entry_s))
 	last_step_usec = int(Time.get_ticks_usec() - t0)
-	if extracting and depth <= 1e-4:
+	# t144u：取出时等入口（肛门 / 阴道口）按 DILATE_CLOSE_TIME 慢慢合上再关机（关机会直接清掉撑开）
+	if extracting and depth <= 1e-4 and (_open_f <= 0.02 or not (site == "anus" or site == "vagina")):
 		_shutdown()
 
 
