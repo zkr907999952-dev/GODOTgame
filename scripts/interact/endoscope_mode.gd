@@ -22,10 +22,13 @@ signal mode_changed(active: bool)
 signal view_control_changed(on: bool)
 signal gate_breakthrough(label: String)
 
-const TUBE_R := 0.0055           # 插入管半径（真实肠镜外径 ≈ 11–13 mm）
-const TIP_R := 0.0065            # 先端部半径
+const TUBE_R := 0.0039           # t132u：插入管半径（原 5.5 mm，用户要细 30%）。所有撑开 / 入口扩张 / 体表鼓包 / 净空测试都从这里推出
+const TIP_R := 0.0045            # t132u：先端部半径（原 6.5 mm，同比例 −30%）
 const TIP_LEN := 0.024           # 先端部长度
 const WALL := 0.0015             # 撑开时保留的壁厚
+const SHAFT_CLEAR := TUBE_R + WALL          # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径
+const HEAD_CLEAR := TIP_R + WALL + 0.001    # 先端部处的最小撑开半径（尖端挤压球下限、入口扩张的「球」）
+const TIP_R_REF := 0.0065        # 先端部面板（镜头 / 导光窗 / 钳道）原尺寸对应的半径，按 TIP_R 等比缩放
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
 const HOLD_SPEED := 0.08         # 按住前进 / 后退（米 / 秒，起步）
 const HOLD_ACCEL := 0.75         # t121u：按住越久越快：速度 = HOLD_SPEED × (1 + min(按住秒数, HOLD_ACCEL_T) × HOLD_ACCEL)
@@ -967,7 +970,7 @@ func _tube_states(d_in_ok: bool) -> Dictionary:
 	var out := {}
 	if not d_in_ok:
 		return out
-	var clear_r := TUBE_R + WALL
+	var clear_r := SHAFT_CLEAR
 	for kind in path.kind_range:
 		var r: Array = path.kind_range[kind]
 		var s0 := float(r[0])
@@ -999,7 +1002,7 @@ func _push_deform(tip: Vector3) -> void:
 		_push_deform_vagina(tip)
 		return
 	var d_in := depth - path.entry_s
-	var shaft_r := TUBE_R + WALL
+	var shaft_r := SHAFT_CLEAR
 	if o.has_method("set_anus_insert"):
 		if site == "anus":
 			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
@@ -1023,14 +1026,14 @@ func _push_deform(tip: Vector3) -> void:
 	if not inside and tubes.is_empty():
 		o.call("set_scope_state", {})
 		return
-	var st := {"tip": tip, "soft": 0.006, "clear_r": shaft_r, "tubes": tubes}
+	var st := {"tip": tip, "soft": 0.006, "clear_r": shaft_r, "tubes": tubes, "probe_r": TIP_R}
 	if inside:
 		var lr: float = path.lumen_radius_at(depth)
 		var fade := clampf(d_in / 0.01, 0.0, 1.0)
 		if path.has_exit():
 			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
 		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
-		var r := maxf(lr * 1.12, TIP_R + 0.0025) * strain + lr * BEND_PUSH * bend_frac
+		var r := maxf(lr * 1.12, HEAD_CLEAR) * strain + lr * BEND_PUSH * bend_frac
 		st["sph_r"] = r * fade
 		# skin_k：体表鼓包淡入（刚进入的 3 cm 内不鼓，避免肛周皮肤被顶起）；蓄力 / 突破时更鼓
 		var sk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
@@ -1052,7 +1055,7 @@ var _burst_dir := 0
 func _push_deform_vagina(tip: Vector3) -> void:
 	var o := _organs
 	var d_in := depth - path.entry_s
-	var shaft_r := TUBE_R + WALL
+	var shaft_r := SHAFT_CLEAR
 	var canal: Dictionary = o.call("vagina_canal") if o.has_method("vagina_canal") else {}
 	if not canal.is_empty():
 		var open_ab: Vector3 = canal.get("opening_ab", Vector3.ZERO)
@@ -1113,9 +1116,9 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		var q := tube_position_at(sk)
 		line.append(Vector4(q.x, q.y, q.z, shaft_r))
 	var fade := clampf(d_in / 0.01, 0.0, 1.0)
-	var st := {"tip": tip, "soft": 0.005, "clear_r": shaft_r, "tubes": {}, "rigid": true, "line": line,
+	var st := {"tip": tip, "soft": 0.005, "clear_r": shaft_r, "tubes": {}, "rigid": true, "line": line, "probe_r": TIP_R,
 		"rigid_sph": not cav, "gut": false}
-	st["sph_r"] = (maxf(lr * 1.12, TIP_R + 0.001) * strain + ovary_push * 0.6) * fade
+	st["sph_r"] = (maxf(lr * 1.12, HEAD_CLEAR) * strain + ovary_push * 0.6) * fade
 	var skk := clampf((d_in - 0.03) / 0.04, 0.0, 1.0)
 	st["skin_fade"] = SKIN_FADE_VAG
 	st["skin_k"] = skk * (1.0 + 0.5 * gate_charge + 0.4 * (pop_t / POP_TIME) + 0.6 * tent / TENT_MAX + 0.4 * ovary_push / OVARY_PUSH_MAX)
@@ -1277,19 +1280,20 @@ func _ensure_rig() -> void:
 		["LightR", Vector2(0.0036, -0.0012), 0.0013, Color(0.95, 0.95, 0.9)],
 		["Channel", Vector2(0.0, -0.0040), 0.0014, Color(0.0, 0.0, 0.0)],
 	]
+	var fk := TIP_R / TIP_R_REF
 	for f in face:
 		var mi := MeshInstance3D.new()
 		mi.name = f[0]
 		var dm := CylinderMesh.new()
-		dm.top_radius = f[2]
-		dm.bottom_radius = f[2]
+		dm.top_radius = float(f[2]) * fk
+		dm.bottom_radius = float(f[2]) * fk
 		dm.height = 0.0006
 		dm.radial_segments = 12
 		dm.rings = 1
 		mi.mesh = dm
 		mi.material_override = _flat_mat(f[3], true)
 		mi.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		mi.position = Vector3((f[1] as Vector2).x, (f[1] as Vector2).y, -0.0002)
+		mi.position = Vector3((f[1] as Vector2).x * fk, (f[1] as Vector2).y * fk, -0.0002)
 		_tip.add_child(mi)
 	_set_layers(_tip, TUBE_LAYER)
 	# 同轴照明：暗、近距离、只照脏器层，不投影

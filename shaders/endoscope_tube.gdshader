@@ -7,7 +7,7 @@ render_mode world_vertex_coords, cull_back, diffuse_burley, specular_schlick_ggx
 const int NPTS = 256;
 uniform vec4 pts[NPTS];
 uniform int npts = 2;
-uniform float radius = 0.0055;
+uniform float radius = 0.0039;   // 脚本写入 EndoscopeMode.TUBE_R
 uniform vec4 base_color : source_color = vec4(0.035, 0.035, 0.04, 1.0);
 uniform float rough = 0.42;
 

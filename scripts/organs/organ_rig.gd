@@ -5039,6 +5039,7 @@ const SCOPE_SKIN_H := 0.012     # t121u：0.007 → 0.012（用户要更明显�
 const SCOPE_SKIN_R := 0.045     # t121u：0.032 → 0.045
 const SCOPE_SKIN_FADE := Vector2(0.035, 0.085)
 const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限
+const SCOPE_SKIN_PROBE_REF := 0.0045   # t132u：鼓包高度 / 半径按 st["probe_r"]（先端部半径）÷ 这个值缩放（当前探头 = 1×）
 var _scope_skin_last := [Vector4.ZERO, Vector4.ZERO]
 var scope_skin_info: Dictionary = {}
 
@@ -5066,10 +5067,11 @@ func _set_scope_skin(st: Dictionary) -> void:
 		# t124u：阴道插入（子宫 / 输卵管在盆腔深处，离前腹壁 12–16 cm）给 skin_fade 远一些的淡出区间，skin_k 允许到 1.6
 		var fade: Vector2 = st.get("skin_fade", SCOPE_SKIN_FADE)
 		var kmax := 1.6 if st.has("skin_fade") else 1.0
-		var h := SCOPE_SKIN_H * (1.0 - smoothstep(fade.x, fade.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, kmax)
+		var pk := clampf(float(st.get("probe_r", SCOPE_SKIN_PROBE_REF)) / SCOPE_SKIN_PROBE_REF, 0.3, 3.0)
+		var h := SCOPE_SKIN_H * pk * (1.0 - smoothstep(fade.x, fade.y, dist)) * clampf(float(st.get("skin_k", 1.0)), 0.0, kmax)
 		if h > 1e-5:
 			c4 = Vector4(sp.x, sp.y, sp.z, h)
-			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R)
+			n4 = Vector4(nrm.x, nrm.y, nrm.z, SCOPE_SKIN_R * sqrt(pk))
 		scope_skin_info = {"center_world": _frame * sp, "normal_world": (_frame.basis * nrm).normalized(), "height": h, "dist": dist}
 	var snap := [c4, n4]
 	if snap == _scope_skin_last:

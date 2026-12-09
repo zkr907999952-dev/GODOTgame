@@ -136,7 +136,7 @@ func _site_checks(site: String) -> void:
 		em.call("set_depth_now", ex + 0.06)
 		await _frames(20)
 		var r_open := float(organs.call("anus_open_radius"))
-		_ok(r_open > 0.0055, "[mouth] tube out of the anus keeps it dilated (open r %.4f)" % r_open)
+		_ok(r_open > float(em.get("TUBE_R")), "[mouth] tube out of the anus keeps it dilated (open r %.4f)" % r_open)
 		var tip: Vector3 = em.call("tip_world")
 		var a: Vector3 = organs.call("anus_world")
 		var ax: Vector3 = organs.call("anus_axis_world")
