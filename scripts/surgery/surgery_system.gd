@@ -5232,7 +5232,7 @@ const GUT_ANCHOR_SPREAD := 0.011  # 肠袢两端锚点相距 2.2cm
 const GUT_PULL_MAX := 1.2         # 一次最多扯出 1.2m
 const SI_HIDE_RATE := 0.48        # 小肠体内隐藏长度 / 已扯出长度（略快于 0.35，仍远慢于 1.0）
 const GUT_PICK_DIST := 0.014
-const GUT_MAX_PULLS := 4
+const GUT_MAX_PULLS := 3         # t110u：小肠最多扯出三处（4 → 3）
 ## 0.4.05：手术钳子选项「扯出」/「放回」。放回：把肠袢拖到它的创口锚点附近松手，约 1 秒内一节节缩回体内。
 const PUTBACK_RADIUS := 0.045
 const PUTBACK_TIME := 1.0
@@ -5307,6 +5307,7 @@ var _fc_preview_valid := false
 var _fc_preview_pt := Vector3.ZERO
 var forceps_hover_usec: int = 0
 var _fc_pressing := false
+var _fc_begin_guard := false   # t110u：长按触发夹取期间禁止递归再次触发
 var _fc_press_t := 0.0
 var _fc_press_origin := Vector3.ZERO
 var _fc_press_dir := Vector3.DOWN
@@ -5576,10 +5577,16 @@ func _update_forceps_anim(dt: float) -> void:
 			_hide_forceps_marker()
 		return
 	# 手机长按计时不依赖钳子模型是否已创建。
-	if _fc_pressing and not _fc_active and touch_pick:
+	if _fc_pressing and not _fc_active and touch_pick and not _fc_begin_guard:
 		_fc_press_t += dt
 		if _fc_press_t + 1e-4 >= FORCEPS_LONGPRESS:
+			# t110u：先结束长按计时再夹取。_begin_forceps 新建小肠 / 大肠时会调 _update_guts(0) 初始化绳，
+			# 它又回到这里；以前 _fc_pressing 仍为 true，于是同一次长按递归新建 4 根同一处的小肠（占满上限）。
+			_fc_pressing = false
+			_fc_press_t = 0.0
+			_fc_begin_guard = true
 			_begin_forceps(_fc_press_origin, _fc_press_dir)
+			_fc_begin_guard = false
 	if not _fc_active and _fc_preview_valid and tool == "forceps":
 		_fc_target = 0.0
 		_fc_hide_t = 0.3

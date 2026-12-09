@@ -170,6 +170,14 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 8. ✅ 0.4.64–0.4.66：更细（中位 6.3–6.6 mm）、更长（≈ 2.0–2.1 m）、**蛋形 + 前方穹顶掩膜**（`gb36_si_arch.py`），上缘贴横结肠，两侧向内收；胃下移 `gb36_lower_stomach.py`。
 - 这些根因共通：空间不够。能用的办法是「保持长度，局部收细管径 / 允许小重叠」。
 
+### 6.5 小肠多处扯出（t110u，2026-12-09）
+- **需求**：手术里小肠应能扯出**三处**（三根各自独立的体外肠袢，来自小肠沿程的不同位置）。
+- **根因（手机）**：手机手术钳要点住满 1 秒才夹取，计时在 `_update_forceps_anim` 里：`_fc_pressing and not _fc_active and touch_pick` 到 1 秒就调 `_begin_forceps`。而 `_begin_forceps` 新建小肠 / 大肠肠袢后会调 `_update_guts(0.0)` 初始化绳，`_update_guts` 开头又调 `_update_forceps_anim`。当时 `_fc_pressing` 还是 true、`_fc_active` 还没被 `_start_forceps_grip` 置 true → **递归再次 `_begin_forceps`**，在同一帧里同一位置连建 4 根 along 相同的小肠（堆栈实测），正好占满旧上限 `GUT_MAX_PULLS = 4`。之后再长按只能重夹旧绳 → 用户看到「只能扯出一次」。电脑是按下即夹，不走长按计时，所以电脑上原本就能多处。
+- **修法**：长按到点时**先**清 `_fc_pressing` / `_fc_press_t`，并加 `_fc_begin_guard` 防重入，再调 `_begin_forceps`。`GUT_MAX_PULLS` 4 → **3**（只数小肠，大肠另有「只能一处」逻辑）。
+- **选点行为**：`_begin_forceps` 用 `ray_pick_viscera` 取射线打到的**可见**体内小肠，`gut_along_near` 得该处 along → 每根绳有自己的 `along` / `hide_iv`。已被扯出的段在体内被隐藏（`gut_eaten`），射线会穿过它打到更深处的另一段小肠，所以**在同一点反复夹也会扯出不同 along 的段**（实测中心点：0.478 → 0.185）。已扯出的体外肠袢若正好挡在射线上且更靠前，会变成「重夹旧绳」。
+- **现状 / 风险**：三根绳的创口出口都取「离夹点最近的创缘顶点」，同一创口里出口几乎重合，三根肠袢从创口同一处出来、靠重力 / 互碰分开；如果用户希望三处从创口不同位置出来，需要按绳序号沿创缘错开锚点（未做）。体内「扯直」效果（`set_gut_pull`）仍只对最新一处生效（单组 uniform）。隐藏窗口着色器最多 4 个，3 处够用；相邻两处的隐藏区间可能合并成一个。
+- **测试**：`scripts/tests/v0469_three_si_pulls_check.gd`（手机长按 + 电脑两条路径：一次按只新建 1 处；三处各自独立绳、along 互不相同；第 4 处被拒；放回一处后可再扯一处）。
+
 ## 7. 渲染陷阱（手机和桌面不一样）
 
 1. **Mobile 渲染器 FP16 light NaN → 内脏纯黑斑**（0.4.65，最难的一个）：Godot 4.5+ Mobile 渲染器把内置 `light_compute()` 改成显式半精度，`H = normalize(V+L)` 在光源位于表面背后、掠射时得 NaN，GGX 高光 NaN → 片元纯黑，NaN×0 仍是 NaN，所以自发光底板、关法线贴图都无效；桌面 / lavapipe 走 FP32 复现不了。**修法：`shaders/organ.gdshader` 里自定义全精度、带保护的 `light()`**（Burley 漫反射 + Schlick-GGX，V+L→0、衰减溢出、结果非有限都兜底）。别删这个 `light()`；测试 `v0465` 守着。新着色器同样要避免依赖引擎内置半精度光照。
