@@ -36,15 +36,18 @@ const DILATE_PRE_HOLD := 0.006    # 尖端进入入口后 6 mm 内由「虚拟�
 const CERV_LINE_R := 0.0052   # t132u：宫颈管段插入管折线半径（TUBE_R + 1.3 mm，宫颈壁薄不过度撑开）
 const TIP_R_REF := 0.0065        # 先端部面板（镜头 / 导光窗 / 钳道）原尺寸对应的半径，按 TIP_R 等比缩放
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
-const HOLD_SPEED := 0.08         # 按住前进 / 后退（米 / 秒，起步）
-const HOLD_ACCEL := 0.75         # t121u：按住越久越快：速度 = HOLD_SPEED × (1 + min(按住秒数, HOLD_ACCEL_T) × HOLD_ACCEL)
-const HOLD_ACCEL_T := 4.0        #   → 最快 0.32 m/s（整条 3.4 m 路线十几秒走完）
-const MOVE_SPEED := 0.50         # 实际深度追目标的最大速度（米 / 秒）
+## t144u（用户）：按住不再越按越快（去掉 t121u 的按住加速），整体慢一些，越往深处稍微越慢：
+## 速度 = 起步速度 × depth_speed_k()，k 从入口 1.0 线性降到路线末端 DEPTH_SLOW_K（按路线长度比例，肠道 / 阴道都适用）。
+const HOLD_SPEED := 0.05         # 消化道按住前进 / 后退（米 / 秒，入口处）
+const HOLD_SPEED_VAG := 0.025    # 阴道 / 宫腔（路线短、壁薄，更慢）
+const DEPTH_SLOW_K := 0.6        # 路线末端速度 = 起步 × 0.6
+const MOVE_SPEED := 0.12         # 实际深度追目标的最大速度（米 / 秒，滚轮 / 按键一格；同样乘 depth_speed_k）
 ## t121u 关口（回盲瓣 / 幽门 / 喉部，EndoscopePath.gates）：推到关口前 GATE_STOP 停住，继续推的量变成蓄力
 const GATE_STOP := 0.006         # 停在关口前多远（米）
 const GATE_PUSH := 0.12          # 往深处突破要累计推多少（米：滚轮 8 格 / 按住约 1 秒）
 const GATE_BACK_K := 0.45        # 往回退过关口的阻力倍率（更容易）
 const GATE_CREEP := 0.006        # 蓄力时尖端最多再往前蹭多少（米）
+const GATE_HOLD_REF := 0.08     # t144u：按住蓄力的参考速度（GATE_PUSH / 0.08 ≈ 1.5 秒按住突破，不随推进速度变慢而变久）
 const GATE_DECAY := 0.25         # 不推时蓄力每秒衰减
 const GATE_LURCH := 0.025        # 突破后冲过关口多远（米）
 const BURST_SPEED := 1.2         # 突破冲刺速度（米 / 秒）
@@ -373,6 +376,19 @@ func wheel(steps: float) -> void:
 	advance(steps * WHEEL_STEP)
 
 
+## t144u：深度减速系数（入口 1.0 → 路线末端 DEPTH_SLOW_K，线性）。
+func depth_speed_k() -> float:
+	var L := path_length()
+	if L <= 1e-6:
+		return 1.0
+	return lerpf(1.0, DEPTH_SLOW_K, clampf(depth / L, 0.0, 1.0))
+
+
+## t144u：按住前进 / 后退的速度（恒速，不随按住时间加速）。
+func hold_speed() -> float:
+	return (HOLD_SPEED_VAG if site == "vagina" else HOLD_SPEED) * depth_speed_k()
+
+
 ## 手机按钮按住：1 = 前进，-1 = 后退，0 = 停。
 func hold(dir: int) -> void:
 	hold_dir = clampi(dir, -1, 1)
@@ -582,7 +598,7 @@ func _update(delta: float) -> void:
 		_push_t = 0.25
 	if hold_dir != 0 and delta > 0.0:
 		hold_time += delta
-		var spd := HOLD_SPEED * (1.0 + minf(hold_time, HOLD_ACCEL_T) * HOLD_ACCEL)
+		var spd := hold_speed()
 		depth_goal = clampf(depth_goal + float(hold_dir) * spd * delta, 0.0, L)
 	elif hold_dir == 0:
 		hold_time = 0.0
@@ -590,7 +606,7 @@ func _update(delta: float) -> void:
 		_update_gates(delta)
 		if site == "vagina":
 			_update_vagina_phase(delta)
-		depth = move_toward(depth, depth_goal, (BURST_SPEED if bursting else MOVE_SPEED) * delta)
+		depth = move_toward(depth, depth_goal, (BURST_SPEED if bursting else MOVE_SPEED * depth_speed_k()) * delta)
 		# t124u：按住时目标会越过 burst_target —— 越过（按突破方向）也算结束，否则 bursting 一直挂着、后面的关口被跳过
 		if bursting and (absf(depth - burst_target) < 1e-4 or (depth - burst_target) * float(_burst_dir) > 0.0):
 			bursting = false
@@ -658,6 +674,9 @@ func _update_gates(delta: float) -> void:
 	var held := stop + float(dir) * GATE_CREEP * gate_charge
 	var excess := maxf(0.0, float(dir) * (depth_goal - held))
 	var need := GATE_PUSH * (1.0 if dir > 0 else GATE_BACK_K)
+	if hold_dir != 0:
+		# t144u：按住速度变慢后，蓄力需要的「推的量」按同比例缩小——按住约 1.5 秒突破，和速度无关
+		need *= clampf(hold_speed() / GATE_HOLD_REF, 0.05, 1.0)
 	if excess > 0.0:
 		gate_charge += excess / need
 	else:

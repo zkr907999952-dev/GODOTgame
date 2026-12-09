@@ -121,13 +121,20 @@ func _run() -> void:
 		if d < prev - 1e-6:
 			mono = false
 		prev = d
+	# t144u：深度追目标变慢（0.12 m/s × 深度系数），等追上
+	for j in 120:
+		await process_frame
+		var d2 := float(em.get("depth"))
+		if d2 < prev - 1e-6:
+			mono = false
+		prev = d2
 	_ok(mono and prev > 0.12, "wheel-up advances monotonically (depth %.3f m)" % prev)
 	var ev2 := InputEventMouseButton.new()
 	ev2.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	ev2.pressed = true
 	ev2.position = Vector2(500, 400)
 	player.call("_try_handle_observe_wheel", ev2)
-	await _frames(10)
+	await _frames(30)
 	_ok(float(em.get("depth")) < prev, "wheel-down retracts")
 	# 按住按钮：前进 / 后退
 	ui.set("force_hold_buttons", true)

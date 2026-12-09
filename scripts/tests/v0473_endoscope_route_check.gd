@@ -112,13 +112,13 @@ func _site_checks(site: String) -> void:
 	# 关口：每个关口都测往前（深处）和往回
 	for gi in gates.size():
 		await _gate_checks(site, gates, gi)
-	# 按住穿关口（加速 + 突破）
+	# 按住穿关口（恒速 + 突破）
 	var g0s := float(gates[0]["s"])
-	em.call("set_depth_now", g0s - 0.06)
+	em.call("set_depth_now", g0s - 0.03)
 	var b0 := int(em.get("breakthroughs"))
 	em.call("hold", 1)
 	var hs := 0.0
-	for i in 240:
+	for i in 900:
 		await process_frame
 		if int(em.get("breakthroughs")) > b0:
 			break
@@ -198,7 +198,7 @@ func _gate_checks(site: String, gates: Array, gi: int) -> void:
 	em.call("set_depth_now", g_s - 0.04)
 	await _frames(2)
 	em.call("advance", 0.09)
-	await _frames(20)
+	await _frames(40)
 	var d := float(em.get("depth"))
 	var ch := float(em.get("gate_charge"))
 	_ok(d < g_s - 0.006 + 0.0061 and d > g_s - 0.012 and ch > 0.1, "[%s] %s blocks forward (tip %.4f before gate, charge %.2f)" % [site, lab, g_s - d, ch])
