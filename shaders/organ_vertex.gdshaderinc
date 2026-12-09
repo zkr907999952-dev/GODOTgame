@@ -425,6 +425,8 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 			// 推两遍：弯曲处（输卵管）按最近一段推开的顶点可能仍在相邻段的圆柱里，第二遍补齐
 			off += scope_line_offset(l + off);
 			off += scope_line_offset(l + off);
+			// 折线在球外侧经过时会把已推到球面的顶点又往球心推（宫角 / 输卵管口处尖端净空掉到 0）：再过一遍球
+			off += scope_sphere_offset(l + off);
 		}
 		// 附件：子宫端跟宫体走，远端按到宫体的距离部分滞留回原位（韧带牵拉）。
 		if (rigid_follow && adnexa_lag.x > 1e-4) {

@@ -350,13 +350,16 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 ### 12.3 关键常量（`endoscope_mode.gd` 顶部，都有注释）
 | 常量 | 值 | 说明 |
 |---|---|---|
-| `SPOT_ENERGY` | 0.2 | 同轴探头灯能量（t121u 从 0.35 调暗；配合 `PROBE_EXPOSURE` 0.6 画面曝光，肠壁仍隐约可见）。想更亮 / 更暗只改这一个 |
+| `SPOT_ENERGY` / `SPOT_DECAY` / `SPOT_ANGLE` / `SPOT_ANGLE_ATTEN` | 0.8 / 0.4 / 75° / 0.6 | 同轴探头灯（t132u：距离衰减 decay 1.2 → 0.4，贴壁 5 mm 时不再是一团白；`light_specular` 0.1）。有效亮度 ≈ energy × d^-decay：5 mm ≈ 6.6、3 cm ≈ 3.2、8 cm ≈ 2.2 |
+| `TUBE_R` / `TIP_R` | 3.9 / 4.5 mm | 插入管 / 先端部**视觉**半径（t132u 细 30%）；先端面贴片按 `TIP_R / TIP_R_REF(6.5 mm)` 缩放 |
+| `SHAFT_CLEAR` / `HEAD_CLEAR` / `CERV_LINE_R` | 7 / 9 / 5.2 mm | 撑开半径，**固定、与 TUBE_R 解耦**：插入管处管壁 / 先端部处（入口扩张、尖端球下限）/ 宫颈管段折线。v0478 守净空 |
 | `HOLD_SPEED` / `HOLD_ACCEL` / `HOLD_ACCEL_T` / `MOVE_SPEED` | 0.08 / 0.75 / 4 s / 0.5 | 按住速度 = HOLD_SPEED × (1 + min(按住秒数, 4) × 0.75) |
 | `GATE_STOP` / `GATE_PUSH` / `GATE_BACK_K` / `GATE_CREEP` / `GATE_DECAY` | 6 mm / 12 cm / 0.45 / 6 mm / 0.25 /s | 关口阻力与蓄力 |
 | `GATE_LURCH` / `BURST_SPEED` / `POP_TIME` / `POP_GAIN` / `STRAIN_GAIN` / `SHAKE_*` / `FLASH_TIME` | 2.5 cm / 1.2 m/s / 0.35 s / +60% / +60% / 0.3 s, 1.2 mm / 1.3 s | 突破效果 |
 | `BEND_LEN` / `BEND_PUSH` | 8.5 cm / 0.35 | 弯曲部长度；弯满时挤压球再加 管腔半径 × 0.35 |
 | `MOUTH_DOWN` / `MOUTH_UP` / `MOUTH_SPEED` | 13 mm / 3 mm / 2.5 /s | 张嘴 |
-| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` / `SCOPE_SKIN_FRONT` | 12 mm / 45 mm / 3.5–8.5 cm / 0.2 | 体表鼓包（t121u 加强：原 7 mm / 32 mm / 3–7.5 cm） |
+| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` | 12 mm / 45 mm / 3.5–8.5 cm | 体表鼓包（固定，不随管径缩放；阴道路线 skin_k 最多 1.6） |
+| `OrganRig.SCOPE_SKIN_XMAX` / `SCOPE_SKIN_FRONT_N` | 0.8 / (0.4, 0.8) | t132u：鼓包只在腹部正面——尖端沿 +z 投到前腹壁（x 限 ±0.8 半宽），强度 × (1 − smoothstep(0.4, 0.8, \|x\|/半宽))，侧腹 / 胯部不鼓 |
 
 ### 12.4 关口 / 弯曲 / 张嘴 / 体表鼓包的实现要点
 - **关口**（`_update_gates`）：每帧找「当前深度 → 目标深度」之间第一个关口（`_blocking_gate`）；挡住时目标被压回 `关口 s - 方向 × (GATE_STOP - 蓄力 × GATE_CREEP)`，多出的推量 / `GATE_PUSH`（往回 × `GATE_BACK_K`）加进 `gate_charge`。满 1 → `_breakthrough`：`bursting` 期间用 `BURST_SPEED`、不再判关口；`pop_t` / `shake_t` / `flash_t` 倒计时，UI 读 `gate_charge`、`gate_label()`、`flash_text`、`flash_alpha()`。信号 `gate_breakthrough(label)`。`set_depth_now` 是瞬移，会清关口状态。
@@ -409,6 +412,17 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **左上「退出内窥镜 / 探头视角」**：进行中这两个按钮原来在顶栏那一行（和 设置 / 地图 重合）。现在 `_active_top_left()` 放到 设置 / 地图 / 载具、提示文字 `_status`、触屏「切换·控制」的下缘 + 8。手机上如果这一行和默认探头画面（左侧，从 30% 高开始）相交：先上移 4 px / 缩小高度（≥30）；还放不下（例如安全区把顶栏往下挤）就改放到探头画面右侧（x = 画面右缘 + 8），必要时再上移避开 ▲前进。
 - 测试：`v0476_endoscope_mobile_ui_check`：1024×465 / 2400×1080 / 1600×720 / 2340×1080 手机 + 1280×720 电脑的布局矩形（都在屏幕内、默认探头画面在左、前进 / 后退完整可见且在右侧上下叠放、箭头、退出 / 探头视角不与顶栏 / 提示 / 切换·控制 / 探头画面 / 前进后退重合）、手指拖动位移、记住位置 + 重进保留、拖出屏幕夹住、换分辨率保持相对位置、安全区 (90,30,70,40)。
 
+### 12.9 形变 / 穿模修复（t132u）
+原则：**径向推开的中心必须在原腔内**——中心落在壁上 / 壁外会把表面劈成两半，三角形横跨管腔（用户看到的「穿模 / 撕裂」）。
+- **肠道转向**（`_compute_bend`）：弯曲段长度按 `侧移 ≤ max(管腔半径, SHAFT_CLEAR) × BEND_OFF_K(0.45)` 限（阴道 / 宫颈段 `BEND_OFF_VAG` 1.5 mm），尖端和镜头留在腔内。挤压球中心往视线方向挪 `≤ min(r × BEND_VIEW_SHIFT × 弯曲比例, r − HEAD_CLEAR, 腔半径 × 0.25)`（视线那侧撑得更开、尖端背面仍 ≥ HEAD_CLEAR）。弯曲时加一条**肠管 scope_line**（`gut_line`，弯曲起点前 1.5 cm → 尖端）把偏离路线的那段管周围的肠壁推开（着色器肠管分支：tube_push → line → sphere）。
+- **入口撑开**：肛门 `set_anus_insert(…, HEAD_CLEAR, SHAFT_CLEAR)`（原来头半径 6.5 mm < 插入管 → 看不出撑开）；阴道 `set_canal_dilate` 头半径 HEAD_CLEAR + 外口 SphereInserter 头 HEAD_CLEAR，同金属球。
+- **阴道路线居中**：`EndoscopePath.post_fn` 把阴道段节点投到 `OrganRig.vagina_canal()` 的通道轴上（和金属球 / set_canal_dilate 同一根轴，入口 = 首段截面形心）；`tools/gen_repro_route.gd` 同样重算并重生成 `assets/organs/repro_route.json`（输卵管中心线按投影重新分箱 2 次；卵巢末端节点离卵巢表面一点）。
+- **宫颈**：宫颈段不用尖端球（球会把外口唇压在球面上折叠），只用插入管折线，且折线在宫颈段半径 `CERV_LINE_R` 5.2 mm（宫颈壁薄，7 mm 会把子宫外表面一起压扁翻面）。v0478：宫颈 2 cm 内宫体 / 宫腔三角形 0 退化、翻面 ≤ 1%。
+- **宫腔顶壁**：不再用 `set_uterus_ball`；宫腔里始终开着尖端球（scope_sph）：球心 = 宫腔基点 + 视线 × min(推入深度, 壁距 − HEAD_CLEAR − 2 mm)（留在原腔内），半径 = 伸到尖端前 HEAD_CLEAR。任何深度 / 视角尖端到球面 ≥ HEAD_CLEAR，前壁整体被顶成帐篷。`TENT_MAX` 15 mm。rigid 分支顺序：uterus_ball → 球 → 折线 ×2 → 球（折线在球外侧经过时会把顶点推回球心方向，宫角处尖端净空掉到 0.5 mm；再过一遍球补齐）。
+- **折线**：`SCOPE_LINE_N` 12（着色器 / organ_rig / endoscope_mode 三处一致）；阴道路线从宫颈外口前 1.5 cm 铺到尖端，点距按幂 1.6 向尖端加密（输卵管弯处弦不切壁）。`_scope_line_ab` 统一换 ab 空间并补 w = 0。
+- **测试**：`scripts/tests/scope_clearance.gd`（CPU 复刻 scope_tube / line / sphere / uterus_ball / 阴道 deform_offset_world → 点到三角形距离、三角形退化 / 翻面）+ `v0478_endoscope_clearance_check`（肠道 3 深度 × 5 视角、阴道、宫颈、宫腔 5 视角 × 推到底、左右输卵管、两个入口撑开、阴道段路线在轴上、鼓包只在正面）。
+- **已知限制**：①阴道里插入管点离阴道网格某些三角形 < 1 mm——外口附近的狭缝形阴道撑成圆时，横跨狭缝的粗三角形变成弦（顶点净空正常；要细分网格才能根治）；②输卵管峡部（宫角接合处）路线离输卵管网格表面只有 0.1–1.5 mm（网格很细），尖端后的管点净空可能 < 1 mm（v0478 只报告）；③CPU 复刻没算蠕动、宫体颤动；④未真机验证。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
@@ -418,5 +432,5 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
 - 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
-- 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是一个 9 mm 球的径向推开（不是真的帐篷形）；输卵管里的撑开靠插入管折线 6 点（尖端后 6 cm）+ 尖端球，更后面的输卵管段不再撑开；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
+- 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是尖端球的径向推开（t132u 见 12.9）；输卵管里的撑开靠插入管折线 12 点（宫颈前 1.5 cm → 尖端）+ 尖端球；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。

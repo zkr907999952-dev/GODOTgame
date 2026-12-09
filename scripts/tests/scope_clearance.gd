@@ -1,8 +1,8 @@
 extends RefCounted
-## t132u：内窥镜净空检测（CPU 复刻着色器里和内窥镜有关的形变，给 v0477 用）。
+## t132u：内窥镜净空检测（CPU 复刻着色器里和内窥镜有关的形变，给 v0478 用）。
 ## 位置 = 蒙皮 + 实例变换后的静止顶点（OrganRig._posed_organ_world_step）+ 按材质当前 uniform 复刻：
 ##   肠管：scope_tube_push（CUSTOM0 along / rad）→ scope_line_offset → scope_sphere_offset
-##   宫体 / 宫腔 / 输卵管 / 卵巢（rigid）：uterus_ball_offset → scope_sphere_offset → scope_line_offset
+##   宫体 / 宫腔 / 输卵管 / 卵巢（rigid）：uterus_ball_offset → scope_sphere_offset → scope_line_offset ×2 → scope_sphere_offset
 ##   阴道：OrganRig.deform_offset_world(p, "vagina")（通道扩张 / 宫颈连接等，同着色器顺序）
 ## 没复刻的小项：蠕动（向内 ≤ 半径 × 0.3，在 scope_tube_push 之前，不影响净空）、宫体颤动（≈ 1 mm）、腹壁跟随（静止 = 0）。
 
@@ -151,8 +151,10 @@ static func deformed_world(organs: Node, mi: MeshInstance3D) -> PackedVector3Arr
 			if is_ut:
 				off += _uball(l, mat, dil_o)
 			off += _sphere(l + off, sph, sphd, wall)
-			for _k in rigid_line_passes:
-				off += _line(l + off, line, wall)
+			if line.size() >= 2 and line[0].w > 0.0:
+				for _k in rigid_line_passes:
+					off += _line(l + off, line, wall)
+				off += _sphere(l + off, sph, sphd, wall)
 			out[i] = fr * (l + off)
 		return out
 	return base

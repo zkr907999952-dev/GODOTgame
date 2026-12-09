@@ -1115,7 +1115,8 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		# 顶多深都包住尖端（尖端到球面 ≥ HEAD_CLEAR）
 		var c_d := clampf(minf(cd, wall - HEAD_CLEAR - 0.002), 0.0, cd)
 		sph_c = cavity_base_world() + aim * c_d
-		cav_r = (cd - c_d) + HEAD_CLEAR
+		# 半径按真实尖端到球心的距离（自动靠齐输卵管口时尖端沿路线走、不在视线射线上）
+		cav_r = maxf(cd - c_d, tip.distance_to(sph_c)) + HEAD_CLEAR
 	if _uball_on:
 		o.call("clear_uterus_ball")
 		_uball_on = false
