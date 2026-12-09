@@ -332,13 +332,13 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 ## 12. 内窥镜（t117u 第一版；t121u 全程路线 / 关口 / 口腔插入 / 张嘴；t123u 弯曲部；t124u 阴道插入 + 生殖道路线。模型仍是占位）
 
 ### 12.1 用法
-- HUD「阴道互动」右侧「内窥镜」（显示条件同阴道互动入口：检查床上，或观察视角站立且没开手术 / 阴道互动 / 地图）→ 选插入位置：**肛门**、**口腔**、**阴道**（t124u，见 12.7）可用；阴道在子宫脱垂 / 子宫摘除（隐藏）时禁用并显示原因（「阴道（子宫脱垂中）」/「阴道（子宫已摘除）」，每次打开选择框刷新）。探头从入口外 5 cm 开始。
+- HUD「透视」左边常驻「内窥镜」（t147u：任何状态都显示，见 12.13；原来在「阴道互动」右侧、只在检查床 / 观察站立时显示）→ 选插入位置：**肛门**、**口腔**、**阴道**（t124u，见 12.7）可用；阴道在子宫脱垂 / 子宫摘除（隐藏）时禁用并显示原因（「阴道（子宫脱垂中）」/「阴道（子宫已摘除）」，每次打开选择框刷新）。探头从入口外 5 cm 开始。
 - **全程路线（t121u）**：肛门 → 直肠 → 乙状 / 降 / 横 / 升结肠 → 盲肠 → **回盲瓣（关口）** → 回肠 → 空肠 → 十二指肠 → **幽门（关口）** → 胃 → 食管 → **喉部（关口）** → 咽喉 → 口腔 → 从嘴里穿出最多 15 cm。口腔插入是同一条路线反过来，最后从肛门穿出 15 cm（肛门被从里往外撑开）。路径长约 3.44 m（GutRoute 全长 3.27 m + 体外两段）。小肠用当前生效的布局（真实 / 经典，`organs.gut_route()`）；会话中切换小肠布局会换掉路线对象 → 内窥镜自动退出。
 - 前进 / 后退：电脑滚轮（上 = 前进，1.5 cm / 格）；手机右侧「前进 / 后退」大按钮按住：**恒速、不随按住时间加速**（t144u），消化道 5 cm/s、阴道 2.5 cm/s，越深越慢（`depth_speed_k()`：入口 1.0 → 路线末端 0.6）。深度追目标最大 0.12 m/s × 同一系数，路径两端截止。
 - **关口**：推到关口前 6 mm 停住，继续推（滚轮 / 按住）的量变成**蓄力**（往深处约 12 cm 推量 ≈ 滚轮 8 格 / 按住约 1.4 秒；往回退阻力 ×0.45），蓄力时尖端最多再蹭 6 mm、挤压球与体表鼓包变大，探头小窗出现收紧的圆环 + 「蓄力 · 幽门」条；不推时蓄力每秒衰减 0.25、尖端慢慢退回。蓄满 → **突破**：以 1.2 m/s 冲过关口 2.5 cm、关口处挤压球瞬间放大 60%（0.35 s 回落）、探头画面抖动 0.3 s、小窗中央闪「突破 幽门」、手机 `Input.vibrate_handheld(60)`。两个方向、两个插入位置规则一致。
 - **张嘴**：插入管占着口腔时（肛门插入：尖端进入口腔段；口腔插入：尖端到唇前 2 cm 内）角色张嘴，离开后合上。
 - 「切换·控制」（Tab / 手机模式键 → `player.toggle_play_mode`）在内窥镜里改为切换 `view_control`（不进第一人称）；开着时左键拖 / 单指划屏转探头（相对切线 yaw ±70°、pitch ±60°），**插入管最后 8.5 cm 会真的弯过去**（t123u 弯曲部）。小窗旁「探头视角」按钮同一开关。
-- 退出：再按入口按钮（此时显示「退出内窥镜」，在左上）。附身切换前也会自动退出。内窥镜进行中 `GameRoot.can_toggle_surgery / can_toggle_vagina / can_enter_body_mode_from_observe / toggle_*` 都返回 false。
+- 退出：再按入口按钮（此时显示「退出内窥镜」，常驻在「透视」左边）。**t147u：镜子在体内时退出只是「保持」，要「取出内窥镜」才关机，见 12.13**。附身切换前会彻底关机（`force_off`）。内窥镜进行中 `GameRoot.can_toggle_surgery / can_toggle_vagina / can_enter_body_mode_from_observe / toggle_*` 都返回 false。
 
 ### 12.2 架构 / 文件
 | 文件 | 作用 |
@@ -455,6 +455,21 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **肛门口「黏连」根因**：躯干皮肤网格（PurpleDress）在肛门处是**封闭的**（肛门 3 cm 内 0 条边界边，只有一圈褶皱顶点；直肠网格 Tjocktarm 末端倒是开口的）。`anus_dilate_offset` 把皮肤顶点径向推到 ≥ 目标半径，但跨过中心的三角形仍连着对侧顶点 → 一张膜横在开口上，看不见直肠（v0486 用 CPU 复刻测到 29 个跨口命中）。**修法**：`skin_common.gdshaderinc` `anus_hole_cut(v_ab)`——开口窗口内（s ∈ [−4 mm, 管长]）、半径 < 0.7 × `anus_target_radius(s)` 的皮肤片元裁掉（`skin_xray` 走原有 ALPHA_SCISSOR 的 cut、`skin_xray_fade` discard）。被推开后的真实皮肤顶点都 ≥ 目标半径，所以只裁跨口三角形，开口外不会出洞。没改模型拓扑（皮肤是蒙皮导入网格，切洞会牵动权重 / UV / 其它系统）。
 - **肛门撑开过度**：肛门环单独用 `ANUS_HEAD_R` 6.5 mm / `ANUS_SHAFT_R` 5.5 mm（原来 HEAD_CLEAR 9 / SHAFT_CLEAR 7 → 开口直径 18 mm）。直肠内仍由 scope_tube（SHAFT_CLEAR）撑开。v0478 / v0486 检查：1 cm 外已 ≥ ANUS_SHAFT_R；插入时开口 ≤ ANUS_HEAD_R + 0.5 mm 且 ≥ 先端部 + 1 mm。
 
+### 12.13 保持 / 取出 / 无线「内窥镜显示器」/ 入口常驻 / 自回正 / 全屏（t147u–t150u）
+- **状态**：`active`（内窥镜模式，接管 HUD / 输入）、`held`（**已插入但不在模式里**：形变、插入管、张嘴、画面都照常每帧 `_update`，角色可以移动 / 进手术 / 上载具，镜子沿蒙皮路线跟着身体）、`extracting`（取出中）。`is_inserted()` = (active or held) 且有路径；`is_powered()` 同义（显示器据此亮 / 黑）。
+- **退出**：`exit()` —— 尖端过了入口（`depth_in_body() > 0`）→ `_detach()` 进入 held；还在体外 → `_shutdown()`（原来 exit 的全部收尾）。`force_off()` = 立刻 `_shutdown()`（附身切换 `possession.gd` 用、测试用；**旧测试的 `em.call("exit")` 已全改成 `force_off`**，需要完整清理时别再用 exit）。`_session_ok()` 失败（小肠布局切换 / 脱垂 / 子宫摘除 / 器官换掉）也直接 `_shutdown`，held 时同样。
+- **取出**：`extract()`（模式里左上「取出内窥镜」按钮，和「探头视角」同一行；held 时也能调）→ 关掉关口逻辑、`depth_goal = 0`，以 `EXTRACT_SPEED` 0.3 m/s 恒速退到体外起点（全程 3.4 m ≈ 11 秒），到底 `_shutdown()`：撤形变、藏插入管、视口停、显示器黑屏、退出模式。取出途中仍在模式里能看着它退出来；阴道输卵管段退回宫腔靠原有的 `_update_vagina_phase` 切换。
+- **续上 / 打开**：`enter(site)` 在 held 时等于 `resume()`（不管 site，位置 / 阶段 / 关口状态原样）。新插入的条件放宽为任何状态（`_can_enter_any`：活着、没开俯视地图；阴道位置在阴道互动进行中不可用）。**只有旧条件 `can_enter_classic()`（观察站立 / 检查床、没开手术 / 阴道互动）成立时，内窥镜才接管相机**（`_owns_camera`：播放模式切观察、站立定身、环绕锚点、`_frame_camera`）；其它状态（开车、手术中…）只开探头画面，不动相机。
+- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 12.6）。
+- **入口按钮常驻**：`endoscope_ui._place_entry()` 放在「透视」（`hud._btn_xray`）左边 8 px，同高；手机载具里「观察」也在透视左边时再往左让。任何状态都显示（只在死亡 / 地图面板 / 透视按钮隐藏（俯视预览）时藏）。文字：「内窥镜」/ held 时「内窥镜·体内」（高亮）/ 模式里「退出内窥镜」。原来左上那一行（`_active_top_left` + 手机避让探头画面的逻辑）现在是「取出内窥镜 + 探头视角」。
+- **自回正**：`recentering` 标志——退出视角控制（`toggle_view_control` 关）、全屏里松手、退出模式（detach）、取出时置 true；开始拖动清掉。`_recenter()` 每帧 `yaw / pitch` 按 `RECENTER_RATE` 1.6/s 指数回 0（≈0.33 s 回到 60%，3 s 基本归零）；视角控制开着（非全屏）时不回正；全屏里松手先等 `RECENTER_DELAY` 0.5 s。直接写 `yaw`（测试 / 宫腔 `aim_at`）不会触发回正。
+- **全屏（t150u）**：双击 / 双触探头悬浮窗（两次按下 ≤ `DOUBLE_TAP_MS` 350 ms、相距 ≤ 40 px）切换 `endoscope_ui.fullscreen`（同步到 `EndoscopeMode.fullscreen`）。全屏 = 窗口铺满整个视口、`STRETCH_KEEP_ASPECT_CENTERED`、隐藏「拖动」角标和「探头视角」，中上方「退出全屏」按钮（双击也能退出）；**拖动直接转探头**（`begin_free_rotate()` → `rotate_by_pixels` → `end_rotate()`，不需要开视角控制、不移动主相机）。非全屏单指拖窗加了 `DRAG_START_PX` 8 px 起拖阈值，双击时手指的小抖动不会挪窗口。全屏时探头视口升到 `VIEW_SIZE_FULL` 640×480（平时 320×240）。
+- **内窥镜显示器（载具）**：`scripts/props/endoscope_monitor.gd`（无 class_name，`vehicle_system.EndoMonitorScript` 预载），载具菜单「生成内窥镜显示器」→ `spawn_at_aim("endo_monitor")`（准星前 2.2 m 地面、互相至少隔 0.9 m、朝向玩家），`kind_of` = `"endo_monitor"`，`enter_radius` 1.6 m，「清除生成的载具」会删它。模型：底座 + 立杆 + 机身，**屏幕 0.56 × 0.42 m**（原占位 0.30 × 0.225），屏幕中心离地 1.32 m，下方 Label3D 名牌。屏幕材质 `StandardMaterial3D` **unshaded**，`albedo_texture` = 探头 `SubViewport` 纹理（`em.probe_texture()`，**不另开摄像机**），关机时 texture = null + 黑色。其它网格 `SPECULAR_DISABLED`；不加任何灯（§7 规则）。原来插入管末端挂着的占位显示器已删掉（`_ensure_rig` 不再建 Monitor）。
+- **显示器交互（t149u）**：靠近显示器时 HUD 进出按钮显示「打开内窥镜」，F / 按钮走 `vehicle_system.try_enter()` → `use_endo_monitor()` → `monitor.interact()`：有镜子在体内 → `resume()` 进模式；没有 → `endoscope_ui.open_picker()`（打开插入位置选择）。显示器永远不会被「占用」。
+- **无线 + 尾段（t148u）**：显示器和镜子之间没有线。插入管体外段 = 从体外起点沿出口方向 `TAIL_LEN` 12 cm、末端下垂 `TAIL_DROOP` 5 cm 的自由尾段（`tail_end()`）。**预留钩子**：`EndoscopeMode.tail_anchor` / `set_tail_anchor(node)`——将来把镜子接到角色身上的随身设备时，把设备上的接口 Node3D 传进来，尾段末端就接到它的 `global_position`（贝塞尔中间控制点自动跟着），传 null 恢复自由尾段。
+- **画面开销**：`_update_feed()` 每帧按 `feed_policy()` 设置探头视口：模式里 `always`（每帧）；held 时只有某台显示器 `is_watched()`（`VisibleOnScreenNotifier3D` 在主相机视野里）才 `half`（隔帧 `UPDATE_ONCE`，≈30 fps），否则 `idle`（`UPDATE_DISABLED`，屏幕停在最后一帧，没人看得到）；关机 `off`。held 时形变 / 蒙皮路线仍每帧算（≈0.75 ms，§12.2）。
+- **测试**：`v0495_endoscope_hold_monitor_check`（菜单项 / 生成 / 屏幕尺寸 / unshaded / 无灯 / 黑屏；保持：深度不变、形变在、角色移动镜子跟着、不挡其它模式、视口暂停；入口在透视左边 + 续上；取出按钮；回正；双击全屏 / 全屏拖动转向 / 延迟回正 / 退出全屏 / 小抖动不挪窗 / 单指拖窗；取出速度 0.3 m/s、关机后黑屏 / 清理；held 时取出；体外退出 = 关机；显示器交互开选择框 / 续上；自由尾段 + tail_anchor；灯型不变）。默认 + `ROUCHANG_PROBE_LIGHT=omni` 各跑一遍。v0472 / v0476 跟着新按钮布局改了。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
@@ -464,5 +479,6 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
 - 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
+- t147u 保持中（held）与肛门球 / 球杆同时用会共用 `set_anus_insert`，互相覆盖（未处理）；held 时显示器画面只在显示器在主相机视野里才隔帧刷新。显示器屏幕不带鱼眼（鱼眼若做在 HUD 的 TextureRect 上，显示器看到的是原始视口）。显示器是占位几何。
 - 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是尖端球的径向推开（t132u 见 12.9）；输卵管里的撑开靠插入管折线 12 点（宫颈前 1.5 cm → 尖端）+ 尖端球；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。
