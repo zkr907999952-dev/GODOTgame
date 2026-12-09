@@ -361,6 +361,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | `TUBE_R` / `TIP_R` | 3.9 / 4.5 mm | 插入管 / 先端部**视觉**半径（t132u 细 30%）；先端面贴片按 `TIP_R / TIP_R_REF(6.5 mm)` 缩放 |
 | `SHAFT_CLEAR` / `HEAD_CLEAR` / `CERV_LINE_R` | 7 / 9 / 5.2 mm | 撑开半径，**固定、与 TUBE_R 解耦**：插入管处管壁 / 先端部处（入口扩张、尖端球下限）/ 宫颈管段折线。v0478 守净空 |
 | `HOLD_SPEED` / `HOLD_SPEED_VAG` / `DEPTH_SLOW_K` / `MOVE_SPEED` | 0.05 / 0.025 / 0.6 / 0.12 | t144u：按住恒速 = 起步 × `depth_speed_k()`（入口 1 → 末端 0.6，按路线长度比例）；不再按住加速 |
+| `CAV_MAX` / `TENT_MAX` | 0.05 / 0.005 | t144u：宫腔里尖端深度 ≤ 壁距 − HEAD_CLEAR + TENT_MAX（宫腔膜最多被顶出 5 mm；以前 ≤ 壁距 + 15 mm、球前缘再 + 9 mm → 顶出 24 mm > 子宫壁厚，外膜被顶穿） |
 | `GATE_STOP` / `GATE_PUSH` / `GATE_BACK_K` / `GATE_CREEP` / `GATE_DECAY` | 6 mm / 12 cm / 0.45 / 6 mm / 0.25 /s | 关口阻力与蓄力 |
 | `GATE_LURCH` / `BURST_SPEED` / `POP_TIME` / `POP_GAIN` / `STRAIN_GAIN` / `SHAKE_*` / `FLASH_TIME` | 2.5 cm / 1.2 m/s / 0.35 s / +60% / +60% / 0.3 s, 1.2 mm / 1.3 s | 突破效果 |
 | `BEND_LEN` / `BEND_PUSH` | 8.5 cm / 0.35 | 弯曲部长度；弯满时挤压球再加 管腔半径 × 0.35 |

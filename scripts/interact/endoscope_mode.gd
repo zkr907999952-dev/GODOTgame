@@ -70,8 +70,11 @@ const MOUTH_DOWN := 0.013        # 下唇 / 下巴下移（米）
 const MOUTH_UP := 0.003          # 上唇上移（米）
 const MOUTH_SPEED := 2.5         # 张 / 合速度（每秒）
 ## t124u 阴道插入：宫腔内自由模式 / 顶起宫壁 / 输卵管自动靠齐 / 顶卵巢
-const CAV_MAX := 0.07            # 过宫颈内口后最多再进多远（米，实际还受宫壁距离 + TENT_MAX 限制）
-const TENT_MAX := 0.015          # 顶起宫壁最多顶出多远（米；t132u 12 → 15 mm，尖端球保证任何深度都包住尖端）
+const CAV_MAX := 0.05            # 过宫颈内口后最多再进多远（米，实际还受宫壁距离 + TENT_MAX 限制；t144u 7 → 5 cm）
+## t144u（用户：宫腔内还是穿模，再浅一点）：TENT_MAX = 宫腔膜被顶出的最大量（尖端球前缘最多越过原宫壁多少）。
+## 以前限制的是「尖端深度 ≤ 壁距 + 15 mm」，尖端球前缘还要再加 HEAD_CLEAR → 宫壁被顶出 24 mm，超过子宫壁厚，外膜被顶穿。
+## 现在尖端深度 ≤ 壁距 − HEAD_CLEAR + TENT_MAX，宫壁最多顶出 5 mm。
+const TENT_MAX := 0.005
 const TENT_R := 0.009            # 顶起宫壁的球半径（球前缘 = 尖端前 2 mm）
 const CAV_YAW_MAX := deg_to_rad(110.0)   # 宫腔里视角范围更大
 const CAV_PITCH_MAX := deg_to_rad(85.0)
@@ -950,7 +953,7 @@ func _update_vagina_phase(delta: float) -> void:
 				return
 			cd_goal = minf(cd_goal, reach)
 		else:
-			cd_goal = minf(cd_goal, _wall_dist(base, view_dir()) + TENT_MAX)
+			cd_goal = minf(cd_goal, maxf(_wall_dist(base, view_dir()) - HEAD_CLEAR + TENT_MAX, 0.0))
 		depth_goal = _canal_L + cd_goal
 	else:
 		var gs := _tube_gate_s()
@@ -1151,7 +1154,7 @@ func _push_deform_vagina(tip: Vector3) -> void:
 	if cav:
 		var wall := _wall_dist(cavity_base_world(), aim)
 		var cd := cav_depth()
-		tent = clampf(cd + HEAD_CLEAR - wall, 0.0, TENT_MAX + HEAD_CLEAR)
+		tent = clampf(cd + HEAD_CLEAR - wall, 0.0, TENT_MAX + 0.002)
 		# 球心留在原宫腔里（离壁 ≥ HEAD_CLEAR + 2 mm），半径伸到尖端前 HEAD_CLEAR：前壁被整体顶成帐篷（从腔内往外推），
 		# 顶多深都包住尖端（尖端到球面 ≥ HEAD_CLEAR）
 		var c_d := clampf(minf(cd, wall - HEAD_CLEAR - 0.002), 0.0, cd)

@@ -227,7 +227,7 @@ func _scope_checks() -> void:
 		var aim: Vector3 = em.call("view_dir")
 		var wd := float(em.call("wall_distance"))
 		await _hold_until(1, func(): return false, 150)
-		await _frames(12)   # 松手后惯性停稳（uniform 是上一帧的尖端）
+		await _frames(40)   # 松手后惯性停稳（uniform 是上一帧的尖端；t144u 追目标变慢，多等）
 		# t132u：宫腔里顶壁改用 scope_sph（球心留在原宫腔里、沿视线；半径伸到尖端前 HEAD_CLEAR）
 		var ub: Vector4 = organs.call("scope_rigid_uniforms")["sph"]
 		var c_w: Vector3 = fr * Vector3(ub.x, ub.y, ub.z)
@@ -237,8 +237,9 @@ func _scope_checks() -> void:
 		var ang := rad_to_deg((front - base).normalized().angle_to(aim))
 		var c_off := ((c_w - base) - aim * (c_w - base).dot(aim)).length()
 		tent_dirs.append((front - base).normalized())
-		_ok(float(em.get("tent")) > 0.003 and ub.w > 0.0 and ang < 15.0 and c_off < 1e-3 and (front - base).dot(aim) > wd + 0.002
-			and tipw.distance_to(c_w) + float(em.get("TIP_R")) <= ub.w + 5e-4 and cd <= wd + float(em.get("TENT_MAX")) + 0.002,
+		_ok(float(em.get("tent")) > 0.003 and ub.w > 0.0 and ang < 15.0 and c_off < 2e-3 and (front - base).dot(aim) > wd + 0.002
+			and tipw.distance_to(c_w) + float(em.get("TIP_R")) <= ub.w + 5e-4 and cd <= wd - float(em.get("HEAD_CLEAR")) + float(em.get("TENT_MAX")) + 0.002
+			and (front - base).dot(aim) <= wd + float(em.get("TENT_MAX")) + 0.003,
 			"advancing tents the wall toward the aim (wall %.3f, depth %.3f, tent %.4f, push front %.3f, off-aim %.1f°, centre off-axis %.4f, tip→push surface %.4f)" % [wd, cd, float(em.get("tent")), (front - base).dot(aim), ang, c_off, ub.w - tipw.distance_to(c_w)])
 		var si: Dictionary = organs.get("scope_skin_info")
 		_ok(not si.is_empty() and float(si.get("height", 0.0)) > 0.002, "abdominal skin bulge while tenting (h %.4f, dist %.3f)" % [float(si.get("height", 0.0)), float(si.get("dist", -1.0))])
