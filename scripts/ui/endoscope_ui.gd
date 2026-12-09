@@ -33,6 +33,19 @@ const VIEW_MOBILE_RECT := Rect2(0.04, 0.30, 0.42, 0.55)
 const HOLD_X := Vector2(0.86, 0.98)
 const HOLD_FWD_Y := Vector2(0.50, 0.65)
 const HOLD_BACK_Y := Vector2(0.70, 0.88)
+## t147u：「取出内窥镜」（模式里，和「探头视角」同一行）；入口按钮常驻在「透视」左边（任何状态都在）。
+var btn_extract: Button
+## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
+var fullscreen := false
+var btn_exit_full: Button
+const DOUBLE_TAP_MS := 350
+const DOUBLE_TAP_DIST := 40.0
+const DRAG_START_PX := 8.0       # 单指拖窗：移动超过这个距离才开始挪窗口（双击时手指轻微抖动不挪窗）
+var _tap_last_ms := -100000
+var _tap_last_pos := Vector2(-1e6, -1e6)
+var _press_pos := Vector2.ZERO
+var _moved := false
+var _full_rot := false
 
 
 class GateOverlay extends Control:
@@ -195,6 +208,20 @@ func setup(p_hud: Node, root: Control) -> void:
 		if em:
 			em.call("toggle_view_control"))
 	root.add_child(btn_view_ctl)
+	btn_extract = hud.call("_make_chrome_button", "取出内窥镜")
+	btn_extract.name = "EndoscopeExtract"
+	btn_extract.visible = false
+	btn_extract.pressed.connect(func():
+		var em := endoscope()
+		if em and em.has_method("extract"):
+			em.call("extract"))
+	root.add_child(btn_extract)
+	btn_exit_full = hud.call("_make_chrome_button", "退出全屏")
+	btn_exit_full.name = "EndoscopeExitFullscreen"
+	btn_exit_full.visible = false
+	btn_exit_full.pressed.connect(func(): set_fullscreen(false))
+	root.add_child(btn_exit_full)
+	add_to_group("endoscope_ui")
 	set_process(true)
 
 
@@ -223,6 +250,7 @@ func _on_mode_changed() -> void:
 		hud.call("_refresh_surgery_ui")
 
 
+## t147u：模式里 = 退出模式（镜子在体内就保持）；保持中 = 直接续上；没插 = 开 / 关插入位置选择。
 func _on_enter_pressed() -> void:
 	var em := endoscope()
 	if em == null:
@@ -231,9 +259,44 @@ func _on_enter_pressed() -> void:
 		em.call("exit")
 		picker.visible = false
 		return
+	if em.has_method("is_inserted") and bool(em.call("is_inserted")):
+		picker.visible = false
+		em.call("resume")
+		return
 	picker.visible = not picker.visible
 	if picker.visible:
 		refresh_site_buttons()
+
+
+## t149u：显示器交互 / 其它入口用：保持中 → 续上；否则打开插入位置选择。返回是否做了事。
+func open_picker() -> bool:
+	var em := endoscope()
+	if em == null or not _entry_visible():
+		return false
+	if bool(em.call("is_active")):
+		return true
+	if em.has_method("is_inserted") and bool(em.call("is_inserted")):
+		return bool(em.call("resume"))
+	picker.visible = true
+	refresh_site_buttons()
+	return true
+
+
+func set_fullscreen(on: bool) -> void:
+	on = on and is_active()
+	if on == fullscreen:
+		return
+	fullscreen = on
+	_full_rot = false
+	var em := endoscope()
+	if em:
+		em.set("fullscreen", on)
+		if not on and em.has_method("end_rotate"):
+			em.call("end_rotate")
+
+
+func toggle_fullscreen() -> void:
+	set_fullscreen(not fullscreen)
 
 
 ## t124u：每次打开选择框按当前状态刷新（阴道：子宫脱垂 / 摘除时禁用并显示原因）。
@@ -269,22 +332,19 @@ func _hold(d: int) -> void:
 		em.call("hold", d)
 
 
+## t147u：常驻——任何状态都显示（只在死亡 / 地图 / 俯视预览时隐藏，「透视」按钮不在时也藏）。
 func _entry_visible() -> bool:
 	if is_active():
 		return true
 	var p: Node = hud.get("_player")
 	if p == null:
 		return false
-	var g: Node = hud.call("_game") if hud.has_method("_game") else null
-	var on_bed := str(p.get("occupancy")) == "exam_bed"
-	var obs := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
-	if not (on_bed or obs):
-		return false
-	if bool(hud.call("is_vagina_active")) or bool(hud.call("is_surgery_active")) or bool(hud.call("is_map_open")):
+	if bool(hud.call("is_map_open")):
 		return false
 	if p.has_method("is_dead") and bool(p.call("is_dead")):
 		return false
-	return true
+	var xr := hud.get("_btn_xray") as Control
+	return xr == null or xr.visible
 
 
 ## t132u：内窥镜进行中左上的「退出内窥镜 / 探头视角」放到顶栏按钮和提示文字下面（原来在顶栏那一行，和 设置 / 地图 重合）。
@@ -309,6 +369,11 @@ func _safe_rect(v: Vector2, safe: Vector4, margin: float) -> Rect2:
 ## 返回探头画面内容尺寸 vs（窗口 = vs + 6）。
 func _layout_view(touch: bool, v: Vector2, safe: Vector4, sl: float, st: float) -> Vector2:
 	var area := _safe_rect(v, safe, 6.0)
+	if fullscreen:
+		view_frame.position = Vector2.ZERO
+		view_frame.size = v
+		view.custom_minimum_size = v - Vector2(6, 6)
+		return v - Vector2(6, 6)
 	var fs: Vector2
 	if touch:
 		fs = Vector2(VIEW_MOBILE_RECT.size.x * v.x, VIEW_MOBILE_RECT.size.y * v.y)
@@ -372,13 +437,45 @@ func _on_view_gui_input(ev: InputEvent) -> void:
 	else:
 		return
 	var canvas_p := xf * local
+	if is_press and pressed:
+		var now := Time.get_ticks_msec()
+		if now - _tap_last_ms <= DOUBLE_TAP_MS and canvas_p.distance_to(_tap_last_pos) <= DOUBLE_TAP_DIST:
+			_tap_last_ms = -100000
+			_view_drag = false
+			toggle_fullscreen()
+			view_frame.accept_event()
+			return
+		_tap_last_ms = now
+		_tap_last_pos = canvas_p
+		_press_pos = canvas_p
+		_moved = false
+	if fullscreen:
+		# 全屏：拖动 = 转探头
+		var em := endoscope()
+		if is_press:
+			_view_drag = pressed
+			_full_rot = pressed and em != null and bool(em.call("begin_free_rotate"))
+			if not pressed and em:
+				em.call("end_rotate")
+		elif is_move and _full_rot and em:
+			var rel: Vector2 = (ev as InputEventMouseMotion).relative if ev is InputEventMouseMotion else (ev as InputEventScreenDrag).relative
+			em.call("rotate_by_pixels", rel)
+			if rel.length() > 0.0:
+				_tap_last_ms = -100000
+		view_frame.accept_event()
+		return
 	if is_press:
 		_view_drag = pressed
 		if pressed:
 			_view_drag_off = canvas_p - view_frame.global_position
-		else:
+		elif _moved:
 			_store_view_ratio()
 	elif is_move:
+		if not _moved and canvas_p.distance_to(_press_pos) < DRAG_START_PX:
+			view_frame.accept_event()
+			return
+		_moved = true
+		_tap_last_ms = -100000
 		var par := view_frame.get_parent() as Control
 		var parent_xf := par.get_global_transform_with_canvas() if par else Transform2D.IDENTITY
 		view_frame.position = _clamp_to(parent_xf.affine_inverse() * (canvas_p - _view_drag_off), view_frame.size, area)
@@ -417,26 +514,27 @@ func _process(_dt: float) -> void:
 	var show_enter := _entry_visible()
 	btn_enter.visible = show_enter
 	if show_enter:
-		btn_enter.text = "退出内窥镜" if active else "内窥镜"
-		btn_enter.custom_minimum_size = (Vector2(150, 40) if touch else Vector2(120, 32)) if active else (Vector2(110, 40) if touch else Vector2(90, 32))
-		var vb: Button = hud.get("_btn_vagina_enter")
-		if active:
-			btn_enter.position = _active_top_left(sl, st)
-		elif vb and vb.visible:
-			btn_enter.position = Vector2(vb.position.x + maxf(vb.size.x, vb.custom_minimum_size.x) + 8.0, vb.position.y)
-		else:
-			var sb: Button = hud.get("_btn_surgery_enter")
-			var x := sl + (128.0 if touch else 112.0)
-			if sb and sb.visible:
-				x = sb.position.x + maxf(sb.size.x, sb.custom_minimum_size.x) + 8.0
-			btn_enter.position = Vector2(x + (128.0 if touch else 108.0), st + 56.0)
+		var em0 := endoscope()
+		var held := em0 != null and not active and em0.has_method("is_inserted") and bool(em0.call("is_inserted"))
+		btn_enter.text = "退出内窥镜" if active else ("内窥镜·体内" if held else "内窥镜")
+		hud.call("_style_button", btn_enter, held or active)
+		_place_entry(touch, v, safe)
 	if not show_enter or active:
 		picker.visible = picker.visible and show_enter and not active
 	if picker.visible:
 		var ps := picker.get_combined_minimum_size()
 		picker.position = Vector2((v.x - ps.x) * 0.5, maxf(st + 100.0, (v.y - ps.y) * 0.42))
+	if not active and fullscreen:
+		set_fullscreen(false)
 	view_frame.visible = active
-	btn_view_ctl.visible = active
+	btn_view_ctl.visible = active and not fullscreen
+	btn_extract.visible = active
+	btn_exit_full.visible = active and fullscreen
+	var em1 := endoscope()
+	if em1:
+		em1.set("fullscreen", fullscreen and active)
+		btn_extract.disabled = bool(em1.get("extracting"))
+		btn_extract.text = "取出中…" if bool(em1.get("extracting")) else "取出内窥镜"
 	var show_hold := active and (touch or force_hold_buttons)
 	btn_fwd.visible = show_hold
 	btn_back.visible = show_hold
@@ -446,8 +544,15 @@ func _process(_dt: float) -> void:
 	# t132u：探头画面可拖拽悬浮窗
 	var vs := _layout_view(touch, v, safe, sl, st)
 	if view_grip:
+		view_grip.visible = not fullscreen
 		var gw := view_grip.get_combined_minimum_size().x
 		view_grip.position = Vector2(vs.x - gw - 6.0, 6.0)
+	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED if fullscreen else TextureRect.STRETCH_SCALE
+	if fullscreen:
+		btn_exit_full.custom_minimum_size = Vector2(130, 44) if touch else Vector2(110, 34)
+		var xr := hud.get("_btn_xray") as Control
+		var ey := (xr.get_global_rect().end.y + 8.0) if xr and xr.visible else st
+		btn_exit_full.position = Vector2(v.x * 0.5 - btn_exit_full.custom_minimum_size.x * 0.5, ey)
 	if view.texture == null:
 		view.texture = em.call("probe_texture")
 	location_label.text = str(em.call("location_text"))
@@ -468,15 +573,17 @@ func _process(_dt: float) -> void:
 	btn_view_ctl.set_pressed_no_signal(bool(em.get("view_control")))
 	hud.call("_style_button", btn_view_ctl, bool(em.get("view_control")))
 	btn_view_ctl.custom_minimum_size = Vector2(110, 40) if touch else Vector2(96, 32)
-	btn_view_ctl.position = Vector2(btn_enter.position.x + maxf(btn_enter.size.x, btn_enter.custom_minimum_size.x) + 8.0, btn_enter.position.y)
+	btn_extract.custom_minimum_size = Vector2(150, 40) if touch else Vector2(120, 32)
+	btn_extract.position = _active_top_left(sl, st)
+	btn_view_ctl.position = Vector2(btn_extract.position.x + maxf(btn_extract.size.x, btn_extract.custom_minimum_size.x) + 8.0, btn_extract.position.y)
 	if touch:
 		# 手机默认探头画面在左侧：这一行要塞在它上面；安全区把顶栏往下挤、放不下时改放到探头画面右侧
 		var probe_r := Rect2(view_frame.position, view_frame.size)
-		var top_y := btn_enter.position.y
-		var bh := maxf(btn_enter.size.y, btn_enter.custom_minimum_size.y)
-		var ew := maxf(btn_enter.size.x, btn_enter.custom_minimum_size.x)
+		var top_y := btn_extract.position.y
+		var bh := maxf(btn_extract.size.y, btn_extract.custom_minimum_size.y)
+		var ew := maxf(btn_extract.size.x, btn_extract.custom_minimum_size.x)
 		var vw := maxf(btn_view_ctl.size.x, btn_view_ctl.custom_minimum_size.x)
-		var row := Rect2(Vector2(btn_enter.position.x, top_y), Vector2(btn_view_ctl.position.x + vw - btn_enter.position.x, bh))
+		var row := Rect2(Vector2(btn_extract.position.x, top_y), Vector2(btn_view_ctl.position.x + vw - btn_extract.position.x, bh))
 		if view_ratio.x < 0.0 and row.intersects(probe_r.grow(4.0)):
 			var limit := probe_r.position.y - 4.0
 			var y2 := top_y - 4.0 if top_y > st else top_y
@@ -484,14 +591,36 @@ func _process(_dt: float) -> void:
 				top_y = y2
 				bh = minf(bh, limit - y2)
 			else:
-				btn_enter.position.x = probe_r.end.x + 8.0
+				btn_extract.position.x = probe_r.end.x + 8.0
 				var fwd_r := Rect2(btn_fwd.position, btn_fwd.size) if btn_fwd.visible else Rect2()
-				if btn_fwd.visible and Rect2(btn_enter.position, Vector2(ew + 8.0 + vw, bh)).intersects(fwd_r):
+				if btn_fwd.visible and Rect2(btn_extract.position, Vector2(ew + 8.0 + vw, bh)).intersects(fwd_r):
 					top_y = minf(top_y, fwd_r.position.y - bh - 8.0)
-		for b in [btn_enter, btn_view_ctl]:
+		for b in [btn_extract, btn_view_ctl]:
 			b.custom_minimum_size = Vector2(b.custom_minimum_size.x, bh)
 			b.size = Vector2(b.size.x, bh)
 			b.position = Vector2(b.position.x, top_y)
-		btn_view_ctl.position.x = btn_enter.position.x + ew + 8.0
+		btn_view_ctl.position.x = btn_extract.position.x + ew + 8.0
 	if show_hold:
 		_layout_hold_buttons(v, safe)
+
+
+## t147u：入口按钮常驻「透视」左边（手机载具里「观察」也在透视左边 → 再往左让开）。
+func _place_entry(touch: bool, v: Vector2, safe: Vector4) -> void:
+	var sz := Vector2(120, 40) if touch else Vector2(100, 32)
+	if btn_enter.text == "退出内窥镜" or btn_enter.text == "内窥镜·体内":
+		sz.x += 24.0 if touch else 20.0
+	var xr := hud.get("_btn_xray") as Control
+	var left := v.x - safe.z - 16.0
+	var y := safe.y + 16.0
+	if xr and xr.visible:
+		var r := xr.get_global_rect()
+		if r.size.x > 8.0:
+			left = r.position.x
+			y = r.position.y
+			sz.y = r.size.y
+	var ob := hud.get("_btn_observe") as Control
+	if ob and ob.visible:
+		left = minf(left, ob.get_global_rect().position.x)
+	btn_enter.custom_minimum_size = sz
+	btn_enter.size = sz
+	btn_enter.position = Vector2(left - 8.0 - sz.x, y)
