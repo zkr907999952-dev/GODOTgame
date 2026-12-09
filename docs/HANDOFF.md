@@ -263,6 +263,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 证书 SHA-256 必须是 `1c0810c2c165f37f429e05910abf797880de2516a9d5afcc297e1b72c70cba3d`；`export_presets.cfg` 里签名密钥字段保持为空，密码只通过环境变量（`credentials.env`）传入，**绝不打印**。导出脚本带 apksigner 校验：v2 必须通过、META-INF 必须有 RSA/DSA/EC 文件、证书指纹必须一致（minSdk 24 下 `v1: false` 是正常的）。
 - 开发时不发截图验证；用无头测试，必要时 Xvfb 读回像素，但不把截图发给用户。成人内容允许。
 - Android 渲染器：现在是 Godot 默认 Mobile，不要重新加 `forward_plus` 设置，也不要重做 HUD 布局提交 d49c3c6，除非用户要求。
+- **0.4.68 发布实测流程（本机）**：`export JAVA_HOME=/home/box/jdk-21 PATH=/home/box/jdk-21/bin:$PATH GODOT=/home/box/godot/Godot_v4.7.2-stable_linux.x86_64` → `android/signing/export-android-release.sh 0.4.NN`（约 20 秒）→ 复制成英文名 `TifaYufuSandbox-0.4.NN-android-arm64.apk` → 先推版本号提交再打 tag `android-0.4.NN` 推送 → `gh release create android-0.4.NN --verify-tag --title "蒂法玉腹沙盒 0.4.NN" --notes-file <中文说明>` → `gh release upload` 上传 APK → 资产标签 `gh` 不能直接设，用 `gh api -X PATCH repos/zkr907999952-dev/GODOTgame/releases/assets/<ASSET_ID> -f label="蒂法玉腹沙盒-0.4.NN-android-arm64.apk"`。
 - **每次更新都要同步更新文档**（本页、README 版本小节、相关 `docs/*.md`），让下一个机器人能直接接手。
 
 ### 11.4 已知问题 / 老失败（2026-12-09 在 0cda22a 上实测）
