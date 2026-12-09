@@ -57,7 +57,8 @@ func _run() -> void:
 	_ok(y_max <= 1.165, "SI top under transverse colon (y_max %.3f)" % y_max)
 	_ok(y_min >= 0.975, "SI stays above pelvis floor (y_min %.3f)" % y_min)
 	var top_w := _half_width(P, 1.08, 1.14)
-	var bot_w := _half_width(P, 0.995, 1.03)
+	# t112u：末端回肠（最后 10 个节点）必须伸到盲肠内侧壁接回盲瓣，不计入「下部内收」判断
+	var bot_w := _half_width(P.slice(0, maxi(P.size() - 10, 1)), 0.995, 1.03)
 	_ok(bot_w <= top_w + 0.001, "sides narrow toward pelvis (top half-width %.3f, bot %.3f)" % [top_w, bot_w])
 	_ok(top_w <= 0.055, "top not over-spread (half-width %.3f)" % top_w)
 
