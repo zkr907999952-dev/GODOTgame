@@ -5,6 +5,8 @@ render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_g
 
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/organ_vertex.gdshaderinc"
+// t128u：小肠黏膜（内壁皱襞 / 绒毛 / 湿润粉橙），只在 mucosa_on > 0.5 的小肠材质、背面（腔内）生效。
+#include "res://shaders/gut_mucosa.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
@@ -32,11 +34,13 @@ varying float v_eat;
 varying float v_phys_hide;
 varying float v_deform;
 varying float v_smooth_n;
+varying float v_alg;   // t128u：CUSTOM0.x（along），小肠黏膜沿路线毫米坐标用
 // 0.4.51 肠段高亮：gut_hl = (along 下界, 上界, 强度, 0)，按 CUSTOM0.x（体内 along；悬挂肠段也写体内对应 along）判断。
 uniform vec4 gut_hl = vec4(0.0);
 varying float v_hl;
 
 void vertex() {
+	v_alg = CUSTOM0.x;
 	v_eat = 0.0;
 	v_phys_hide = 0.0;
 	v_smooth_n = 0.0;
@@ -186,7 +190,8 @@ void fragment() {
 		hurt = max(hurt, dmg[i].w * exp(-dot(dd, dd) / (0.03 * 0.03)));
 	}
 	hurt = max(hurt, ball_hurt(v_l0) * 0.9);
-	c *= vec3(1.0, 1.0 - hurt * 0.88, 1.0 - hurt * 0.9);
+	vec3 hurt_k = vec3(1.0, 1.0 - hurt * 0.88, 1.0 - hurt * 0.9);
+	c *= hurt_k;
 	if (vessel_amp > 0.001) {
 		// 细微血管：沿腹部坐标的浅红色细纹，只在膀胱等开启 vessel_amp 的器官上出现。
 		vec3 p = v_ab * 78.0;
@@ -196,7 +201,17 @@ void fragment() {
 		float veins = smoothstep(0.90, 0.995, 1.0 - min(v1, min(v2, v3)));
 		c = mix(c, c * vec3(0.78, 0.48, 0.50), veins * clamp(vessel_amp, 0.0, 1.0));
 	}
-	if (!FRONT_FACING) c *= 0.55;
+	// t128u：小肠腔内（背面）= 粉橙湿润黏膜 + 环形皱襞 + 绒毛；外表面（正面）和其它器官不走这里。
+	bool mu_on = mucosa_on > 0.5 && !FRONT_FACING && is_gut;
+	float mu_rough = 0.0;
+	float mu_spec = 0.0;
+	if (mu_on) {
+		vec3 mu_c;
+		gut_mucosa(v_alg, UV.x, VERTEX, NORMAL, mu_c, mu_rough, mu_spec);
+		c = mu_c * hurt_k;
+	} else if (!FRONT_FACING) {
+		c *= 0.55;
+	}
 	if (v_hl > 0.5) {
 		c = mix(c, vec3(1.0, 0.86, 0.22), 0.5 * clamp(gut_hl.z, 0.0, 1.0));
 	}
@@ -211,9 +226,17 @@ void fragment() {
 	// 内脏回退成原来的不透明材质，透视窗口里什么也看不见。用粗糙度 + 微弱自发光近似湿润感。
 	ROUGHNESS = clamp(roughness * (1.0 - wet * 0.28), 0.18, 0.95);
 	SPECULAR = 0.55;
+	if (mu_on) {
+		ROUGHNESS = mu_rough;
+		SPECULAR = mu_spec;
+	}
 	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float fres = pow(1.0 - ndv, 3.0);
 	EMISSION = c * (fres * 0.06 + wet * 0.035);
+	if (mu_on) {
+		// 绒毛绒面：掠射角处的柔和粉色边缘光
+		EMISSION += c * pow(1.0 - ndv, 2.0) * 0.10;
+	}
 	// 底板自发光：即使光照路径在真机上算出 0/NaN，肠管/脏器也不会落到 RGB(0,0,0)。
 	EMISSION = max(EMISSION, c * 0.03);
 	if (v_hl > 0.5) {
