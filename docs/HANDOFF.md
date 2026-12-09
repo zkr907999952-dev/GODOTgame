@@ -424,6 +424,12 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **测试**：`scripts/tests/scope_clearance.gd`（CPU 复刻 scope_tube / line / sphere / uterus_ball / 阴道 deform_offset_world → 点到三角形距离、三角形退化 / 翻面）+ `v0478_endoscope_clearance_check`（肠道 3 深度 × 5 视角、阴道、宫颈、宫腔 5 视角 × 推到底、左右输卵管、两个入口撑开、阴道段路线在轴上、鼓包只在正面）。
 - **已知限制**：①阴道里插入管点离阴道网格某些三角形 < 1 mm——外口附近的狭缝形阴道撑成圆时，横跨狭缝的粗三角形变成弦（顶点净空正常；要细分网格才能根治）；②输卵管路线离输卵管网格表面只有 0.1–1.7 mm（网格很细、路线中心线没完全居中），尖端后的管点净空、快速突破时的尖端净空可能 < 3 mm（v0478 对管点只报告；尖端在 60 / 400 帧采样点 ≥ 4.5 mm）；③CPU 复刻没算蠕动、宫体颤动；④未真机验证。
 
+### 12.10 入口提前撑开 / 内脏显示回归（t139u）
+- **入口提前撑开**：`endoscope_mode._pre_dilate_ball(ball_c, d, R)`——尖端离入口 `DILATE_PRE_FAR`（4 cm）→ `DILATE_PRE_NEAR`（1 cm）内，把「虚拟球心」放到让入口（s = 4 mm）开口半径 = R × smoothstep 从 0 涨到 R 的位置（R = HEAD_CLEAR，阴道 + `VAG_SHAFT_ROOM`）；尖端到入口之前保持满开；进入后 `DILATE_PRE_HOLD`（6 mm）内平滑交还真实球心。肛门（`set_anus_insert`）、阴道（`set_canal_dilate` + 外口 `SphereInserter`）、口腔插入从肛门穿出（体内一侧，d = −体内深度）都用它。后退时同一条曲线反过来，入口随之闭合；回缩弹簧（肛门 `_tick_anus`、阴道 `_tick_dilate_recoil`、`SphereInserter.tick`）负责柔化。v0478 检查：体外 6 cm 闭合（< 0.8 mm）、3 cm 渐开（0 < r < 管净空）、1 cm 已 ≥ `SHAFT_CLEAR`（肛门 + 阴道 + 外口），后退 10 cm 重新闭合。
+- **内脏显示（真机「内窥时内脏不显示」）**：f6c2eac（0.4.69）→ 0.4.70 逐项排查——脏器网格可见 / 材质非空 / 全部着色器 uniform 有限（含 scope_line / scope_sph / dilate）；CPU 复刻形变所有顶点有限、最大位移 ≤ 3 cm；GL 兼容与 Vulkan Mobile（lavapipe，见下）下腹部像素在透视开 / 关间明显不同，内窥前后 / 三条路线 / 宫腔推到底都一样；新旧版本渲染结果可比。**没有复现，没找到根因。** 已做防护：`OrganRig.set_scope_state` 忽略含 NaN / inf / > 1e3 的状态。真机需要的信息：机型 / GPU、进内窥前是否正常、探头小窗（手机默认 x 4–46%、y 30–85%）是否把腹部挡住。
+- **本机跑 Vulkan Mobile**：Debian 的 `mesa-vulkan-drivers` deb 解到用户目录（`dpkg -x`），改 `lvp_icd.json` 的 `library_path`，`VK_ICD_FILENAMES=…/lvp_icd.json xvfb-run -a godot --rendering-method mobile --rendering-driver vulkan …`（lavapipe，慢，一轮约 3 分钟；FP16 光照 NaN 复现不了）。
+- **测试**：`v0479_endoscope_organs_visible_check`（headless：可见性 / uniform 有限 / 形变有限且 ≤ 8 cm，三条路线 × 深度 × 视角 + 宫腔推到底 + 退出后；有显示设备时再渲染对比透视开 / 关：`xvfb-run -a godot --rendering-driver opengl3 --fixed-fps 60 --path . -s res://scripts/tests/v0479_endoscope_organs_visible_check.gd`）。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。

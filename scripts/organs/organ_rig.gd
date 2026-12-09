@@ -4974,7 +4974,33 @@ func _tick_anus(dt: float) -> void:
 var _scope_last: Array = []
 
 
+## t139u：内窥镜状态里任何非有限 / 离谱的数（NaN、inf、> 1e7）都不能进着色器——真机 GPU 对 NaN 零容忍（顶点塌缩 = 脏器消失）。
+func _scope_value_ok(v) -> bool:
+	match typeof(v):
+		TYPE_FLOAT:
+			return is_finite(v) and absf(v) < 1.0e7
+		TYPE_VECTOR3:
+			return _scope_value_ok(v.x) and _scope_value_ok(v.y) and _scope_value_ok(v.z)
+		TYPE_VECTOR4:
+			return _scope_value_ok(v.x) and _scope_value_ok(v.y) and _scope_value_ok(v.z) and _scope_value_ok(v.w)
+		TYPE_ARRAY:
+			for q in (v as Array):
+				if not _scope_value_ok(q):
+					return false
+			return true
+		TYPE_DICTIONARY:
+			for k in (v as Dictionary):
+				if not _scope_value_ok((v as Dictionary)[k]):
+					return false
+			return true
+		_:
+			return true
+
+
 func set_scope_state(st: Dictionary) -> void:
+	if not st.is_empty() and not _scope_value_ok(st):
+		push_warning("OrganRig.set_scope_state: non-finite scope state ignored")
+		st = {}
 	_update_frame()
 	var tube := Vector4.ZERO
 	var sph := Vector4.ZERO

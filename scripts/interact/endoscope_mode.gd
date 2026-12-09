@@ -30,6 +30,9 @@ const WALL := 0.0015             # 撑开时保留的壁厚
 ## 只要求 ≥ 管 / 先端部半径 + 壁厚（净空正确），v0478 守着。
 const SHAFT_CLEAR := 0.007       # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径（= 原 5.5 mm 管 + 1.5 mm 壁厚）
 const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤压球下限 = 原 6.5 + 2.5 mm；入口扩张的「球」）
+const DILATE_PRE_FAR := 0.04      # t139u：入口提前撑开——尖端离入口 4 cm 时开始、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
+const DILATE_PRE_NEAR := 0.01
+const DILATE_PRE_HOLD := 0.006    # 尖端进入入口后 6 mm 内由「虚拟球」交棒给真实的先端部球
 const CERV_LINE_R := 0.0052   # t132u：宫颈管段插入管折线半径（TUBE_R + 1.3 mm，宫颈壁薄不过度撑开）
 const TIP_R_REF := 0.0065        # 先端部面板（镜头 / 导光窗 / 钳道）原尺寸对应的半径，按 TIP_R 等比缩放
 const WHEEL_STEP := 0.015        # 滚轮一格（米）
@@ -1022,13 +1025,13 @@ func _push_deform(tip: Vector3) -> void:
 	if o.has_method("set_anus_insert"):
 		if site == "anus":
 			# 同肛门金属球：球 = 先端部（球心在尖端后 TIP_R），杆 = 插入管
-			var ball_c := d_in - TIP_R
-			var mixv := 1.0 if d_in > -0.004 else 0.0
+			var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, HEAD_CLEAR)
+			var mixv := 1.0 if d_in > -DILATE_PRE_FAR - 0.01 else 0.0
 			o.call("set_anus_insert", ball_c, HEAD_CLEAR, shaft_r, mixv)   # t132u：先端部 = HEAD_CLEAR 的「球」（原 TIP_R < 杆半径，入口看不出被撑开）
 		elif path.has_exit():
 			# 口腔插入：探头从肛门穿出。球心在尖端「体内一侧」TIP_R，杆在球的体内一侧（着色器负杆半径）
 			var in_d := path.exit_s - depth          # 尖端离肛门口的体内深度（<0 = 已穿出）
-			var ball_c := in_d + TIP_R
+			var ball_c := _pre_dilate_ball(in_d + TIP_R, -in_d, HEAD_CLEAR)   # t139u：从体内一侧接近肛门时同样提前撑开
 			var want := 1.0 if in_d < 0.10 else 0.0
 			_anus_exit_mix = want
 			if want > 0.0:
@@ -1068,6 +1071,19 @@ func _push_deform(tip: Vector3) -> void:
 	o.call("set_scope_state", st)
 
 
+## t139u：入口（肛门 / 阴道口）提前撑开。ball_c = 先端部球心沿通道的位置（入口 = 0，体外为负），d = 尖端越过入口的距离（体外为负），
+## R = 先端部球半径。尖端离入口 DILATE_PRE_FAR → DILATE_PRE_NEAR 内，把「虚拟球心」放到让入口（s = 4 mm 处）的开口半径
+## = R × smoothstep(…) 平滑从 0 涨到 R 的位置；尖端到入口之前一直保持满开；进入入口后 DILATE_PRE_HOLD 内再平滑交还真实球心。
+## 进 / 退用同一条曲线（后退时反过来，入口随之平滑闭合，回缩弹簧再柔化）。
+func _pre_dilate_ball(ball_c: float, d: float, R: float) -> float:
+	var r := R * smoothstep(-DILATE_PRE_FAR, -DILATE_PRE_NEAR, d)
+	var virt := 0.004 - sqrt(maxf(R * R - r * r, 0.0))
+	var t := smoothstep(0.0, DILATE_PRE_HOLD, d)
+	if d >= 0.0:
+		return lerpf(0.004, ball_c, t)
+	return minf(virt, 0.004)
+
+
 ## t124u 阴道插入：阴道撑开（同金属球 set_canal_dilate + 外口 SphereInserter）+ 生殖道刚体网格的插入管折线 / 尖端球
 ## （scope_line / scope_sph，rigid 分支）+ 宫腔里顶起宫壁（set_uterus_ball，球在尖端前缘后 TENT_R）+ 体表鼓包。
 var _uball_on := false
@@ -1084,8 +1100,8 @@ func _push_deform_vagina(tip: Vector3) -> void:
 		var axis_ab: Vector3 = canal.get("axis_ab", Vector3.UP)
 		var up_ab: Vector3 = canal.get("up_ab", Vector3(0, 0, 1))
 		var clen := float(canal.get("length", 0.08))
-		var ball_c := d_in - TIP_R
-		var mixv := 1.0 if d_in > -0.004 else 0.0
+		var ball_c := _pre_dilate_ball(d_in - TIP_R, d_in, HEAD_CLEAR + VAG_SHAFT_ROOM)
+		var mixv := 1.0 if d_in > -DILATE_PRE_FAR - 0.01 else 0.0
 		# t132u：先端部过阴道时按 HEAD_CLEAR 撑开（同金属球：球过去时撑大、之后箍住插入管）
 		var r := HEAD_CLEAR if ball_c < clen else shaft_r
 		var bd := minf(ball_c, clen)

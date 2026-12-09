@@ -88,6 +88,25 @@ func _gut() -> void:
 	_ok(bool(em.call("enter", "anus")), "enter anus")
 	await _frames(3)
 	var p = em.get("path")
+	# t139u：入口提前撑开——尖端还在体外 1 cm 时开口已 ≥ 管净空；3 cm 外时在渐开；6 cm 外仍闭合；退出后平滑闭合
+	var sc := float(em.get("SHAFT_CLEAR"))
+	var prev := -1.0
+	for dd in [-0.06, -0.03, -0.01]:
+		em.call("set_depth_now", p.entry_s + dd)
+		await _frames(30)
+		var ro := float(organs.call("anus_open_radius"))
+		if dd == -0.06:
+			_ok(ro < 0.0008, "anus still closed with the tip 6 cm outside (open r %.4f)" % ro)
+		elif dd == -0.03:
+			_ok(ro > 0.0 and ro < sc, "anus opening ramps with the tip 3 cm outside (open r %.4f)" % ro)
+		else:
+			_ok(ro >= sc, "anus already open >= tube clearance with the tip 1 cm outside (open r %.4f, need %.4f)" % [ro, sc])
+		_ok(ro >= prev - 1e-6, "anus opening grows monotonically on approach (%.4f)" % ro)
+		prev = ro
+	em.call("set_depth_now", p.entry_s - 0.10)
+	await _frames(150)
+	var rc := float(organs.call("anus_open_radius"))
+	_ok(rc < 0.0008, "anus closes again after retracting 10 cm out (open r %.4f)" % rc)
 	# 肛门口随先端部撑开（同阴道金属球：球过去时撑大）
 	em.call("set_depth_now", p.entry_s + 0.004)
 	await _frames(12)
@@ -153,6 +172,24 @@ func _vagina() -> void:
 		worst = maxf(worst, (v - ax * v.dot(ax)).length())
 		s += 0.004
 	_ok(worst < 0.0015, "vaginal route centred on the canal axis (max off-axis %.4f m)" % worst)
+	# t139u：阴道口提前撑开——尖端体外 1 cm 时开口（通道 + 外口 inserter）已 ≥ 管净空；6 cm 外闭合；退出后闭合
+	var sc := float(em.get("SHAFT_CLEAR"))
+	for dd in [-0.06, -0.03, -0.01]:
+		em.call("set_depth_now", p.entry_s + dd)
+		await _frames(20)
+		var rcan := float(organs.call("canal_dilate_radius_at", 0.004))
+		var vi = organs.vulva.get("inserter") if organs.get("vulva") else null
+		var rins := float(vi.call("slice_radius")) if vi != null else 0.0
+		if dd == -0.06:
+			_ok(rcan < 0.0008 and rins < 0.0008, "vagina still closed with the tip 6 cm outside (canal %.4f, opening %.4f)" % [rcan, rins])
+		elif dd == -0.03:
+			_ok(rcan > 0.0 and rcan < sc + float(em.get("VAG_SHAFT_ROOM")), "vaginal opening ramps with the tip 3 cm outside (canal %.4f, opening %.4f)" % [rcan, rins])
+		else:
+			_ok(rcan >= sc and rins >= sc, "vagina already open >= tube clearance with the tip 1 cm outside (canal %.4f, opening %.4f, need %.4f)" % [rcan, rins, sc])
+	em.call("set_depth_now", p.entry_s - 0.10)
+	await _frames(240)
+	var rcan2 := float(organs.call("canal_dilate_radius_at", 0.004))
+	_ok(rcan2 < 0.0008, "vaginal canal closes again after retracting 10 cm out (canal %.4f)" % rcan2)
 	# 阴道口 / 阴道随先端部撑开
 	em.call("set_depth_now", p.entry_s + 0.01)
 	await _frames(8)
