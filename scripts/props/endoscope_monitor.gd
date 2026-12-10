@@ -4,6 +4,7 @@ extends Node3D
 ## 显示实时画面，关机后黑屏。屏幕材质 unshaded（Mobile FP16 光照 / 管线变体安全，HANDOFF §7）。
 ## 靠近后按载具的「上载具」流程（F / 屏幕按钮）= interact（t149u）：有镜子在体内 → 直接进内窥镜模式看它；没有 → 打开插入位置选择。
 ## 画面更新：endoscope_mode.feed_policy() 查 is_watched()（这台显示器在主相机视野里）决定保持中是否隔帧刷新探头视口。
+const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")   # t146u 鱼眼
 
 const KIND := "endo_monitor"
 const SCREEN_SIZE := Vector2(0.56, 0.42)   # 原占位显示器 0.30 × 0.225，放大约 1.9 倍
@@ -18,7 +19,7 @@ var spawn_map := ""
 var occupied := false                      # 载具系统接口：显示器永远不可「乘坐」
 
 var _screen: MeshInstance3D
-var _screen_mat: StandardMaterial3D
+var _screen_mat: ShaderMaterial   # t146u：unshaded 鱼眼屏幕（scripts/fx/probe_fisheye.gd）
 var _notifier: VisibleOnScreenNotifier3D
 var _shown_tex: Texture2D = null
 var _powered := false
@@ -79,9 +80,7 @@ func _build() -> void:
 	var qm := QuadMesh.new()
 	qm.size = SCREEN_SIZE
 	_screen.mesh = qm
-	_screen_mat = StandardMaterial3D.new()
-	_screen_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_screen_mat.albedo_color = Color(0, 0, 0)
+	_screen_mat = ProbeFisheye.new_screen_material()   # unshaded、黑屏起步；和 HUD 小窗同一个鱼眼函数 / 强度
 	_screen.material_override = _screen_mat
 	_screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_screen.position = Vector3(0, SCREEN_Y, 0.0255)
@@ -137,8 +136,7 @@ func _process(_dt: float) -> void:
 		return
 	_powered = on
 	_shown_tex = tex
-	_screen_mat.albedo_texture = tex
-	_screen_mat.albedo_color = Color(1, 1, 1) if tex else Color(0, 0, 0)
+	ProbeFisheye.set_screen(_screen_mat, tex)
 
 
 ## t149u：像上载具一样交互。有镜子在体内 → 进内窥镜模式；没有 → 打开插入位置选择（HUD 的 endoscope_ui）。

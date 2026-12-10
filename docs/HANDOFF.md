@@ -478,6 +478,12 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **画面开销**：`_update_feed()` 每帧按 `feed_policy()` 设置探头视口：模式里 `always`（每帧）；held 时只有某台显示器 `is_watched()`（`VisibleOnScreenNotifier3D` 在主相机视野里）才 `half`（隔帧 `UPDATE_ONCE`，≈30 fps），否则 `idle`（`UPDATE_DISABLED`，屏幕停在最后一帧，没人看得到）；关机 `off`。held 时形变 / 蒙皮路线仍每帧算（≈0.75 ms，§12.2）。
 - **测试**：`v0495_endoscope_hold_monitor_check`（菜单项 / 生成 / 屏幕尺寸 / unshaded / 无灯 / 黑屏；保持：深度不变、形变在、角色移动镜子跟着、不挡其它模式、视口暂停；入口在透视左边 + 续上；取出按钮；回正；双击全屏 / 全屏拖动转向 / 延迟回正 / 退出全屏 / 小抖动不挪窗 / 单指拖窗；取出速度 0.3 m/s、关机后黑屏 / 清理；held 时取出；体外退出 = 关机；显示器交互开选择框 / 续上；自由尾段 + tail_anchor；灯型不变）。默认 + `ROUCHANG_PROBE_LIGHT=omni` 各跑一遍。v0472 / v0476 跟着新按钮布局改了。
 
+### 12.14 探头画面轻微鱼眼（t146u）
+- 只改**显示**，不改探头相机 / 脏器着色器 / 灯光：`shaders/probe_fisheye.gdshaderinc` 的 `probe_fisheye_uv(uv, k, aspect, out mask)`（桶形畸变：长边中点不动、中心放大 1 + k·L²，4:3 约 1.18 倍；角落超出画面的一小块渐暗成黑；NaN → 中心 + 黑；输出 uv 钳到 [0,1]）。
+- 两个着色器共用它：`probe_fisheye_canvas.gdshader`（canvas_item）挂在 HUD 探头 TextureRect（`endoscope_ui.gd` 的 `view`，小窗和全屏是同一个控件）；`probe_fisheye_screen.gdshader`（spatial **unshaded**，`probe_tex` + `screen_on`）是无线显示器屏幕材质（`endoscope_monitor.gd`，`ProbeFisheye.set_screen(mat, tex)`，tex == null → 黑屏）。
+- `scripts/fx/probe_fisheye.gd`：`STRENGTH`（0.10，0 = 关）、`canvas_material()`（全局一份）、`new_screen_material()`、`map_uv()`（CPU 复刻，测试用；改着色器映射时两边一起改）。
+- 测试 v0489（映射性质 + 边界 / NaN、材质挂载与共享、开关机、全屏、没有新增灯光类型）；v0495 的屏幕材质断言已改成 ShaderMaterial（unshaded + `screen_on`）。xvfb 下 GL 兼容渲染编译通过；真机 Vulkan Mobile 未验证。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。

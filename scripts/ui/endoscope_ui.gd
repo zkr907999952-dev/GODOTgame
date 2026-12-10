@@ -2,6 +2,7 @@ extends Node
 ## t117u 内窥镜 HUD：「内窥镜」入口按钮（紧挨「阴道互动」右侧）、插入位置选择框、探头画面小窗（右上，叠加位置文字）、
 ## 手机端右侧「前进 / 后退」大按钮（按住连续）、「退出内窥镜」。控件都挂在 HUD 根节点下（UI 缩放 = Window.content_scale_factor
 ## 统一生效；hud.point_over_ui 能挡住触屏落到场景）。逻辑在 scripts/interact/endoscope_mode.gd。
+const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")   # t146u 鱼眼
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
 const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
 
@@ -140,6 +141,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	view.stretch_mode = TextureRect.STRETCH_SCALE
+	view.material = ProbeFisheye.canvas_material()   # t146u：轻微鱼眼（小窗 / 全屏同一个 TextureRect）
 	view_frame.add_child(view)
 	location_label = Label.new()
 	location_label.name = "EndoscopeLocation"
