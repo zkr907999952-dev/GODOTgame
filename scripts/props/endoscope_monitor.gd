@@ -9,7 +9,7 @@ const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")   # t146u 鱼
 const KIND := "endo_monitor"
 ## t152u：整台显示器的线性缩放（**只改这一个数**）。屏幕面积 = SCREEN_LINEAR_SCALE² 倍；t152u 要屏幕面积 ×4 → 2.0。
 ## 屏幕、机身边框、厚度、底座、立杆粗细、名牌都按它放大；屏幕中心高度随之抬高，底座始终落地。
-const SCREEN_LINEAR_SCALE := 2.0
+const SCREEN_LINEAR_SCALE := 4.0   # t153u：线性 ×4（屏幕 0.56×0.42 → 2.24×1.68 m）
 const SCREEN_BASE := Vector2(0.56, 0.42)   # 缩放 1 时的屏幕（0.4.72 的尺寸；再之前的占位显示器 0.30 × 0.225）
 const SCREEN_SIZE := SCREEN_BASE * SCREEN_LINEAR_SCALE
 const CASE_PAD := 0.03 * SCREEN_LINEAR_SCALE

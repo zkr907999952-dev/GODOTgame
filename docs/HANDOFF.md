@@ -487,6 +487,12 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 ### 12.15 t152u 未完成：角色运动时内窥镜不跟随 / 突破前镜头穿模（调查记录，未改代码）
 - **跟随（最可能的根因，待验证）**：项目开着 `physics/common/physics_interpolation=true`。脏器网格按**插值后**的骨架变换渲染（`organ_rig._skel_world_xf()` 也用 `get_global_transform_interpolated()` 算腹部坐标系 `_frame`），而内窥镜路线 `gut_route.skin_indices()` / `repro_route._mesh_xfs()` 用的是**即时** `_skel.global_transform` → 角色移动时路线（管 / 尖端 / 相机 / 撑开球）比渲染出的肠子超前 速度 × 不到 1 个物理步（走路约 1–2 cm）。另外 `EndoscopeRig`（Tube / Tip）和探头 Camera3D 是在 `_process` 里摆放的，但 physics_interpolation_mode 是 INHERIT（会被插值 → 滞后 / 跳）；同类节点在别处都设了 `PHYSICS_INTERPOLATION_MODE_OFF`。建议修法：路线蒙皮用和 organ_rig 同样的 `_skel_world_xf()`（带 0.25 距离回退）；rig / tip / 相机设 `PHYSICS_INTERPOLATION_MODE_OFF`；再检查 EndoscopeMode（player 子节点，priority 0）与动画 / organ_rig.step 的先后。脏器着色器里还有和运动有关的顶点位移（`organ_contain`、`belly_follow`、`jello_offset`），路线没算这些。诊断方法：连 `RenderingServer.frame_pre_draw`，比较渲染前重新蒙皮的路线点和内窥镜本帧用的点、插值和即时变换的差（按住 move_forward / sprint、held 状态）。测试编号预留 v0500–v0509。
 - **突破前镜头穿模**：相机在 `_update` 里放在 `tip - basis.z * 0.0006`，基本就是尖端；关口蓄力时尖端还能往前蹭 `GATE_CREEP`（6 mm），停的位置是关口前 `GATE_STOP`（6 mm），再加上 near plane 和挤压球，镜头会提前看到 / 进入关口另一侧。待做：相机沿路线往回收，或者在关口打开前把相机钳在关口前（near 平面 + 管腔净空）；还要写测试：相机永远不越过还没打开的关口（肛门 / 阴道口、宫颈、回盲瓣、幽门、输卵管口）。
+### 12.16 t152u / t153u：小窗触摸、退出全屏贴顶、内窥镜模式隐藏按键、显示器 ×4
+- **小窗单击进全屏 / 拖不动的根因**（已用最小工程复现 GUI 事件顺序）：`emulate_mouse_from_touch` 默认开，真机一次手指在 GUI 上派发两次：触摸模拟的鼠标（`device = DEVICE_ID_EMULATION = -1`，**先到**）+ `ScreenTouch`；拖动时 `MouseMotion(-1)` + `ScreenDrag`；抬起时模拟鼠标抬起 + `ScreenTouch` 抬起。0.4.72 的双击判定把两次「按下」当成双击 → 单击就全屏；第二次按下重置 `_view_drag`、模拟鼠标抬起又结束拖动 → 拖不动。**修法**（`endoscope_ui._on_view_gui_input`）：鼠标事件若 `device == -1`，或距最近一次触摸 < `EMU_IGNORE_MS` 250 ms → 忽略；按指针记账 `_ptr`（鼠标 / 触摸），同一指针重复按下、另一来源在按住期间的事件都忽略。桌面真鼠标 device=32，不受影响。
+- **退出全屏**：贴屏幕顶端（y = 安全区顶 `safe.y`），水平居中。
+- **内窥镜模式隐藏的 HUD 按键**（`endoscope_ui.HIDE_IN_MODE`，只隐藏进入前可见的，退出时还原并刷新）：地图、载具、摄像机、互动、提示文字、载具进出 / 放分身 / 观察 / 载具视角切换。保留：透视、设置（菜单）、内窥镜自己的按钮。触屏层（摇杆 / 切换·控制 / 动作键）**没隐藏**：它同时处理划屏手势。
+- **内窥镜显示器**（t153u）：`endoscope_monitor.gd` 单一常量 `SCREEN_LINEAR_SCALE := 4.0`（线性 ×4）：屏幕 0.56×0.42 → **2.24×1.68 m**，机身 / 边框 / 厚度 / 底座 / 立杆 / 名牌同倍放大；屏幕中心离地 5.28 m，底座落地。
+- **测试**：v0510（触摸引擎管线 / 纯触摸 / 鼠标：单击、拖动、双击全屏、全屏拖动转探头；退出全屏位置；隐藏按键；显示器尺寸）——**结果混合、未查清**：单次轻点不进全屏全部通过；引擎管线的拖动 / 双击退出全屏、纯触摸的全屏拖动转探头、鼠标拖动 / 双击有失败，可能是测试坐标 / 时序问题，也可能是残留 bug，需要继续查。v0476、v0495、v0482 通过。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
