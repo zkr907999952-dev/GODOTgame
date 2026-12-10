@@ -188,7 +188,14 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 7. 渲染陷阱（手机和桌面不一样）
 
-> **⚠️ 不要重蹈覆辙（t140u / 0.4.71 真机确认）：手机上运行中绝不能让场景里第一次出现一种新灯光类型（尤其是第一盏 `SpotLight3D`）。**
+> **⚠️ 不要重蹈覆辙（t154u 更正，2026-12-10）：脏器（`organ.gdshader`）每个实例同时配对的灯必须保持「全向灯 ≤ 1、聚光灯 = 0」。**
+> 依据（Godot 4.7.2 源码 `scene_shader_forward_mobile.h` / `scene_forward_mobile_inc.glsl`）：Mobile 渲染器按**每个实例**配对的全向 / 聚光灯数量 `shader_count_for()` = 0 / 1 / 多 选特化管线；「多」= 循环上限 8 的常量循环，自定义 `light()` 会被内联多份，是最大的变体。
+> 0.4.72 实测（v0520 修复前）：**房间**里脏器配对 CeilingLamp + Lamp + BellyLight = 3 盏全向灯（脏器网格带第 1 层、玩家又给它加了 CHAR_LIGHT_LAYER，而房间灯 cull_mask 全层）→「多全向灯」变体；**城市**只有 BellyLight（≤ 1）。真机：城市正常、进房间脏器消失、回城市又出现 = 房间那份大变体驱动编不过。0.4.70「进内窥镜消失」= 房间里再加第一盏聚光灯（又一份更大的变体）；0.4.71 改全向探头灯后仍是已编好的「多全向」变体，所以看起来修好了；0.4.72 黏膜改写后，房间的「多全向」变体本身也编不过了。**之前把根因单独归到「运行时第一次出现 SpotLight3D」不准确**——聚光灯只是触发变体切换的一种方式；真正的规则是不要让脏器进更大的灯光变体。
+> **现在的做法（t154u）**：脏器网格 `layers = ORGAN_LIGHT_LAYER`（1<<19）只这一层（`player_controller._apply_fp_mesh_visibility` 不再给它加 CHAR_LIGHT_LAYER）；房间全向灯（`lighting_rig._omni`，`NON_ORGAN_LIGHT_MASK`）、枪口闪光、喷气尾焰的 `light_cull_mask` 排除这一层；BellyLight 不亮（能量 0）或探头灯亮着时 `visible = false`。平行光不受影响（directional 数用运行时计数，不是常量循环）。测试 `v0520_indoor_organ_lights_check`：两张地图 × 四种透视 × 往返切换——脏器在树里 / 跟着角色 / 只在脏器层 / 配对全向灯 ≤ 1 / 无聚光灯。**加新灯时**：不照脏器的灯一律排除 1<<19；要照脏器就保证同时只有一盏。另：用户问的「模型没跟过来」也查了——切图后脏器节点在树里、可见、包围盒中心在角色 1.5 m 内（v0520），不是原因。镜子 `MIRROR_LAYER` 与 `ORGAN_LIGHT_LAYER` 同为 1<<19，镜中相机因此不画脏器（只影响镜子里透视窗口内的脏器，已知限制）。
+> **置信度**：中高——室内 / 室外配对灯数差异是实测的，变体机制来自引擎源码，能同时解释 0.4.70 / 0.4.71 / 0.4.72 三次现象；但驱动编译失败本身本机复现不了，待真机确认。若 0.4.73 进房间脏器仍消失：要 `adb logcat | grep -i -E "godot|vulkan|pipeline|shader"`（找 pipeline 创建失败 / VK_ERROR）和机型 / GPU。
+>
+> 以下是 t140u 时的旧表述（保留作历史；「第一盏聚光灯」只是上面规则的一个特例）：
+> **⚠️（旧）手机上运行中绝不能让场景里第一次出现一种新灯光类型（尤其是第一盏 `SpotLight3D`）。**
 > Mobile 渲染器按灯光类型 / 数量特化管线：场景里原来只有平行光 + 全向灯时，聚光灯分支从没编译过；一旦运行中加入第一盏聚光灯（0.4.70 的内窥镜探头灯），
 > 所有被它照到的材质都要现编新管线。脏器着色器（`organ.gdshader`，0.4.70 加了小肠黏膜后变大）在真机驱动上编不过 → **脏器整个不画**。
 > **表现**：进内窥镜前一切正常；进入后透视开时皮肤看起来完全不透明（后面没有脏器）、切「内脏显示」什么都没有、探头小窗里看到的是房间（相机在体内但没有肠壁）。桌面 / lavapipe / GL 兼容全都复现不了。
@@ -446,7 +453,8 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **本机跑 Vulkan Mobile**：Debian 的 `mesa-vulkan-drivers` deb 解到用户目录（`dpkg -x`），改 `lvp_icd.json` 的 `library_path`，`VK_ICD_FILENAMES=…/lvp_icd.json xvfb-run -a godot --rendering-method mobile --rendering-driver vulkan …`（lavapipe，慢，一轮约 3 分钟；FP16 光照 NaN 复现不了）。
 - **测试**：`v0479_endoscope_organs_visible_check`（headless：可见性 / uniform 有限 / 形变有限且 ≤ 8 cm，三条路线 × 深度 × 视角 + 宫腔推到底 + 退出后；有显示设备时再渲染对比透视开 / 关：`xvfb-run -a godot --rendering-driver opengl3 --fixed-fps 60 --path . -s res://scripts/tests/v0479_endoscope_organs_visible_check.gd`）。
 
-### 12.11 真机进内窥镜后脏器整体消失（t140u，0.4.70）—— 根因已确认（0.4.71 真机验证），见 §7 顶部「不要重蹈覆辙」
+### 12.11 真机进内窥镜后脏器整体消失（t140u，0.4.70）—— t154u 更正：根因是脏器进了更大的灯光特化变体（房间已有 3 盏全向灯 + 聚光灯），不只是「第一盏聚光灯」，见 §7 顶部
+- **t154u 更正**：下面「确认」一条是当时的结论，后来真机出现「城市正常、房间消失」（0.4.72），证明聚光灯只是触发条件之一；现行规则与修法见 §7 顶部（脏器配对全向灯 ≤ 1、聚光灯 = 0，v0520）。
 - **确认**：0.4.71 真机上探头灯改全向灯后脏器正常显示，证实根因就是「运行中第一次出现 SpotLight3D → Mobile 现编脏器聚光灯管线失败」。下面「头号嫌疑」一条即根因。
 - **现象**（用户真机截图）：进内窥镜前内脏正常；进入后透视开时皮肤完全不透明、内脏不显示，切「内脏显示」什么都没有；探头小窗（乙状结肠 16 cm）里是房间。图中第二个角色是镜子倒影（不是分身）。本机（GL 兼容 + Vulkan Mobile/lavapipe，站立 / 三条路线 / 强制 mobile 分支）**都复现不了**，渲染与 0.4.69 一致。
 - **已排除**（有证据）：形变 NaN / 位移失控（CPU 复刻 + uniform 有限性）、弯曲计算、透视 / 显示内脏状态、网格 visible / layers、探头相机 cull_mask、探头 SubViewport、镜子相机（共享 World3D，cull_mask 不含脏器层之外的东西）、`OS.has_feature("mobile")` 的各分支（强制为 true 渲染结果不变）、着色器编译（GL / lavapipe）。
