@@ -484,6 +484,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `scripts/fx/probe_fisheye.gd`：`STRENGTH`（0.10，0 = 关）、`canvas_material()`（全局一份）、`new_screen_material()`、`map_uv()`（CPU 复刻，测试用；改着色器映射时两边一起改）。
 - 测试 v0489（映射性质 + 边界 / NaN、材质挂载与共享、开关机、全屏、没有新增灯光类型）；v0495 的屏幕材质断言已改成 ShaderMaterial（unshaded + `screen_on`）。xvfb 下 GL 兼容渲染编译通过；真机 Vulkan Mobile 未验证。
 
+### 12.15 t152u 未完成：角色运动时内窥镜不跟随 / 突破前镜头穿模（调查记录，未改代码）
+- **跟随（最可能的根因，待验证）**：项目开着 `physics/common/physics_interpolation=true`。脏器网格按**插值后**的骨架变换渲染（`organ_rig._skel_world_xf()` 也用 `get_global_transform_interpolated()` 算腹部坐标系 `_frame`），而内窥镜路线 `gut_route.skin_indices()` / `repro_route._mesh_xfs()` 用的是**即时** `_skel.global_transform` → 角色移动时路线（管 / 尖端 / 相机 / 撑开球）比渲染出的肠子超前 速度 × 不到 1 个物理步（走路约 1–2 cm）。另外 `EndoscopeRig`（Tube / Tip）和探头 Camera3D 是在 `_process` 里摆放的，但 physics_interpolation_mode 是 INHERIT（会被插值 → 滞后 / 跳）；同类节点在别处都设了 `PHYSICS_INTERPOLATION_MODE_OFF`。建议修法：路线蒙皮用和 organ_rig 同样的 `_skel_world_xf()`（带 0.25 距离回退）；rig / tip / 相机设 `PHYSICS_INTERPOLATION_MODE_OFF`；再检查 EndoscopeMode（player 子节点，priority 0）与动画 / organ_rig.step 的先后。脏器着色器里还有和运动有关的顶点位移（`organ_contain`、`belly_follow`、`jello_offset`），路线没算这些。诊断方法：连 `RenderingServer.frame_pre_draw`，比较渲染前重新蒙皮的路线点和内窥镜本帧用的点、插值和即时变换的差（按住 move_forward / sprint、held 状态）。测试编号预留 v0500–v0509。
+- **突破前镜头穿模**：相机在 `_update` 里放在 `tip - basis.z * 0.0006`，基本就是尖端；关口蓄力时尖端还能往前蹭 `GATE_CREEP`（6 mm），停的位置是关口前 `GATE_STOP`（6 mm），再加上 near plane 和挤压球，镜头会提前看到 / 进入关口另一侧。待做：相机沿路线往回收，或者在关口打开前把相机钳在关口前（near 平面 + 管腔净空）；还要写测试：相机永远不越过还没打开的关口（肛门 / 阴道口、宫颈、回盲瓣、幽门、输卵管口）。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
