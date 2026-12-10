@@ -59,6 +59,8 @@ const GATE_BACK_K := 0.45        # 往回退过关口的阻力倍率（更容易
 const GATE_CREEP := 0.006        # 蓄力时尖端最多再往前蹭多少（米）
 const GATE_HOLD_REF := 0.08     # t144u：按住蓄力的参考速度（GATE_PUSH / 0.08 ≈ 1.5 秒按住突破，不随推进速度变慢而变久）
 const GATE_DECAY := 0.25         # 不推时蓄力每秒衰减
+const CAM_BACK := 0.002          # t158u：探头相机沿路线退到先端部后面多远（先端部本体在镜头后面，相机不贴着尖端）
+const CAM_GATE_CLEAR := 0.012    # t158u：关口还没突破时，相机离关口至少这么远（关口前 GATE_STOP 6 mm + 蓄力蹭进 6 mm 时尖端本身就贴着关口）
 const GATE_LURCH := 0.025        # 突破后冲过关口多远（米）
 const BURST_SPEED := 1.2         # 突破冲刺速度（米 / 秒）
 const POP_TIME := 0.35           # 突破时关口扩张（挤压球放大）持续秒数
@@ -200,6 +202,7 @@ var tail_anchor: Node3D = null
 
 func setup(p: Node) -> void:
 	player = p
+	process_priority = 5   # t158u：在动画 / 骨架 / organ_rig.step（priority 0）之后摆放探头，路线用本帧最新的蒙皮点
 	add_to_group("endoscope_mode")
 	set_process(true)
 
@@ -581,6 +584,21 @@ func tip_world_straight() -> Vector3:
 	return path.position_at(depth) if path else Vector3.ZERO
 
 
+## t158u：探头相机的路线弧长：尖端后面 CAM_BACK；尖端还没越过的关口（任何还没突破的关口，含慢慢接近时）再钳到关口前 CAM_GATE_CLEAR，
+## 相机永远不会在关口打开之前越到关口另一侧（视野 100° + near 2 mm，贴着关口时会提前看到 / 穿进关口后面）。
+func camera_s() -> float:
+	if path == null:
+		return depth
+	var s := maxf(depth - CAM_BACK, 0.0)
+	# 尖端还没越过关口 + 突破后冲过 GATE_LURCH 的这一段：相机上限 = 关口前 CAM_GATE_CLEAR，之后随尖端连续放开（斜率 1.4 刚好在 LURCH 末端追上 depth − CAM_BACK）
+	var k := 1.0 + (CAM_GATE_CLEAR - CAM_BACK) / GATE_LURCH
+	for g in path.gates:
+		var g_s := float(g["s"])
+		if depth < g_s + GATE_LURCH:
+			s = minf(s, g_s - CAM_GATE_CLEAR + k * maxf(depth - g_s, 0.0))
+	return maxf(s, 0.0)
+
+
 ## 当前顶着的关口名（没有 = ""）。
 func gate_label() -> String:
 	if path == null or gate_cur < 0 or gate_cur >= path.gates.size():
@@ -719,6 +737,9 @@ func _update(delta: float) -> void:
 	var basis := _view_basis()
 	_tip.global_transform = Transform3D(basis, tip)
 	var cam_p := tip - basis.z * 0.0006
+	var cs := camera_s()
+	if absf(cs - depth) > 1e-6:
+		cam_p += path.position_at(cs) - path.position_at(depth)
 	var cam_b := basis
 	if shake_t > 0.0:
 		var k := shake_t / SHAKE_TIME
@@ -1508,6 +1529,7 @@ func _ensure_rig() -> void:
 	_rig = Node3D.new()
 	_rig.name = "EndoscopeRig"
 	_rig.top_level = true
+	_rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u：每帧 _process 里按插值后的路线摆放，不再被二次插值（滞后 / 抖）
 	add_child(_rig)
 	# 插入管
 	_tube = MeshInstance3D.new()
@@ -1576,6 +1598,7 @@ func _ensure_rig() -> void:
 	add_child(_viewport)
 	_cam = Camera3D.new()
 	_cam.name = "ProbeCamera"
+	_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u
 	_cam.fov = 100.0
 	_cam.near = 0.002
 	_cam.far = 3.0
