@@ -148,6 +148,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
   | `tools/gb38_cecum_ileocecal.py` | 盲肠重做 + 回盲部（回肠末端与大肠共用一圈顶点）+ 阑尾，就地后处理当前包与路线（t112u） | **在用；gb26/32/36 重跑后要重新跑，再跑 gb37** |
   | `shaders/gut_mucosa.gdshaderinc` | 小肠腔内黏膜（t128u）：皱襞 / 绒毛 / 粉橙湿润，被 `organ.gdshader` 引入，见第 7 节第 14 条 | 改外观就改它顶部的默认值 |
   | `tools/gb37_smooth_seams.py` | 平滑管子 UV 缝 / 大肠接口的分裂法线（t111u） | **每次重建网格后必跑** |
+  | `tools/gb44_cervix_rezip.py` | 宫颈口拉链重做（外壁 + 宫腔内膜绕序 / 塌缩环 / 内膜整体翻面，t144u，见 §12.12） | **重跑 `build_uterus_cavity.py` 后必跑**；`--check` 只报告 |
   | `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
   | `tools/gb27_si_layout.py` | 0.4.53 格点排布（已被取代，印刷电路板式，用户否决） | **过时** |
   | `tools/bake_organs.py`（Blender） | 网页脏器摆进腹腔的最初烘焙 | 极少再跑 |
@@ -458,6 +459,9 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **肛门撑开过度**：肛门环单独用 `ANUS_HEAD_R` 6.5 mm / `ANUS_SHAFT_R` 5.5 mm（原来 HEAD_CLEAR 9 / SHAFT_CLEAR 7 → 开口直径 18 mm）。直肠内仍由 scope_tube（SHAFT_CLEAR）撑开。v0478 / v0486 检查：1 cm 外已 ≥ ANUS_SHAFT_R；插入时开口 ≤ ANUS_HEAD_R + 0.5 mm 且 ≥ 先端部 + 1 mm。
 
 - **入口缓慢逐渐张开**（t144u）：`_entry_ball(ball_c, d, R, fo)` 取代 `_pre_dilate_ball`。t139u 的虚拟球心在入口**外侧**（0.004 − √(R²−r²)），入口平面以外的截面比「入口 4 mm 处」还大：看似闭合时肛门口其实已张开约 6 mm，一进入 DILATE_PRE_FAR 就是一跳。现在体外阶段球心固定在入口内侧 `ENTRY_S0`（2 mm）、半径 = R × fo，任何截面 ≤ 开口半径；体外阶段不加杆（阴道杆 ≤ 球）。fo = `_step_open(d)`：目标 `_open_target(d)`（d ≥ 0 为 1，否则 smoothstep(−`DILATE_PRE_FAR` 5 cm, −1 cm)）按时间平滑跟随——张开每秒最多 1/`DILATE_OPEN_TIME`（1.6 s）、闭合 1/`DILATE_CLOSE_TIME`（1.2 s），输出再过 smoothstep；`set_depth_now` 直接跳到目标，`enter` 从 0 开始。**入口等待**：`_entry_wait_stop()`——肛门 / 阴道插入时开口 < `DILATE_GATE_F`（0.97）则实际深度卡在入口前 1 cm，目标深度保留（最多领先 10 cm），张开后以 MOVE_SPEED 继续。口腔插入从肛门穿出按距离（不做时间平滑、不等待），杆只在穿出后加。`open_fraction()` 给测试 / UI。测试 v0487（每帧开口增量 ≤ dt / 1.6 s、单调、没张开前不越过入口前 1 cm、最终能进、肛门开口半径每帧增量有上限、退出时同样缓慢闭合）。
+
+- **宫颈「破损」根因 + 修复**（t144u，`tools/gb44_cervix_rezip.py`）：问题在 `tools/build_uterus_cavity.py` 的宫颈口拉链，不是着色器。① 子宫外壁 `Object_6`：88 顶点的宫颈口和阴道 12 顶点的环按**角度排序**拼接，整条拉链只用**一个总分**决定朝向 → 100 个袖口三角形里 94 个绕序和相邻子宫面相反（宫颈口 6 mm 内 104 条绕序不一致边 + 1 条非流形边）。organ.gdshader 是 cull_disabled，背面 ×0.55 压暗、引擎再翻法线 → 宫颈一片片发黑、光照反了 =「破损」。② 宫腔内膜 `UterusCavity`：向内收缩把宫颈口压成几个 1–2 mm 的小环（4 / 4 / 13 / 1 个顶点），拉链接到了不在边界上的 15 个顶点 → 有洞 + 交叉三角形；而且**整张内膜绕序与 Godot 正面约定相反**（6764 / 6848 面右手叉积和法线同向；其它所有脏器都是相反，见 §7.8）——从宫腔里看全是背面。**修法**（gb44，就地改 `organs_mesh.bin`，meta 写 `uterus_cavity.cervix_rezip = "gb44"`）：环 = `Object_6` 最后 12 个顶点（阴道环的拷贝），两层都按位置找到环；删掉旧拉链三角形；内膜再删 s ∈ (−6, 3) mm、半径 < 3 mm 的塌缩面（`CAV_CUT_R` 依次试到只剩一个宫颈口环，当前 3 mm、删 222 面）；口环方向取自网格自身的有向边，环按角度 + 同向对齐，按归一化弧长逐步推进拼接，再做一遍朝向传播；内膜大多数面与法线同向时整体翻转；环顶点法线由袖口面重算（切线只改这些顶点）。结果：两层宫颈口 15 mm 内绕序不一致 0、非流形 0、退化 0，边界只剩接阴道的 12 条且与阴道边界顶点重合。`python3 tools/gb44_cervix_rezip.py --check` 只报告。**重建顺序**：任何重跑 `build_uterus_cavity.py` 之后都要再跑 gb44（它会重新生成拉链）。宫腔内膜远离宫颈的子宫角袖口还有 42 条绕序不一致 + 2 条非流形边（旧问题，没动）。测试 v0488（两层拓扑 + 接缝 + 朝向 + 法线；旧包上 10 条 FAIL）。
+- **测试帧率**（t144u）：headless 不开垂直同步，空闲机器能跑 ~150 fps、忙时 ~40 fps；按帧数等待的内窥镜测试（v0472 / v0473 / v0474 / v0478 / v0485 / v0487 / v0495）开头设 `Engine.max_fps = 60`，v0487 的每帧增量按真实 delta 归一。之前「换个时间跑就失败」是这个原因，不是回归。
 
 ### 12.13 保持 / 取出 / 无线「内窥镜显示器」/ 入口常驻 / 自回正 / 全屏（t147u–t150u）
 - **状态**：`active`（内窥镜模式，接管 HUD / 输入）、`held`（**已插入但不在模式里**：形变、插入管、张嘴、画面都照常每帧 `_update`，角色可以移动 / 进手术 / 上载具，镜子沿蒙皮路线跟着身体）、`extracting`（取出中）。`is_inserted()` = (active or held) 且有路径；`is_powered()` 同义（显示器据此亮 / 黑）。

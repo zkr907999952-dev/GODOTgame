@@ -16,6 +16,7 @@ var tube_r := 0.0039
 
 
 func _initialize() -> void:
+	Engine.max_fps = 60   # 按帧数等待的步骤与机器快慢无关（headless 不开垂直同步，空闲机器能跑到 150 fps）
 	call_deferred("_run")
 
 
