@@ -7893,7 +7893,29 @@ func _push_uniforms() -> void:
 	if _light:
 		_light.global_position = _frame.origin - b.z * 0.04
 		_light.light_energy = (0.05 + xr * 0.06) * 8.0 if (show_organs and xr > 0.08) else 0.0
+		# t154u：能量为 0 时也会和脏器配对、占一个全向灯名额 → 不亮就隐藏。
+		# 内窥镜探头灯亮着时（同样只照脏器层）也让出名额，保证脏器同时最多配对 1 盏全向灯。
+		_light.visible = _light.light_energy > 0.0 and not _probe_lamp_on()
 
+
+
+## t154u：本角色的内窥镜探头灯是否亮着（探头灯只照 ORGAN_LIGHT_LAYER）。向上找带 get_endoscope 的宿主，结果缓存。
+var _endo_host: Node = null
+func _probe_lamp_on() -> bool:
+	if _endo_host == null or not is_instance_valid(_endo_host):
+		_endo_host = null
+		var n: Node = get_parent()
+		while n != null and _endo_host == null:
+			if n.has_method("get_endoscope"):
+				_endo_host = n
+			n = n.get_parent()
+		if _endo_host == null:
+			return false
+	var em: Node = _endo_host.call("get_endoscope")
+	if em == null or not em.has_method("probe_light"):
+		return false
+	var pl: Light3D = em.call("probe_light")
+	return pl != null and is_instance_valid(pl) and pl.is_visible_in_tree() and pl.light_energy > 0.0
 
 
 # ------------------------------------------------------------------ build
@@ -8407,7 +8429,9 @@ func _build_organs() -> bool:
 		mi.material_override = mat
 		mi.skin = skin_full if (str(matname) + " " + str(mname)).to_lower().find("stomach") >= 0 or (str(matname) + " " + str(mname)).to_lower().find("esophag") >= 0 else skin
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 1 | ORGAN_LIGHT_LAYER
+		# t154u：只放在 ORGAN_LIGHT_LAYER（不再带第 1 层）。房间吸顶灯 / 台灯等全向灯的 cull_mask 排除这一层，
+		# 脏器每个实例配对的全向灯 ≤ 1（只剩 BellyLight / 手机探头灯）→ Mobile 不会切到「多灯」特化管线（见 HANDOFF §7 顶部）。
+		mi.layers = ORGAN_LIGHT_LAYER
 		mi.extra_cull_margin = 0.5
 		mi.set_meta("organ_group", "gut" if is_gut else "pelvis")
 		mi.set_meta("organ_material", matname)

@@ -791,6 +791,7 @@ func _build_flash() -> void:
 	flash_light.light_energy = 6.0
 	flash_light.omni_range = 5.2
 	flash_light.shadow_enabled = false
+	flash_light.light_cull_mask = 0xFFFFFFFF & ~(1 << 19)  # t154u：不照脏器层（见 lighting_rig.ORGAN_LIGHT_LAYER）
 	flash_light.visible = false
 	view.add_child(flash_light)
 
