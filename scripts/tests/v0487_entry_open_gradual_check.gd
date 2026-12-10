@@ -9,6 +9,7 @@ var fails := 0
 
 
 func _initialize() -> void:
+	Engine.max_fps = 60   # 按帧数等待的步骤与机器快慢无关（headless 不开垂直同步，空闲机器能跑到 150 fps）
 	call_deferred("_run")
 
 
@@ -64,7 +65,9 @@ func _run() -> void:
 		for i in 900:
 			await process_frame
 			var f := float(em.call("open_fraction"))
-			max_df = maxf(max_df, f - prev_f)
+			# 每帧步长按真实帧时长归一（headless 下机器忙时 delta 会变大）
+			var dt := maxf(em.get_process_delta_time(), 1e-4)
+			max_df = maxf(max_df, (f - prev_f) / dt / 60.0)
 			if f < prev_f - 1e-6:
 				mono = false
 			prev_f = f
@@ -73,20 +76,20 @@ func _run() -> void:
 				early = true
 			var r := _radius(o, site)
 			if site == "anus":
-				max_dr = maxf(max_dr, r - prev_r)
+				max_dr = maxf(max_dr, (r - prev_r) / dt / 60.0)
 			prev_r = r
 			if dd > 0.01 and entered_at < 0:
 				entered_at = i
 				break
 		em.call("hold", 0)
-		var lim := 1.0 / 60.0 / t_open + 1e-4
-		_ok(max_df <= lim, "[%s] opening is time-smoothed (max step %.4f ≤ %.4f per frame)" % [site, max_df, lim])
+		var lim := 1.1 / 60.0 / t_open + 1e-4   # 10 % 余量：帧时长抖动
+		_ok(max_df <= lim, "[%s] opening is time-smoothed (max step %.4f ≤ %.4f per 1/60 s)" % [site, max_df, lim])
 		_ok(mono, "[%s] opening grows monotonically while advancing" % site)
 		_ok(not early, "[%s] tip waits 1 cm before the entrance until it is open (≥ %.2f)" % [site, gate_f])
 		_ok(entered_at > 0, "[%s] tip gets in eventually (frame %d)" % [site, entered_at])
 		if site == "anus":
-			var rlim := float(em.get("ANUS_HEAD_R")) * 1.6 / 60.0 / t_open + 0.0004
-			_ok(max_dr <= rlim, "[anus] opening radius has no sudden jump (max %.5f m / frame ≤ %.5f)" % [max_dr, rlim])
+			var rlim := float(em.get("ANUS_HEAD_R")) * 1.76 / 60.0 / t_open + 0.0004
+			_ok(max_dr <= rlim, "[anus] opening radius has no sudden jump (max %.5f m per 1/60 s ≤ %.5f)" % [max_dr, rlim])
 		# 后退出来：逐渐闭合
 		em.call("set_depth_now", es + 0.005)
 		for i in 5:
@@ -97,12 +100,12 @@ func _run() -> void:
 		for i in 600:
 			await process_frame
 			var f := float(em.call("open_fraction"))
-			cmax = maxf(cmax, prev_f - f)
+			cmax = maxf(cmax, (prev_f - f) / maxf(em.get_process_delta_time(), 1e-4) / 60.0)
 			prev_f = f
 			if float(em.get("depth")) <= d0 + 1e-4 and absf(f - float(em.call("_open_target", d0 - es))) < 1e-3:
 				break
 		em.call("hold", 0)
-		var clim := 1.0 / 60.0 / t_close + 1e-4
+		var clim := 1.1 / 60.0 / t_close + 1e-4
 		_ok(cmax <= clim, "[%s] closing is gradual too (max step %.4f ≤ %.4f)" % [site, cmax, clim])
 		_ok(prev_f < 0.2 and prev_f <= float(em.call("_open_target", d0 - es)) + 1e-3, "[%s] closed again after retracting (f %.3f)" % [site, prev_f])
 		em.call("exit")

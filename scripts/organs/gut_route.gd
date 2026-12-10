@@ -191,11 +191,11 @@ func _skin_points() -> PackedVector3Array:
 	var mi: MeshInstance3D = _src.get("esophagus", _src.get("colon", null))
 	if mi == null or _skel == null or mi.skin == null:
 		for i in P.size():
-			out[i] = P[i] if mi == null else mi.global_transform * P[i]
+			out[i] = P[i] if mi == null else interp_xf(mi) * P[i]
 		return out
 	var skin: Skin = mi.skin
 	var nb := _skel.get_bone_count()
-	var skel_xf := _skel.global_transform
+	var skel_xf := interp_xf(_skel)
 	var xfs: Array = []
 	xfs.resize(skin.get_bind_count())
 	for bi in skin.get_bind_count():
@@ -221,6 +221,15 @@ func _skin_points() -> PackedVector3Array:
 
 ## t117u 内窥镜：只对给定节点下标做蒙皮（世界坐标），算法同 _skin_points()。内窥镜路径只需要大肠的一个子集，
 ## 不必每帧蒙皮整条 1000+ 节点的路线。
+
+## t158u：和 organ_rig._skel_world_xf() 同一套——脏器按物理插值后的骨架变换渲染，路线蒙皮也要用它（否则角色移动时内窥镜比肠子超前约 1 个物理步）；
+## 真机上插值值偶发停在旧位置，离即时变换过远（> 0.5 m）时回退即时值。
+static func interp_xf(n: Node3D) -> Transform3D:
+	var live := n.global_transform
+	var itp := n.get_global_transform_interpolated()
+	return live if itp.origin.distance_squared_to(live.origin) > 0.25 else itp
+
+
 func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	out.resize(idx.size())
@@ -228,11 +237,11 @@ func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 	if mi == null or _skel == null or mi.skin == null:
 		for k in idx.size():
 			var i := idx[k]
-			out[k] = P[i] if mi == null else mi.global_transform * P[i]
+			out[k] = P[i] if mi == null else interp_xf(mi) * P[i]
 		return out
 	var skin: Skin = mi.skin
 	var nb := _skel.get_bone_count()
-	var skel_xf := _skel.global_transform
+	var skel_xf := interp_xf(_skel)
 	var xfs: Array = []
 	xfs.resize(skin.get_bind_count())
 	for bi in skin.get_bind_count():

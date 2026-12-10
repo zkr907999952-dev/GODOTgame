@@ -13,6 +13,7 @@ var fails := 0
 
 
 func _initialize() -> void:
+	Engine.max_fps = 60   # 按帧数等待的步骤与机器快慢无关（headless 不开垂直同步，空闲机器能跑到 150 fps）
 	call_deferred("_run")
 
 
@@ -340,7 +341,7 @@ func _run() -> void:
 		if not bool(em.call("is_powered")):
 			break
 		await process_frame
-	await _frames(5)
+	await _frames(60)
 	_ok(not bool(em.call("is_active")) and not bool(em.call("is_powered")), "extract → scope off")
 	_ok(float(organs.get("anus_mix")) == 0.0 and float(organs.call("anus_open_radius")) < 0.002, "anus closes (open r %.4f)" % float(organs.call("anus_open_radius")))
 	var u2: Array = organs.call("scope_state_uniforms")

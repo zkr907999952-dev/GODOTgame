@@ -128,7 +128,7 @@ func _mesh_xfs(mi: MeshInstance3D) -> Array:
 	if not c.is_empty() and int(c[0]) == f:
 		return c
 	var xfs: Array = []
-	var skel_xf := _skel.global_transform
+	var skel_xf := GutRoute.interp_xf(_skel)
 	if mi.skin:
 		var skin: Skin = mi.skin
 		var nb := _skel.get_bone_count()
@@ -140,7 +140,7 @@ func _mesh_xfs(mi: MeshInstance3D) -> Array:
 			xfs[bi] = skel_xf * _skel.get_bone_global_pose(bone_i) * skin.get_bind_pose(bi) if bone_i >= 0 and bone_i < nb else skel_xf
 	var extra := Transform3D.IDENTITY
 	if mi.get_parent() == _skel:
-		extra = mi.global_transform * skel_xf.affine_inverse()
+		extra = GutRoute.interp_xf(mi) * skel_xf.affine_inverse()
 	c = [f, xfs, extra]
 	_xfs_cache[key] = c
 	return c
@@ -161,7 +161,7 @@ func _skin(idx: PackedInt32Array) -> PackedVector3Array:
 		var i := idx[k]
 		var mi: MeshInstance3D = _mis.get(MESH[i], null)
 		if mi == null:
-			out[k] = _skel.global_transform * P[i]
+			out[k] = GutRoute.interp_xf(_skel) * P[i]
 			continue
 		var c := _mesh_xfs(mi)
 		var xfs: Array = c[1]
@@ -174,7 +174,7 @@ func _skin(idx: PackedInt32Array) -> PackedVector3Array:
 				continue
 			acc += ((xfs[b] as Transform3D) * P[i]) * w
 			ws += w
-		var p := acc / ws if ws > 1e-6 else mi.global_transform * P[i]
+		var p := acc / ws if ws > 1e-6 else GutRoute.interp_xf(mi) * P[i]
 		p = (c[2] as Transform3D) * p
 		if K[i] == "vagina":
 			# 阴道着色器链里的宫底顶起 / 脱垂（CPU 镜像），宫体本身走实例变换已在 extra 里

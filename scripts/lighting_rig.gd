@@ -17,6 +17,11 @@ const ROOM_BG := Color("#1a1614")
 const CITY_BG := Color("#7eafd0")
 ## 只照角色（player 把所有身体网格加到这一层），用于第一人称补光，不会在墙上打出光斑。
 const CHAR_LIGHT_LAYER := 1 << 17
+## t154u：脏器渲染层（= organ_rig.ORGAN_LIGHT_LAYER）。房间 / 道具全向灯都不照这一层：
+## Mobile 渲染器按「每个实例配对的全向灯数 0 / 1 / 多」特化管线，室内两盏全向灯让脏器进了「多灯」管线
+## （循环上限 8、自定义 light() 被内联多份，最大的变体）→ 真机驱动编不过 → 室内脏器整个不画（室外只有 BellyLight，正常）。
+const ORGAN_LIGHT_LAYER := 1 << 19
+const NON_ORGAN_LIGHT_MASK := 0xFFFFFFFF & ~ORGAN_LIGHT_LAYER
 const KEY_BIAS := 0.02
 const KEY_NORMAL_BIAS := 0.6
 const KEY_BIAS_MOBILE := 0.03
@@ -129,6 +134,7 @@ func _omni(nm: String, pos: Vector3, color: Color, energy: float, rng: float) ->
 	l.light_energy = energy
 	l.omni_range = rng
 	l.omni_attenuation = 1.4
+	l.light_cull_mask = NON_ORGAN_LIGHT_MASK
 	l.light_specular = 0.15  # 墙面是光滑材质，高光太强会出现亮斑
 	l.shadow_enabled = false
 	return l

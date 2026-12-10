@@ -2008,6 +2008,8 @@ func _apply_fp_mesh_visibility() -> void:
 		mesh_i.visible = true
 		if _fp_should_hide_mesh(mesh_i):
 			mesh_i.layers = FP_HEAD_LAYER
+		elif (mesh_i.layers & (1 << 19)) != 0:
+			pass  # t154u：脏器（ORGAN_LIGHT_LAYER）只留在脏器层，不加补光层 → 每个脏器实例配对的全向灯 ≤ 1（HANDOFF §7 顶部）
 		else:
 			mesh_i.layers |= CHAR_LIGHT_LAYER
 	if first_person:

@@ -14,6 +14,7 @@ var vs: Node
 
 
 func _initialize() -> void:
+	Engine.max_fps = 60   # 按帧数等待的步骤与机器快慢无关（headless 不开垂直同步，空闲机器能跑到 150 fps）
 	call_deferred("_run")
 
 
@@ -98,10 +99,11 @@ func _monitor_spawn_checks() -> void:
 	var scr := mon.get_node("Screen") as MeshInstance3D
 	var qm := scr.mesh as QuadMesh
 	_ok(qm.size.x >= 0.5 and qm.size.y >= 0.37, "screen bigger than the old 0.30 × 0.225 placeholder (%s)" % str(qm.size))
-	var sm := scr.material_override as StandardMaterial3D
-	_ok(sm != null and sm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "screen material unshaded (mobile-safe)")
+	# t146u：屏幕换成 unshaded 鱼眼 ShaderMaterial（scripts/fx/probe_fisheye.gd）
+	var sm := scr.material_override as ShaderMaterial
+	_ok(sm != null and sm.shader != null and sm.shader.code.contains("unshaded"), "screen material unshaded (mobile-safe)")
 	_ok(mon.find_children("*", "Light3D", true, false).is_empty(), "monitor adds no lights")
-	_ok(not bool(mon.call("is_powered")) and mon.call("screen_texture") == null and sm.albedo_color.v < 0.01, "screen black while scope off")
+	_ok(not bool(mon.call("is_powered")) and mon.call("screen_texture") == null and not bool(sm.get_shader_parameter("screen_on")), "screen black while scope off")
 	_ok(float(vs.call("enter_radius", mon)) > 0.5, "monitor has an interaction radius")
 	var rig: Node = em.get("_rig")
 	if rig:
@@ -245,7 +247,7 @@ func _extract_checks() -> void:
 	_ok(not bool(em.call("is_active")) and not bool(em.call("is_inserted")) and not bool(em.call("is_powered")), "extraction finished → scope off and out of mode")
 	_ok(not _scope_on(), "deformation cleared")
 	_ok(not bool((em.get("_rig") as Node3D).visible), "tube hidden")
-	_ok(mon.call("screen_texture") == null and ((mon.get_node("Screen") as MeshInstance3D).material_override as StandardMaterial3D).albedo_color.v < 0.01, "monitor screen black")
+	_ok(mon.call("screen_texture") == null and not bool(((mon.get_node("Screen") as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("screen_on")), "monitor screen black")
 	_ok((em.get("_viewport") as SubViewport).render_target_update_mode == SubViewport.UPDATE_DISABLED, "probe viewport stopped")
 	# 保持中也能取出
 	_ok(bool(em.call("enter", "anus")), "re-enter")

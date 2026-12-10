@@ -2,6 +2,7 @@ extends Node
 ## t117u 内窥镜 HUD：「内窥镜」入口按钮（紧挨「阴道互动」右侧）、插入位置选择框、探头画面小窗（右上，叠加位置文字）、
 ## 手机端右侧「前进 / 后退」大按钮（按住连续）、「退出内窥镜」。控件都挂在 HUD 根节点下（UI 缩放 = Window.content_scale_factor
 ## 统一生效；hud.point_over_ui 能挡住触屏落到场景）。逻辑在 scripts/interact/endoscope_mode.gd。
+const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")   # t146u 鱼眼
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
 const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
 
@@ -46,6 +47,13 @@ var _tap_last_pos := Vector2(-1e6, -1e6)
 var _press_pos := Vector2.ZERO
 var _moved := false
 var _full_rot := false
+## t152u：真机一次手指点按会派发两次 GUI 事件——触摸模拟出来的鼠标（device = DEVICE_ID_EMULATION，**先到**）+ ScreenTouch。
+## 0.4.72 两次都算「按下」→ 单击就被当成双击进全屏，而且第二次「按下」把 _view_drag 重置、模拟鼠标的抬起又结束拖动 → 拖不动。
+## 修法：按「指针」记账——同一指针的重复按下 / 抬起 / 拖动只算一次；触摸按下后短时间内的模拟鼠标事件一律忽略。
+const EMU_IGNORE_MS := 250
+var _ptr := -1                   # -1 没有 / 0 鼠标 / 1 触摸
+var _last_touch_ms := -100000
+var _last_src := ""
 
 
 class GateOverlay extends Control:
@@ -140,6 +148,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	view.stretch_mode = TextureRect.STRETCH_SCALE
+	view.material = ProbeFisheye.canvas_material()   # t146u：轻微鱼眼（小窗 / 全屏同一个 TextureRect）
 	view_frame.add_child(view)
 	location_label = Label.new()
 	location_label.name = "EndoscopeLocation"
@@ -422,45 +431,80 @@ func _on_view_gui_input(ev: InputEvent) -> void:
 	var is_press := false
 	var pressed := false
 	var is_move := false
+	var src := ""
+	var src_id := -1
 	if ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		src = "mouse"
+		src_id = 0
 		local = (ev as InputEventMouseButton).position
 		is_press = true
 		pressed = (ev as InputEventMouseButton).pressed
 	elif ev is InputEventScreenTouch:
+		src = "touch"
+		src_id = 1
 		local = (ev as InputEventScreenTouch).position
 		is_press = true
 		pressed = (ev as InputEventScreenTouch).pressed
 	elif ev is InputEventMouseMotion and _view_drag:
+		src = "mouse"
+		src_id = 0
 		local = (ev as InputEventMouseMotion).position
 		is_move = true
 	elif ev is InputEventScreenDrag and _view_drag:
+		src = "touch"
+		src_id = 1
 		local = (ev as InputEventScreenDrag).position
 		is_move = true
 	else:
 		return
+	var now := Time.get_ticks_msec()
+	if src == "touch" and is_press:
+		_last_touch_ms = now
+	# t152u：触摸模拟的鼠标事件（任何时候）/ 触摸之后短时间内的鼠标事件 = 同一次手指操作的重复，忽略
+	if src == "mouse" and (ev.device == InputEvent.DEVICE_ID_EMULATION or now - _last_touch_ms < EMU_IGNORE_MS):
+		view_frame.accept_event()
+		return
+	# 另一个来源在本指针按住期间发来的事件也是重复
+	if _ptr != -1 and src_id != _ptr:
+		view_frame.accept_event()
+		return
 	var canvas_p := xf * local
 	if is_press and pressed:
-		var now := Time.get_ticks_msec()
+		if _ptr == src_id:
+			view_frame.accept_event()   # 同一指针的重复按下
+			return
+		_ptr = src_id
 		if now - _tap_last_ms <= DOUBLE_TAP_MS and canvas_p.distance_to(_tap_last_pos) <= DOUBLE_TAP_DIST:
 			_tap_last_ms = -100000
-			_view_drag = false
 			toggle_fullscreen()
+			_view_drag = true
+			if fullscreen:
+				var em2 := endoscope()
+				_full_rot = em2 != null and bool(em2.call("begin_free_rotate"))
+			else:
+				_view_drag_off = canvas_p - view_frame.global_position
+				_press_pos = canvas_p
+				_moved = false
 			view_frame.accept_event()
 			return
 		_tap_last_ms = now
 		_tap_last_pos = canvas_p
 		_press_pos = canvas_p
 		_moved = false
+	elif is_press and not pressed:
+		_ptr = -1
 	if fullscreen:
 		# 全屏：拖动 = 转探头
 		var em := endoscope()
 		if is_press:
 			_view_drag = pressed
-			_full_rot = pressed and em != null and bool(em.call("begin_free_rotate"))
-			if not pressed and em:
+			if pressed:
+				_full_rot = em != null and bool(em.call("begin_free_rotate"))
+			elif _full_rot and em:
 				em.call("end_rotate")
+				_full_rot = false
 		elif is_move and _full_rot and em:
-			var rel: Vector2 = (ev as InputEventMouseMotion).relative if ev is InputEventMouseMotion else (ev as InputEventScreenDrag).relative
+			var rel := _motion_rel(ev, src)
 			em.call("rotate_by_pixels", rel)
 			if rel.length() > 0.0:
 				_tap_last_ms = -100000
@@ -483,6 +527,15 @@ func _on_view_gui_input(ev: InputEvent) -> void:
 		view_frame.position = _clamp_to(parent_xf.affine_inverse() * (canvas_p - _view_drag_off), view_frame.size, area)
 		_store_view_ratio()
 	view_frame.accept_event()
+
+
+## 拖动位移：用 relative；若引擎没填（0）就用位置差。
+func _motion_rel(ev: InputEvent, _src: String) -> Vector2:
+	if ev is InputEventMouseMotion:
+		return (ev as InputEventMouseMotion).relative
+	if ev is InputEventScreenDrag:
+		return (ev as InputEventScreenDrag).relative
+	return Vector2.ZERO
 
 
 ## t132u：右侧 ▲前进（上）/ ▼后退（下），按屏幕比例定位，始终完整在安全区内。
@@ -552,9 +605,8 @@ func _process(_dt: float) -> void:
 	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED if fullscreen else TextureRect.STRETCH_SCALE
 	if fullscreen:
 		btn_exit_full.custom_minimum_size = Vector2(130, 44) if touch else Vector2(110, 34)
-		var xr := hud.get("_btn_xray") as Control
-		var ey := (xr.get_global_rect().end.y + 8.0) if xr and xr.visible else st
-		btn_exit_full.position = Vector2(v.x * 0.5 - btn_exit_full.custom_minimum_size.x * 0.5, ey)
+		# t152u：贴屏幕顶端边缘（安全区顶）
+		btn_exit_full.position = Vector2(v.x * 0.5 - btn_exit_full.custom_minimum_size.x * 0.5, safe.y)
 	if view.texture == null:
 		view.texture = em.call("probe_texture")
 	location_label.text = str(em.call("location_text"))
@@ -604,6 +656,33 @@ func _process(_dt: float) -> void:
 		btn_view_ctl.position.x = btn_extract.position.x + ew + 8.0
 	if show_hold:
 		_layout_hold_buttons(v, safe)
+	_sync_chrome_hide(active)
+
+
+## t152u：内窥镜模式里隐藏用不到的 HUD 按键防止重叠。保留：透视、设置（菜单）、内窥镜自己的按钮（入口 / 退出内窥镜、
+## 取出内窥镜、探头视角、前进 / 后退、探头画面）。触屏层（摇杆 / 切换·控制 / 动作键）不在这里隐藏——它同时处理划屏手势。
+const HIDE_IN_MODE := ["_btn_map", "_btn_vehicle", "_btn_camera", "_btn_interact", "_status",
+	"_btn_enter_exit", "_btn_place_clone", "_btn_observe", "_btn_vehicle_cam"]
+var _hidden_chrome := {}
+
+
+func _sync_chrome_hide(active: bool) -> void:
+	if active:
+		for key in HIDE_IN_MODE:
+			var c := hud.get(key) as Control
+			if c and c.visible:
+				_hidden_chrome[key] = true
+				c.visible = false
+	elif not _hidden_chrome.is_empty():
+		for key in _hidden_chrome:
+			var c := hud.get(key) as Control
+			if c:
+				c.visible = true
+		_hidden_chrome.clear()
+		if hud.has_method("_refresh_surgery_ui"):
+			hud.call("_refresh_surgery_ui")
+		if hud.has_method("_refresh_vehicle_touch"):
+			hud.call("_refresh_vehicle_touch")
 
 
 ## t147u：入口按钮常驻「透视」左边（手机载具里「观察」也在透视左边 → 再往左让开）。

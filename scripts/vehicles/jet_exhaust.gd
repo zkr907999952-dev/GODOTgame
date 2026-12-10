@@ -93,6 +93,7 @@ func _build() -> void:
 	light.light_energy = 0.0
 	light.omni_range = 14.0
 	light.shadow_enabled = false
+	light.light_cull_mask = 0xFFFFFFFF & ~(1 << 19)  # t154u：不照脏器层（见 lighting_rig.ORGAN_LIGHT_LAYER）
 	add_child(core)
 	add_child(mid)
 	add_child(glow)
