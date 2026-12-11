@@ -17,6 +17,7 @@ class_name EndoscopeMode
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
 const EndoscopePathScript := preload("res://scripts/interact/endoscope_path.gd")
 const TUBE_SHADER := preload("res://shaders/endoscope_tube.gdshader")
+const OVERLAY_SHADER := preload("res://shaders/endoscope_overlay.gdshader")   # t170u 透视+路径上层显示
 
 signal mode_changed(active: bool)
 signal view_control_changed(on: bool)
@@ -174,6 +175,10 @@ var _rotating := false
 var _rig: Node3D
 var _tube: MeshInstance3D
 var _tube_mat: ShaderMaterial
+## t170u：透视 + 路径模式下上层显示插入管体内段 + 头部位置（unshaded、不测深度，不加灯）
+var _ov_tube: MeshInstance3D
+var _ov_mat: ShaderMaterial
+var _ov_tip: Node3D
 var _tip: Node3D
 var _spot: SpotLight3D
 ## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
@@ -1552,6 +1557,7 @@ func _ensure_rig() -> void:
 	_tube.custom_aabb = AABB(Vector3(-5000, -5000, -5000), Vector3(10000, 10000, 10000))
 	_rig.add_child(_tube)
 	_pts.resize(NPTS)
+	_build_overlay()
 	# 先端部：黑色圆柱 + 前端面镜头 + 两个导光窗 + 钳道口（-Z = 前）
 	_tip = Node3D.new()
 	_tip.name = "Tip"
@@ -1717,7 +1723,9 @@ func _update_tube() -> void:
 		else:
 			s = depth - near_len - far_len * float(k - NPTS_BEND) / float(NPTS_PATH - 1 - NPTS_BEND)
 		var p := tube_position_at(maxf(s, 0.0))
-		_pts[k] = Vector4(p.x, p.y, p.z, 0.0)
+		# t170u：w = 1 = 该点在体内（上层显示只画这一段）
+		var inb := 1.0 if (s > path.entry_s + 0.002 and not path.is_outside(s)) else 0.0
+		_pts[k] = Vector4(p.x, p.y, p.z, inb)
 	# t148u：显示器是无线的 → 体外只剩一小段自由尾段（TAIL_LEN，末端略下垂）；tail_anchor 预留给将来的随身设备
 	var s0 := path.position_at(0.0)
 	var out_dir: Vector3 = -(path.axis_fn.call() as Vector3)
@@ -1732,6 +1740,83 @@ func _update_tube() -> void:
 		_pts[NPTS_PATH + k] = Vector4(p.x, p.y, p.z, 0.0)
 	_tube_mat.set_shader_parameter("pts", _pts)
 	_tube_mat.set_shader_parameter("npts", NPTS)
+	_update_overlay()
+
+
+## t170u：上层显示的条件 = 透视 + 显示路径（不是内脏模式 / 透视关 / 透视不显示路径），且镜子已插入体内（模式中或保持中）。
+func overlay_wanted() -> bool:
+	var o := _organs
+	if o == null or path == null or not (active or held or extracting):
+		return false
+	if depth <= path.entry_s + 0.002:
+		return false
+	if bool(o.get("viscera_only")):
+		return false
+	return bool(o.get("gut_route_enabled")) and bool(o.get("xray_enabled")) and float(o.get("xray_amount")) > 0.05 and bool(o.get("show_organs"))
+
+
+func _build_overlay() -> void:
+	_ov_tube = MeshInstance3D.new()
+	_ov_tube.name = "OverlayTube"
+	_ov_tube.mesh = _tube.mesh
+	_ov_mat = ShaderMaterial.new()
+	_ov_mat.shader = OVERLAY_SHADER
+	_ov_mat.set_shader_parameter("radius", TUBE_R * 1.15)
+	_ov_mat.render_priority = 100
+	_ov_tube.material_override = _ov_mat
+	_ov_tube.layers = TUBE_LAYER
+	_ov_tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ov_tube.custom_aabb = _tube.custom_aabb
+	_ov_tube.visible = false
+	_rig.add_child(_ov_tube)
+	_ov_tip = Node3D.new()
+	_ov_tip.name = "OverlayTip"
+	_ov_tip.visible = false
+	_rig.add_child(_ov_tip)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.no_depth_test = true
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_color = Color(1.0, 0.55, 0.12, 0.9)
+	sm.render_priority = 101
+	var ball := MeshInstance3D.new()
+	ball.name = "Head"
+	var sp := SphereMesh.new()
+	sp.radius = TIP_R * 2.0
+	sp.height = TIP_R * 4.0
+	sp.radial_segments = 12
+	sp.rings = 6
+	ball.mesh = sp
+	ball.material_override = sm
+	ball.layers = TUBE_LAYER
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ov_tip.add_child(ball)
+	var lbl := Label3D.new()
+	lbl.name = "HeadLabel"
+	lbl.text = "镜头"
+	lbl.font_size = 24
+	lbl.pixel_size = 0.0007
+	lbl.no_depth_test = true
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.modulate = Color(1.0, 0.75, 0.35)
+	lbl.outline_size = 6
+	lbl.render_priority = 102
+	lbl.position = Vector3(0, TIP_R * 2.0 + 0.012, 0)
+	lbl.layers = TUBE_LAYER
+	_ov_tip.add_child(lbl)
+
+
+func _update_overlay() -> void:
+	if _ov_tube == null:
+		return
+	var on := overlay_wanted()
+	_ov_tube.visible = on
+	_ov_tip.visible = on
+	if not on:
+		return
+	_ov_mat.set_shader_parameter("pts", _pts)
+	_ov_mat.set_shader_parameter("npts", NPTS)
+	_ov_tip.global_position = tip_world()
 
 
 ## 测试用：当前写进着色器的中心线点。

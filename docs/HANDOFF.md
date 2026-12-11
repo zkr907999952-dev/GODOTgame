@@ -508,6 +508,12 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **测试**：v0510（触摸引擎管线 / 纯触摸 / 鼠标：单击、拖动、双击全屏、全屏拖动转探头；退出全屏位置；隐藏按键；显示器尺寸）——**结果混合、未查清**：单次轻点不进全屏全部通过；引擎管线的拖动 / 双击退出全屏、纯触摸的全屏拖动转探头、鼠标拖动 / 双击有失败，可能是测试坐标 / 时序问题，也可能是残留 bug，需要继续查。v0476、v0495、v0482 通过。
 - **t158u 已修（v0500）**：① 路线蒙皮改用 `GutRoute.interp_xf()`（= organ_rig `_skel_world_xf()`：插值后的骨架 / 网格变换，离即时值 > 0.5 m 回退），`gut_route.skin_indices` / `repro_route._mesh_xfs` / `_skin`；`EndoscopeRig`、`ProbeCamera` 设 `PHYSICS_INTERPOLATION_MODE_OFF`；`EndoscopeMode.process_priority = 5`（晚于 priority 0 的 organ_rig.step / 动画）。② `camera_s()`：相机在尖端后 `CAM_BACK` 2 mm，且对每个还没越过的关口钳在关口前 `CAM_GATE_CLEAR` 12 mm，越过后按斜率 1.4 在 `GATE_LURCH` 内连续放开（无跳变）；`_update` 里相机 = 尖端 + (路线(cs) − 路线(depth))。v0500：保持中走 / 跑 240 帧路线点 = 渲染前重新蒙皮点；肛门路线 3 个关口、阴道路线宫颈关口蓄力到突破前相机 s ≤ 关口 − 12 mm 且世界位置在关口前。headless 里插值值与即时值几乎相同，所以「跟随」测试在 headless 只能守住顺序 / 不回退；真机效果未验证。入口（肛门 / 阴道）由 §12.12 的入口等待（尖端 1 cm 外）负责。
 
+### 12.17 透视+路径模式的内窥镜上层显示（t170u，0.4.74）
+- endoscope_mode._build_overlay()：OverlayTube（复用插入管网格，shaders/endoscope_overlay.gdshader：unshaded + depth_test_disabled + blend_mix，render_priority 100，半径 TUBE_R × 1.15，青色）+ OverlayTip（unshaded no_depth 橙色球 2×TIP_R + Label3D「镜头」）。都在 TUBE_LAYER（探头相机看不到），不加灯。
+- _update_tube() 给 pts.w 写 1 = 该点在体内（s > entry_s 且不 is_outside），上层着色器把 w = 0 的段半径收成 0 → 只画体内段。
+- 显示条件 overlay_wanted()：镜子模式中 / 保持中 / 取出中，depth > entry_s，且脏器 gut_route_enabled + xray_enabled + xray_amount > 0.05 + show_organs，且不是 viscera_only（= 四态里的「透视+路径」）。注意原来的消化道路线在内窥镜中被 set_gut_route_suppressed 隐藏，上层显示不受它影响。
+- 测试 v0530_endoscope_xray_overlay_check（四态切换、只标体内段、头部位置、保持中仍显示、无灯）；xvfb GL 下无 SHADER ERROR。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
