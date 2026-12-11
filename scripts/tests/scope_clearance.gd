@@ -149,11 +149,13 @@ static func deformed_world(organs: Node, mi: MeshInstance3D) -> PackedVector3Arr
 			var l := fi * base[i]
 			var off := Vector3.ZERO
 			if is_ut:
-				off += _uball(l, mat, dil_o)
+				off += organs.call("cervix_canal_offset_at", l)   # t170u：同着色器（宫体 / 宫腔也开宫颈口小通道）
+				off += _uball(l + off, mat, dil_o)
 			off += _sphere(l + off, sph, sphd, wall)
 			if line.size() >= 2 and line[0].w > 0.0:
+				var wall_os := wall * (1.0 - float(organs.call("scope_os_w_at", l)))   # t170u：同着色器
 				for _k in rigid_line_passes:
-					off += _line(l + off, line, wall)
+					off += _line(l + off, line, wall_os)
 				off += _sphere(l + off, sph, sphd, wall)
 			out[i] = fr * (l + off)
 		return out

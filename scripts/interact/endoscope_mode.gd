@@ -429,6 +429,8 @@ func _shutdown() -> void:
 		if site == "vagina":
 			if o.has_method("clear_canal_dilate"):
 				o.call("clear_canal_dilate")
+			if o.has_method("set_scope_vag_on"):
+				o.call("set_scope_vag_on", false)
 			if o.has_method("clear_uterus_ball"):
 				o.call("clear_uterus_ball")
 			if o.get("vulva") and o.vulva.has_method("set_inserter"):
@@ -1382,6 +1384,8 @@ func _push_deform_vagina(tip: Vector3) -> void:
 			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, sh + VAG_SHAFT_ROOM, 0.0, clen)
 		else:
 			o.call("clear_canal_dilate")
+		if o.has_method("set_scope_vag_on"):
+			o.call("set_scope_vag_on", mixv > 0.0)   # t170u：宫颈口 os 环不裂（见 OrganRig.set_scope_vag_on）
 		if o.get("vulva") and o.vulva.has_method("set_inserter"):
 			if _inserter == null:
 				_inserter = InserterScript.new()

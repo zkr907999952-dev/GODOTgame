@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.72 = vc115）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.78 = vc121）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -528,11 +528,13 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 对分身：_attach_player 不接管相机（_owns_camera = false）；_session_ok 检查分身有效 / 活着；张嘴骨骼缓存按当前身体的骨架刷新（换身体时旧唇骨回 rest）；blocks_vagina_mode 只在插在自己身上时挡阴道互动；_vagina_mode_on 查对象自己的阴道互动。
 - 测试 v0531_endoscope_other_clone_check。
 
-### 12.19 宫颈 / 穹窿破面（t170u 调查，2026-12-11，未修）
-- 静态网格干净：gb44 --check、v0488 全过（os 环 12 边，子宫外壁 / 宫腔 / 两块阴道网格共用同一圈位置）。
-- **撑开状态下实测（CPU 复刻 scope_clearance.deformed_world，诊断脚本 /workspace/notes/wip/zdiag_gb50.gd）**：阴道插入时 os 环在三种网格之间裂开——阴道环 vs 子宫外壁环 2.5–4.9 mm、vs 宫腔环 2.7–7.4 mm（尖端在宫颈前 3 cm 就有 2.7 mm，过宫颈后最大 7.4 mm）；尖端刚到宫颈口（关口前 2 mm）时子宫外壁 30 个三角形翻面。
-- **原因**：同一圈顶点在不同分支走不同形变——阴道走 dilate_offset（通道扩张，一直作用到阴道顶端，把 os 环撑开约 2.7 mm），子宫 / 宫腔走 scope_line ×2（半径 CERV_LINE_R，子宫外壁还 + scope_wall 壁厚），互相不一致 → 接缝裂开、外壁翻面。
-- **修法建议（未做）**：在 os 环附近（按到 canal_os_rest 的距离加权）让三种网格用同一个形变：阴道在 os 附近淡出 dilate_offset、改用与宫腔相同的 scope_line（scope_wall = 0）；子宫外壁的 scope_wall 在 os 附近淡到 0；organ_rig.set_scope_state 要把 line 也写给 vagina 材质；scope_clearance.gd（CPU 复刻）和 OrganRig.deform_offset_world 要同步改，否则测试看不到效果。验收：诊断脚本的 gap ≤ 0.5 mm、翻面 ≤ 2，v0478 / v0474 / v0488 / v0480（语句数）通过。
+### 12.19 宫颈 / 穹窿破面（t170u，0.4.78 已修）
+- 静态网格本来就干净：gb44 --check、v0488 全过（os 环 12 边，子宫外壁 / 宫腔 / 两块阴道网格共用同一圈位置）；破面全在形变里。
+- **实测（CPU 复刻 scope_clearance.deformed_world，测试 v0532）**：修前阴道 os 环 vs 子宫外壁 / 宫腔环裂 2.7–7.4 mm（尖端在宫颈前 5.5 cm 就有 2.7 mm），关口前 2 mm 子宫外壁 30 个三角形翻面、阴道 1–3 个。
+- **原因 1（静态 2.5 mm）**：cervix_canal_offset（宫颈口小通道）只作用阴道，同一圈的子宫外壁 / 宫腔没吃 → 一直裂着。修：着色器刚体分支 is_uterus（外壁 + 宫腔）也加 cervix_canal_offset，scope_clearance.gd 同步。
+- **原因 2（内窥镜时再裂 ~6 mm）**：阴道 os 环还吃 dilate_offset（通道扩张，约 8 mm）、rod_clearance_offset（杆净空，约 8.4 mm）、canal_bow_offset（约 1.3 mm），子宫 / 宫腔只吃 scope_line。修：阴道内窥镜开着时（OrganRig.set_scope_vag_on，endoscope_mode._push_deform_vagina 每帧调、变了才写；阴道材质的 scope_wall 只当这个标志），宫颈口附近（scope_os_w = 1 − smoothstep(8 mm, 16 mm, 到 cervix_os 距离)）的阴道顶点这三项按 (1 − os_w) 淡出，改吃和宫腔一样的 scope_line ×2（wall 0）；子宫外壁的 scope_wall 也在 os 附近淡到 0。宽一点的淡出带（10–30 mm）反而让穹窿多 1 个翻面，别改大。金属球 / 窥器不设这个标志，不受影响。
+- CPU 同步：OrganRig.deform_offset_world（_scope_vag_on、scope_os_w_at、scope_line_offset_ab）、scope_clearance.gd 刚体分支。三处公式必须一致，否则 v0532 / v0478 看不到效果。
+- 结果：整段插入（关口前 5.5 cm → 过宫颈 4 cm）os 环 gap 0.0 mm，阴道 / 子宫外壁宫颈附近 0 翻面；和 gb44 宫颈重缝（v0488）一起通过。宫腔膜在宫颈附近仍有 1–4 个小翻面（原来就有，被尖端球顶起的帐篷，看不到）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
