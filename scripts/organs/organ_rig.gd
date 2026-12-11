@@ -5083,8 +5083,8 @@ func _scope_line_ab(src: Array) -> PackedVector4Array:
 ## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
 ## 尖端离体表 ≤ 3.5 cm 时满高（SCOPE_SKIN_H），8.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
 ## t121u：只投到躯干椭圆的前半（腹壁一侧）：骨盆里直肠贴着骶骨，旧版会在屁股 / 背上鼓；现在离前腹壁远就自然淡出。
-const SCOPE_SKIN_H := 0.012     # t121u：0.007 → 0.012（用户要更明显）
-const SCOPE_SKIN_R := 0.045     # t121u：0.032 → 0.045
+const SCOPE_SKIN_H := 0.018     # t121u：0.007 → 0.012；t170u：→ 0.018（用户要鼓包更明显）
+const SCOPE_SKIN_R := 0.052     # t121u：0.032 → 0.045；t170u：→ 0.052
 const SCOPE_SKIN_FADE := Vector2(0.035, 0.085)
 const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限（t132u 起不再用：改为向前投影）
 const SCOPE_SKIN_XMAX := 0.8    # t132u：鼓包中心 x 最多到躯干半宽的 80%

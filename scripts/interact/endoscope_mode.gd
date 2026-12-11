@@ -30,6 +30,12 @@ const WALL := 0.0015             # 撑开时保留的壁厚
 ## t132u（用户更正）：撑开 / 入口扩张 / 鼓包强度和管子粗细解耦 —— 管子变细只改外观，撑开保持原来的强度（固定常量），
 ## 只要求 ≥ 管 / 先端部半径 + 壁厚（净空正确），v0478 守着。
 const SHAFT_CLEAR := 0.007       # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径（= 原 5.5 mm 管 + 1.5 mm 壁厚）
+## t170u：肠道膨胀加强——尖端挤压球 = max(管腔 × GUT_SWELL_K, HEAD_CLEAR)（原 ×1.12），已插入段肠管撑到 GUT_SHAFT_CLEAR（原 SHAFT_CLEAR 7 mm）。
+const GUT_SWELL_K := 1.4
+const GUT_SHAFT_CLEAR := 0.0085
+## t170u：输卵管里插入管折线撑开半径（原 SHAFT_CLEAR 7 mm，细弯管里管壁被折线弦切到 → 穿模）与尖端球系数（原 ×1.12）
+const TUBE_LINE_R := 0.0095
+const TUBE_SWELL_K := 1.6
 const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤压球下限 = 原 6.5 + 2.5 mm；入口扩张的「球」）
 const DILATE_PRE_FAR := 0.05      # t139u：入口提前撑开——尖端离入口 5 cm 时开始（t144u 4 → 5 cm，更缓；路线起点就在入口外 5 cm，进内窥镜时入口是闭合的）、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
 ## t144u（用户：阴道和肛门缓慢逐渐地张开）：开口程度 f（0..1）随时间平滑跟随按距离算出的目标，满开至少要 DILATE_OPEN_TIME 秒，
@@ -1135,7 +1141,7 @@ func _tube_states(d_in_ok: bool) -> Dictionary:
 	var out := {}
 	if not d_in_ok:
 		return out
-	var clear_r := SHAFT_CLEAR
+	var clear_r := GUT_SHAFT_CLEAR
 	for kind in path.kind_range:
 		var r: Array = path.kind_range[kind]
 		var s0 := float(r[0])
@@ -1199,7 +1205,7 @@ func _push_deform(tip: Vector3) -> void:
 		if path.has_exit():
 			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
 		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
-		var r := maxf(lr * 1.12, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
+		var r := maxf(lr * GUT_SWELL_K, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
 		st["sph_r"] = r * fade
 		# t132u：转向时球心往视线方向挪（那一侧肠壁撑得更开），尖端背面仍留 ≥ HEAD_CLEAR
 		var shift := minf(r * BEND_VIEW_SHIFT * bend_frac, minf(maxf(r - HEAD_CLEAR, 0.0), maxf(lr, SHAFT_CLEAR) * 0.25))
@@ -1342,7 +1348,7 @@ func _push_deform_vagina(tip: Vector3) -> void:
 	if cav:
 		r_sph = cav_r * strain
 	elif path != _canal_path:
-		r_sph = maxf(lr * 1.12, HEAD_CLEAR) * strain + ovary_push
+		r_sph = maxf(lr * TUBE_SWELL_K, HEAD_CLEAR * 1.15) * strain + ovary_push
 		if ovary_push > 0.0:
 			# 顶卵巢：球心停在输卵管路径末端（卵巢外），半径随推入量变大 → 卵巢表面被顶凹（不被劈开）
 			sph_c = path.position_at(path.length())
@@ -1393,6 +1399,8 @@ func _line_points(s_lo: float, radius: float) -> Array:
 		# 宫颈管壁薄：按 SHAFT_CLEAR 撑开会把子宫外表面一起压扁翻面；这里只撑到 CERV_LINE_R（仍 > TUBE_R）
 		if site == "vagina" and path.segment_at(sk) == "cervix":
 			rk = minf(radius, CERV_LINE_R)
+		elif site == "vagina" and str(path.segment_at(sk)).begins_with("tube_"):
+			rk = maxf(radius, TUBE_LINE_R)   # t170u：输卵管撑得更开，避免折线弦切到管壁穿模
 		out.append(Vector4(q.x, q.y, q.z, rk))
 	return out
 

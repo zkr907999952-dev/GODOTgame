@@ -129,7 +129,7 @@ float pulse(float along, vec3 clk, float amp) {
 	float ms = mixv * mixv * (3.0 - 2.0 * mixv);
 	float seg = hs * 0.45 + ms * 0.25;
 	float shape = perist * 0.62 + perist2 * 0.28 + seg * 0.18 * peri_seg;
-	return shape * (0.16 + amp * 0.42);
+	return shape * (0.22 + amp * 0.62);   // t170u：蠕动幅度加大（原 0.16 + amp × 0.42，默认 amp 0.3 时 ×1.42）
 }
 
 // t117u 内窥镜（scripts/interact/endoscope_mode.gd → OrganRig.set_scope_state）：

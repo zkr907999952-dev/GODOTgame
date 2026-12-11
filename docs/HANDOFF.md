@@ -267,6 +267,9 @@ godot --headless --path . --script res://scripts/validate_headless.gd
    - **没做 / 限制**：不用顶点位移 / 视差（外表面共用顶点，会连带改外观）；食管只有一层内层的纵褶，没有咽 / 口腔；直肠没有单独的 Houston 瓣（只是大肠袋渐低）；只在腔内（背面 / 内层）可见——透视 / 内脏模式看外表面不变；**未真机验证**（颜色 / 皱襞强度 / 高光大小都可能要调，`fold_strength`、`mucosa_micro`、`mucosa_film`）。
    - **测试**：`v0477_si_mucosa_check`（着色器引入关系 / 分支条件 / uniform / 默认参数 / 各器官材质 mucosa_on、经典 ↔ 真实切换、UV 与路线长度）；`v0480_mucosa_budget_check`（预算天花板、防护、参数表一致、贴图无缝、启动无 SpotLight3D）；`v0481_mucosa_render_check`（只在有画面时：真实网格 + 腔内相机 + 小全向灯，开 / 关像素统计——有限、无黑洞、方差增大、粉橙、不变暗；`xvfb-run -a godot --path . --rendering-driver opengl3 -s …`，`V0481_SPOT=1` 换聚光灯，Vulkan Mobile 用 §12.10 的 lavapipe 做法）。着色器编译错误只出现在 stderr 的 `SHADER ERROR`，测试本身抓不到，GL / lavapipe 跑完请 grep 一下。t144u 实测：GL 兼容、Vulkan Mobile（lavapipe，omni 灯 + `V0481_SPOT=1` 聚光灯各跑一遍）都无 `SHADER ERROR`、像素有限无黑洞——但 lavapipe 编得过不代表真机驱动编得过（0.4.70 就是本机编得过、真机编不过）。
 
+### 肠蠕动幅度（t170u）
+organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.16 + amp * 0.42，默认 gut_amp 0.3 时约 ×1.4）。HUD 滑条 / PERI_DEFAULTS 不变；路线显示走同一函数。
+
 ### 透视四态
 `GameRoot.cycle_xray_mode`（X 键与手机按钮共用）：透视 + 显示路线 → 不透视 → 透视不显示路线 → 内脏模式（只显示内脏）→ 回到第一个。按钮文字「透视+路径」「透视关」「透视」「内脏」。设置里「透视显示肠道路线」开关与之同步。手术 X 光保持 0.4.19 行为。
 
@@ -373,6 +376,8 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | 常量 | 值 | 说明 |
 |---|---|---|
 | `SPOT_ENERGY` / `SPOT_DECAY` / `SPOT_ANGLE` / `SPOT_ANGLE_ATTEN` | 0.8 / 0.4 / 75° / 0.6 | 同轴探头灯（t132u：距离衰减 decay 1.2 → 0.4，贴壁 5 mm 时不再是一团白；`light_specular` 0.1）。有效亮度 ≈ energy × d^-decay：5 mm ≈ 6.6、3 cm ≈ 3.2、8 cm ≈ 2.2 |
+| GUT_SWELL_K / GUT_SHAFT_CLEAR | 1.4 / 8.5 mm | t170u：肠道膨胀加强——消化道尖端挤压球 = max(管腔 × 1.4, HEAD_CLEAR)（原 ×1.12），各肠管 scope_tube.z 撑开半径 8.5 mm（原 SHAFT_CLEAR 7） |
+| TUBE_LINE_R / TUBE_SWELL_K | 9.5 mm / 1.6 | t170u：输卵管段插入管折线撑开半径（原 7 mm，折线弦切到细弯管壁 → 穿模）、输卵管里尖端球系数 |
 | `TUBE_R` / `TIP_R` | 3.9 / 4.5 mm | 插入管 / 先端部**视觉**半径（t132u 细 30%）；先端面贴片按 `TIP_R / TIP_R_REF(6.5 mm)` 缩放 |
 | `SHAFT_CLEAR` / `HEAD_CLEAR` / `CERV_LINE_R` | 7 / 9 / 5.2 mm | 撑开半径，**固定、与 TUBE_R 解耦**：插入管处管壁 / 先端部处（入口扩张、尖端球下限）/ 宫颈管段折线。v0478 守净空 |
 | `HOLD_SPEED` / `HOLD_SPEED_VAG` / `DEPTH_SLOW_K` / `MOVE_SPEED` | 0.05 / 0.025 / 0.6 / 0.12 | t144u：按住恒速 = 起步 × `depth_speed_k()`（入口 1 → 末端 0.6，按路线长度比例）；不再按住加速 |
@@ -381,7 +386,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | `GATE_LURCH` / `BURST_SPEED` / `POP_TIME` / `POP_GAIN` / `STRAIN_GAIN` / `SHAKE_*` / `FLASH_TIME` | 2.5 cm / 1.2 m/s / 0.35 s / +60% / +60% / 0.3 s, 1.2 mm / 1.3 s | 突破效果 |
 | `BEND_LEN` / `BEND_PUSH` | 8.5 cm / 0.35 | 弯曲部长度；弯满时挤压球再加 管腔半径 × 0.35 |
 | `MOUTH_DOWN` / `MOUTH_UP` / `MOUTH_SPEED` | 13 mm / 3 mm / 2.5 /s | 张嘴 |
-| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` | 12 mm / 45 mm / 3.5–8.5 cm | 体表鼓包（固定，不随管径缩放；阴道路线 skin_k 最多 1.6） |
+| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` | 18 mm / 52 mm / 3.5–8.5 cm（t170u 加强，原 12 / 45） | 体表鼓包（固定，不随管径缩放；阴道路线 skin_k 最多 1.6） |
 | `OrganRig.SCOPE_SKIN_XMAX` / `SCOPE_SKIN_FRONT_N` | 0.8 / (0.4, 0.8) | t132u：鼓包只在腹部正面——尖端沿 +z 投到前腹壁（x 限 ±0.8 半宽），强度 × (1 − smoothstep(0.4, 0.8, \|x\|/半宽))，侧腹 / 胯部不鼓 |
 
 ### 12.4 关口 / 弯曲 / 张嘴 / 体表鼓包的实现要点
@@ -499,7 +504,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **小窗单击进全屏 / 拖不动的根因**（已用最小工程复现 GUI 事件顺序）：`emulate_mouse_from_touch` 默认开，真机一次手指在 GUI 上派发两次：触摸模拟的鼠标（`device = DEVICE_ID_EMULATION = -1`，**先到**）+ `ScreenTouch`；拖动时 `MouseMotion(-1)` + `ScreenDrag`；抬起时模拟鼠标抬起 + `ScreenTouch` 抬起。0.4.72 的双击判定把两次「按下」当成双击 → 单击就全屏；第二次按下重置 `_view_drag`、模拟鼠标抬起又结束拖动 → 拖不动。**修法**（`endoscope_ui._on_view_gui_input`）：鼠标事件若 `device == -1`，或距最近一次触摸 < `EMU_IGNORE_MS` 250 ms → 忽略；按指针记账 `_ptr`（鼠标 / 触摸），同一指针重复按下、另一来源在按住期间的事件都忽略。桌面真鼠标 device=32，不受影响。
 - **退出全屏**：贴屏幕顶端（y = 安全区顶 `safe.y`），水平居中。
 - **内窥镜模式隐藏的 HUD 按键**（`endoscope_ui.HIDE_IN_MODE`，只隐藏进入前可见的，退出时还原并刷新）：地图、载具、摄像机、互动、提示文字、载具进出 / 放分身 / 观察 / 载具视角切换。保留：透视、设置（菜单）、内窥镜自己的按钮。触屏层（摇杆 / 切换·控制 / 动作键）**没隐藏**：它同时处理划屏手势。
-- **内窥镜显示器**（t153u）：`endoscope_monitor.gd` 单一常量 `SCREEN_LINEAR_SCALE := 4.0`（线性 ×4）：屏幕 0.56×0.42 → **2.24×1.68 m**，机身 / 边框 / 厚度 / 底座 / 立杆 / 名牌同倍放大；屏幕中心离地 5.28 m，底座落地。
+- **内窥镜显示器**（t153u → t170u）：SCREEN_LINEAR_SCALE 4.0 **只放大屏幕**（2.24×1.68 m），机身边框 / 厚度 FRAME_SCALE ×2；底座（r 0.22/0.25、高 4 cm）、立杆（r 16 mm）、名牌恢复原尺寸（t170u 用户要求）；立杆顶 = 原屏幕下沿 1.11 m = 机身下沿，屏幕中心 ≈ 2.01 m。v0510 守这些尺寸。
 - **测试**：v0510（触摸引擎管线 / 纯触摸 / 鼠标：单击、拖动、双击全屏、全屏拖动转探头；退出全屏位置；隐藏按键；显示器尺寸）——**结果混合、未查清**：单次轻点不进全屏全部通过；引擎管线的拖动 / 双击退出全屏、纯触摸的全屏拖动转探头、鼠标拖动 / 双击有失败，可能是测试坐标 / 时序问题，也可能是残留 bug，需要继续查。v0476、v0495、v0482 通过。
 - **t158u 已修（v0500）**：① 路线蒙皮改用 `GutRoute.interp_xf()`（= organ_rig `_skel_world_xf()`：插值后的骨架 / 网格变换，离即时值 > 0.5 m 回退），`gut_route.skin_indices` / `repro_route._mesh_xfs` / `_skin`；`EndoscopeRig`、`ProbeCamera` 设 `PHYSICS_INTERPOLATION_MODE_OFF`；`EndoscopeMode.process_priority = 5`（晚于 priority 0 的 organ_rig.step / 动画）。② `camera_s()`：相机在尖端后 `CAM_BACK` 2 mm，且对每个还没越过的关口钳在关口前 `CAM_GATE_CLEAR` 12 mm，越过后按斜率 1.4 在 `GATE_LURCH` 内连续放开（无跳变）；`_update` 里相机 = 尖端 + (路线(cs) − 路线(depth))。v0500：保持中走 / 跑 240 帧路线点 = 渲染前重新蒙皮点；肛门路线 3 个关口、阴道路线宫颈关口蓄力到突破前相机 s ≤ 关口 − 12 mm 且世界位置在关口前。headless 里插值值与即时值几乎相同，所以「跟随」测试在 headless 只能守住顺序 / 不回退；真机效果未验证。入口（肛门 / 阴道）由 §12.12 的入口等待（尖端 1 cm 外）负责。
 

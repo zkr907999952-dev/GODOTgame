@@ -271,13 +271,19 @@ func _monitor_scale_check() -> void:
 	await _frames(3)
 	var scr := mon.get_node("Screen") as MeshInstance3D
 	var sz := (scr.mesh as QuadMesh).size
-	_ok(absf(float(mon.get("SCREEN_LINEAR_SCALE")) - 4.0) < 1e-6 and sz.distance_to(Vector2(2.24, 1.68)) < 1e-4,
+	_ok( sz.distance_to(Vector2(2.24, 1.68)) < 1e-4,
 		"screen %.2f × %.2f m = 4× linear of 0.56 × 0.42 (t153u)" % [sz.x, sz.y])
 	var base := mon.get_node("Base") as MeshInstance3D
 	var bb := base.mesh.get_aabb()
 	_ok(absf((base.position.y + bb.position.y)) < 0.005, "base stands on the floor (bottom y %.3f)" % (base.position.y + bb.position.y))
 	var case := mon.get_node("Case") as MeshInstance3D
 	var cs := (case.mesh as BoxMesh).size
-	_ok(cs.x > sz.x and cs.y > sz.y and absf(cs.x - sz.x - 0.24) < 1e-3, "case scaled with the screen (%s)" % str(cs))
+	_ok(cs.x > sz.x and cs.y > sz.y and absf(cs.x - sz.x - 0.12) < 1e-3, "case frame ×2 around the big screen (%s)" % str(cs))
 	var bottom := case.position.y - cs.y * 0.5
-	_ok(bottom > 0.3, "case bottom above the floor (%.2f m)" % bottom)
+	_ok(absf(bottom - 1.11) < 0.005, "case bottom on the original pole top 1.11 m (%.3f)" % bottom)
+	var bm := base.mesh as CylinderMesh
+	_ok(absf(bm.bottom_radius - 0.25) < 1e-4 and absf(bm.height - 0.04) < 1e-4, "base back to original size (t170u, r %.3f h %.3f)" % [bm.bottom_radius, bm.height])
+	var pole := mon.get_node("Pole") as MeshInstance3D
+	var pmm := pole.mesh as CylinderMesh
+	var ptop := pole.position.y + pmm.height * 0.5
+	_ok(absf(pmm.top_radius - 0.016) < 1e-4 and ptop >= bottom and ptop <= bottom + 0.1, "pole original thickness, top inside the case bottom (%.3f)" % ptop)
