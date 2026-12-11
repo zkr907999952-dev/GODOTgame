@@ -149,14 +149,15 @@ godot --headless --path . --script res://scripts/validate_headless.gd
   | `shaders/gut_mucosa.gdshaderinc` | 小肠腔内黏膜（t128u）：皱襞 / 绒毛 / 粉橙湿润，被 `organ.gdshader` 引入，见第 7 节第 14 条 | 改外观就改它顶部的默认值 |
   | `tools/gb37_smooth_seams.py` | 平滑管子 UV 缝 / 大肠接口的分裂法线（t111u） | **每次重建网格后必跑** |
   | `tools/gb44_cervix_rezip.py` | 宫颈口拉链重做（外壁 + 宫腔内膜绕序 / 塌缩环 / 内膜整体翻面，t144u，见 §12.12） | **重跑 `build_uterus_cavity.py` 后必跑**；`--check` 只报告 |
-  | tools/gb45_pylorus_smooth.py | t170u：幽门 → 十二指肠球部接口双调和平滑（球部前 18 节点，两端各固定 3 点，最大转角 25° → 8°），小肠网格按 CUSTOM0.x 插值同样位移；就地改当前包 / 路线，确定性 | **gb39 重跑后要再跑一次**；--check 只报告 |
+  | tools/gb46_junction_smooth.py | t170u：通用关口接口平滑。cardia：食管末 15 点 + 贲门 / 胃侧 9 点做局部圆角（转角 > 9° 的节点小步拉普拉斯，直到都 ≤ 9°），食管 / 胃网格按 CUSTOM0.x 插值位移，食管末节点与胃首节点用同一位移（不裂缝）。ileocecal 可用但**没应用**（见下）。全局最小曲率 / 双调和迭代都试过：两端固定 + 短弦会鼓包或收敛太慢 | **gb39 重跑后要再跑 cardia**；--check 只报告 |
+| tools/gb45_pylorus_smooth.py | t170u：幽门 → 十二指肠球部接口双调和平滑（球部前 18 节点，两端各固定 3 点，最大转角 25° → 8°），小肠网格按 CUSTOM0.x 插值同样位移；就地改当前包 / 路线，确定性 | **gb39 重跑后要再跑一次**；--check 只报告 |
 | `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
   | `tools/gb27_si_layout.py` | 0.4.53 格点排布（已被取代，印刷电路板式，用户否决） | **过时** |
   | `tools/bake_organs.py`（Blender） | 网页脏器摆进腹腔的最初烘焙 | 极少再跑 |
 - ⚠ 这些脚本以 `/workspace/notes/wip/organs_mesh.pre_gb*.bin`、`gut_route.pre_gb*.json`（各阶段备份，不在仓库里）为输入，`gb32_si_natural.py` 在备份不存在时会退回读仓库当前资源（结果叠加在当前资源上）；`gb36_lower_stomach.py` 的用法是 `python3 tools/gb36_lower_stomach.py SRC_PACK SRC_ROUTE OUT_PACK OUT_ROUTE`；重跑前先备份 `assets/organs/` 并看脚本顶部的环境变量（`GB323_SRC_PACK` / `GB323_SRC_ROUTE` 等）。生成后必须跑 `v0446`/`v0448`/`v0456`/`v0461`/`v0466`。
 - 生成脚本把「路线节点、分节、网格、权重」一起改，改完总要重跑路线 / 分节测试，别只看外观。
 
-- **关口路线转角（t170u 实测，2026-12-11）**：幽门 / 球部已平滑（≤ 8°）。贲门（食管腹段 → 胃 cardia）节点 109–111 转 28° / 42° / 15°，回盲部 772–774 转 16–21°，升结肠 782 有一处 90°（盲肠重做后的路线点），直肠 → 肛门平顺。贲门要改得同时动食管网格 + 胃网格（gb29 / gb39_stomach_medial），未做。
+- **关口路线转角（t170u 实测，2026-12-11）**：幽门 / 球部已平滑（≤ 8°）。贲门已平滑（0.4.77，窗口内每节点 ≤ 9°，胃侧原有 16° 不动）；回盲部 772–774 转 16–21°（与回肠盘绕正常弯曲同级，局部平滑会把折角推到固定节点上，未改），升结肠 782 有一处 90°（盲肠重做后的路线点），直肠 → 肛门平顺。
 
 ### 6.2 真实 / 经典两种小肠模式
 - 设置面板第一屏「触屏操作」正下方两个大按钮「真实（密铺）」/「经典」（`GameSettings.si_mode`，默认真实；`OrganRig.set_si_mode` 只换一次小肠网格并把路线里的 `small_intestine` 节点换成经典路线；食管 / 胃 / 大肠不动；剖面拷贝跟着更新）。
