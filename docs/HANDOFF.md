@@ -280,6 +280,9 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - `validate_headless`：「camera panel」（点摄像机按钮开面板）失败。
 - 判断是不是回归：在干净的基线 worktree（`git worktree add .../base <上一个版本提交>`）上同样跑一遍，对比失败清单。
 - 修老失败不是当前任务；若顺手修了，要在提交里说明。
+- v0469_three_si_pulls_check：手机长按路径 9 条（touch: …，0 根肠袢）——在未改动的 1e294d7 上同样 9 条，电脑路径全过（2026-12-11 实测）。
+- v0476_endoscope_mobile_ui_check：2 条「buttons stacked on the right edge」（2400×1080 / 2340×1080），0.4.74 上同样。
+- v0510_endoscope_window_touch_check：约 10 条触摸 / 双击相关（见 12.16，结果混合未查清）。
 
 ## 9. 长任务工作方式
 
@@ -514,6 +517,13 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 显示条件 overlay_wanted()：镜子模式中 / 保持中 / 取出中，depth > entry_s，且脏器 gut_route_enabled + xray_enabled + xray_amount > 0.05 + show_organs，且不是 viscera_only（= 四态里的「透视+路径」）。注意原来的消化道路线在内窥镜中被 set_gut_route_suppressed 隐藏，上层显示不受它影响。
 - 测试 v0530_endoscope_xray_overlay_check（四态切换、只标体内段、头部位置、保持中仍显示、无灯）；xvfb GL 下无 SHADER ERROR。
 
+### 12.18 内窥镜给分身用（t170u，0.4.75）
+- EndoscopeMode.target（null = 自己）/ subject() / organs()（= subject 的脏器）/ using_on_other() / set_target(t)：镜子插着（active / held / extracting）时拒绝换对象；_shutdown 后 target 回到 null。
+- aimed_clone()：玩家 first_person、主相机视线 2 m 内（AIM_MAX_DIST）、视线到分身「脚 → 头」线段最近距离 ≤ 35 cm（AIM_MAX_OFF）、分身活着且有脏器。
+- endoscope_ui.show_picker()：有对准的分身 → picker_stage "target"（EndoscopeTargetBox：「对自己使用（默认）」获得焦点、「对她使用」）→ choose_target() → "site"（标题「选择插入位置（她）」）；没有 → 直接 "site" 并 set_target(null)。入口按钮和显示器 open_picker 都走它。
+- 对分身：_attach_player 不接管相机（_owns_camera = false）；_session_ok 检查分身有效 / 活着；张嘴骨骼缓存按当前身体的骨架刷新（换身体时旧唇骨回 rest）；blocks_vagina_mode 只在插在自己身上时挡阴道互动；_vagina_mode_on 查对象自己的阴道互动。
+- 测试 v0531_endoscope_other_clone_check。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
@@ -522,7 +532,7 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 插入管体内段沿静止路线（只跟蒙皮），远离尖端处约 1.5 cm 一个中心线点，小肠急弯处管子可能切角；没做肠袢被推着延展（结袢）。
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
-- 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
+- 使用对象：受控角色自己或第一人称近距离对准的分身（t170u，见 12.18）；分身被附身 / 删除 / 死亡时会话结束。
 - t147u 保持中（held）与肛门球 / 球杆同时用会共用 `set_anus_insert`，互相覆盖（未处理）；held 时显示器画面只在显示器在主相机视野里才隔帧刷新。显示器屏幕不带鱼眼（鱼眼若做在 HUD 的 TextureRect 上，显示器看到的是原始视口）。显示器是占位几何。
 - 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是尖端球的径向推开（t132u 见 12.9）；输卵管里的撑开靠插入管折线 12 点（宫颈前 1.5 cm → 尖端）+ 尖端球；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。

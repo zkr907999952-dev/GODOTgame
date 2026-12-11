@@ -222,10 +222,80 @@ func is_active() -> bool:
 	return active
 
 
+## t170u：使用对象。null = 受控角色自己（默认）；分身 = 第一人称近距离对准她时在选择框里选「对她使用」。
+## 只有镜子没插入（未开机）时能换；取出关机后自动回到自己。
+var target: Node = null
+const AIM_MAX_DIST := 2.0     # 对准判定：沿视线最远 2 m
+const AIM_MAX_OFF := 0.35     # 视线到分身身体（脚 → 头线段）的最近距离 ≤ 35 cm
+
+
+## 当前被插入的身体（自己或分身）。
+func subject() -> Node:
+	if target != null and is_instance_valid(target) and not target.is_queued_for_deletion():
+		return target
+	return player
+
+
 func organs() -> Node:
-	if player and player.has_method("get_organs"):
-		return player.call("get_organs")
+	var sb := subject()
+	if sb and sb.has_method("get_organs"):
+		return sb.call("get_organs")
 	return null
+
+
+func using_on_other() -> bool:
+	return subject() != player
+
+
+## t170u：换使用对象（null / player = 自己）。镜子插着（模式中 / 保持中 / 取出中）时拒绝。
+func set_target(t: Node) -> bool:
+	if t == player:
+		t = null
+	if active or held or extracting:
+		return t == target
+	if t != null and (not is_instance_valid(t) or not t.has_method("get_organs") or t.call("get_organs") == null):
+		return false
+	if t != null and t.has_method("is_dead") and bool(t.call("is_dead")):
+		return false
+	target = t
+	return true
+
+
+## t170u：第一人称、视线近距离对准的分身（活着、有脏器），没有 = null。
+func aimed_clone() -> Node:
+	if player == null or not bool(player.get("first_person")):
+		return null
+	var cam: Camera3D = player.call("get_camera") if player.has_method("get_camera") else null
+	var g := _game()
+	if cam == null or g == null or not g.has_method("get_clones"):
+		return null
+	var o := cam.global_position
+	var f := -cam.global_basis.z
+	var best: Node = null
+	var best_d := INF
+	for c in g.call("get_clones"):
+		if not (c is Node3D) or not c.has_method("get_organs") or c.call("get_organs") == null:
+			continue
+		if c.has_method("is_dead") and bool(c.call("is_dead")):
+			continue
+		var a := (c as Node3D).global_position
+		var b: Vector3 = c.call("get_head_world_position") if c.has_method("get_head_world_position") else a + Vector3.UP * 1.6
+		# 视线射线与身体线段的最近点
+		var best_off := INF
+		var best_t := INF
+		for k in 9:
+			var q := a.lerp(b, float(k) / 8.0)
+			var t := (q - o).dot(f)
+			if t <= 0.05 or t > AIM_MAX_DIST:
+				continue
+			var off := (q - (o + f * t)).length()
+			if off < best_off:
+				best_off = off
+				best_t = t
+		if best_off <= AIM_MAX_OFF and best_t < best_d:
+			best_d = best_t
+			best = c
+	return best
 
 
 func _game() -> Node:
@@ -237,6 +307,9 @@ func can_enter() -> bool:
 	if active or player == null:
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
+	var sb := subject()
+	if sb != player and sb.has_method("is_dead") and bool(sb.call("is_dead")):
 		return false
 	# t147u：任何状态都能打开（保持中的镜子直接续上；新插入不再要求观察站立 / 检查床，见 _owns_camera）
 	if held:
@@ -375,6 +448,7 @@ func _shutdown() -> void:
 	_inserter = null
 	_uball_on = false
 	_organs = null
+	target = null   # t170u：取出关机后回到「对自己使用」
 	site = ""
 	depth = 0.0
 	depth_goal = 0.0
@@ -699,6 +773,11 @@ func _session_ok() -> bool:
 	if player == null or not is_instance_valid(player):
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
+	var sb := subject()
+	if target != null and sb == player:
+		return false   # t170u：分身被删除
+	if sb != player and sb.has_method("is_dead") and bool(sb.call("is_dead")):
 		return false
 	var o := organs()
 	if o == null or o != _organs or path == null:
@@ -1466,8 +1545,14 @@ func _update_mouth(delta: float) -> void:
 
 
 func _mouth_setup() -> bool:
-	if _mouth_skel and is_instance_valid(_mouth_skel) and not _mouth_bones.is_empty():
+	var o0 := _organs if _organs else organs()
+	var sk0: Skeleton3D = o0.get("_skel") if o0 else null
+	if _mouth_skel and is_instance_valid(_mouth_skel) and not _mouth_bones.is_empty() and _mouth_skel == sk0:
 		return true
+	if _mouth_skel and is_instance_valid(_mouth_skel) and _mouth_applied:
+		for e in _mouth_bones:
+			_mouth_skel.set_bone_pose_position(int(e[0]), e[1])   # t170u：换了身体 → 旧身体唇骨先回 rest
+		_mouth_applied = false
 	_mouth_bones = []
 	_mouth_skel = null
 	var o := _organs if _organs else organs()
@@ -1913,7 +1998,8 @@ func force_off() -> void:
 
 
 func _attach_player() -> void:
-	_owns_camera = can_enter_classic()
+	# t170u：对分身使用时不接管玩家相机 / 姿势（玩家照常第一人称看着她）
+	_owns_camera = can_enter_classic() and not using_on_other()
 	_standing = _owns_camera and str(player.get("occupancy")) == ""
 	_resume_play_mode = -1
 	if not _owns_camera:
@@ -2004,10 +2090,11 @@ func _update_feed() -> void:
 
 
 func _vagina_mode_on() -> bool:
-	var vm: Node = player.call("get_vagina_mode") if player and player.has_method("get_vagina_mode") else null
+	var sb := subject()
+	var vm: Node = sb.call("get_vagina_mode") if sb and sb.has_method("get_vagina_mode") else null
 	return vm != null and bool(vm.call("is_active"))
 
 
 ## 保持中的阴道内窥镜占着阴道撑开通道（vulva inserter / canal dilate）→ 这时不让进阴道互动（GameRoot.can_toggle_vagina 用）。
 func blocks_vagina_mode() -> bool:
-	return is_inserted() and site == "vagina"
+	return is_inserted() and site == "vagina" and not using_on_other()   # t170u：插在分身身上时不挡自己的阴道互动

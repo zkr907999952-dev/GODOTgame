@@ -9,6 +9,13 @@ const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
 var hud: Node
 var btn_enter: Button
 var picker: PanelContainer
+## t170u：使用对象（第一人称近距离对准分身时，先选「对自己使用 / 对她使用」再选插入位置）
+var target_box: VBoxContainer
+var btn_self: Button
+var btn_other: Button
+var picker_title: Label
+var picker_stage := "site"
+var _aim_clone: Node = null
 var site_buttons: Dictionary = {}
 var view: TextureRect
 var view_frame: PanelContainer
@@ -107,11 +114,32 @@ func setup(p_hud: Node, root: Control) -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	picker.add_child(vb)
+	target_box = VBoxContainer.new()
+	target_box.name = "EndoscopeTargetBox"
+	target_box.add_theme_constant_override("separation", 8)
+	target_box.visible = false
+	vb.add_child(target_box)
+	var tt := Label.new()
+	tt.text = "内窥镜给谁用"
+	tt.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	tt.add_theme_font_size_override("font_size", 17)
+	target_box.add_child(tt)
+	btn_self = hud.call("_make_chrome_button", "对自己使用（默认）")
+	btn_self.name = "EndoscopeTargetSelf"
+	btn_self.custom_minimum_size = Vector2(200, 44)
+	btn_self.pressed.connect(func(): choose_target(false))
+	target_box.add_child(btn_self)
+	btn_other = hud.call("_make_chrome_button", "对她使用")
+	btn_other.name = "EndoscopeTargetOther"
+	btn_other.custom_minimum_size = Vector2(200, 44)
+	btn_other.pressed.connect(func(): choose_target(true))
+	target_box.add_child(btn_other)
 	var title := Label.new()
 	title.text = "选择插入位置"
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	title.add_theme_font_size_override("font_size", 17)
 	vb.add_child(title)
+	picker_title = title
 	for s in SitesScript.SITES:
 		var id := str(s["id"])
 		var en := bool(s["enabled"])
@@ -272,9 +300,48 @@ func _on_enter_pressed() -> void:
 		picker.visible = false
 		em.call("resume")
 		return
-	picker.visible = not picker.visible
 	if picker.visible:
-		refresh_site_buttons()
+		picker.visible = false
+	else:
+		show_picker()
+
+
+## t170u：打开选择框。第一人称近距离对准分身（且镜子没插着）→ 先选使用对象；否则直接选插入位置（对自己）。
+func show_picker() -> void:
+	var em := endoscope()
+	_aim_clone = em.call("aimed_clone") if em and em.has_method("aimed_clone") else null
+	picker.visible = true
+	if _aim_clone != null:
+		_set_stage("target")
+	else:
+		if em and em.has_method("set_target"):
+			em.call("set_target", null)
+		_set_stage("site")
+	refresh_site_buttons()
+
+
+func _set_stage(stage: String) -> void:
+	picker_stage = stage
+	target_box.visible = stage == "target"
+	picker_title.visible = stage == "site"
+	for id in site_buttons:
+		(site_buttons[id] as Button).visible = stage == "site"
+	if stage == "target" and btn_self.is_inside_tree():
+		btn_self.grab_focus()   # 默认「对自己使用」
+	var em := endoscope()
+	var other: bool = em != null and em.has_method("using_on_other") and bool(em.call("using_on_other"))
+	picker_title.text = "选择插入位置（她）" if other else "选择插入位置"
+
+
+## t170u：选使用对象（other = 对她使用），然后进入插入位置选择。
+func choose_target(other: bool) -> bool:
+	var em := endoscope()
+	if em == null:
+		return false
+	var ok := bool(em.call("set_target", _aim_clone if (other and _aim_clone != null and is_instance_valid(_aim_clone)) else null))
+	_set_stage("site")
+	refresh_site_buttons()
+	return ok
 
 
 ## t149u：显示器交互 / 其它入口用：保持中 → 续上；否则打开插入位置选择。返回是否做了事。
@@ -286,8 +353,7 @@ func open_picker() -> bool:
 		return true
 	if em.has_method("is_inserted") and bool(em.call("is_inserted")):
 		return bool(em.call("resume"))
-	picker.visible = true
-	refresh_site_buttons()
+	show_picker()
 	return true
 
 
