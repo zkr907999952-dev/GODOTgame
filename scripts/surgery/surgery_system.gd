@@ -3254,6 +3254,9 @@ func _make_skinned_mi(nm: String, mesh: Mesh, use_skin_mat: bool) -> MeshInstanc
 		var mat := _dress.get_active_material(0)
 		if mat:
 			mi.material_override = mat
+		# t172u：手术腹网用躯干皮肤的 skin_xray 材质，跟躯干皮肤一样离开第 1 层（不被房间吸顶灯 / 台灯照）。
+		if _dress:
+			mi.layers = _dress.layers
 	mi.visible = true
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi

@@ -198,6 +198,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 > **现在的做法（t154u）**：脏器网格 `layers = ORGAN_LIGHT_LAYER`（1<<19）只这一层（`player_controller._apply_fp_mesh_visibility` 不再给它加 CHAR_LIGHT_LAYER）；房间全向灯（`lighting_rig._omni`，`NON_ORGAN_LIGHT_MASK`）、枪口闪光、喷气尾焰的 `light_cull_mask` 排除这一层；BellyLight 不亮（能量 0）或探头灯亮着时 `visible = false`。平行光不受影响（directional 数用运行时计数，不是常量循环）。测试 `v0520_indoor_organ_lights_check`：两张地图 × 四种透视 × 往返切换——脏器在树里 / 跟着角色 / 只在脏器层 / 配对全向灯 ≤ 1 / 无聚光灯。**加新灯时**：不照脏器的灯一律排除 1<<19；要照脏器就保证同时只有一盏。另：用户问的「模型没跟过来」也查了——切图后脏器节点在树里、可见、包围盒中心在角色 1.5 m 内（v0520），不是原因。镜子 `MIRROR_LAYER` 与 `ORGAN_LIGHT_LAYER` 同为 1<<19，镜中相机因此不画脏器（只影响镜子里透视窗口内的脏器，已知限制）。
 > **置信度**：中高——室内 / 室外配对灯数差异是实测的，变体机制来自引擎源码，能同时解释 0.4.70 / 0.4.71 / 0.4.72 三次现象；但驱动编译失败本身本机复现不了，待真机确认。若 0.4.73 进房间脏器仍消失：要 `adb logcat | grep -i -E "godot|vulkan|pipeline|shader"`（找 pipeline 创建失败 / VK_ERROR）和机型 / GPU。
 >
+> **t172u–t174u（0.4.79）同一类问题出现在躯干皮肤上**：真机室内开透视时皮肤完全不开孔（用户截图：按钮「透视」高亮、腹部皮肤完整），室外正常。实测：躯干皮肤（PurpleDress / Skin / VulvaFlaps，`skin_xray`；VulvaVestibule，`vulva_soft`）层 = 第 1 层 | 补光层 1<<17 | 贴花层 1<<14，**室内配对 CeilingLamp + Lamp = 2 盏全向灯，室外 0 盏**；皮肤着色器引入整个 `organ_common.gdshaderinc`，同样是大着色器。注意现象与脏器那次不同：皮肤本身照画（只是不挖孔），不是整个不画。
+> **修法**：`organ_rig._install_skin_xray` 把躯干皮肤改成 `(layers & ~1) | CHAR_LIGHT_LAYER`（外阴皮瓣 / 前庭随后复制 dress.layers）；`surgery_system._make_skinned_mi` 的 SurgicalAbdomen 复制 `_dress.layers`；房间两盏全向灯改用 `lighting_rig.SKIN_NO_ROOM_LAMP_MASK`（= 全层 − 脏器层 − 补光层 − 贴花层）。平行光仍照皮肤。结果：第三人称室内 / 室外皮肤配对全向灯都是 0；第一人称只多 CameraFill（1 盏）。主相机 / 镜子相机 cull_mask 含这两层，皮肤照常可见；内脏模式保存 / 还原 layers 不受影响。枪口闪光 / 尾焰仍可照皮肤（只在开火 / 喷气时，且是单盏）。
+> **外观代价**：室内躯干皮肤失去两盏暖色全向灯，略暗（GL 读回角色区域平均亮度约 −7%），四肢 / 头等仍在第 1 层的网格和房间不变。测试 `v0533_indoor_skin_lights_check`（两图 × 往返 × 透视开 / 关、分身、第一人称、手术腹网、房间灯仍照第 1 层）。本机无 Vulkan（lavapipe 不可用），只在 GL 验证；**待真机确认**。
+>
 > 以下是 t140u 时的旧表述（保留作历史；「第一盏聚光灯」只是上面规则的一个特例）：
 > **⚠️（旧）手机上运行中绝不能让场景里第一次出现一种新灯光类型（尤其是第一盏 `SpotLight3D`）。**
 > Mobile 渲染器按灯光类型 / 数量特化管线：场景里原来只有平行光 + 全向灯时，聚光灯分支从没编译过；一旦运行中加入第一盏聚光灯（0.4.70 的内窥镜探头灯），

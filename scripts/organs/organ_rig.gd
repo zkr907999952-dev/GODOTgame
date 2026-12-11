@@ -33,6 +33,7 @@ const STRIKE_LIFE := 3.6
 const InsertTools := preload("res://scripts/organs/insert_tools.gd")
 const PropMeshes := preload("res://scripts/organs/prop_meshes.gd")
 const SKIN_DECAL_LAYER := 1 << 14  # 伤口贴花只投到躯干皮肤（Decal.cull_mask）
+const CHAR_LIGHT_LAYER := 1 << 17  # 只照角色的补光层（= lighting_rig.CHAR_LIGHT_LAYER，CameraFill）
 ## 网页 findCrotch / findAnus 在本模型上的结果（骨架静止空间）
 const CROTCH_REST := Vector3(0.0, 0.9024, 0.105)
 const ANUS_REST := Vector3(0.0, 0.8969, -0.0021)
@@ -8076,6 +8077,9 @@ func _install_skin_xray() -> void:
 		base.next_pass = fade
 		mi.set_surface_override_material(0, base)
 		mi.layers |= SKIN_DECAL_LAYER
+		# t172u：躯干皮肤离开第 1 层，只留补光层（CameraFill 仍照）+ 贴花层；房间吸顶灯 / 台灯的 cull_mask
+		# 排除这两层（lighting_rig.SKIN_NO_ROOM_LAMP_MASK）→ 室内皮肤配对全向灯 0 盏，与室外一致。外阴皮瓣 / 前庭建在其后，直接复制 dress.layers。
+		mi.layers = (mi.layers & ~1) | CHAR_LIGHT_LAYER
 		skin_meshes.append(mi)
 
 
