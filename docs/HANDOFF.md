@@ -528,6 +528,12 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 对分身：_attach_player 不接管相机（_owns_camera = false）；_session_ok 检查分身有效 / 活着；张嘴骨骼缓存按当前身体的骨架刷新（换身体时旧唇骨回 rest）；blocks_vagina_mode 只在插在自己身上时挡阴道互动；_vagina_mode_on 查对象自己的阴道互动。
 - 测试 v0531_endoscope_other_clone_check。
 
+### 12.19 宫颈 / 穹窿破面（t170u 调查，2026-12-11，未修）
+- 静态网格干净：gb44 --check、v0488 全过（os 环 12 边，子宫外壁 / 宫腔 / 两块阴道网格共用同一圈位置）。
+- **撑开状态下实测（CPU 复刻 scope_clearance.deformed_world，诊断脚本 /workspace/notes/wip/zdiag_gb50.gd）**：阴道插入时 os 环在三种网格之间裂开——阴道环 vs 子宫外壁环 2.5–4.9 mm、vs 宫腔环 2.7–7.4 mm（尖端在宫颈前 3 cm 就有 2.7 mm，过宫颈后最大 7.4 mm）；尖端刚到宫颈口（关口前 2 mm）时子宫外壁 30 个三角形翻面。
+- **原因**：同一圈顶点在不同分支走不同形变——阴道走 dilate_offset（通道扩张，一直作用到阴道顶端，把 os 环撑开约 2.7 mm），子宫 / 宫腔走 scope_line ×2（半径 CERV_LINE_R，子宫外壁还 + scope_wall 壁厚），互相不一致 → 接缝裂开、外壁翻面。
+- **修法建议（未做）**：在 os 环附近（按到 canal_os_rest 的距离加权）让三种网格用同一个形变：阴道在 os 附近淡出 dilate_offset、改用与宫腔相同的 scope_line（scope_wall = 0）；子宫外壁的 scope_wall 在 os 附近淡到 0；organ_rig.set_scope_state 要把 line 也写给 vagina 材质；scope_clearance.gd（CPU 复刻）和 OrganRig.deform_offset_world 要同步改，否则测试看不到效果。验收：诊断脚本的 gap ≤ 0.5 mm、翻面 ≤ 2，v0478 / v0474 / v0488 / v0480（语句数）通过。
+
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
