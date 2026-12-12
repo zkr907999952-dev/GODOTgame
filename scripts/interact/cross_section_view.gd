@@ -439,6 +439,24 @@ func _rebuild_copies() -> void:
 			if n is MeshInstance3D:
 				_add_copy(n, 6, "rod")
 				(_copies[_copies.size() - 1] as Dictionary)["no_deform"] = true
+
+	# 子宫气球工具沿用 BallRod 外观节点但根节点叫 UterusBalloon：球（黑色乳胶）与导管各段。
+	var ubal := organs.get_node_or_null("UterusBalloon")
+	if ubal:
+		var bt := ubal.get_node_or_null("BalloonTip")
+		if bt is MeshInstance3D:
+			var n0 := _copies.size()
+			_add_copy(bt, 12, "uterus_balloon")
+			if _copies.size() > n0:
+				_mark_balloon_copy(_copies[_copies.size() - 1], true)
+	var utube := organs.get_node_or_null("UterusBalloonTube")
+	if utube:
+		for seg in utube.get_children():
+			if seg is MeshInstance3D:
+				var n1 := _copies.size()
+				_add_copy(seg, 12, "uterus_balloon_tube")
+				if _copies.size() > n1:
+					_mark_balloon_copy(_copies[_copies.size() - 1], false)
 	for rec2 in _copies:
 		var sm = rec2["src"]
 		if str(rec2.get("kind", "")) == "":
@@ -1083,6 +1101,25 @@ func _section_sync_fingerprint(pl: Dictionary) -> String:
 	]
 
 
+func _has_copy_kind(kind: String) -> bool:
+	for rec in _copies:
+		if str(rec.get("kind", "")) == kind:
+			return true
+	return false
+
+
+## t198u：子宫气球 / 导管断面拷贝：不套器官变形，黑色橡胶截面色；气球拷贝巨胀时跟主视图同一椭球重映射。
+func _mark_balloon_copy(rec: Dictionary, balloon: bool) -> void:
+	rec["no_deform"] = true
+	for m in [rec["cut"], rec["cap"]]:
+		var sm := m as ShaderMaterial
+		sm.set_shader_parameter("cap_color", Color(0.07, 0.065, 0.07) if balloon else Color(0.16, 0.15, 0.15))
+		if balloon:
+			sm.set_shader_parameter("balloon_inflate", 1.0)
+			sm.set_shader_parameter("cap_thickness", 0.25)
+
+
+
 func _copies_alive() -> bool:
 	for rec in _copies:
 		if rec["copy"] == null or not is_instance_valid(rec["copy"]):
@@ -1106,6 +1143,8 @@ func _copies_stale() -> bool:
 	if organs and organs.get("skin_meshes") is Array and (organs.skin_meshes as Array).size() > 0 and not has_skin:
 		return true
 	if organs and organs.get_node_or_null("BallRod") != null and not has_rod:
+		return true
+	if organs and organs.get_node_or_null("UterusBalloon") != null and not _has_copy_kind("uterus_balloon"):
 		return true
 	# 脱垂已开始且柔体网格已经有了，但还没有断面拷贝（首次重建时 mesh 仍为 null）：补建一次。
 	var pc := _prolapse_ctl()
@@ -1608,6 +1647,8 @@ func _ensure_trans_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab: V
 			cut.set_shader_parameter("stylize_layers", 0.0)
 			cap.set_shader_parameter("stylize_layers", 0.0)
 		var nrec := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": rec["tissue"], "which": "trans", "no_deform": rec.get("no_deform", false), "kind": rec.get("kind", "")}
+		if str(rec.get("kind", "")).begins_with("uterus_balloon"):
+			_mark_balloon_copy(nrec, str(rec.get("kind", "")) == "uterus_balloon")
 		_mark_organ_mode(nrec)
 		extras.append(nrec)
 		_write_plane(nrec, pl["trans"], pl["trans_p"], src_params, open_ab, axis_ab)
@@ -1669,6 +1710,8 @@ func _ensure_coronal_copies(pl: Dictionary, src_params: ShaderMaterial, open_ab:
 			if sk3:
 				copy.skeleton = copy.get_path_to(sk3)
 		var nrec := {"copy": copy, "src": src, "cut": cut, "cap": cap, "tissue": rec["tissue"], "which": "coronal", "no_deform": rec.get("no_deform", false), "kind": rec.get("kind", "")}
+		if str(rec.get("kind", "")).begins_with("uterus_balloon"):
+			_mark_balloon_copy(nrec, str(rec.get("kind", "")) == "uterus_balloon")
 		_mark_organ_mode(nrec)
 		extras.append(nrec)
 		_write_plane(nrec, pl["coronal"], pl["coronal_p"], src_params, open_ab, axis_ab)

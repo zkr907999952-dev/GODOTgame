@@ -9303,7 +9303,152 @@ func _uterus_ellipsoid() -> Dictionary:
 	var ymin := minf(c1.y - E.y, ymax - 0.03)
 	c1.y = (ymin + ymax) * 0.5
 	E.y = (ymax - ymin) * 0.5
+	# t199u：上面的约束只看椭球中心高度的前腹壁；2000 ml 左右上前壁 / 侧前壁会顶出膨胀腹壁。
+	# 用真实子宫顶点走同一重映射（含外壁厚），对照膨胀后皮肤的前 / 侧包络，整体后移并收小前半轴 / 侧半轴，留 UB_SKIN_MARGIN。
+	var fit := _fit_uterus_in_belly(c0, c1, E, A, w)
+	c1 = fit[0]
+	E = fit[1]
 	return {"c0": c0, "c1": c1, "E": E, "anchor": A, "w": w, "gut": w, "fade": 0.012, "prolapse": false, "rv": rv, "in": 1.0}
+
+
+const UB_SKIN_MARGIN := 0.016
+const UB_FIT_CELL := 0.012
+var _ub_skin_cache: Dictionary = {}      # 变形后皮肤采样（ab），按膨腹状态缓存
+var _ub_skin_key := ""
+var _ub_uter_cache: PackedVector3Array = PackedVector3Array()   # 休息子宫外表面采样（ab）
+var _ub_fit_cache := {}
+
+
+func _ub_skin_samples() -> Dictionary:
+	var key := "%.4f|%.4f|%.4f|%d" % [belly_ratio, belly_bias_dy, belly_jig.length(), skin_meshes.size()]
+	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
+		return _ub_skin_cache
+	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
+	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+	var inv := _frame.affine_inverse()
+	for mi in skin_meshes:
+		if mi == null or mi.mesh == null:
+			continue
+		var P := PackedVector3Array()
+		for surf in posed_surfaces_world(mi):
+			var sv: PackedVector3Array = (surf as Dictionary)["verts"]
+			var si: PackedInt32Array = (surf as Dictionary)["idx"]
+			for t in range(0, si.size() - 2, 3):
+				var a := sv[si[t]]
+				var b := sv[si[t + 1]]
+				var c := sv[si[t + 2]]
+				P.append(a)
+				P.append(b)
+				P.append(c)
+				P.append((a + b) * 0.5)
+				P.append((b + c) * 0.5)
+				P.append((c + a) * 0.5)
+				P.append((a + b + c) / 3.0)
+		for i in P.size():
+			var l: Vector3 = inv * P[i]
+			if l.y < -0.2 or l.y > 0.17:
+				continue
+			l += belly_skin_offset_ab(l)
+			var pr := _profile_at(l.y)
+			if absf(l.x) > pr.x + 0.035:
+				continue   # 手臂
+			var ky := int(floor(l.y / UB_FIT_CELL))
+			if l.z > pr.z + 0.5 * (pr.y - pr.z):
+				var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
+				front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
+			if absf(l.x) > 0.5 * pr.x:
+				var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
+				side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
+	_ub_skin_cache = {"front": front, "side": side}
+	_ub_skin_key = key
+	return _ub_skin_cache
+
+
+func _ub_uterus_samples() -> PackedVector3Array:
+	if not _ub_uter_cache.is_empty():
+		return _ub_uter_cache
+	var inv := _frame.affine_inverse()
+	for mi in viscera_meshes("uterus"):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null:
+			continue
+		for surf2 in posed_surfaces_world(m):
+			for q in ((surf2 as Dictionary)["verts"] as PackedVector3Array):
+				_ub_uter_cache.append(inv * q)
+	if _ub_uter_cache.is_empty():
+		_ub_uter_cache.append(Vector3(INF, INF, INF))
+	return _ub_uter_cache
+
+
+func _ub_offset(p: Vector3, c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float, thick: float) -> Vector3:
+	var n := (p - c0 + Vector3(0, 1e-6, 0)).normalized()
+	var t := c1 + n * (E + Vector3(thick, thick, thick))
+	var pin := smoothstep(0.55, 0.97, n.dot((A - c0 + Vector3(0, 1e-6, 0)).normalized()))
+	t = t.lerp(A + (t - A) * 0.18, pin * pin)
+	return (t - p) * w * smoothstep(0.003, 0.012, p.distance_to(A))
+
+
+## 返回 [超出前壁量, 超出侧壁量]（相对留 UB_SKIN_MARGIN 的内表面，>0 = 太靠外）。
+func _ub_violation(c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float) -> Vector2:
+	var env := _ub_skin_samples()
+	var front: Dictionary = env["front"]
+	var side: Dictionary = env["side"]
+	var vf := -1e9
+	var vs := -1e9
+	var pts := _ub_uterus_samples()
+	for i in range(0, pts.size(), 2):
+		var q := pts[i]
+		if not q.is_finite():
+			continue
+		var m := q + _ub_offset(q, c0, c1, E, A, w, UB_WALL)
+		if m.y < -0.15 or m.y > 0.16:
+			continue
+		var ky := int(floor(m.y / UB_FIT_CELL))
+		if m.z > -0.01:
+			var kx := int(floor(m.x / UB_FIT_CELL))
+			# 本格有前壁采样就用本格；否则用邻格里最靠后的前壁 z（保守，不把旁边更凸的皮肤当成本处腹壁）。
+			var fz := -1e9
+			var own = front.get(Vector2i(kx, ky))
+			if own != null:
+				fz = float(own)
+			else:
+				var fm := 1e9
+				for dx in range(-1, 2):
+					for dy in range(-1, 2):
+						var fv = front.get(Vector2i(kx + dx, ky + dy))
+						if fv != null:
+							fm = minf(fm, float(fv))
+				if fm < 1e8:
+					fz = fm
+			if fz > -1e8:
+				vf = maxf(vf, m.z - (fz - UB_SKIN_MARGIN))
+		var kz := int(floor(m.z / UB_FIT_CELL))
+		var sx := -1e9
+		for dz in range(-1, 2):
+			for dy2 in range(-1, 2):
+				sx = maxf(sx, float(side.get(Vector2i(kz + dz, ky + dy2), -1e9)))
+		if sx > -1e8 and m.z > -0.04:
+			vs = maxf(vs, absf(m.x) - (sx - UB_SKIN_MARGIN))
+	return Vector2(vf, vs)
+
+
+func _fit_uterus_in_belly(c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float) -> Array:
+	if w < 0.05:
+		return [c1, E]
+	var v := _ub_violation(c0, c1, E, A, w)
+	for it in 14:
+		if v.x <= 0.0 and v.y <= 0.0:
+			break
+		if v.x > 0.0:
+			# 一半整体后移，一半收前半轴（前壁回收，后壁基本不动）
+			var dz := v.x / maxf(w, 0.2)
+			var back := minf(dz * 0.5, 0.03)
+			c1.z -= back
+			E.z = maxf(E.z - (dz - back), 0.02)
+		if v.y > 0.0:
+			E.x = maxf(E.x - v.y / maxf(w, 0.2), 0.02)
+		v = _ub_violation(c0, c1, E, A, w)
+	return [c1, E]
 
 
 ## CPU 复刻 belly_common.uterus_inflate_offset（ab）。

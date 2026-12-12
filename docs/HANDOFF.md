@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.99 = vc142）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.100 = vc143）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -653,6 +653,13 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 拾取：`SurgerySystem._pick_world()`（`pick_displace_builds` 是调试计数）；凡是「屏幕射线打腹网」都必须用它而不是 `_posed_world()`（测试里有源码断言：除 `_punch_bullet_hole_world` 外不得再出现 `Geom.ray_hit_mesh(_outer, _posed_world()`）。**例外**：`_punch_bullet_hole_world` / `_closest_mesh_hit_world` 的 world_p 来自弹道（静止腹部椭球命中点，不含膨腹），必须继续对未位移腹网求交，否则 t201u 肠挤出出口会偏离弹孔（v0543_belly_extrusion_check 会挂）。`_approx_world_bind_vis` = `_approx_world_bind` + 膨腹位移，用于手柄拾取 / 切割动画刀尖；`_approx_world_bind` 本身保持原样（皮瓣 / 拉扯几何仍用它）。CPU 位移批量版 `OrganRig.belly_skin_displace_world` 必须与 `belly_skin_offset_ab` / 着色器 `belly_skin_offset` 同步改（v0543 有批量 = 逐点断言）。
 - 限制：CPU 位移只含膨腹（含 jiggle），不含 strike / drag / fist / navel 等皮肤其它形变（这些只在着色器里作用于预览，拾取面不含）。预览 lift 在极陡的侧腹壁处沿位移后法线，若再叠加拖拽形变仍可能略陷，真机未验证。
 - 测试：`v0544_surgery_preview_belly_check`（继承 v0401_check 取床 / 手术入口）。着色器编译用 `xvfb-run -a godot --path . --rendering-driver opengl3` 加载材质即可看到 SHADER ERROR（已用故意写错的着色器验证过能报错）。
+
+### 12.34 子宫气球断面 / 导管跟随 / 巨胀防穿腹壁（t198u、t199u，0.4.100）
+
+- 断面：`cross_section_view._rebuild_copies` 为 `UterusBalloon/BalloonTip`（kind `uterus_balloon`）与 `UterusBalloonTube` 各段（kind `uterus_balloon_tube`）建拷贝，横 / 冠状拷贝同步 `_mark_balloon_copy`；`_copies_stale` 在气球晚于首次建拷贝出现时补建。`section_cut/cap.gdshader` 新增 `balloon_inflate` / `balloon_thick`，气球拷贝巨胀时套 `uterus_inflate_offset`。
+- 导管：`uterus_balloon_tool.tube_points()` 以气球尾端 `tip + back * radius` 为起点；尾端在阴道口外侧（或脱垂未 caught）时整根在体外向后延伸；进入后经阴道口穿出下垂；巨胀时仍从宫颈锚点出发。
+- 防穿腹壁：`organ_rig._fit_uterus_in_belly` 在 `_uterus_ellipsoid` 末尾调用，`_ub_violation` 用 `posed_surfaces_world` 蒙皮后的皮肤 + `belly_skin_offset_ab` 建前 / 侧包络（本格优先，邻格取最小），`UB_SKIN_MARGIN = 0.016`。皮肤网格是骨骼蒙皮的，采样必须用蒙皮后坐标。
+- 测试：`v0538` 射线法检查 1000–5000 ml 子宫外壁到膨胀腹壁 ≥ 12 mm。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
