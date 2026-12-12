@@ -20,7 +20,10 @@ func setup_defaults() -> void:
 	var anal = _make("anal_ball", "肛门金属球", false, "ball_diameter")
 	anal.controller_script = "res://scripts/interact/anal_ball_tool.gd"
 	register(anal)
-	register(_make("reserved_3", "预留", true, ""))
+	# 0.4.89（t183u / t184u）：子宫气球（占用原预留位 3）
+	var ub = _make("uterus_balloon", "子宫气球", false, "balloon_size")
+	ub.controller_script = "res://scripts/interact/uterus_balloon_tool.gd"
+	register(ub)
 
 
 func _make(id: String, title: String, reserved: bool, settings: String):

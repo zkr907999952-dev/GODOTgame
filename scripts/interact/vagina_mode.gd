@@ -460,7 +460,7 @@ func add_view_jolt(v: Vector3) -> void:
 
 func _sync_section() -> void:
 	# 选中长柄金属球时默认打开右上角断面图；关掉或换工具则隐藏。
-	if tool_id == "ball_rod":
+	if tool_id == "ball_rod" or tool_id == "uterus_balloon":
 		_ensure_section()
 		if _section and _section.has_method("set_visible_on"):
 			_section.call("set_visible_on", true)

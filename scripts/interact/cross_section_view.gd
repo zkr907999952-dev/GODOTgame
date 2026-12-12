@@ -1250,7 +1250,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		return ["drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 				"fist_bulge", "fist_lean", "fist_par",
 				"belly_follow", "belly_follow_lean", "belly_follow_par",
-				"belly_a", "belly_b", "belly_g",
+				"belly_a", "belly_b", "belly_g", "belly_jig",
 				"anus_o", "anus_d", "anus_p",
 				"ab_navel", "ab_right", "ab_up", "ab_fwd"]
 	return [
@@ -1267,7 +1267,8 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 		"fist_bulge", "fist_lean", "fist_par",
 		"belly_follow", "belly_follow_lean", "belly_follow_par",
-		"belly_a", "belly_b", "belly_g",
+		"belly_a", "belly_b", "belly_g", "belly_jig",
+		"uinf_b", "uinf_e", "uinf_p",
 		"viscera_u", "viscera_ax", "viscera_k",
 		"rod_a", "rod_d", "rod_m",
 		"anus_o", "anus_d", "anus_p",
@@ -1537,7 +1538,7 @@ func _apply_shared_deform(cut: ShaderMaterial, cap: ShaderMaterial, src: ShaderM
 				"fist_bulge", "fist_lean", "fist_par",
 				"belly_follow", "belly_follow_lean", "belly_follow_par",
 				"viscera_u", "viscera_ax", "viscera_k",
-				"rod_a", "rod_d", "rod_m", "canal_stretch_k"]:
+				"rod_a", "rod_d", "rod_m", "canal_stretch_k", "uinf_a", "uinf_b", "uinf_e", "uinf_p"]:
 			var v2 = own.get_shader_parameter(key2)
 			if v2 != null:
 				cut.set_shader_parameter(key2, v2)

@@ -78,6 +78,13 @@ void vertex() {
 	}
 	// 0.4.37：脏器顶点位移整段移到 organ_vertex.gdshaderinc，断面拷贝走同一条路径。
 	vec3 off = organ_offsets(l, NORMAL);
+	if (uinf_a.w > 0.0) {
+		// 子宫气球椭球：法线取椭球梯度（保持原朝向：宫腔内面仍朝里），按重映射强度混合
+		vec3 ug = (l + off - uinf_b.xyz) / max(uinf_e.xyz * uinf_e.xyz, vec3(1e-6));
+		ug = normalize(ug + vec3(0.0, 1e-7, 0.0)) * (dot(_shell_n, ug) < 0.0 ? -1.0 : 1.0);
+		float uw = uinf_a.w * smoothstep(0.003, uinf_p.w, length(l + off - uinf_p.xyz));
+		NORMAL = normalize(mix(NORMAL, transpose(mat3(MODEL_MATRIX)) * ab_dir_to_world(ug), uw));
+	}
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;

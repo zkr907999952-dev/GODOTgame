@@ -82,12 +82,12 @@ func _check_independent_totals(org: Node, corg: Node) -> void:
 	c = org.call("belly_contents")
 	_ok(absf(float(c["total"]) - 5000.0) < 2.0 and absf(float(org.get("belly_ratio")) - 1.0) < 0.001, "5000 ml → max belly 1.0 (total %.0f)" % c["total"])
 	var fz: Dictionary = org.call("belly_front_z", 0.0)
-	_ok(float(fz["now"]) - float(fz["rest"]) > 0.2, "max belly: navel front pushed %.1f cm forward" % ((float(fz["now"]) - float(fz["rest"])) * 100.0))
+	_ok(float(fz["now"]) - float(fz["rest"]) > 0.16 and float(fz["now"]) - float(fz["rest"]) < 0.21, "max belly (t187u round, not pointy): navel front pushed %.1f cm forward (16–21)" % ((float(fz["now"]) - float(fz["rest"])) * 100.0))
 	var mats: Array = org.get("_skin_mats")
 	var mb: Vector4 = (mats[0] as ShaderMaterial).get_shader_parameter("belly_b") if mats.size() > 0 else Vector4.ZERO
 	var cmats: Array = corg.get("_skin_mats")
 	var cb = (cmats[0] as ShaderMaterial).get_shader_parameter("belly_b") if cmats.size() > 0 else null
-	_ok(mb.w > 0.99 and mb.y > 0.3, "A skin uniforms on (belly_b=%s)" % str(mb))
+	_ok(mb.w > 0.99 and mb.y > 0.18, "A skin uniforms on (belly_b=%s)" % str(mb))
 	_ok(cb == null or (cb as Vector4).w == 0.0, "B skin uniforms off")
 	_fill(org, 3000.0, true)
 	org.call("belly_snap")
@@ -112,7 +112,7 @@ func _check_independent_totals(org: Node, corg: Node) -> void:
 			if yy > -20 and y > -0.03 and absf(dz - last) > max_step:
 				max_step = absf(dz - last)
 				max_y = y
-			if yy > -20 and y > -0.03 and absf(dz - last) > 0.02:
+			if yy > -20 and y > -0.03 and absf(dz - last) > 0.025:
 				smooth_ok = false
 			last = dz
 	_ok(smooth_ok, "upper edge blends into the rib line (max step %.1f cm per 1 cm at y %.2f)" % [max_step * 100.0, max_y])

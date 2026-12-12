@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.89 = vc132）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.90 = vc133）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -292,6 +292,7 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - v0469_three_si_pulls_check：手机长按路径 9 条（touch: …，0 根肠袢）——在未改动的 1e294d7 上同样 9 条，电脑路径全过（2026-12-11 实测）。
 - v0476_endoscope_mobile_ui_check：2 条「buttons stacked on the right edge」（2400×1080 / 2340×1080），0.4.74 上同样。
 - v0510_endoscope_window_touch_check：约 10 条触摸 / 双击相关（见 12.16，结果混合未查清）。
+- 0.4.88 基线（7f71a25，2026-12-12 实测）：v0452 1 条（ball-out 帧耗时）；v0438 4 条（深插子宫抬升）；v0418_uterus_check 2 条（阴道过渡长度）；v0420_prolapse_check 5–6 条（简化网格 / 朝向 / 悬垂 / PiP，耗时项随负载浮动）；v0423_prolapse_color_thigh_check 11 条（色调 / 大腿间隙）。0.4.90 与之一致。
 
 ## 9. 长任务工作方式
 
@@ -583,6 +584,17 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **黏膜**：`gut_mucosa(..., nrm, fl_k, ...)`，organ.gdshader 传 `smoothstep(0.04, 0.45, gq.r)`（`mu_x`）。注意 GLSL 关键字 `flat` 不能做变量名。黏膜 include 仍 71 条语句 / 5 个超越函数（上限 75 / 6），organ 展开 1238。
 - **画面**：`endoscope_content.gdshader` 新 uniform `expand / tension / lumen_rad`，ex > 0.01 时叠加：血管网 + 透红（近处、液面上更明显）、镜面热点 + 掠射光泽、远处变暗（`lumen_rad`×5→×28）、液面上气腔穹顶；overlay 在 ex > 0.02 时也显示。FOV = 100 + 5·smoothstep(0.1, 1, ex)。
 - 测试：v0539_endoscope_lumen_expansion_check（继承 v0535）。
+
+### 12.25 子宫气球 + 子宫球形巨胀 + 脱垂子宫膨胀 + 膨腹圆润 / 部位偏置 / 颤动（t183u / t184u / t186u–t190u，0.4.90）
+
+- **工具**：`scripts/interact/uterus_balloon_tool.gd`（继承 ball_rod_tool，注册名 `uterus_balloon`，占原 reserved_3；设置键 `balloon_size`）。ML_MAX 5000、DEFLATED_D 16 mm；`set_balloon_ml / can_inflate / set_hold / inflate_rate / locked / tube_points / balloon_center_world`；直径 = clamp(cbrt(6V/π), 16, 44 mm)（之后由着色器接管）。覆盖 `_sync_visual`、`_hide_bent_shaft` 隐藏杆身（基类会重新显示）。HUD：`UterusBalloonBox`（标签 / 滑条 0–5000 / +− 按住）。`shaders/uterus_balloon.gdshader`：黑橡胶，跟同一映射走。
+- **OrganRig API**：`set_uterus_balloon(ml, c0_ab, anchor_ab, prolapse_mode, out_dir_ab, in_frac, model_mats)` / `clear_uterus_balloon` / `uterus_inflate_params` / `ub_vis_radius` / `_uterus_ellipsoid` / CPU 镜像 `uterus_inflate_offset_ab`、`uterus_gut_push_ab`、`uterus_ellipsoid_q`；常量 UB_STAGE_A_ML 45、UB_STAGE_B_ML 150、UB_VIS_GAIN 1.35、UB_WALL 0.006。uniform 只在变化时推，并复位旧目标材质。
+- **着色器**：`belly_common` uniform `uinf_a`=(c0, 权重)、`uinf_b`=(c1, 壁厚)、`uinf_e`=(半轴, 推肠强度)、`uinf_p`=(锚点, 漏斗长)；`uterus_inflate_offset(p, thick)`（c0 方向 → 椭球，pin smoothstep 0.55–0.97 回锚点；壁厚只加在外法向面，用 `_shell_n`）、`uterus_gut_push(p)`（射线-椭球求解，前 ×0.3 下 ×0.4）。organ_vertex：肠分支在腹部偏移后加推肠，`return off` 前加子宫映射；organ.gdshader 在 `organ_offsets` 后按椭球梯度混合法线。uinf_a 只设在子宫 / 宫腔材质（脱垂时设在脱垂模型材质）。注意 **`belly_g.z` 已改为圆润度 rd**（不再是「预留子宫推肠」），子宫推肠走 `uinf_e.w`。`gut_route._apply_belly` 用 `gut_deform_active()`。
+- **腹形**：rd = smoothstep(0.45, 1, k)；cy = lerp(−0.03−0.012k, −0.03+0.02k, rd) + `belly_bias_dy`；Cz = zf − lerp(0.06, 0.02, rd)；rz_f 满圆时 0.06+0.145k（其余见 `belly_params`）；`belly_f` 指数 上 mix(1.1, 0.62, rd) / 下 mix(0.7, 0.5, rd)；`belly_low_mask` 随 rd 下移底部遮罩；皮肤下半 sag 0.3·rd；肠前移 × gut_share（gut / (gut+uterus)）。最大前凸 18.5 cm，上缘步进约 2.1 cm/cm。
+- **部位偏置**：`belly_region_ml` / `_count_belly_regions` / `_belly_region_target`：目标 dy = (0.055·胃 − 0.04·(1−smoothstep(0.5,1,k))·子宫) / 总量 × 实际占比，BELLY_EASE 缓动。
+- **颤动**：`belly_jig`（ab vec3）/ `belly_jig_vel` / `_step_belly_jiggle(dt)` / `belly_jiggle_impulse(v_ab)`；K 230、C 10.5、GAIN 0.9、上限 0.016·k；由 `_frame.origin` 加速度驱动；皮肤权重 clamp((nt−ts)/0.06)·m，肠 ·f·r。
+- **已知限制**：附件（输卵管 / 卵巢）不跟着映射；CPU 命中测试仍用静止形；脱垂链物理对大球不变（只是视觉膨胀）；巨胀时导管体内段是折线近似；手机效果待真机确认。
+- 测试：v0538_uterus_balloon_check（继承 v0537）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

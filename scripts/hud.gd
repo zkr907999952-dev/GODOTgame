@@ -3276,6 +3276,8 @@ func _draw_reticle() -> void:
 
 func _process(_delta: float) -> void:
 	_tick_lift_debug()
+	if _ub_box and _ub_box.visible:
+		_refresh_ub_box()
 	if _surgery_hint_t > 0.0:
 		_surgery_hint_t = maxf(0.0, _surgery_hint_t - _delta)
 		if _surgery_hint_label:
@@ -5287,14 +5289,15 @@ func _build_vagina_ui(root: Control) -> void:
 	anal.pressed.connect(func(): _on_vagina_tool_picked("anal_ball"))
 	_vagina_bar.add_child(anal)
 	_vagina_tool_btns["anal_ball"] = anal
-	for rec in [["reserved_3", "预留"]]:
-		var slot := _make_chrome_button(rec[1])
-		slot.name = "VaginaTool_%s" % rec[0]
-		slot.disabled = true
-		slot.modulate = Color(1, 1, 1, 0.45)
-		_vagina_bar.add_child(slot)
-		_vagina_tool_btns[rec[0]] = slot
+	# 0.4.89（t183u / t184u）：子宫气球（原预留位 3）
+	var ubb := _make_chrome_button("子宫气球")
+	ubb.name = "VaginaTool_uterus_balloon"
+	ubb.toggle_mode = true
+	ubb.pressed.connect(func(): _on_vagina_tool_picked("uterus_balloon"))
+	_vagina_bar.add_child(ubb)
+	_vagina_tool_btns["uterus_balloon"] = ubb
 	root.add_child(_vagina_bar)
+	_build_ub_box(root)
 	_ball_box = VBoxContainer.new()
 	_ball_box.name = "BallDiameterBox"
 	_ball_box.visible = false
@@ -5646,6 +5649,8 @@ func _refresh_vagina_ui() -> void:
 			_btn_spec_remove.visible = false
 		if _ball_box:
 			_ball_box.visible = false
+		if _ub_box:
+			_ub_box.visible = false
 		if _btn_precision:
 			_btn_precision.visible = false
 		if _btn_pivot_move:
@@ -5712,6 +5717,14 @@ func _refresh_vagina_ui() -> void:
 				_btn_spec_depth.set_pressed_no_signal(depth_on)
 			_style_button(_btn_spec_depth, depth_on)
 
+	if _vagina_tool_btns.has("uterus_balloon"):
+		var ubt: Button = _vagina_tool_btns["uterus_balloon"]
+		if ubt:
+			ubt.set_pressed_no_signal(tool == "uterus_balloon")
+			_style_button(ubt, tool == "uterus_balloon")
+	if _ub_box:
+		_refresh_ub_box()
+		_ub_box.position = Vector2(sl, st + (104.0 if touch_ui else 92.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))
 	if _ball_box:
 		_ball_box.visible = tool == "ball_rod" or tool == "anal_ball"
 		var bar_yb := st + (104.0 if touch_ui else 92.0)
@@ -5763,7 +5776,7 @@ func _refresh_vagina_ui() -> void:
 			_btn_pivot_move.visible = false
 		if _precision_box:
 			_precision_box.visible = false
-	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))
+	_refresh_prolapse_label(sl, st + (104.0 if touch_ui else 92.0) + (64.0 if _ball_box and _ball_box.visible else 0.0) + (100.0 if _ub_box and _ub_box.visible else 0.0) + (96.0 if _speculum_box and _speculum_box.visible else 0.0))
 
 
 const PROLAPSE_GRADE_TEXT := ["", "I 度 · 宫颈下移", "II 度 · 宫颈到达阴道口", "III 度 · 宫颈脱出", "IV 度 · 子宫完全脱出"]
@@ -5797,6 +5810,97 @@ func _refresh_prolapse_label(x: float, y: float) -> void:
 	_prolapse_label.text = "子宫脱垂 %s（%d%%）" % [PROLAPSE_GRADE_TEXT[g] if g > 0 else "0 度", int(round(float(pc.call("amount")) * 100.0))]
 	_prolapse_label.position = Vector2(x, y)
 	_prolapse_label.visible = true
+
+
+# ------------------------------------------------------------------ 0.4.89 子宫气球面板
+var _ub_box: VBoxContainer
+var _ub_value: Label
+var _ub_slider: HSlider
+var _ub_plus: Button
+var _ub_minus: Button
+
+
+func _build_ub_box(root: Control) -> void:
+	_ub_box = VBoxContainer.new()
+	_ub_box.name = "UterusBalloonBox"
+	_ub_box.visible = false
+	_ub_box.add_theme_constant_override("separation", 4)
+	_ub_box.mouse_filter = Control.MOUSE_FILTER_STOP
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var t := Label.new()
+	t.text = "子宫气球"
+	t.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	row.add_child(t)
+	_ub_value = Label.new()
+	_ub_value.name = "UterusBalloonValue"
+	_ub_value.text = "0 ml"
+	_ub_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	row.add_child(_ub_value)
+	_ub_box.add_child(row)
+	_ub_slider = HSlider.new()
+	_ub_slider.name = "UterusBalloonSlider"
+	_ub_slider.min_value = 0.0
+	_ub_slider.max_value = 5000.0
+	_ub_slider.step = 10.0
+	_ub_slider.custom_minimum_size = Vector2(240, 22)
+	_ub_slider.value_changed.connect(_on_ub_slider)
+	_ub_box.add_child(_ub_slider)
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 8)
+	_ub_plus = _make_chrome_button("放大 +")
+	_ub_plus.name = "UterusBalloonPlus"
+	_ub_plus.button_down.connect(func(): _ub_hold(1))
+	_ub_plus.button_up.connect(func(): _ub_hold(0))
+	_ub_minus = _make_chrome_button("缩小 -")
+	_ub_minus.name = "UterusBalloonMinus"
+	_ub_minus.button_down.connect(func(): _ub_hold(-1))
+	_ub_minus.button_up.connect(func(): _ub_hold(0))
+	brow.add_child(_ub_plus)
+	brow.add_child(_ub_minus)
+	_ub_box.add_child(brow)
+	root.add_child(_ub_box)
+
+
+func _ub_ctl() -> Node:
+	var vm := _vagina()
+	if vm and vm.has_method("tool_controller") and str(vm.call("current_tool")) == "uterus_balloon":
+		return vm.call("tool_controller")
+	return null
+
+
+func _ub_hold(d: int) -> void:
+	var ctl := _ub_ctl()
+	if ctl and ctl.has_method("set_hold"):
+		ctl.call("set_hold", d)
+
+
+func _on_ub_slider(v: float) -> void:
+	var ctl := _ub_ctl()
+	if ctl and ctl.has_method("set_balloon_ml"):
+		ctl.call("set_balloon_ml", v)
+	_refresh_ub_box()
+
+
+func _refresh_ub_box() -> void:
+	if _ub_box == null:
+		return
+	var ctl := _ub_ctl()
+	_ub_box.visible = ctl != null
+	if ctl == null:
+		return
+	var ml := float(ctl.get("balloon_ml"))
+	if _ub_slider and absf(_ub_slider.value - ml) > 5.0:
+		_ub_slider.set_value_no_signal(ml)
+	if _ub_value:
+		var ok := bool(ctl.call("can_inflate"))
+		_ub_value.text = "%d ml%s" % [int(round(ml)), "" if ok else "（先插入宫腔 / 脱垂子宫宫口）"]
+	if touch_ui:
+		if _ub_slider:
+			_ub_slider.custom_minimum_size = Vector2(280, 32)
+		for b in [_ub_plus, _ub_minus]:
+			if b:
+				b.custom_minimum_size = Vector2(96, 44)
 
 
 func _on_ball_diameter(v: float) -> void:

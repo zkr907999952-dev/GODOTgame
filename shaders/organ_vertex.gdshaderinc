@@ -437,6 +437,10 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		if (belly_g.w > 0.0) {
 			off += belly_gut_offset(l, organ_torso_profile(l.y));
 		}
+		// t183u（0.4.89）：子宫气球巨胀时肠子被挤出椭球（向两侧 / 后上）
+		if (uinf_e.w > 0.0) {
+			off += uterus_gut_push(l + off);
+		}
 		off += rod_offset(l + off);
 		off += anus_dilate_offset(l + off, 0.0015);
 		// t132u：弯曲部插入管（偏离路线中心线）把肠壁沿管推开
@@ -510,6 +514,10 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		}
 	}
 	off += uterus_live_offset(l + off);
+	// t183u / t184u（0.4.89）：子宫气球巨胀 — 子宫 / 宫腔 / 脱垂子宫模型重映射到椭球（uinf_a.w 只写在这些材质上）
+	if (uinf_a.w > 0.0) {
+		off += uterus_inflate_offset(l + off, uinf_b.w * step(0.0, dot(_shell_n, l + off - uinf_a.xyz)));
+	}
 	return off;
 }
 

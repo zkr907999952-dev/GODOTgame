@@ -7,7 +7,7 @@ class_name VaginaTool
 @export var icon: Texture2D
 ## 空位预留：工具栏画出格子，但不可用。
 @export var reserved: bool = false
-## 设置面板种类："" / "speculum_angle" / "ball_diameter"（后续扩展）。
+## 设置面板种类："" / "speculum_angle" / "ball_diameter" / "balloon_size"（子宫气球 ml）。
 @export var settings_kind: String = ""
 ## 可选：实现 VulvaInserter 的脚本路径。
 @export var inserter_script: String = ""

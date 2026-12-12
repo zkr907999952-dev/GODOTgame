@@ -187,7 +187,7 @@ func posed_points() -> PackedVector3Array:
 
 
 func _apply_belly(pts: PackedVector3Array) -> PackedVector3Array:
-	if deform_rig == null or not is_instance_valid(deform_rig) or not bool(deform_rig.call("belly_active")):
+	if deform_rig == null or not is_instance_valid(deform_rig) or not bool(deform_rig.call("gut_deform_active")):
 		return pts
 	for i in pts.size():
 		pts[i] += deform_rig.call("belly_gut_offset_world", pts[i])

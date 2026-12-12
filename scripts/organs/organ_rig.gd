@@ -8739,7 +8739,8 @@ const BALLOON_VIS_MAX := 1.3
 const GUT_FX_SHADER := preload("res://shaders/gut_fx.gdshader")
 const BELLY_MAX_ML := 5000.0
 const BELLY_EASE := 3.5           # 显示比例追目标的速度（1/s）
-const BELLY_PROTRUDE := 0.25      # 最大膨腹时肚脐处前凸（m）
+const BELLY_PROTRUDE := 0.25      # 前 0–45%：前半径增长率（m / k）
+const BELLY_PROTRUDE_ROUND := 0.145  # 后段圆球腹的前半径增长率（最大前凸 ≈ 18.5 cm）
 const BELLY_GUT_FILL := 0.88      # 肠子前缘追上鼓起腹壁的比例（其余是被撑开的肠腔 / 液体空间）
 const BELLY_GUT_MARGIN := 0.025   # 肠子前缘离膨胀腹壁的余量（m）
 static var belly_test_ratio := 0.0
@@ -8797,12 +8798,20 @@ func _step_belly(dt: float) -> void:
 	var c := belly_contents()
 	belly_sources["gut"] = float(c["gas"]) + float(c["fluid"]) + float(c["balloon"])
 	belly_target = maxf(clampf(belly_test_ratio, 0.0, 1.0), belly_physical_ratio())
+	_count_belly_regions()
+	var bias_t := _belly_region_target()
+	if dt <= 0.0:
+		belly_bias_dy = bias_t
+	else:
+		belly_bias_dy += (bias_t - belly_bias_dy) * (1.0 - exp(-BELLY_EASE * dt))
 	if dt <= 0.0:
 		belly_ratio = belly_target
 	else:
 		belly_ratio += (belly_target - belly_ratio) * (1.0 - exp(-BELLY_EASE * dt))
 		if absf(belly_target - belly_ratio) < 1e-4:
 			belly_ratio = belly_target
+	_step_belly_jiggle(dt)
+	_step_uterus_inflate()
 	_push_belly_uniforms()
 	_sync_belly_fx()
 
@@ -8813,14 +8822,18 @@ func belly_snap() -> void:
 
 
 ## k（0..1）→ 膨腹几何（ab 坐标）。与 belly_common.gdshaderinc 的 uniform 一一对应。
+## t186u–t188u（0.4.89）：圆润度 round = smoothstep(0.45, 1, k)。后 40% 渐变成孕妇式圆球腹：
+## 球心上移到 y≈-0.01、离前腹壁只 2 cm，前半径收小（最大前凸 24 → ≈18.5 cm），上下都按球面 sqrt(1-u²)，
+## 下缘遮罩下移 + 下半球略下垂（腹底向下圆润兜起，不在耻骨上方平切）。
 func belly_params(k: float) -> Dictionary:
 	k = clampf(k, 0.0, 1.0)
-	var cy := -0.03 - 0.012 * k
+	var rd := smoothstep(0.45, 1.0, k)
+	var cy := lerpf(-0.03 - 0.012 * k, -0.03 + 0.02 * k, rd) + belly_bias_dy
 	var zf := (_profile_at(cy) as Vector3).y
 	return {
-		"k": k, "cy": cy, "cz": zf - 0.06,
-		"ry_up": lerpf(0.11, 0.245, k), "ry_lo": lerpf(0.09, 0.165, k),
-		"rx": lerpf(0.10, 0.185, k), "rz_f": 0.06 + BELLY_PROTRUDE * k, "rz_b": 0.055,
+		"k": k, "cy": cy, "cz": zf - lerpf(0.06, 0.02, rd), "round": rd,
+		"ry_up": lerpf(lerpf(0.11, 0.245, k), lerpf(0.11, 0.215, k), rd), "ry_lo": lerpf(lerpf(0.09, 0.165, k), lerpf(0.09, 0.175, k), rd),
+		"rx": lerpf(0.10, 0.185, k) + 0.01 * rd, "rz_f": lerpf(0.06 + BELLY_PROTRUDE * k, 0.06 + BELLY_PROTRUDE_ROUND * k, rd), "rz_b": 0.055 + 0.04 * rd,
 		"skin_on": smoothstep(0.0, 0.03, k), "gut_on": smoothstep(0.0, 0.03, k),
 	}
 
@@ -8831,8 +8844,8 @@ func _push_belly_uniforms() -> void:
 	var on := belly_ratio > 1e-4
 	var a := Vector4(float(p["cz"]), float(p["cy"]), float(p["ry_up"]), float(p["ry_lo"]))
 	var b := Vector4(float(p["rx"]), float(p["rz_f"]), float(p["rz_b"]), float(p["skin_on"]) if on else 0.0)
-	var g := Vector4(BELLY_GUT_FILL, BELLY_GUT_MARGIN, 0.0, float(p["gut_on"]) if on else 0.0)
-	var snap := [a, b, g, _all_mats.size()]
+	var g := Vector4(BELLY_GUT_FILL * _belly_gut_share(), BELLY_GUT_MARGIN, float(p["round"]), float(p["gut_on"]) if on else 0.0)
+	var snap := [a, b, g, belly_jig.snapped(Vector3(1e-4, 1e-4, 1e-4)), _all_mats.size()]
 	if snap == _belly_last:
 		return
 	_belly_last = snap
@@ -8840,6 +8853,7 @@ func _push_belly_uniforms() -> void:
 		m.set_shader_parameter("belly_a", a)
 		m.set_shader_parameter("belly_b", b)
 		m.set_shader_parameter("belly_g", g)
+		m.set_shader_parameter("belly_jig", belly_jig)
 
 
 func belly_active() -> bool:
@@ -8850,7 +8864,20 @@ func _belly_f(y: float) -> float:
 	var p := _belly_params
 	var ry: float = float(p["ry_up"]) if y > float(p["cy"]) else float(p["ry_lo"])
 	var u := (y - float(p["cy"])) / maxf(ry, 1e-3)
-	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, 1.1 if y > float(p["cy"]) else 0.7)
+	var rd := float(p.get("round", 0.0))
+	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, lerpf(1.1, 0.62, rd) if y > float(p["cy"]) else lerpf(0.7, 0.5, rd))
+
+
+func _belly_low_mask(y: float, a0: float, b0: float) -> float:
+	var rd := float(_belly_params.get("round", 0.0))
+	return smoothstep(a0 - 0.025 * rd, b0 - 0.04 * rd, y)
+
+
+## 肠子前移填充比例按来源分：子宫气球占的那部分腹腔由子宫填，肠子不再往前追。
+func _belly_gut_share() -> float:
+	var g := float(belly_sources.get("gut", 0.0))
+	var u := float(belly_sources.get("uterus", 0.0))
+	return 1.0 if u <= 1e-3 else g / maxf(g + u, 1e-3)
 
 
 ## CPU 复刻 belly_common.belly_gut_offset（ab 坐标）。
@@ -8863,10 +8890,10 @@ func belly_gut_offset_ab(l: Vector3) -> Vector3:
 		return Vector3.ZERO
 	var pr := _profile_at(l.y)   # (半宽, 前 z, 后 z)
 	var z0 := pr.z + 0.035
-	var r := clampf((l.z - z0) / maxf(pr.y - z0, 0.02), 0.0, 1.0) * smoothstep(-0.17, -0.11, l.y) * (1.0 - smoothstep(0.15, 0.21, l.y)) * float(p["gut_on"])
-	var t := maxf(float(p["cz"]) + float(p["rz_f"]) * f - BELLY_GUT_MARGIN - pr.y + 0.02, 0.0) * BELLY_GUT_FILL
+	var r := clampf((l.z - z0) / maxf(pr.y - z0, 0.02), 0.0, 1.0) * _belly_low_mask(l.y, -0.17, -0.11) * (1.0 - smoothstep(0.15, 0.21, l.y)) * float(p["gut_on"])
+	var t := maxf(float(p["cz"]) + float(p["rz_f"]) * f - BELLY_GUT_MARGIN - pr.y + 0.02, 0.0) * BELLY_GUT_FILL * _belly_gut_share()
 	var sx := maxf((float(p["rx"]) * f - 0.03) / maxf(pr.x - 0.015, 0.03) - 1.0, 0.0)
-	return Vector3(l.x * sx, 0.0, t) * r
+	return (Vector3(l.x * sx, 0.0, t) + belly_jig * f) * r
 
 
 ## CPU 复刻 organ_common_extra.belly_skin_offset（ab 坐标，depth = 体表内侧深度）。
@@ -8889,16 +8916,24 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> V
 	const W := 0.022
 	var h := clampf(0.5 + 0.5 * (ts - tb) / W, 0.0, 1.0)
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
-	var m := smoothstep(-0.19, -0.125, l.y) * (1.0 - smoothstep(0.15, 0.21, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
-	return Vector3(u.x, 0.0, u.y) * ((nt - ts) * m)
+	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.15, 0.21, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
+	var sag := 0.3 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
+	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
 
 ## 世界坐标版（GutRoute 蒙皮后调用：内窥镜路径 / 气球 / 路线标签跟着位移后的肠管）。
 func belly_gut_offset_world(p_world: Vector3) -> Vector3:
-	if not belly_active():
+	if not gut_deform_active():
 		return Vector3.ZERO
 	var l: Vector3 = _frame.affine_inverse() * p_world
-	return _frame.basis * belly_gut_offset_ab(l)
+	var o := belly_gut_offset_ab(l)
+	o += uterus_gut_push_ab(l + o)
+	return _frame.basis * o
+
+
+## 肠子有任何膨腹 / 子宫挤肠位移（GutRoute 路线、内窥镜、气球跟随用）。
+func gut_deform_active() -> bool:
+	return belly_active() or float(_uinf.get("gut", 0.0)) > 1e-4
 
 
 ## 膨腹后前腹壁中线该高度的 z（ab）：rest = 静止，now = 膨胀后。测试 / 调参用。
@@ -8927,13 +8962,282 @@ func _sync_belly_fx() -> void:
 		if mat == null:
 			continue
 		var off := Vector3.ZERO
-		if belly_active() and _gut_route != null and bool(_gut_route.ok):
+		if gut_deform_active() and _gut_route != null and bool(_gut_route.ok):
 			var sm: Dictionary = _gut_route.sample(float(mi.get_meta("belly_s")), true)
 			if not sm.is_empty():
 				var pw: Vector3 = sm.get("pos", Vector3.ZERO)
 				off = belly_gut_offset_world(pw)
 				off = belly_gut_offset_world(pw - off)
 		mat.set_shader_parameter("fx_off", off)
+
+
+## ======================= t190u（0.4.89）膨腹惯性颤动 =======================
+## 腹部坐标系原点（肚脐）的世界加速度 → 反向惯性力；二阶弹簧阻尼（比乳摇稳重：固有频率 ~2.4 Hz、阻尼比 ~0.35），
+## 位移上限 BELLY_JIG_MAX × k（平腹 0）。结果 belly_jig（ab 位移）按鼓起量叠加到皮肤 / 肠子，不动脊柱 / 胯部边缘。
+const BELLY_JIG_MAX := 0.016
+const BELLY_JIG_K := 230.0
+const BELLY_JIG_C := 10.5
+const BELLY_JIG_GAIN := 0.9
+var belly_jig := Vector3.ZERO
+var belly_jig_vel := Vector3.ZERO
+var _jig_prev_o := Vector3.ZERO
+var _jig_prev_v := Vector3.ZERO
+var _jig_have := false
+var _jig_prev_k := 0.0
+
+
+func _step_belly_jiggle(dt: float) -> void:
+	var o := _frame.origin
+	if dt <= 0.0 or belly_ratio <= 1e-4:
+		belly_jig = Vector3.ZERO
+		belly_jig_vel = Vector3.ZERO
+		_jig_prev_o = o
+		_jig_prev_v = Vector3.ZERO
+		_jig_have = dt > 0.0
+		_jig_prev_k = belly_ratio
+		return
+	var v := Vector3.ZERO
+	var acc := Vector3.ZERO
+	if _jig_have:
+		v = (o - _jig_prev_o) / dt
+		acc = (v - _jig_prev_v) / dt
+		# 瞬移（传送 / 换场景）不算冲击
+		if acc.length() > 400.0:
+			acc = Vector3.ZERO
+	_jig_prev_o = o
+	_jig_prev_v = v
+	_jig_have = true
+	var a_ab := _frame.basis.inverse() * acc
+	# 膨胀度突变也给一点前后回弹
+	var dk := belly_ratio - _jig_prev_k
+	_jig_prev_k = belly_ratio
+	var kick := Vector3(0.0, 0.0, dk / dt * 0.02) if absf(dk) > 1e-5 else Vector3.ZERO
+	var h := minf(dt, 1.0 / 30.0)
+	var steps := maxi(1, int(ceil(dt / h)))
+	h = dt / float(steps)
+	for _i in steps:
+		var f := -BELLY_JIG_K * belly_jig - BELLY_JIG_C * belly_jig_vel - a_ab * BELLY_JIG_GAIN + kick * BELLY_JIG_K
+		belly_jig_vel += f * h
+		belly_jig += belly_jig_vel * h
+	var lim := BELLY_JIG_MAX * belly_ratio
+	if belly_jig.length() > lim:
+		belly_jig = belly_jig.normalized() * lim
+		belly_jig_vel *= 0.5
+	if belly_jig.length() < 2e-5 and belly_jig_vel.length() < 1e-4:
+		belly_jig = Vector3.ZERO
+		belly_jig_vel = Vector3.ZERO
+
+
+## 测试 / 外部冲击：直接给颤动速度（ab，m/s）。
+func belly_jiggle_impulse(v_ab: Vector3) -> void:
+	belly_jig_vel += v_ab
+
+
+## ======================= t189u（0.4.89）膨腹部位偏置 =======================
+## 设置拉条 = 整体均匀基值（无偏置）。真实膨胀时按体内各部位的容量占比把膨腹重心上下移：
+## 胃 / 食管多 → 上腹（重心上移 BELLY_BIAS_STOMACH）；小肠 / 大肠 → 脐周（0）；体内子宫气球 → 下腹（下移，体积很大时淡出、推满整个腹腔）。
+## 只改 belly_a.y（球心高度）这一个已有 uniform，形状仍是同一个圆润场，法线 / 肠子内包络同步。
+const BELLY_BIAS_STOMACH := 0.055
+const BELLY_BIAS_UTERUS := -0.04
+var belly_region_ml := {"stomach": 0.0, "gut": 0.0, "uterus": 0.0}
+var belly_bias_dy := 0.0          # 当前（平滑后）的重心偏移（m，+ 上）
+
+
+func _belly_region_target() -> float:
+	var st := float(belly_region_ml["stomach"])
+	var gt := float(belly_region_ml["gut"])
+	var ut := float(belly_region_ml["uterus"])
+	var tot := st + gt + ut
+	if tot <= 1e-3:
+		return 0.0
+	var k_ph := belly_physical_ratio()
+	var dy := (BELLY_BIAS_STOMACH * st + BELLY_BIAS_UTERUS * (1.0 - smoothstep(0.5, 1.0, k_ph)) * ut) / tot
+	# 测试拉条占主导时回到均匀基值
+	return dy * clampf(k_ph / maxf(belly_target, 1e-4), 0.0, 1.0)
+
+
+func _count_belly_regions() -> void:
+	var st := 0.0
+	var gt := 0.0
+	var gp = _gut_physics
+	if gp != null and bool(gp.ok):
+		for r in gp.segments.segs:
+			var ml := float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0)) + float(gp.balloon_ml(int(r["id"])))
+			if str(r["kind"]) == "stomach" or str(r["kind"]) == "esophagus":
+				st += ml
+			else:
+				gt += ml
+	belly_region_ml["stomach"] = st
+	belly_region_ml["gut"] = gt
+	belly_region_ml["uterus"] = float(belly_sources.get("uterus", 0.0))
+
+
+## ======================= t183u / t184u（0.4.89）子宫气球巨胀 =======================
+## 子宫气球工具（uterus_balloon_tool.gd）每帧调 set_uterus_balloon；这里换算成椭球并写 uinf_* uniform（变了才写）。
+## 体内：子宫 + 宫腔重映射到椭球（下端漏斗接宫颈），椭球受当前膨腹腹壁约束（前、侧、上留 3 cm），肠子被挤出椭球；
+##   体内体积写入 belly_sources["uterus"] → 同一套圆润膨腹。
+## 脱垂：只重映射体外脱垂子宫模型（锚点 = 阴道口颈部，球朝脱出方向长大，宫口在外端）；按体内占比 in_frac 才计入膨腹 / 挤肠。
+const UB_STAGE_A_ML := 45.0       # 前一小段：钢球式局部撑开（球径 16 → 44 mm）
+const UB_STAGE_B_ML := 150.0      # 到这里完全过渡到椭球巨胀
+const UB_VIS_GAIN := 1.35         # 视觉半径 = 1.35 × 等体积球半径
+const UB_WALL := 0.006            # 巨胀后子宫外壁厚
+var _ub := {}                     # set_uterus_balloon 的输入
+var _uinf := {}                   # 当前椭球参数（测试 / CPU 镜像读）
+var _uinf_last := []
+var _uinf_targets: Array = []     # 当前写了 uinf_a 的材质
+
+
+func set_uterus_balloon(ml: float, c0_ab: Vector3, anchor_ab: Vector3, prolapse_mode: bool = false, out_dir_ab: Vector3 = Vector3.ZERO, in_frac: float = 1.0, model_mats: Array = []) -> void:
+	_ub = {"ml": maxf(ml, 0.0), "c0": c0_ab, "anchor": anchor_ab, "prolapse": prolapse_mode, "out": out_dir_ab, "in": clampf(in_frac, 0.0, 1.0), "mats": model_mats}
+	belly_sources["uterus"] = maxf(ml, 0.0) * clampf(in_frac, 0.0, 1.0)
+
+
+func clear_uterus_balloon() -> void:
+	_ub = {}
+	belly_sources["uterus"] = 0.0
+	_step_uterus_inflate()
+
+
+func uterus_inflate_params() -> Dictionary:
+	return _uinf
+
+
+static func ub_vis_radius(ml: float) -> float:
+	return UB_VIS_GAIN * pow(3.0 * maxf(ml, 0.0) * 1e-6 / (4.0 * PI), 1.0 / 3.0)
+
+
+func _step_uterus_inflate() -> void:
+	var p := {}
+	if not _ub.is_empty() and float(_ub["ml"]) > UB_STAGE_A_ML:
+		p = _uterus_ellipsoid()
+	_uinf = p
+	var targets: Array = []
+	var a := Vector4.ZERO
+	var b := Vector4.ZERO
+	var e := Vector4.ZERO
+	var pp := Vector4.ZERO
+	if not p.is_empty():
+		var c0: Vector3 = p["c0"]
+		var c1: Vector3 = p["c1"]
+		var E: Vector3 = p["E"]
+		var A: Vector3 = p["anchor"]
+		a = Vector4(c0.x, c0.y, c0.z, float(p["w"]))
+		b = Vector4(c1.x, c1.y, c1.z, UB_WALL)
+		e = Vector4(E.x, E.y, E.z, float(p["gut"]))
+		pp = Vector4(A.x, A.y, A.z, float(p["fade"]))
+		if bool(p["prolapse"]):
+			for m in (_ub.get("mats", []) as Array):
+				if m is ShaderMaterial:
+					targets.append(m)
+		else:
+			for k in ["uterus", "uterus_cavity"]:
+				for mi in viscera_meshes(k):
+					var sm := (mi as MeshInstance3D).material_override as ShaderMaterial
+					if sm and not targets.has(sm):
+						targets.append(sm)
+	var snap := [a, b, e, pp, targets.size(), _all_mats.size()]
+	if snap == _uinf_last:
+		return
+	_uinf_last = snap
+	for m in _uinf_targets:
+		if is_instance_valid(m) and not targets.has(m):
+			(m as ShaderMaterial).set_shader_parameter("uinf_a", Vector4.ZERO)
+	for m in _all_mats:
+		m.set_shader_parameter("uinf_b", b)
+		m.set_shader_parameter("uinf_e", e)
+		m.set_shader_parameter("uinf_p", pp)
+	for m in targets:
+		var sm2 := m as ShaderMaterial
+		var cav := false
+		for mi2 in viscera_meshes("uterus_cavity"):
+			if (mi2 as MeshInstance3D).material_override == sm2:
+				cav = true
+		sm2.set_shader_parameter("uinf_a", a)
+		sm2.set_shader_parameter("uinf_b", Vector4(b.x, b.y, b.z, 0.0 if cav else b.w))
+		sm2.set_shader_parameter("uinf_e", e)
+		sm2.set_shader_parameter("uinf_p", pp)
+	_uinf_targets = targets
+
+
+## 椭球：c0 源中心、c1 椭球中心、E 半轴、anchor 锚点、w 重映射强度、gut 挤肠强度。
+func _uterus_ellipsoid() -> Dictionary:
+	var ml := float(_ub["ml"])
+	var w := smoothstep(UB_STAGE_A_ML, UB_STAGE_B_ML, ml)
+	var rv := ub_vis_radius(ml)
+	var c0: Vector3 = _ub["c0"]
+	var A: Vector3 = _ub["anchor"]
+	if bool(_ub["prolapse"]):
+		var d: Vector3 = _ub["out"]
+		d = d.normalized() if d.length_squared() > 1e-8 else Vector3(0, -1, 0)
+		var Ep := Vector3(rv, rv, rv)
+		var inf := float(_ub["in"])
+		return {"c0": c0, "c1": A + d * rv * 0.95, "E": Ep, "anchor": A, "w": w, "gut": 0.0, "fade": 0.02, "prolapse": true, "rv": rv, "in": inf}
+	var ax := uterus_rest_axis_ab()
+	if ax.length_squared() < 1e-8:
+		ax = Vector3(0, 0.95, 0.3)
+	ax = ax.normalized()
+	var bp := _belly_params if not _belly_params.is_empty() else belly_params(0.0)
+	var fit_c := Vector3(0.0, float(bp["cy"]), float(bp["cz"]) + float(bp["rz_f"]) * 0.45)
+	var fd := (fit_c - A).normalized()
+	var dirc := ax.lerp(fd, clampf(rv / 0.14, 0.0, 1.0)).normalized()
+	var E := Vector3(rv, rv * 1.08, rv)
+	var q := Vector3(dirc.x / E.x, dirc.y / E.y, dirc.z / E.z)
+	var c1 := A + dirc * (0.92 / maxf(q.length(), 1e-4))
+	# 腹壁约束：前 / 侧 / 上离当前（平滑后的）膨胀腹壁至少 3 cm；后不过脊柱前 3 cm。
+	var pr := _profile_at(c1.y)
+	var fz: float = float(belly_front_z(c1.y)["now"]) - 0.03
+	var bz := pr.z + 0.03
+	var zmin := maxf(c1.z - E.z, bz)
+	var zmax := minf(c1.z + E.z, fz)
+	if zmax - zmin < 0.03:
+		zmax = zmin + 0.03
+	c1.z = (zmin + zmax) * 0.5
+	E.z = (zmax - zmin) * 0.5
+	var hx := pr.x
+	if belly_active():
+		hx = maxf(hx, float(bp["rx"]) * _belly_f(c1.y))
+	E.x = clampf(E.x, 0.015, maxf(hx - 0.03, 0.03))
+	var ytop := minf(float(bp["cy"]) + float(bp["ry_up"]) * 0.85, 0.15)
+	var ymax := minf(c1.y + E.y, ytop)
+	var ymin := minf(c1.y - E.y, ymax - 0.03)
+	c1.y = (ymin + ymax) * 0.5
+	E.y = (ymax - ymin) * 0.5
+	return {"c0": c0, "c1": c1, "E": E, "anchor": A, "w": w, "gut": w, "fade": 0.012, "prolapse": false, "rv": rv, "in": 1.0}
+
+
+## CPU 复刻 belly_common.uterus_inflate_offset（ab）。
+func uterus_inflate_offset_ab(p: Vector3, thick: float = 0.0) -> Vector3:
+	if _uinf.is_empty():
+		return Vector3.ZERO
+	var c0: Vector3 = _uinf["c0"]
+	var c1: Vector3 = _uinf["c1"]
+	var E: Vector3 = _uinf["E"]
+	var A: Vector3 = _uinf["anchor"]
+	var n := (p - c0 + Vector3(0, 1e-6, 0)).normalized()
+	var t := c1 + n * (E + Vector3(thick, thick, thick))
+	var pin := smoothstep(0.55, 0.97, n.dot((A - c0 + Vector3(0, 1e-6, 0)).normalized()))
+	t = t.lerp(A + (t - A) * 0.18, pin * pin)
+	return (t - p) * float(_uinf["w"]) * smoothstep(0.003, float(_uinf["fade"]), p.distance_to(A))
+
+
+## CPU 复刻 belly_common.uterus_gut_push（ab）。
+func uterus_gut_push_ab(p: Vector3) -> Vector3:
+	if _uinf.is_empty() or float(_uinf["gut"]) <= 1e-4:
+		return Vector3.ZERO
+	var e: Vector3 = (_uinf["E"] as Vector3) + Vector3(0.022, 0.022, 0.022)
+	var q: Vector3 = (p - (_uinf["c1"] as Vector3)) / e
+	var n := (q * Vector3(1.0, 0.4 if q.y < 0.0 else 1.0, 0.3 if q.z > 0.0 else 1.0) + Vector3(0, 1e-5, 0)).normalized()
+	var b := q.dot(n)
+	var t := sqrt(maxf(b * b - q.dot(q) + 1.0, 0.0)) - b
+	return n * e * maxf(t, 0.0) * float(_uinf["gut"])
+
+
+## 点（ab）在巨胀子宫椭球里的归一化半径（<1 在内）。
+func uterus_ellipsoid_q(p: Vector3) -> float:
+	if _uinf.is_empty():
+		return INF
+	var q: Vector3 = (p - (_uinf["c1"] as Vector3)) / (_uinf["E"] as Vector3)
+	return q.length()
 
 
 var _gut_press_tex: Dictionary = {}   # kind -> ImageTexture
