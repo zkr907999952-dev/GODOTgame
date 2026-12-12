@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.96 = vc139）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.97 = vc140）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -27,6 +27,7 @@
 | `scripts/organs/organ_rig.gd`（8400 行） | **体内脏器总管**：加载 `organs_mesh.bin`、蒙皮、蠕动、透视窗口、阴道 / 子宫形变、扯肠 uniform（`set_gut_pull` / `set_gut_eaten`）、肠段高亮、`set_si_mode`、`gut_route()` / `gut_segments()` |
 | `scripts/organs/gut_route.gd` | 肠道中心路线（口腔→肛门，约 2.5 m）：`sample(s)`、段名、路线显示管 |
 | `scripts/organs/gut_segments.gd` | 肠段分节框架（每节 hp / 压力 / 气液 ml / 蠕动 / 断裂 / 穿孔），HUD 矩阵的数据源 |
+| `scripts/organs/belly_hernia.gd` | **t201u 腹壁破口高压肠挤出判定**（> 2500 ml 每 +100 ml 随机、≥ 4000 必触发；挤出本身在 `SurgerySystem.hernia_extrude`），见 12.31 |
 | `scripts/organs/gut_physics.gd` | **0.4.80 消化道互动物理**：注入/扩散/关口门槛/超限掉血/穿孔断裂；`OrganRig.gut_physics()` |
 | `scripts/surgery/surgery_system.gd`（9800 行） | 手术模式：切口、层状腹壁、皮瓣、**扯肠（`_new_gut_pull`、`_update_gut_pull_fx`、`_update_guts`）** |
 | `scripts/surgery/gut_rope.gd` | 扯出体外的肠袢（Verlet 链，带路线细管） |
@@ -636,6 +637,14 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 节点：首次需要时 `ensure_nodes` 建 6 个 top_level MeshInstance3D（`BellyLeakSpray_0..4` / `BellyLeakSpray_Surgery`，默认层、custom_aabb 5 m、basis = 单位阵）共用静态 `spray_mesh()`，之后只写 uniform（intensity / strength / dir_w / speed / flight / r0 / r1 / time_phase）与位置。
 - 已知限制：入口 ab 取自静止腹部椭球命中点（`ballistic_query` 不含膨腹），膨胀时靠 belly_skin_offset_ab 推到外壁；总量阈值只算气 + 液（含腹腔），不含内窥镜气球 / 子宫气球体积；喷出的液体不落地成滩；软渲染下只看大致外观，真机观感待确认。
 - 测试：`v0542_belly_puncture_spray_check`（继承 v0535；前提三类、留孔弹药、5 孔上限与流速、1500 残留与腹部回缩、喷口贴壁、手术口高速、复原 / reset 清孔、分身独立、节点 / 网格复用、源码检查）。
+
+### 12.31 腹壁破口高压肠挤出（t201u，0.4.97）
+- 判定：`scripts/organs/belly_hernia.gd`（无 class_name，OrganRig `belly_hernia` 实例，分身各一份）。`poll(ml, eligible, breaches)`：> 2500 ml 每 +100 ml（`base_ml` 阶梯）判定一次，p = `chance(ml)` = (ml − 2500)/1500，≥ 4000 = 1；降压时 base 跟降（≥ 2500）；首次具备条件或破口数增加时按当前压力立即判一次。`roll_override` 供测试固定随机数；`punched` = 已为挤出冲过真孔的 `belly_leak` 弹孔 id。
+- `OrganRig`：`_step_belly_hernia`（`_sync_belly_leak_fx` 之后，每 0.1 s 轮询）、`hernia_breaches()`（手术腹网真实破口 + 未冲孔且与真孔相距 ≥ 3 cm 的 `belly_leak.holes`）、`digestive_intact()`（= not `has_digestive_leak()` 且没有 via_gut 弹孔，保证与喷水互斥）、`hernia_state()`、`clear_belly_hernia()`（`reset_interaction` 调）。
+- `SurgerySystem`：`hernia_breaches()`（每个 `_hole_loops` 洞环 + 开着的直切口两唇；半径 < 2 cm 记 bullet，否则 surgery）、`hernia_punch(world, dir)`（`apply_puncture_hole` 冲 1.1 cm 孔）、`hernia_extrude(b, u)`（同处延长 `h_target` += 0.10 m / 满了延长任一挤出肠袢 / 新开 `_new_gut_pull(hit, ids_override)`，`g.hernia = true`）、`hernia_segments()` / `hernia_loop_count()` / `hernia_ropes()`。`_update_guts` 里挤出肠袢用自己那圈创缘（`h_ids`，拓扑变化 `_hernia_rebind`）求出口 / 系膜锚点，`_hernia_drive` = 隐形手术钳（fed_len 匀速增长、夹点沿外 + 下平滑移出，到长度 `hold_index = -1` 松开）；被真手术钳夹住或回缩中时不驱动。放回 / 放回内脏 / 复原沿用原有删除路径。
+- 膨腹跟随：`_belly_shift(p, depth)` = p + OrganRig.`belly_skin_offset_ab`（`belly_active()` 为假时原样返回），只用在 `_update_guts` 的创缘 / 锚点 / 皮肤采样上（所有体外肠袢共用；未膨胀时行为不变）。手术钳拾取 / `_wound_center_world` 仍是未膨胀坐标（膨腹时手术钳与肠袢可能差几厘米，未处理）。
+- 已知限制：挤出只出小肠（大肠 / 子宫不挤出）；与手术钳扯肠共用小肠 3 处上限；手术「环切未剥皮瓣」不算破口；新开肠袢的 along 由创口下方可见小肠决定，多处可能相近。
+- 测试：`v0543_belly_extrusion_check`（继承 v0411；纯逻辑 + 主角手术切口 / 弹孔 + 分身）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

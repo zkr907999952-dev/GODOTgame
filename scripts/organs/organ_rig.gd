@@ -7212,6 +7212,7 @@ func reset_interaction() -> void:
 	clear_uterus_straighten()
 	clear_speculum_deform()
 	clear_belly_leaks()
+	clear_belly_hernia()
 
 
 func is_dragging() -> bool:
@@ -7511,6 +7512,7 @@ func step(delta: float) -> void:
 	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
 	_step_belly(dt)
 	_sync_belly_leak_fx()
+	_step_belly_hernia(dt)
 	_sync_gut_balloons()
 	_step_drag(dt)
 	_step_tools(dt)
@@ -10045,3 +10047,112 @@ func _sync_belly_leak_fx() -> void:
 			bl.place(i, Vector3(INF, INF, INF), Vector3.FORWARD, false)
 		else:
 			bl.place(i, em["origin"], em["dir"], i == BellyLeakScript.MAX_HOLES)
+
+
+
+## ======================= t201u 腹壁破口高压肠挤出 =======================
+## 判定逻辑见 belly_hernia.gd（每个 OrganRig 一份，分身独立）；挤出 / 放回复用 SurgerySystem 手术钳扯肠体系（hernia_extrude）。
+## 破口 = 手术腹网上真实的切口 / 洞（SurgerySystem.hernia_breaches：直切口两唇、剥皮瓣的洞、弹孔 / 捅穿冲出的孔）
+##      + t200u 记录的腹壁弹孔（belly_leak.holes，与破腹喷水共用同一份弹孔记录；还没在手术腹网上冲出真孔的，触发时在该处冲孔）。
+## 与 t200u 破腹喷水互斥：GutPhysics.has_digestive_leak()（消化道穿孔 / 断裂 / 腹腔游离量）为真 → 不挤出（走喷水）。
+const BellyHerniaScript := preload("res://scripts/organs/belly_hernia.gd")
+const HERNIA_POLL := 0.1
+const HERNIA_SAME_HOLE := 0.03   # belly_leak 弹孔与手术腹网真孔相距 < 3 cm 视为同一个孔
+var belly_hernia = BellyHerniaScript.new()
+var _hernia_t := 0.0
+
+
+func clear_belly_hernia() -> void:
+	belly_hernia.reset()
+
+
+## 消化道完好（没有穿孔 / 断裂，腹腔也没有游离量）——与 t200u 喷水前提 A 同一个判定；
+## 另外弹道经过肠道的弹孔（t200u 前提 B，via_gut）也按「消化道已破」处理，走喷水不挤出，保证两者互斥。
+func digestive_intact() -> bool:
+	for h in belly_leak.holes:
+		if bool((h as Dictionary).get("via_gut", false)):
+			return false
+	var gp = _gut_physics
+	if gp == null or not bool(gp.ok):
+		return true
+	return not bool(gp.has_digestive_leak())
+
+
+## 当前破口列表：手术腹网上的真实破口 + 尚未冲出真孔的 belly_leak 弹孔（{"kind": "bullet", "leak_id"}）。
+func hernia_breaches() -> Array:
+	var out: Array = []
+	var surg := _surgery()
+	if surg != null and surg.has_method("hernia_breaches"):
+		out.append_array(surg.call("hernia_breaches"))
+	var real_c: Array = []
+	for b in out:
+		if (b as Dictionary).has("c_world"):
+			real_c.append((b as Dictionary)["c_world"])
+	if belly_leak.holes.is_empty():
+		belly_hernia.punched.clear()
+	for h in belly_leak.holes:
+		var hid := int((h as Dictionary)["id"])
+		if belly_hernia.punched.has(hid):
+			continue
+		var w: Vector3 = _frame * ((h as Dictionary)["ab"] as Vector3)
+		var dup := false
+		for c in real_c:
+			if (c as Vector3).distance_to(w) < HERNIA_SAME_HOLE:
+				dup = true
+				break
+		if not dup:
+			out.append({"kind": "bullet", "leak_id": hid})
+	return out
+
+
+func hernia_state() -> Dictionary:
+	var surg := _surgery()
+	var segs := int(surg.call("hernia_segments")) if surg != null and surg.has_method("hernia_segments") else 0
+	var loops := int(surg.call("hernia_loop_count")) if surg != null and surg.has_method("hernia_loop_count") else 0
+	var bh = belly_hernia
+	return {"rolls": bh.rolls, "triggers": bh.triggers, "base": bh.base_ml, "p": bh.last_p, "ml": bh.last_ml, "armed": bh.armed,
+		"segments": segs, "loops": loops, "punched": bh.punched.size()}
+
+
+func _step_belly_hernia(dt: float) -> void:
+	_hernia_t -= dt
+	if _hernia_t > 0.0:
+		return
+	_hernia_t = HERNIA_POLL
+	var surg := _surgery()
+	if surg == null or not surg.has_method("hernia_extrude"):
+		return
+	var gp = _gut_physics
+	if gp != null and bool(gp.ok):
+		_sync_leak_serial(gp)
+	var br := hernia_breaches()
+	if br.is_empty() and not belly_hernia.armed:
+		return
+	var ml := float(belly_contents()["total"])
+	var n: int = belly_hernia.poll(ml, not br.is_empty() and digestive_intact(), br.size())
+	for k in n:
+		_hernia_fire(surg, br if k == 0 else hernia_breaches())
+
+
+func _hernia_fire(surg: Node, br: Array) -> bool:
+	if br.is_empty():
+		return false
+	var b: Dictionary = br[belly_hernia.rng.randi() % br.size()]
+	if b.has("leak_id"):
+		var hid := int(b["leak_id"])
+		var h: Dictionary = {}
+		for hh in belly_leak.holes:
+			if int((hh as Dictionary)["id"]) == hid:
+				h = hh
+				break
+		if h.is_empty():
+			return false
+		var ab: Vector3 = h["ab"]
+		var n_ab: Vector3 = h["n_ab"]
+		# 在静止腹网上冲出真孔（手术腹网 CPU 坐标是未膨胀的静止姿态），之后它就是一个真实破口；喷水仍按 belly_leak 记录。
+		belly_hernia.punched[hid] = true
+		var nb: Variant = surg.call("hernia_punch", _frame * ab, -(_frame.basis * n_ab).normalized())
+		if not (nb is Dictionary) or (nb as Dictionary).is_empty():
+			return false
+		b = nb
+	return bool(surg.call("hernia_extrude", b, belly_hernia.rng.randf()))

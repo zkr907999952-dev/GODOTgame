@@ -1242,6 +1242,8 @@ func restore_body() -> void:
 	bullet_holes = 0
 	bullet_wall_tris = 0
 	bullet_plugs_removed = 0
+	hernia_extrusions = 0
+	hernia_loops_made = 0
 	_posed_cache = PackedVector3Array()
 	_posed_frozen = PackedVector3Array()
 	_posed_dirty = true
@@ -4800,6 +4802,8 @@ func _update_guts(dt: float) -> void:
 		_gut_skin_ids = PackedInt32Array()
 		for gp in _gut_pulls:
 			_gut_rebind_pull(gp as Dictionary)
+			if bool((gp as Dictionary).get("hernia", false)):
+				_hernia_rebind(gp as Dictionary)
 	if _gut_pulls.is_empty():
 		_sync_gut_hide()
 		_update_gut_pull_fx()
@@ -4807,12 +4811,22 @@ func _update_guts(dt: float) -> void:
 		return
 	var fr: Transform3D = _ab_frame() if _organs and _organs.has_method("abdomen_frame") else Transform3D.IDENTITY
 	var rim := _gut_rim_world()
+	var bon := _belly_on()
+	if bon:
+		# t201u：膨腹时创缘 / 皮肤采样跟着膨胀后的腹壁走（未膨胀时不变）。
+		for qi in rim.size():
+			rim[qi] = _belly_shift(rim[qi])
 	var hole_c := Vector3.ZERO
 	for q in rim:
 		hole_c += q
 	if rim.size() > 0:
 		hole_c /= float(rim.size())
 	var sk := _gut_skin_samples(hole_c)
+	if bon:
+		var skp: PackedVector3Array = (sk[0] as PackedVector3Array).duplicate()
+		for si in skp.size():
+			skp[si] = _belly_shift(skp[si])
+		sk = [skp, sk[1]]
 	var caps := _gut_capsules()
 	var fy := -1e9
 	var host := get_parent() as Node3D
@@ -4834,26 +4848,50 @@ func _update_guts(dt: float) -> void:
 		var r3: Node = (gp3 as Dictionary)["rope"]
 		if r3 != null and is_instance_valid(r3):
 			all_ropes.append(r3)
+	var held_rope: Node = null
+	if _fc_active and _fc_kind == "gut" and _fc_pull >= 0 and _fc_pull < _gut_pulls.size():
+		held_rope = (_gut_pulls[_fc_pull] as Dictionary).get("rope")
 	for gp2 in _gut_pulls:
 		var g: Dictionary = gp2
 		var rope: Node = g["rope"]
 		if rope == null or not is_instance_valid(rope):
 			continue
+		var hern := bool(g.get("hernia", false))
+		var rim_g := rim
+		var hc_g := hole_c
+		var mes_g := mes_anc
+		if hern:
+			rim_g = _hernia_rim(g)
+			if rim_g.is_empty():
+				rim_g = rim
+			else:
+				hc_g = Vector3.ZERO
+				for q5 in rim_g:
+					hc_g += q5
+				hc_g /= float(rim_g.size())
+				mes_g = PackedVector3Array()
+				var na5: Vector3 = fr.basis * (g["in_ab"] as Vector3)
+				for q6 in rim_g:
+					mes_g.append(q6.lerp(hc_g, 0.2) + na5.normalized() * 0.01)
 		var oth: Array = []
 		for r4 in all_ropes:
 			if r4 != rope and int(r4.call("point_count")) > 0:
 				oth.append([(r4.call("points") as PackedVector3Array).duplicate(), (r4.call("radii") as PackedFloat32Array).duplicate()])
 		rope.set("others", oth)
-		rope.set("mes_anchors", mes_anc)
+		rope.set("mes_anchors", mes_g)
 		var c := _gut_pull_anchor(g, fr)
+		if bon:
+			c = _belly_shift(c, 0.02)
 		var spread: Vector3 = fr.basis * (g["spread_ab"] as Vector3)
 		var na: Vector3 = fr.basis * (g["in_ab"] as Vector3)
 		var a := c - spread * GUT_ANCHOR_SPREAD
 		var b := c + spread * GUT_ANCHOR_SPREAD
 		rope.set("anchor_a", a)
 		rope.set("anchor_b", b)
-		rope.set("exit_a", _gut_exit(a, rim, hole_c, na))
-		rope.set("exit_b", _gut_exit(b, rim, hole_c, na))
+		rope.set("exit_a", _gut_exit(a, rim_g, hc_g, na))
+		rope.set("exit_b", _gut_exit(b, rim_g, hc_g, na))
+		if hern:
+			_hernia_drive(g, rope, dt, -na.normalized(), rope == held_rope)
 		rope.set("mes_root", c + na * 0.045)
 		rope.set("skin_p", sk[0])
 		rope.set("skin_n", sk[1])
@@ -6246,10 +6284,11 @@ func _hole_or_lip_ids() -> PackedInt32Array:
 	return ids
 
 
-func _new_gut_pull(hit: Vector3) -> Dictionary:
+func _new_gut_pull(hit: Vector3, ids_override: PackedInt32Array = PackedInt32Array()) -> Dictionary:
 	var fr: Transform3D = _ab_frame()
 	# 参考顶点：最近的创缘内壁顶点（twin 同索引），锚点 = 它 + 腹局部偏移，跟着蒙皮 / 软体 / 拿取位移走。
-	var ids := _hole_or_lip_ids()
+	# t201u：高压肠挤出指定出口破口的创缘顶点（ids_override）。
+	var ids := ids_override if ids_override.size() >= 3 else _hole_or_lip_ids()
 	var best := -1
 	var bd := 1e9
 	for id in ids:
@@ -9884,3 +9923,268 @@ func _prolapse_handoff() -> void:
 		stroke_active = false
 		return
 	_prol_pending = 0.0
+
+
+
+## ======================= t201u 腹壁破口高压肠挤出 =======================
+## OrganRig.belly_hernia 判定触发后调 hernia_extrude：从触发的弹孔 / 手术创面随机位置，复用手术钳扯肠体系（GutRope + 体内隐藏窗口），
+## 用「隐形手术钳」把一段小肠逐渐扯出（fed_len 按 HERNIA_FEED_SPEED 增长、夹点沿外 + 下方向平滑移动），到目标长度后松开自由悬垂。
+## 同一破口再次触发：该处肠袢目标长度 + HERNIA_SEG_LEN（挤出段数 +1）；该处没有肠袢且小肠扯出处 < GUT_MAX_PULLS 时新开一处。
+## 压力下降不缩回；手术钳「放回」/「放回内脏」/「复原身体」照常复原（放回完成即删除，计数随之减少）。
+const HERNIA_SEG_LEN := 0.10
+const HERNIA_FEED_SPEED := 0.09
+const HERNIA_HOLE_R := 0.011
+const HERNIA_NEAR := 0.03
+const HERNIA_HINT := "腹压过高：肠管从腹壁破口被挤出"
+var hernia_extrusions: int = 0
+var hernia_loops_made: int = 0
+
+
+func _hernia_breach_from_ids(ids: PackedInt32Array, kind: String = "") -> Dictionary:
+	if _outer == null or ids.size() < 3 or not _lips_valid(_outer, ids):
+		return {}
+	var c := Vector3.ZERO
+	for id in ids:
+		c += _outer.pos[id]
+	c /= float(ids.size())
+	var r := 0.0
+	for id2 in ids:
+		r = maxf(r, _outer.pos[id2].distance_to(c))
+	if kind == "":
+		kind = "bullet" if r < 0.02 else "surgery"
+	var cw := Vector3.ZERO
+	var stp := maxi(1, ids.size() / 8)
+	var cnt := 0
+	for i in range(0, ids.size(), stp):
+		cw += _outer_live(ids[i])
+		cnt += 1
+	return {"kind": kind, "ids": ids.duplicate(), "c_bind": c, "r": r, "c_world": cw / float(maxi(cnt, 1))}
+
+
+## 当前腹壁真实破口：每个洞环（弹孔 / 捅穿 / 剥皮瓣的洞）+ 开着的直切口两唇。
+func hernia_breaches() -> Array:
+	var out: Array = []
+	if _outer == null or not cut_open:
+		return out
+	for loop in _hole_loops:
+		if loop is PackedInt32Array:
+			var b := _hernia_breach_from_ids(loop as PackedInt32Array)
+			if not b.is_empty():
+				out.append(b)
+	if not _lip_closed and _lip_left.size() >= 3 and _lip_right.size() >= 3:
+		var ids := PackedInt32Array()
+		ids.append_array(_lip_left)
+		ids.append_array(_lip_right)
+		var b2 := _hernia_breach_from_ids(ids, "surgery")
+		if not b2.is_empty():
+			out.append(b2)
+	return out
+
+
+## 在世界点冲出一个弹孔大小的真孔（待冲孔弹孔触发挤出时用），返回该破口。
+func hernia_punch(world_p: Vector3, world_dir: Vector3) -> Dictionary:
+	if not apply_puncture_hole(world_p, world_dir, HERNIA_HOLE_R) or _hole_loops.is_empty():
+		return {}
+	var loop: Variant = _hole_loops[_hole_loops.size() - 1]
+	return _hernia_breach_from_ids(loop as PackedInt32Array, "bullet") if loop is PackedInt32Array else {}
+
+
+func _hernia_live_pulls() -> Array:
+	var out: Array = []
+	for gp in _gut_pulls:
+		var g: Dictionary = gp
+		if not bool(g.get("hernia", false)):
+			continue
+		var rope: Node = g.get("rope")
+		if rope == null or not is_instance_valid(rope) or rope.is_queued_for_deletion() or bool(rope.get("retracting")):
+			continue
+		out.append(g)
+	return out
+
+
+func hernia_loop_count() -> int:
+	return _hernia_live_pulls().size()
+
+
+## 挤出段数（每次触发 +1；放回 / 复原后对应肠袢的段数一起清掉）。
+func hernia_segments() -> int:
+	var n := 0
+	for g in _hernia_live_pulls():
+		n += int((g as Dictionary).get("h_segs", 0))
+	return n
+
+
+func hernia_ropes() -> Array:
+	var out: Array = []
+	for g in _hernia_live_pulls():
+		out.append((g as Dictionary)["rope"])
+	return out
+
+
+func _hernia_extend(g: Dictionary) -> bool:
+	var t := float(g.get("h_target", HERNIA_SEG_LEN))
+	if t >= GUT_PULL_MAX - 1e-3:
+		return false
+	g["h_target"] = minf(t + HERNIA_SEG_LEN, GUT_PULL_MAX)
+	g["h_segs"] = int(g.get("h_segs", 0)) + 1
+	hernia_extrusions += 1
+	return true
+
+
+## 触发一次挤出。b = hernia_breaches() 里的一项；u ∈ [0,1) 选手术创面上的随机位置。
+func hernia_extrude(b: Dictionary, u: float = 0.5) -> bool:
+	if _outer == null or _skel == null or not cut_open:
+		return false
+	var ids: PackedInt32Array = b.get("ids", PackedInt32Array())
+	if ids.size() < 3 or not _lips_valid(_outer, ids):
+		return false
+	var pt: Vector3 = b.get("c_bind", _outer.pos[ids[0]])
+	if str(b.get("kind", "")) == "surgery":
+		pt = _outer.pos[ids[clampi(int(u * float(ids.size())), 0, ids.size() - 1)]]
+	# 1. 该位置已有挤出的肠袢：继续挤出一段
+	var near := maxf(HERNIA_NEAR, float(b.get("r", 0.0)) * 0.6 if str(b.get("kind", "")) == "bullet" else HERNIA_NEAR)
+	var best: Dictionary = {}
+	var bd := near
+	for g in _hernia_live_pulls():
+		var d := ((g as Dictionary)["h_pt"] as Vector3).distance_to(pt)
+		if d < bd and float((g as Dictionary).get("h_target", 0.0)) < GUT_PULL_MAX - 1e-3:
+			bd = d
+			best = g
+	if not best.is_empty():
+		return _hernia_extend(best)
+	# 2. 小肠扯出处已满：压力继续把已有挤出肠袢推出更多
+	if _small_gut_count() >= GUT_MAX_PULLS:
+		for g2 in _hernia_live_pulls():
+			if _hernia_extend(g2):
+				return true
+		return false
+	# 3. 新开一处：取该位置附近的创缘顶点作这根肠袢的出口
+	var lids := PackedInt32Array()
+	for id in ids:
+		if _outer.pos[id].distance_to(pt) <= near:
+			lids.append(id)
+	if lids.size() < 3:
+		lids = ids
+	var cw := Vector3.ZERO
+	for id2 in lids:
+		cw += _outer_live(id2)
+	cw /= float(lids.size())
+	var v0: int = lids[0]
+	var ow := (_skel_xf() * Geom.skin_vertex(_outer.pos[v0] + _outer.nrm[v0].normalized() * 0.01, v0, _outer, _skel, _skin)) - _outer_live(v0)
+	ow = ow.normalized() if ow.length_squared() > 1e-10 else _cavity_outward()
+	var hit := cw - ow * 0.03
+	if _organs and _organs.has_method("ray_pick_viscera"):
+		var pk: Dictionary = _organs.call("ray_pick_viscera", cw + ow * 0.25, -ow, PackedStringArray(["small_intestine"]))
+		if str(pk.get("kind", "")) == "small_intestine" and pk.has("point") and (pk["point"] as Vector3).distance_to(cw) < 0.12:
+			hit = pk["point"]
+	var g3 := _new_gut_pull(hit, lids)
+	if g3.is_empty():
+		return false
+	var rope: Node = g3["rope"]
+	rope.set("max_len", 0.05)
+	g3["hernia"] = true
+	g3["h_ids"] = lids
+	g3["h_pt"] = pt
+	g3["h_target"] = HERNIA_SEG_LEN
+	g3["h_segs"] = 1
+	g3["h_fed"] = float(rope.get("fed_len"))
+	g3["h_tip"] = Vector3.INF
+	g3["h_hold"] = 0
+	_gut_pulls.append(g3)
+	gut_rope = rope
+	_update_guts(0.0)
+	rope.call("step", 1.0 / 60.0)
+	hernia_extrusions += 1
+	hernia_loops_made += 1
+	surgery_hint.emit(HERNIA_HINT)
+	return true
+
+
+## 拓扑变化后按绑定坐标重找这根挤出肠袢的出口创缘顶点。
+func _hernia_rebind(g: Dictionary) -> void:
+	var pt: Vector3 = g.get("h_pt", Vector3.INF)
+	if pt == Vector3.INF or _outer == null:
+		return
+	var best_ids := PackedInt32Array()
+	var bd := 1e9
+	for b in hernia_breaches():
+		var ids: PackedInt32Array = (b as Dictionary)["ids"]
+		var sel := PackedInt32Array()
+		var dmin := 1e9
+		for id in ids:
+			var d := _outer.pos[id].distance_to(pt)
+			dmin = minf(dmin, d)
+			if d <= HERNIA_NEAR:
+				sel.append(id)
+		if dmin < bd:
+			bd = dmin
+			best_ids = sel if sel.size() >= 3 else ids
+	if best_ids.size() >= 3:
+		g["h_ids"] = best_ids
+
+
+## 这根挤出肠袢自己的出口创缘（世界坐标，含膨腹位移）。
+func _hernia_rim(g: Dictionary) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var ids: PackedInt32Array = g.get("h_ids", PackedInt32Array())
+	var nv := _outer.vert_count()
+	var stp := maxi(1, ids.size() / 24)
+	for i in range(0, ids.size(), stp):
+		if ids[i] >= 0 and ids[i] < nv:
+			out.append(_belly_shift(_outer_live(ids[i])))
+	return out
+
+
+## 隐形手术钳：fed_len 匀速增长到目标，夹点从创口沿外 + 下方向平滑移出；到长度后松开自由悬垂。
+func _hernia_drive(g: Dictionary, rope: Node, dt: float, out_w: Vector3, held: bool) -> void:
+	if held or bool(rope.get("retracting")):
+		g["h_tip"] = Vector3.INF
+		g["h_hold"] = 0
+		return
+	var target := float(g.get("h_target", HERNIA_SEG_LEN))
+	var fed := float(rope.get("fed_len"))
+	if int(g.get("h_hold", 0)) == 0 and fed >= target - 1e-3:
+		return
+	if dt <= 0.0:
+		return
+	var n := int(rope.call("point_count"))
+	if n < 3:
+		return
+	if int(rope.get("hold_index")) <= 0 or int(g.get("h_hold", 0)) == 0:
+		var orr: Vector2i = rope.call("outside_range")
+		var hi := clampi(n / 2, orr.x, maxi(orr.x, orr.y))
+		rope.set("hold_index", hi)
+		var pts: PackedVector3Array = rope.call("points")
+		g["h_tip"] = pts[hi] if hi < pts.size() else Vector3.INF
+		g["h_hold"] = 1
+	var hf := minf(maxf(float(g.get("h_fed", fed)), fed) + HERNIA_FEED_SPEED * dt, target)
+	g["h_fed"] = hf
+	rope.set("max_len", maxf(hf, fed))
+	if hf > fed:
+		rope.set("fed_len", hf)
+	var em: Vector3 = ((rope.get("exit_a") as Vector3) + (rope.get("exit_b") as Vector3)) * 0.5
+	var reach := hf * 0.5
+	var dirv := (out_w + Vector3.DOWN * clampf(reach / 0.1, 0.0, 1.6)).normalized()
+	var want := em + dirv * reach
+	var tip: Vector3 = g["h_tip"] if (g["h_tip"] as Vector3).is_finite() else em
+	tip = tip.lerp(want, 1.0 - exp(-5.0 * dt))
+	_forceps_hold(rope, tip)
+	g["h_tip"] = rope.get("hold_pos")
+	if hf >= target - 1e-4:
+		rope.set("hold_index", -1)
+		rope.set("max_len", GUT_PULL_MAX)
+		g["h_hold"] = 0
+		g["h_tip"] = Vector3.INF
+
+
+func _belly_on() -> bool:
+	return _organs != null and _organs.has_method("belly_skin_offset_ab") and bool(_organs.call("belly_active"))
+
+
+## 体外肠袢 / 创缘跟着膨胀后的腹壁走：手术腹网 CPU 坐标是未膨胀姿态，加上 OrganRig 的腹皮膨胀位移（未膨胀时原样返回）。
+func _belly_shift(p: Vector3, depth: float = 0.0) -> Vector3:
+	if not _belly_on():
+		return p
+	var fr: Transform3D = _organs.call("abdomen_frame")
+	var l: Vector3 = fr.affine_inverse() * p
+	return p + fr.basis * (_organs.call("belly_skin_offset_ab", l, -1.0, depth) as Vector3)
