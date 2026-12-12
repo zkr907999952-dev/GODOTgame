@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.94 = vc137）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.95 = vc138）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -618,6 +618,14 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **同步**：`step()` 在 `_step_belly` 前调 `_update_frame()`；`_push_belly_uniforms` 快照 = [a, b, g, belly_jig(精确), 材质数, 材质实例 id 之和]，变了才对 `_all_mats` 全量写。
 - **上腹（t196u）**：`BELLY_UP_R0` 0.125（ry_up = lerp(R0→0.245/0.215, √k)）、`BELLY_UPPER_BASE` 0.012·smoothstep(0,0.3,k) 加到 cy、belly_f 上半指数 mix(0.85, 0.56, rd)（shader 与 CPU `_belly_f` 同步）、上缘遮罩 smoothstep(0.16, 0.23)（4 处：belly_common、organ_common_extra、CPU 两处）。
 - 测试：v0537 `_check_jiggle_physics`（阶梯输入新旧对照、大 dt / 瞬移 / 抖动、冲刺后归零无振荡、转视角 / 转身、k 缩放 / 平腹 0 / 分身独立、全材质 belly_jig 同步）与 `_check_upper_belly`（脐上 6 / 10 cm 占比、单峰平滑、胸廓不顶）。
+
+### 12.29 内窥镜头部喷水 / 喷气特效（t193u，0.4.95）
+
+- `endoscope_mode.gd`：`spray_mode()` = 激活 + 触发键按住 + 工具为灌肠 / 充气 + 非抽取（`suction`）+ 探头在肠段内 + 肠物理就绪 → `"water"` / `"air"`，否则 `""`。`_update_spray(delta)`（在 `_update` 里 `_tick_tool` 之后）把 `spray_water` / `spray_air` 用 `move_toward` 平滑（升 `SPRAY_RISE`=9/s，落 `SPRAY_FALL`=5.5/s），`lens_wet`（镜头水珠）落得稍慢（`LENS_WET_FALL`=2.6/s）；强度 ≤ 0.003 时节点隐藏。`_shutdown` → `_reset_spray` 清零。
+- 节点：探头相机下 `SprayNozzle`（`SPRAY_NOZZLE` / `SPRAY_AIM`，偏右下、朝画面中心）→ `SprayWater` / `SprayAir` 两个 MeshInstance3D，共用 `_make_spray_mesh()` 的 12×20 固定锥壳（建一次），`layers = PROBE_FX_LAYER`，render_priority 60，深度测试开（被肠壁遮挡）。喷射几何（长度 / 半径 / 下垂 / 脉动）全在 `endoscope_spray.gdshader` 顶点着色器里由 uniform 控制，不重建网格。
+- `endoscope_content.gdshader` 新 uniform `spray_water` / `spray_air` / `lens_wet`：液面涟漪振幅 + 高频小波、水花泛白 / 泡沫、水中气泡密度与上升速度、镜头边缘水珠。`_update_content_overlay` 在喷射中也显示该全屏层并推 uniform。
+- 调参：喷水外形在 `_build_spray_fx` 里（length_m / r0 / r1 / droop），喷气同处；纯 CPU/GL 软渲染只能看大致外观，真机观感待确认。
+- 测试：`v0540_endoscope_spray_fx_check`（继承 v0539；节点 / 层 / 平滑升降 / 互斥 / 抽取不喷 / 关机复位；非 headless 时读回探头画面）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

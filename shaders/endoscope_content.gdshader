@@ -18,6 +18,10 @@ uniform float time_phase = 0.0;
 uniform float expand : hint_range(0.0, 1.0) = 0.0;
 uniform float tension : hint_range(0.0, 1.0) = 0.0;
 uniform float lumen_rad = 0.0065;
+// t193u：内窥镜喷水 / 喷气强度（0..1，平滑）与镜头水珠湿润度（松开后略慢于喷射褪去）
+uniform float spray_water : hint_range(0.0, 1.0) = 0.0;
+uniform float spray_air : hint_range(0.0, 1.0) = 0.0;
+uniform float lens_wet : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 liquid_color : source_color = vec3(0.78, 0.74, 0.38);
 uniform vec3 gas_color : source_color = vec3(0.86, 0.93, 1.0);
 
@@ -107,13 +111,20 @@ void fragment() {
 			vec3 S = C + d * sdist;
 			// 涟漪：几组方向不同的小波叠加，解析梯度作法线扰动
 			vec2 sp = S.xz;
-			float amp = 0.10 + 0.10 * ga;
+			float amp = 0.10 + 0.10 * ga + 0.34 * spray_water + 0.20 * spray_air;
 			float g1 = cos(sp.x * 420.0 + sp.y * 170.0 + t * 2.3);
 			float g2 = cos(sp.x * -230.0 + sp.y * 380.0 + t * 1.7);
 			float g3 = cos(sp.x * 610.0 + sp.y * -90.0 - t * 3.1);
 			vec3 n = normalize(vec3(-(g1 * 420.0 + g2 * -230.0 + g3 * 610.0) * 0.00028 * amp * 10.0,
 				1.0,
 				-(g1 * 170.0 + g2 * 380.0 + g3 * -90.0) * 0.00028 * amp * 10.0));
+			// 喷射搅动：高频细碎涟漪（喷水 → 冲击水花，喷气 → 吹动波纹）
+			float chop = spray_water + 0.7 * spray_air;
+			if (chop > 0.01) {
+				float g4 = cos(sp.x * 980.0 + sp.y * 740.0 + t * 13.0);
+				float g5 = cos(sp.x * -760.0 + sp.y * 910.0 - t * 17.0);
+				n = normalize(n + vec3(-(g4 * 980.0 - g5 * 760.0), 0.0, -(g4 * 740.0 + g5 * 910.0)) * 0.00016 * chop);
+			}
 			if (cam_in) {
 				n = -n;
 			}
@@ -133,7 +144,11 @@ void fragment() {
 			float men = (1.0 - smoothstep(0.0, 0.0045, sd));
 			srgb += vec3(0.9, 0.9, 0.8) * men * 0.22;
 			vec2 fb = bubbles(S + vec3(0.0, 0.0, 0.0), 0.0016, 0.55, t * 0.2);
-			float foam = (fb.x * 0.8 + fb.y) * men * (0.35 + 0.65 * ga);
+			float foam = (fb.x * 0.8 + fb.y) * men * (0.35 + 0.65 * ga + 1.1 * spray_water + 0.4 * spray_air);
+			// 水花泛白：喷水时液面整体泛起白色飞沫
+			vec2 sb = bubbles(S, 0.0011, 0.7, t * 1.6);
+			srgb += vec3(0.97) * (sb.x * 0.5 + sb.y) * spray_water * 0.55;
+			sa = clamp(sa + (sb.x + sb.y) * spray_water * 0.25, 0.0, 0.95);
 			srgb += vec3(0.95) * foam;
 			sa = clamp(sa + foam * 0.5 + men * 0.12, 0.0, 0.9);
 			acc = srgb * sa * 0.9 + acc * (1.0 - sa);
@@ -151,13 +166,13 @@ void fragment() {
 			a = clamp(a + wl * 0.25, 0.0, 1.0);
 		}
 		// 水中细气泡（与气量成正比，缓慢上升）
-		float bd = 0.05 + 0.5 * ga + 0.2 * ex * ga;
+		float bd = 0.05 + 0.5 * ga + 0.2 * ex * ga + 0.5 * spray_air + 0.25 * spray_water;
 		float bacc = 0.0;
 		float bhl = 0.0;
 		for (int i = 0; i < 4; i++) {
 			float tt = 0.006 + 0.0085 * float(i * i + i);
 			if (tt > t0 && tt < t1) {
-				vec2 b = bubbles(C + d * tt, 0.0042, bd, t);
+				vec2 b = bubbles(C + d * tt, 0.0042, bd, t * (1.0 + 1.8 * spray_air + 0.6 * spray_water));
 				bacc += b.x;
 				bhl += b.y;
 			}
@@ -234,6 +249,32 @@ void fragment() {
 			acc += gas_color * dome;
 			a = clamp(a + dome * 0.3, 0.0, 1.0);
 		}
+	}
+
+	// ---------- t193u 镜头水珠：喷水时画面边缘附着的小水珠（折射亮边 + 高光），随 lens_wet 淡出 ----------
+	if (lens_wet > 0.01) {
+		vec2 suv = SCREEN_UV;
+		vec2 gsz = vec2(9.0, 7.0);
+		vec2 gp = suv * gsz;
+		vec2 gid = floor(gp);
+		vec2 gf = fract(gp);
+		float hh = hash13(vec3(gid, 3.7));
+		float edgew = smoothstep(0.22, 0.62, length((suv - 0.5) * vec2(1.25, 1.0)) * 1.5);
+		if (hh < lens_wet * (0.25 + 0.75 * edgew) * 0.9) {
+			vec2 cc = vec2(0.3 + 0.4 * hash13(vec3(gid, 9.1)), 0.3 + 0.4 * hash13(vec3(gid, 21.3)));
+			float rr = 0.10 + 0.14 * hash13(vec3(gid, 33.7));
+			vec2 dv = (gf - cc) * vec2(1.0, 1.15);
+			float dd = length(dv);
+			float body = 1.0 - smoothstep(rr * 0.8, rr, dd);
+			float ring = smoothstep(rr * 0.45, rr * 0.95, dd) * body;
+			float hl = (1.0 - smoothstep(0.0, rr * 0.28, length(dv - vec2(-0.3, -0.34) * rr))) * body;
+			acc += vec3(0.9, 0.95, 1.0) * (ring * 0.35 + hl * 0.9) * lens_wet;
+			float da = body * 0.10 + ring * 0.16 + hl * 0.4;
+			a = clamp(a + da * lens_wet, 0.0, 1.0);
+		}
+		float haze = smoothstep(0.35, 0.75, length((suv - 0.5) * vec2(1.25, 1.0)) * 1.5) * 0.07 * lens_wet;
+		acc += vec3(0.85, 0.92, 0.95) * haze;
+		a = clamp(a + haze, 0.0, 1.0);
 	}
 
 	ALBEDO = acc;

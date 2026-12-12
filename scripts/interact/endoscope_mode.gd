@@ -126,6 +126,12 @@ const LUMEN_GAS_DROP := 0.45      # 气体占比把液面额外压低的权重�
 const SCOPE_DIL_GAIN := 0.6       # 探头所在肠段：着色器径向扩张额外放大（仅当前段 + 3 cm 过渡，外轮廓只在该段略鼓）
 const SCOPE_DIL_EDGE_M := 0.03
 const PROBE_FOV := 100.0
+## t193u 内窥镜头部喷射特效（灌肠喷水 / 充气喷气）：强度平滑升降（升 ≈ 0.11 s，落 ≈ 0.18 s），镜头水珠略慢
+const SPRAY_RISE := 9.0
+const SPRAY_FALL := 5.5
+const LENS_WET_FALL := 2.6
+const SPRAY_NOZZLE := Vector3(0.0052, -0.0044, -0.0036)   # 探头相机局部：偏右下的工作通道 / 水气喷嘴
+const SPRAY_AIM := Vector3(-0.62, 0.46, -1.0)             # 略朝画面中心
 const PROBE_FOV_EXPAND := 5.0     # 满扩张时 FOV 只加 5°（极克制，避免眩晕）
 
 var player: Node
@@ -212,6 +218,14 @@ var _content_mat: ShaderMaterial
 var _content_lf := 0.0      # 平滑后的液/气显示量
 var _content_gf := 0.0
 var _content_press := 0.0
+var spray_water := 0.0       # t193u：灌肠喷水强度 0..1（平滑）
+var spray_air := 0.0         # t193u：充气喷气强度 0..1（平滑）
+var lens_wet := 0.0          # t193u：镜头水珠湿润度（喷水后略慢褪去）
+var _spray_nozzle: Node3D
+var _spray_water_mi: MeshInstance3D
+var _spray_air_mi: MeshInstance3D
+var _spray_water_mat: ShaderMaterial
+var _spray_air_mat: ShaderMaterial
 var _content_ex := 0.0      # t191u：平滑后的管腔扩张度 0..1（撑开半径 / 皱襞展平 / 黏膜绷紧 / FOV 微调共用）
 var _scope_dil_key := ""    # t191u：最近一次写进肠壁材质的 scope_dil（只在探头换段 / 开关时重写，不每帧设参）
 var _spot: SpotLight3D
@@ -451,6 +465,7 @@ func _shutdown() -> void:
 	_content_gf = 0.0
 	_content_press = 0.0
 	_content_ex = 0.0
+	_reset_spray()
 	_push_scope_dilate(-1)
 	if _cam != null:
 		_cam.fov = PROBE_FOV
@@ -1031,6 +1046,7 @@ func _update(delta: float) -> void:
 		flash_t = maxf(flash_t - delta, 0.0)
 	_push_t = maxf(_push_t - delta, 0.0)
 	_tick_tool(delta)
+	_update_spray(delta)
 	_update_content_overlay()
 	L = path_length()
 	depth = clampf(depth, 0.0, L)
@@ -1924,6 +1940,7 @@ func _ensure_rig() -> void:
 	_viewport.add_child(_cam)
 	_cam.current = true
 	_cam.add_child(_content_mi)
+	_build_spray_fx()
 	# t147u / t148u：显示器不再挂在插入管上 → 载具菜单里的「内窥镜显示器」（scripts/props/endoscope_monitor.gd，无线）
 	_rig.visible = false
 
@@ -1962,6 +1979,151 @@ func _build_content_overlay() -> void:
 	_content_mi.material_override = _content_mat
 	_content_mi.layers = PROBE_FX_LAYER
 	_content_mi.visible = false
+
+
+## t193u：当前这一帧是否在「正向喷射」：灌肠 → "water"，充气 → "air"，否则 ""。
+## 抽气 / 抽液（suction）、气球工具、未就绪工具、探头不在肠段内都不喷。
+func spray_mode() -> String:
+	if not active or suction or not tool_trigger or not bool(TOOL_READY.get(tool_id, false)):
+		return ""
+	if tool_id != TOOL_ENEMA and tool_id != TOOL_INFLATE:
+		return ""
+	if tip_segment_id() < 0:
+		return ""
+	var gp = _gp()
+	if gp == null or not bool(gp.ok):
+		return ""
+	return "water" if tool_id == TOOL_ENEMA else "air"
+
+
+func _update_spray(delta: float, snap: bool = false) -> void:
+	if _spray_nozzle == null:
+		return
+	var m := spray_mode()
+	var tw := 1.0 if m == "water" else 0.0
+	var ta := 1.0 if m == "air" else 0.0
+	if snap:
+		spray_water = tw
+		spray_air = ta
+		lens_wet = tw
+	elif delta > 0.0:
+		spray_water = move_toward(spray_water, tw, (SPRAY_RISE if tw > spray_water else SPRAY_FALL) * delta)
+		spray_air = move_toward(spray_air, ta, (SPRAY_RISE if ta > spray_air else SPRAY_FALL) * delta)
+		lens_wet = move_toward(lens_wet, spray_water if spray_water > lens_wet else 0.0, (SPRAY_RISE if spray_water > lens_wet else LENS_WET_FALL) * delta)
+	_apply_spray_nodes()
+
+
+func _apply_spray_nodes() -> void:
+	var vw := spray_water > 0.003
+	var va := spray_air > 0.003
+	_spray_water_mi.visible = vw
+	_spray_air_mi.visible = va
+	var ph := fmod(float(Time.get_ticks_msec()) * 0.001, 600.0)
+	if vw:
+		_spray_water_mat.set_shader_parameter("intensity", spray_water)
+		_spray_water_mat.set_shader_parameter("time_phase", ph)
+	if va:
+		_spray_air_mat.set_shader_parameter("intensity", spray_air)
+		_spray_air_mat.set_shader_parameter("time_phase", ph)
+
+
+func _reset_spray() -> void:
+	spray_water = 0.0
+	spray_air = 0.0
+	lens_wet = 0.0
+	if _spray_water_mi != null:
+		_spray_water_mi.visible = false
+	if _spray_air_mi != null:
+		_spray_air_mi.visible = false
+	if _content_mat != null:
+		_content_mat.set_shader_parameter("spray_water", 0.0)
+		_content_mat.set_shader_parameter("spray_air", 0.0)
+		_content_mat.set_shader_parameter("lens_wet", 0.0)
+
+
+## 固定拓扑的单位锥壳（建一次，之后只改 uniform）：RADIAL 段 × LENGTH 段，UV.x = 周向 0..1，UV.y = 沿射向 0..1。
+static func _make_spray_mesh() -> ArrayMesh:
+	const RADIAL := 12
+	const LENGTH := 20
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for j in LENGTH + 1:
+		var t := float(j) / float(LENGTH)
+		for i in RADIAL + 1:
+			var u := float(i) / float(RADIAL)
+			var a := u * TAU
+			verts.append(Vector3(cos(a), sin(a), -t))
+			norms.append(Vector3(cos(a), sin(a), 0.0))
+			uvs.append(Vector2(u, t))
+	for j in LENGTH:
+		for i in RADIAL:
+			var a0 := j * (RADIAL + 1) + i
+			var b0 := a0 + RADIAL + 1
+			idx.append_array(PackedInt32Array([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+func _build_spray_fx() -> void:
+	## t193u：喷水 / 喷气两个锥壳实例，挂在探头相机的喷嘴节点下（PROBE_FX_LAYER），默认隐藏，共用同一个网格。
+	const SprayShader := preload("res://shaders/endoscope_spray.gdshader")
+	_spray_nozzle = Node3D.new()
+	_spray_nozzle.name = "SprayNozzle"
+	_cam.add_child(_spray_nozzle)
+	_spray_nozzle.transform = Transform3D(Basis.looking_at(SPRAY_AIM.normalized(), Vector3.UP), SPRAY_NOZZLE)
+	var sm := _make_spray_mesh()
+	for kind in ["water", "air"]:
+		var mi := MeshInstance3D.new()
+		mi.name = "SprayWater" if kind == "water" else "SprayAir"
+		mi.mesh = sm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 16384.0
+		mi.ignore_occlusion_culling = true
+		mi.layers = PROBE_FX_LAYER
+		mi.visible = false
+		var mat := ShaderMaterial.new()
+		mat.shader = SprayShader
+		mat.render_priority = 60
+		if kind == "water":
+			mat.set_shader_parameter("mode", 0.0)
+			mat.set_shader_parameter("length_m", 0.075)
+			mat.set_shader_parameter("r0", 0.0007)
+			mat.set_shader_parameter("r1", 0.0075)
+			mat.set_shader_parameter("droop", 0.012)
+			mat.set_shader_parameter("tint_a", Color(0.90, 0.90, 0.70))
+		else:
+			mat.set_shader_parameter("mode", 1.0)
+			mat.set_shader_parameter("length_m", 0.09)
+			mat.set_shader_parameter("r0", 0.0010)
+			mat.set_shader_parameter("r1", 0.036)
+			mat.set_shader_parameter("droop", 0.002)
+			mat.set_shader_parameter("tint_b", Color(0.88, 0.97, 1.0))
+		mi.material_override = mat
+		_spray_nozzle.add_child(mi)
+		if kind == "water":
+			_spray_water_mi = mi
+			_spray_water_mat = mat
+		else:
+			_spray_air_mi = mi
+			_spray_air_mat = mat
+
+
+## 测试 / 调试：喷射状态。
+func spray_state() -> Dictionary:
+	return {
+		"mode": spray_mode(), "water": spray_water, "air": spray_air, "lens": lens_wet,
+		"water_visible": _spray_water_mi != null and _spray_water_mi.visible,
+		"air_visible": _spray_air_mi != null and _spray_air_mi.visible,
+	}
 
 
 func _content_targets(sid: int) -> Dictionary:
@@ -2072,7 +2234,7 @@ func _update_content_overlay(snap: bool = false) -> void:
 		_content_lf = 0.0
 	if float(tg["gf"]) < 0.005 and _content_gf < 0.012:
 		_content_gf = 0.0
-	var show := active and (_content_lf > 0.0 or _content_gf > 0.0 or _content_ex > 0.02)
+	var show := active and (_content_lf > 0.0 or _content_gf > 0.0 or _content_ex > 0.02 or spray_water > 0.003 or spray_air > 0.003 or lens_wet > 0.003)
 	_content_mi.visible = show
 	if not show:
 		return
@@ -2087,6 +2249,9 @@ func _update_content_overlay(snap: bool = false) -> void:
 	_content_mat.set_shader_parameter("expand", _content_ex)
 	_content_mat.set_shader_parameter("tension", pow(_content_ex, 1.3))
 	_content_mat.set_shader_parameter("lumen_rad", rad)
+	_content_mat.set_shader_parameter("spray_water", spray_water)
+	_content_mat.set_shader_parameter("spray_air", spray_air)
+	_content_mat.set_shader_parameter("lens_wet", lens_wet)
 	_content_mat.set_shader_parameter("time_phase", fmod(float(Time.get_ticks_msec()) * 0.001, 600.0))
 
 
