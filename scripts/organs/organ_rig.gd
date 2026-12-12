@@ -8656,68 +8656,64 @@ func _step_gut_physics(dt: float) -> void:
 		_refresh_gut_damage_visuals()
 
 
-func _gut_press_sort(a, b) -> bool:
-	return float(a.get("pressure", 0.0)) > float(b.get("pressure", 0.0))
+var _gut_press_tex: Dictionary = {}   # kind -> ImageTexture
+var _gut_press_img: Dictionary = {}   # kind -> Image（CPU 副本，测试读这个；无头 dummy 渲染器读不回贴图像素）
+const GUT_PRESS_TEX_W := 256
 
 
-## 取压力最高的最多 4 个肠段窗口写入 gut_press（按 kind 分材质）。z=扩张，w=蠕动减弱。
+## 把该 kind 全部有压力的段写进 1D 贴图（along → 扩张 / 蠕动减弱），不限 4 段。
 func _push_gut_press_windows() -> void:
 	var gs = gut_segments()
 	if gs == null or not bool(gs.ok):
 		return
-	var by_kind: Dictionary = {}
-	for r in gs.segs:
-		var p := float(r.get("pressure", 0.0))
-		if p < 2.0 or bool(r["ruptured"]):
-			continue
-		var kind := str(r["kind"])
-		if not by_kind.has(kind):
-			by_kind[kind] = []
-		(by_kind[kind] as Array).append(r)
-	_gut_press_kind.clear()
 	for kind in ["small_intestine", "colon", "stomach", "esophagus"]:
-		var arr := PackedVector4Array()
-		arr.resize(4)
-		var cands: Array = by_kind.get(kind, [])
-		cands.sort_custom(_gut_press_sort)
-		for i in mini(4, cands.size()):
-			var r: Dictionary = cands[i]
-			var p := clampf(float(r.get("pressure", 0.0)) / 100.0, 0.0, 1.0)
-			var swell := p * 0.55
-			var damp := clampf(p * 0.75, 0.0, 0.9)  # 压力越大蠕动越弱（按段）
-			arr[i] = Vector4(float(r["along0"]), float(r["along1"]), swell, damp)
-		_gut_press_kind[kind] = arr
+		var img := Image.create(GUT_PRESS_TEX_W, 1, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 1))
+		for r in gs.segs:
+			if str(r["kind"]) != kind:
+				continue
+			var p := float(r.get("pressure", 0.0))
+			if p < 2.0 or bool(r["ruptured"]):
+				continue
+			var pn := clampf(p / 100.0, 0.0, 1.0)
+			var swell := pn * 0.55
+			var damp := clampf(pn * 0.75, 0.0, 0.9)
+			var lo := clampf(minf(float(r["along0"]), float(r["along1"])), 0.0, 1.0)
+			var hi := clampf(maxf(float(r["along0"]), float(r["along1"])), 0.0, 1.0)
+			var i0 := clampi(int(floor(lo * float(GUT_PRESS_TEX_W - 1))), 0, GUT_PRESS_TEX_W - 1)
+			var i1 := clampi(int(ceil(hi * float(GUT_PRESS_TEX_W - 1))), 0, GUT_PRESS_TEX_W - 1)
+			for x in range(i0, i1 + 1):
+				var prev := img.get_pixel(x, 0)
+				img.set_pixel(x, 0, Color(maxf(prev.r, swell), maxf(prev.g, damp), 0.0, 1.0))
+		_gut_press_img[kind] = img
+		var tex: ImageTexture = _gut_press_tex.get(kind, null)
+		if tex == null:
+			tex = ImageTexture.create_from_image(img)
+			_gut_press_tex[kind] = tex
+		else:
+			tex.update(img)
 	_apply_gut_press()
 
 
 func _apply_gut_press() -> void:
-	var empty := PackedVector4Array()
-	empty.resize(4)
 	var done := {}
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null:
 			continue
 		var kind := str(mi.get_meta("organ_kind", ""))
-		var wins: PackedVector4Array = _gut_press_kind.get(kind, empty)
-		_set_gut_press_params(mat, wins)
+		if _gut_press_tex.has(kind):
+			mat.set_shader_parameter("gut_press_tex", _gut_press_tex[kind])
 		done[mat] = true
 	for m in _organ_mats:
 		var sm := m as ShaderMaterial
 		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
 			continue
-		var tex = sm.get_shader_parameter("albedo_tex")
-		var is_small := tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0
+		var texn = sm.get_shader_parameter("albedo_tex")
+		var is_small := texn is Texture2D and str((texn as Texture2D).resource_path).find("small") >= 0
 		var kind2 := "small_intestine" if is_small else "colon"
-		_set_gut_press_params(sm, _gut_press_kind.get(kind2, empty))
-
-
-func _set_gut_press_params(mat: ShaderMaterial, wins: PackedVector4Array) -> void:
-	var z := Vector4.ZERO
-	mat.set_shader_parameter("gut_press0", wins[0] if wins.size() > 0 else z)
-	mat.set_shader_parameter("gut_press1", wins[1] if wins.size() > 1 else z)
-	mat.set_shader_parameter("gut_press2", wins[2] if wins.size() > 2 else z)
-	mat.set_shader_parameter("gut_press3", wins[3] if wins.size() > 3 else z)
+		if _gut_press_tex.has(kind2):
+			sm.set_shader_parameter("gut_press_tex", _gut_press_tex[kind2])
 
 
 ## 已废弃：全局平均 peri（0.4.81 改按段 gut_press.w）。保留空实现以免旧调用报错。
@@ -8767,7 +8763,7 @@ func _update_gut_hp_overlay(id: int, r: Dictionary) -> void:
 	if node == null:
 		_gut_hp_overlays.erase(id)
 		return
-	add_child(node)
+	_bind_gut_overlay(node, str(r.get("kind", "colon")))
 	_gut_hp_overlays[id] = {"node": node, "hp_key": key}
 
 
@@ -8785,7 +8781,7 @@ func _make_gut_hp_overlay_mesh(s0: float, s1: float, hurt: float, perforated: bo
 	var tans: Array = []
 	for i in steps + 1:
 		var s := lerpf(s0, s1, float(i) / float(steps))
-		var sm: Dictionary = _gut_route.sample(s, true)
+		var sm: Dictionary = _gut_route.sample(s, false)
 		if sm.is_empty():
 			continue
 		pts.append(sm.get("pos", Vector3.ZERO) as Vector3)
@@ -8874,11 +8870,11 @@ func _sync_gut_tears() -> void:
 	_gut_tears = keep
 	for key2 in want.keys():
 		var s: float = float(want[key2])
-		var sm: Dictionary = _gut_route.sample(s, true)
+		var sm: Dictionary = _gut_route.sample(s, false)
 		if sm.is_empty():
 			continue
 		var node := _make_gut_tear_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)))
-		add_child(node)
+		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
 		_gut_tears.append({"key": key2, "node": node})
 
 
@@ -8919,6 +8915,65 @@ func _make_gut_tear_mesh(pos: Vector3, tangent: Vector3, radius: float) -> MeshI
 	# 脏器层，跟内脏一起被透视 / 内窥镜看到
 	mi.layers = 1 << 19
 	return mi
+
+
+
+## 叠层网格顶点在绑定空间，挂到骨骼并共用肠壁 Skin，角色移动 / 转身 / 蒙皮时跟着肠管走。
+func _bind_gut_overlay(mi: MeshInstance3D, kind: String, route_index: int = -1) -> void:
+	if mi == null:
+		return
+	if _skel == null or not is_instance_valid(_skel):
+		add_child(mi)
+		return
+	var src: MeshInstance3D = null
+	var arr: Array = viscera_meshes(kind)
+	if not arr.is_empty():
+		src = arr[0]
+	if src == null:
+		var any: Array = viscera_meshes("colon")
+		if not any.is_empty():
+			src = any[0]
+	_skel.add_child(mi)
+	if src != null and src.skin != null:
+		mi.skin = src.skin
+		mi.skeleton = mi.get_path_to(_skel)
+	_skin_overlay_mesh(mi, route_index)
+
+
+func _skin_overlay_mesh(mi: MeshInstance3D, route_index: int) -> void:
+	if mi.mesh == null or _gut_route == null:
+		return
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null or mesh.get_surface_count() < 1:
+		return
+	var arrays: Array = mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	bones.resize(verts.size() * 4)
+	weights.resize(verts.size() * 4)
+	var P: PackedVector3Array = _gut_route.P
+	var B: PackedInt32Array = _gut_route.B
+	var W: PackedFloat32Array = _gut_route.W
+	if P.is_empty() or B.size() < P.size() * 4:
+		return
+	for i in verts.size():
+		var best := route_index if route_index >= 0 and route_index < P.size() else 0
+		if route_index < 0:
+			var bd := 1e9
+			for k in P.size():
+				var d := P[k].distance_squared_to(verts[i])
+				if d < bd:
+					bd = d
+					best = k
+		for j in 4:
+			bones[i * 4 + j] = B[best * 4 + j]
+			weights[i * 4 + j] = W[best * 4 + j]
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = weights
+	var rebuilt := ArrayMesh.new()
+	rebuilt.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mi.mesh = rebuilt
 
 
 func set_gut_route_enabled(on: bool) -> void:

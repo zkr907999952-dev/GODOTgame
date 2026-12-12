@@ -302,18 +302,29 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 		calls += 1
 		idx = p + 1
 	_ok(calls >= 2, "content overlay updater is called from _update (occurrences=%d)" % calls)
-	# 2) 压力写入 gut_press 顶点窗，不只 mirrorscope
+	# 2) 压力写入 gut_press 贴图，不只 mirrorscope；超过 4 段也覆盖
 	gp.reset()
 	var si := _si_id(gs)
-	gp.inject(si, 90.0, 0.0, false)
-	org.call("_push_gut_press_windows")
 	var kind := str(gs.get_value(si, "kind"))
-	var wins = org.get("_gut_press_kind").get(kind, PackedVector4Array())
-	var any := false
-	for i in wins.size():
-		if float(wins[i].z) > 0.05:
-			any = true
-	_ok(any, "gut_press windows carry radial swell for pressurized segment")
+	var pressed: Array = []
+	for r in gs.segs:
+		if str(r["kind"]) == kind and pressed.size() < 6:
+			pressed.append(int(r["id"]))
+	for idp in pressed:
+		gs.set_value(int(idp), "gas_ml", 70.0)
+		gp._recompute_pressure(int(idp))
+	org.call("_push_gut_press_windows")
+	var texs: Dictionary = org.get("_gut_press_img")
+	var img: Image = texs.get(kind, null)
+	_ok(img != null, "gut_press texture exists for %s" % kind)
+	var covered := 0
+	if img != null:
+		for idp2 in pressed:
+			var mid := 0.5 * (float(gs.get_value(int(idp2), "along0")) + float(gs.get_value(int(idp2), "along1")))
+			var x := clampi(int(round(clampf(mid, 0.0, 1.0) * float(img.get_width() - 1))), 0, img.get_width() - 1)
+			if img.get_pixel(x, 0).r > 0.05:
+				covered += 1
+	_ok(pressed.size() >= 6 and covered == pressed.size(), "all %d pressurized segments swell (covered %d), not only 4 windows" % [pressed.size(), covered])
 	# 3) 生命值叠层不写 tools.damage
 	var tools = org.get("tools")
 	var dmg0 := 0
@@ -333,17 +344,28 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 	# 4) 蠕动减弱按段（gut_press.w），不再用全局平均改 peri_amp
 	_ok(is_equal_approx(float(org.call("_gut_peri_amp_scale")), 1.0), "global peri scale stub returns 1 (per-segment via gut_press.w)")
 	var damp_ok := false
-	for i2 in wins.size():
-		if float(wins[i2].w) > 0.05:
-			damp_ok = true
-	# re-push after inject for damp
-	gp.inject(si, 90.0, 0.0, false)
-	org.call("_push_gut_press_windows")
-	wins = org.get("_gut_press_kind").get(kind, PackedVector4Array())
-	for i3 in wins.size():
-		if float(wins[i3].w) > 0.05:
-			damp_ok = true
-	_ok(damp_ok, "gut_press.w carries peri dampen for pressurized segment")
+	var damp_n := 0
+	texs = org.get("_gut_press_img")
+	var img2: Image = texs.get(kind, null)
+	if img2 != null:
+		for idp3 in pressed:
+			var mid2 := 0.5 * (float(gs.get_value(int(idp3), "along0")) + float(gs.get_value(int(idp3), "along1")))
+			var x2 := clampi(int(round(clampf(mid2, 0.0, 1.0) * float(img2.get_width() - 1))), 0, img2.get_width() - 1)
+			if img2.get_pixel(x2, 0).g > 0.05:
+				damp_n += 1
+	damp_ok = damp_n == pressed.size() and pressed.size() >= 6
+	_ok(damp_ok, "gut_press texture g carries peri dampen for all pressurized segments (%d/%d)" % [damp_n, pressed.size()])
+	# 叠层挂在骨骼上并带蒙皮，跟随角色移动
+	var overlays2: Dictionary = org.get("_gut_hp_overlays")
+	if overlays2.has(si):
+		var node: MeshInstance3D = overlays2[si].get("node")
+		var skel = org.get("_skel")
+		_ok(node != null and skel != null and node.get_parent() == skel, "HP overlay parented to skeleton")
+		_ok(node != null and node.skin != null, "HP overlay has skin so it follows the body")
+		if node and node.mesh:
+			var arr: Array = node.mesh.surface_get_arrays(0)
+			var bones = arr[Mesh.ARRAY_BONES]
+			_ok(bones != null and bones.size() > 0, "HP overlay vertices carry bone weights")
 	# 5) 内容物网格是管腔段而非小胶囊
 	_ok(src.find("_make_lumen_content_mesh") >= 0, "lumen content mesh builder present")
 	_ok(src.find("CapsuleMesh") < 0 or src.find("_make_lumen_content_mesh") >= 0, "content overlay uses lumen tube mesh")
