@@ -15,6 +15,12 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.84（t178u 恢复大肠）
+
+- 用户反馈 0.4.83 的大肠让开效果异常扭曲，将大肠网格与路线（assets/organs/organs_mesh.bin、assets/organs/gut_route.json）恢复到 0.4.82（71d1c80）状态。
+- 移除 0.4.83 的大肠绕行脚本 tools/gb47_colon_tube_clearance.py 与测试 v0534_colon_tube_clearance_check。
+- 未打包安卓。
+
 ## 0.4.83（t176u 大肠让开输卵管）
 
 - **问题**：左输卵管壶腹弓从降结肠下段 / 乙状结肠交界处的管腔里穿过（输卵管中心线到大肠壁仅 0.35 mm），输卵管内窥镜经过时被大肠遮挡；右侧盲肠内侧壁 + 回肠末端离右输卵管只有 7.3 / 7.9 mm，内窥镜把输卵管撑到 9.5 mm 时余量不足。
