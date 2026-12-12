@@ -9067,6 +9067,7 @@ func _count_belly_regions() -> void:
 				st += ml
 			else:
 				gt += ml
+		gt += float(gp.cavity_gas_ml) + float(gp.cavity_fluid_ml)   # t192u：腹腔游离积液 / 积气按中腹（腹腔整体）计入
 	belly_region_ml["stomach"] = st
 	belly_region_ml["gut"] = gt
 	belly_region_ml["uterus"] = float(belly_sources.get("uterus", 0.0))

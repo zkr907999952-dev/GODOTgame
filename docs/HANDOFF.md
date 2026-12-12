@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.90 = vc133）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.91 = vc134）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -595,6 +595,13 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **颤动**：`belly_jig`（ab vec3）/ `belly_jig_vel` / `_step_belly_jiggle(dt)` / `belly_jiggle_impulse(v_ab)`；K 230、C 10.5、GAIN 0.9、上限 0.016·k；由 `_frame.origin` 加速度驱动；皮肤权重 clamp((nt−ts)/0.06)·m，肠 ·f·r。
 - **已知限制**：附件（输卵管 / 卵巢）不跟着映射；CPU 命中测试仍用静止形；脱垂链物理对大球不变（只是视觉膨胀）；巨胀时导管体内段是折线近似；手机效果待真机确认。
 - 测试：v0538_uterus_balloon_check（继承 v0537）。
+
+### 12.26 爆肠泄压转入腹腔（t192u，0.4.91）
+
+- `GutPhysics.cavity_fluid_ml` / `cavity_gas_ml`：分身独立。`_substep` 第 1 步穿孔 / 断裂泄压的实际扣减量、`_apply_damage_thresholds` 断裂瞬间 85% 倒出量都累加进去；`reset()` 清零。
+- `total_contents()` 返回值新增 `cavity_gas` / `cavity_fluid`，`gas` / `fluid` / `total` 已含腹腔游离量 → `OrganRig.belly_contents()` / `belly_contents_text()` / `_step_belly` 自动计入。`_count_belly_regions` 把腹腔游离量加到 `gut`（中腹）。
+- `extract()`（抽出）不写 cavity，照常减少总量。
+- 测试：v0537 `_check_cavity_leak`。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

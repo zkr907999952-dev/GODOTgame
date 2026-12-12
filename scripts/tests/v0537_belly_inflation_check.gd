@@ -40,6 +40,7 @@ func _run() -> void:
 	await _check_slider(org, corg)
 	_check_gut_follow(org)
 	await _check_endoscope(org)
+	await _check_cavity_leak(org, corg)
 	_check_shaders()
 	OrganRigScript.belly_test_ratio = 0.0
 	print("v0537_belly_inflation_check: fails=", fails)
@@ -351,3 +352,105 @@ func _check_shaders() -> void:
 	_ok(ex.find("vec3 belly_skin_offset(") >= 0 and og.find("organ_common_extra") < 0, "skin function lives in organ_common_extra (not in organ.gdshader)")
 	_ok(sc.find("belly_skin_offset(l, bhx, 0.0)") >= 0 and sc.find("NORMAL = normalize(nm)") >= 0, "skin vertex: belly offset + normal update")
 	_ok(bc.find("SpotLight") < 0 and FileAccess.get_file_as_string("res://shaders/gut_fx.gdshader").find("safe_light") >= 0, "gut_fx uses safe_light, no new light types")
+
+
+## t192u（0.4.91）：穿孔 / 撑爆泄压的气液漏进腹腔（cavity_*），体内总量 / 膨腹不变；抽出仍减少总量。
+func _seg_fill(gs, id: int) -> float:
+	return float(gs.get_value(id, "gas_ml")) + float(gs.get_value(id, "fluid_ml"))
+
+
+func _check_cavity_leak(org: Node, corg: Node) -> void:
+	var gp = org.call("gut_physics")
+	var gs = org.call("gut_segments")
+	var cgp = corg.call("gut_physics")
+	gp.reset()
+	cgp.reset()
+	OrganRigScript.belly_test_ratio = 0.0
+	_ok(float(gp.cavity_fluid_ml) == 0.0 and float(gp.cavity_gas_ml) == 0.0, "reset clears cavity free fluid / gas")
+	_fill(org, 900.0, true)
+	_fill(org, 600.0, false)
+	org.call("belly_snap")
+	var c0: Dictionary = org.call("belly_contents")
+	var r0 := float(org.get("belly_ratio"))
+	var bias0 := float(org.get("belly_bias_dy"))
+	# 选一个有内容物的小肠段
+	var sid := -1
+	for r in gs.segs:
+		if str(r["kind"]) == "small_intestine" and _seg_fill(gs, int(r["id"])) > 50.0:
+			sid = int(r["id"])
+			break
+	_ok(sid >= 0, "found filled small-intestine segment %d" % sid)
+	if sid < 0:
+		return
+	# 穿孔
+	var seg0 := _seg_fill(gs, sid)
+	var p_before := float(gs.get_value(sid, "pressure"))
+	gs.set_hp(sid, 19.0)
+	gp._apply_damage_thresholds(sid)
+	for i in 20:
+		gp.step(0.05)
+	org.call("belly_snap")
+	var c1: Dictionary = org.call("belly_contents")
+	var seg1 := _seg_fill(gs, sid)
+	var cav1 := float(gp.cavity_fluid_ml) + float(gp.cavity_gas_ml)
+	_ok(bool(gs.get_value(sid, "perforated")) and seg1 < seg0 - 1.0 and float(gs.get_value(sid, "pressure")) < p_before, "perforation vents the segment (fill %.1f → %.1f, pressure %.1f → %.1f)" % [seg0, seg1, p_before, float(gs.get_value(sid, "pressure"))])
+	_ok(cav1 > 1.0 and float(gp.cavity_fluid_ml) > 0.0, "leaked contents moved into cavity (fluid %.1f / gas %.1f)" % [gp.cavity_fluid_ml, gp.cavity_gas_ml])
+	_ok(absf(float(c1["fluid"]) - float(c0["fluid"])) < 1e-3 and absf(float(c1["gas"]) - float(c0["gas"])) < 1e-3 and absf(float(c1["total"]) - float(c0["total"])) < 1e-3, "perforation: body fluid / gas / total unchanged (%.3f → %.3f)" % [c0["total"], c1["total"]])
+	_ok(absf(float(org.get("belly_ratio")) - r0) < 1e-3, "perforation: belly ratio unchanged (%.4f → %.4f)" % [r0, float(org.get("belly_ratio"))])
+	_ok(absf(float(org.get("belly_bias_dy")) - bias0) < 0.002, "cavity contents count as mid belly (bias %.4f → %.4f)" % [bias0, float(org.get("belly_bias_dy"))])
+	var cc: Dictionary = corg.call("belly_contents")
+	_ok(float(cc["total"]) < 1e-3 and float(cgp.cavity_fluid_ml) == 0.0 and float(cgp.cavity_gas_ml) == 0.0, "clone B unaffected by A's leak")
+	# 撑爆破裂
+	var cav_f1 := float(gp.cavity_fluid_ml)
+	var cav_g1 := float(gp.cavity_gas_ml)
+	var segf1 := float(gs.get_value(sid, "fluid_ml"))
+	var segg1 := float(gs.get_value(sid, "gas_ml"))
+	gs.set_hp(sid, 0.0)
+	gp._apply_damage_thresholds(sid)
+	_ok(float(gs.get_value(sid, "fluid_ml")) < segf1 and absf((float(gp.cavity_fluid_ml) - cav_f1) - (segf1 - float(gs.get_value(sid, "fluid_ml")))) < 1e-3 and absf((float(gp.cavity_gas_ml) - cav_g1) - (segg1 - float(gs.get_value(sid, "gas_ml")))) < 1e-3, "rupture dump (85%) goes to cavity")
+	for i2 in 40:
+		gp.step(0.05)
+	org.call("belly_snap")
+	var c2: Dictionary = org.call("belly_contents")
+	_ok(bool(gs.get_value(sid, "ruptured")) and _seg_fill(gs, sid) < seg1, "ruptured segment keeps draining (%.1f → %.1f)" % [seg1, _seg_fill(gs, sid)])
+	_ok(absf(float(c2["fluid"]) - float(c0["fluid"])) < 1e-3 and absf(float(c2["gas"]) - float(c0["gas"])) < 1e-3 and absf(float(c2["total"]) - float(c0["total"])) < 1e-3, "rupture: body fluid / gas / total unchanged (%.3f → %.3f)" % [c0["total"], c2["total"]])
+	_ok(absf(float(org.get("belly_ratio")) - r0) < 1e-3, "rupture: belly ratio unchanged (%.4f)" % float(org.get("belly_ratio")))
+	_ok(str(org.call("belly_contents_text")).find("合计 %d" % int(round(float(c0["total"])))) >= 0, "endoscope total text unchanged: %s" % org.call("belly_contents_text"))
+	cc = corg.call("belly_contents")
+	_ok(float(cc["total"]) < 1e-3 and float(cgp.cavity_fluid_ml) + float(cgp.cavity_gas_ml) == 0.0, "clone B still unaffected")
+	# 子弹打穿：同一路径
+	var sid2 := -1
+	for r2 in gs.segs:
+		var id2 := int(r2["id"])
+		if id2 != sid and not bool(r2["ruptured"]) and not bool(r2["perforated"]) and _seg_fill(gs, id2) > 20.0:
+			sid2 = int(r2["id"])
+			break
+	_ok(sid2 >= 0, "found another filled intact segment for bullet (%d)" % sid2)
+	if sid2 >= 0:
+		var segb := _seg_fill(gs, sid2)
+		for i3 in 4:
+			gp.apply_bullet(sid2, 40.0)
+		for i4 in 20:
+			gp.step(0.05)
+		org.call("belly_snap")
+		var c3: Dictionary = org.call("belly_contents")
+		_ok(absf(float(c3["total"]) - float(c0["total"])) < 1e-3, "bullet perforation/rupture: body total unchanged (%.3f, seg %d seg fill %.1f → %.1f, ruptured=%s perf=%s)" % [c3["total"], sid2, segb, _seg_fill(gs, sid2), str(gs.get_value(sid2, "ruptured")), str(gs.get_value(sid2, "perforated"))])
+	# 抽出：从完好段抽出体外 → 总量下降
+	var sid3 := -1
+	for r3 in gs.segs:
+		var id3 := int(r3["id"])
+		if not bool(r3["ruptured"]) and not bool(r3["perforated"]) and _seg_fill(gs, id3) > 20.0:
+			sid3 = id3
+			break
+	if sid3 >= 0:
+		var t_before := float((org.call("belly_contents") as Dictionary)["total"])
+		var rb := float(org.get("belly_ratio"))
+		var ex: Dictionary = gp.extract(sid3, 15.0, "fluid")
+		org.call("belly_snap")
+		var t_after := float((org.call("belly_contents") as Dictionary)["total"])
+		_ok(absf((t_before - t_after) - (float(ex["gas"]) + float(ex["fluid"]))) < 1e-3 and t_after < t_before - 1.0 and float(org.get("belly_ratio")) < rb, "suction/extract still lowers body total and belly (%.1f → %.1f)" % [t_before, t_after])
+	gp.reset()
+	cgp.reset()
+	org.call("belly_snap")
+	corg.call("belly_snap")
+	_ok(float(gp.cavity_fluid_ml) == 0.0 and float(gp.cavity_gas_ml) == 0.0 and float((org.call("belly_contents") as Dictionary)["total"]) < 1e-3, "reset after leak clears cavity")

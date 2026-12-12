@@ -42,6 +42,8 @@ var balloons := {}                # 0.4.85 seg_id -> {"ml": 体积, "s": 路线�
 var _injecting := {}             # id -> {"gas": ml/s, "fluid": ml/s} 本步加压标记
 var last_step_usec := 0
 var ok := false
+var cavity_fluid_ml := 0.0        # t192u 腹腔游离积液：穿孔 / 破裂泄压漏进腹腔的液体（仍在体内，计入体内总量 / 膨腹）
+var cavity_gas_ml := 0.0          # t192u 腹腔游离积气：同上，气体
 
 
 func bind(gs) -> bool:
@@ -377,6 +379,9 @@ func _substep(h: float) -> void:
 				var sf := kg - sg
 				r["gas_ml"] = maxf(g - sg, 0.0)
 				r["fluid_ml"] = maxf(f - sf, 0.0)
+				# t192u：漏出的气 / 液进入腹腔，没有离开人体
+				cavity_gas_ml += g - float(r["gas_ml"])
+				cavity_fluid_ml += f - float(r["fluid_ml"])
 				_sync_content_label(id)
 			_recompute_pressure(id)
 	# 2) 超限掉血 / 继续加压（在扩散前结算，满容当步即掉血）
@@ -458,8 +463,12 @@ func _apply_damage_thresholds(id: int) -> void:
 			segments.set_value(id, "perforated", true)
 			balloons.erase(id)
 			_sync_balloon_extra(id)
-			r["gas_ml"] = float(r.get("gas_ml", 0.0)) * 0.15
-			r["fluid_ml"] = float(r.get("fluid_ml", 0.0)) * 0.15
+			var g_r := float(r.get("gas_ml", 0.0))
+			var f_r := float(r.get("fluid_ml", 0.0))
+			r["gas_ml"] = g_r * 0.15
+			r["fluid_ml"] = f_r * 0.15
+			cavity_gas_ml += g_r * 0.85
+			cavity_fluid_ml += f_r * 0.85
 			_recompute_pressure(id)
 			_sync_content_label(id)
 	elif hp < RUPTURE_HP:
@@ -486,7 +495,10 @@ func total_contents() -> Dictionary:
 	for r in segments.segs:
 		g += float(r.get("gas_ml", 0.0))
 		f += float(r.get("fluid_ml", 0.0))
-	return {"gas": g, "fluid": f, "total": g + f}
+	# t192u：腹腔游离积液 / 积气仍在体内
+	g += cavity_gas_ml
+	f += cavity_fluid_ml
+	return {"gas": g, "fluid": f, "total": g + f, "cavity_gas": cavity_gas_ml, "cavity_fluid": cavity_fluid_ml}
 
 
 func reset() -> void:
@@ -495,6 +507,8 @@ func reset() -> void:
 	_injecting.clear()
 	balloons.clear()
 	_acc = 0.0
+	cavity_fluid_ml = 0.0
+	cavity_gas_ml = 0.0
 	for r in segments.segs:
 		r["gas_ml"] = 0.0
 		r["fluid_ml"] = 0.0
