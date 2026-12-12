@@ -41,6 +41,8 @@ const SPEC_LABIA_SPREAD := 0.92
 
 # --- 公共状态（HUD 读写）
 var xray_enabled: bool = true
+## t197u：透视独立。新放置的分身为 true：不跟随受控角色的透视同步，全局透视开关也只在它自己被控制时作用于它。
+var xray_independent: bool = false
 var xray_amount: float = XRAY_DEFAULT
 var _xray_sphere_ab: Vector3 = Vector3.ZERO
 var _xray_sphere_r: float = 0.0
@@ -6912,6 +6914,8 @@ func copy_settings_from(o: Node) -> void:
 ## 只属于那具身体：源身体在会话中时读它保存的用户值；自己在会话中时不被覆盖。
 func copy_xray_from(o: Node) -> void:
 	if o == null or o == self or has_meta("xray_session"):
+		return
+	if xray_independent:
 		return
 	var on: bool = o.xray_enabled
 	var amt: float = o.xray_amount

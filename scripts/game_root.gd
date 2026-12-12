@@ -636,8 +636,25 @@ func all_organ_rigs() -> Array:
 	return out
 
 
-func apply_xray_enabled(on: bool) -> void:
+## t197u：全局透视操作的作用目标。当前控制的身体若透视独立（新放置的分身被附身），只作用于它自己；
+## 否则作用于当前身体和所有非独立的身体，跳过透视独立的分身。
+func xray_targets() -> Array:
+	var cur: Node = _player.call("get_organs") if _player and _player.has_method("get_organs") else null
+	var out: Array = []
+	if cur != null and "xray_independent" in cur and bool(cur.get("xray_independent")):
+		out.append(cur)
+		return out
 	for o in all_organ_rigs():
+		if o == null:
+			continue
+		if o != cur and "xray_independent" in o and bool(o.get("xray_independent")):
+			continue
+		out.append(o)
+	return out
+
+
+func apply_xray_enabled(on: bool) -> void:
+	for o in xray_targets():
 		if o and o.has_method("set_xray_enabled"):
 			o.call("set_xray_enabled", on)
 		# 0.4.58：设置里直接开关「腹部透视」= 离开内脏模式。
@@ -646,7 +663,7 @@ func apply_xray_enabled(on: bool) -> void:
 
 
 func apply_xray_amount(v: float) -> void:
-	for o in all_organ_rigs():
+	for o in xray_targets():
 		if o and o.has_method("set_xray_amount"):
 			o.call("set_xray_amount", v)
 
@@ -679,7 +696,7 @@ func apply_xray_mode(mode: int) -> void:
 		mode = posmod(mode, 4)
 	var vis := mode == 3
 	var on := mode != 2
-	for o in all_organ_rigs():
+	for o in xray_targets():
 		if o == null:
 			continue
 		if o.has_method("set_viscera_only"):
@@ -761,6 +778,14 @@ func spawn_clone(at: Variant = null) -> String:
 	to.y = 0.0
 	var yaw := atan2(to.x, to.z) if to.length_squared() > 1e-6 else 0.0
 	c.global_transform = Transform3D(Basis(Vector3.UP, yaw), p)
+	# t197u：新放置的分身默认关闭透视，且透视独立（不继承主角 / 其他分身当前的透视）。
+	var co: Node = c.call("get_organs") if c.has_method("get_organs") else null
+	if co:
+		co.set("xray_independent", true)
+		if co.has_method("set_xray_enabled"):
+			co.call("set_xray_enabled", false)
+		if co.has_method("set_viscera_only"):
+			co.call("set_viscera_only", false)
 	var n := clone_count()
 	print("game_root: clone #", n, " at ", p)
 	return "已创建分身 %d / %d" % [n, CLONE_MAX]

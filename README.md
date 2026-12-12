@@ -15,6 +15,12 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.94（t197u 新放置的分身默认关闭透视）
+
+- **根因**：`OrganRig.xray_enabled` 默认 `true`，且活着的分身每帧 `_sync_from_source` → `copy_settings_from` → `copy_xray_from` 跟随受控角色的透视，所以主角开着透视时新分身一出生就是透视开。
+- **改动**：`spawn_clone`（菜单「创建分身」与检查床「放置分身」共用）创建后把新分身脏器设为 `xray_independent = true`、`xray_enabled = false`、退出内脏模式。独立的身体不再被 `copy_xray_from` 同步；`game_root.xray_targets()` 决定全局透视操作（X 四态循环、设置「腹部透视」、透视强度）的作用对象：当前控制的身体若独立则只作用于它自己，否则作用于当前身体与非独立身体，跳过独立分身。附身交换的是脏器节点，独立性随身体走。
+- 验证：新增 `v0541_clone_xray_default_off_check`（主角开透视时放新分身默认关、主角不变、全局切换不影响新分身、附身后手动开关只作用于该分身、原身体保持原状态）`fails=0`；v0537、mobile_xray_check `fails=0`；v0426 仅剩基线同样存在的 1 条手术断言失败，其透视相关断言全过。
+
 ## 0.4.93（t195u 膨腹颤动对齐乳摇 + t196u 上腹基础膨胀）
 
 - **膨腹颤动重构（t195u）**：新增 `scripts/organs/belly_jiggle.gd`，沿用乳摇稳定管线——腹壁质点（肚脐前 16 cm）弹簧阻尼（2.2 Hz、阻尼比 0.32），世界系 240Hz 固定子步、锚点帧内插值、子步封顶、传送 / NaN 复位、速度钳位。旧版对肚脐位置做逐帧二阶差分，物理 60Hz 阶梯 / 第一人称动作时加速度 0↔2V 来回跳并顶到限幅，腹部逐帧在两个位置间闪（= 第一人称重影）；现在锚点先过 ~14 Hz 临界阻尼跟随器，输出 = 弹簧位移，阶梯输入下帧间跳变 7.6 mm → 0.95 mm。
