@@ -23,6 +23,7 @@ void vertex() {
 	vec3 l = to_ab(wp);
 	v_ab = l;
 	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + surgery_pull_offset(l);
+	off += belly_skin_offset(l, 1.0, 0.012);   // t183u：切口壁跟膨腹体表走（按体表内 1.2 cm 近似）
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
 }

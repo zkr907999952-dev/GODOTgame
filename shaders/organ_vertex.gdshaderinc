@@ -12,6 +12,7 @@ uniform vec4 fist_bulge = vec4(0.0);
 uniform vec2 fist_lean = vec2(0.0);
 uniform vec4 fist_par = vec4(1.4, 1.0, 0.7, 1.0);
 uniform float contain_margin = 0.008;
+#include "res://shaders/belly_common.gdshaderinc"
 
 vec4 organ_prof_at(int i) {
 	vec4 s = texture(prof_tex, vec2((float(i) + 0.5) / 24.0, 0.5));
@@ -429,6 +430,10 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 			fol = mix(fol, carry, w);
 		}
 		off += fol;
+		// t183u：膨腹时肠子前移 / 侧向铺开，填充鼓起的腹腔（CPU 同式：OrganRig.belly_gut_offset_ab，路线 / 内窥镜 / 气球跟随）
+		if (belly_g.w > 0.0) {
+			off += belly_gut_offset(l, organ_torso_profile(l.y));
+		}
 		off += rod_offset(l + off);
 		off += anus_dilate_offset(l + off, 0.0015);
 		// t132u：弯曲部插入管（偏离路线中心线）把肠壁沿管推开

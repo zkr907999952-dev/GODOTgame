@@ -28,6 +28,7 @@ void vertex() {
 	vec3 l = to_ab(wp);
 	// 与皮肤切面环同一套体表变形（打击 / 拖拽 / 按压），填充和轮廓才对得上。
 	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + belly_follow_offset(l);
+	off += belly_skin_offset(l, 0.16, 0.0);   // t183u 膨腹
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
 	v_world = wp + off_w;

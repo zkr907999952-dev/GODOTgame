@@ -1250,6 +1250,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		return ["drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 				"fist_bulge", "fist_lean", "fist_par",
 				"belly_follow", "belly_follow_lean", "belly_follow_par",
+				"belly_a", "belly_b", "belly_g",
 				"anus_o", "anus_d", "anus_p",
 				"ab_navel", "ab_right", "ab_up", "ab_fwd"]
 	return [
@@ -1266,6 +1267,7 @@ func _deform_keys(rec: Dictionary) -> Array:
 		"drag_grab", "drag_off", "drag_radius", "dent", "dent_off",
 		"fist_bulge", "fist_lean", "fist_par",
 		"belly_follow", "belly_follow_lean", "belly_follow_par",
+		"belly_a", "belly_b", "belly_g",
 		"viscera_u", "viscera_ax", "viscera_k",
 		"rod_a", "rod_d", "rod_m",
 		"anus_o", "anus_d", "anus_p",

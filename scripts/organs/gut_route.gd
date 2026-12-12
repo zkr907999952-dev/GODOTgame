@@ -53,6 +53,8 @@ var _root: Node3D
 var _posed := PackedVector3Array()
 var _posed_frame := -1
 var _uniform_names: Array = []
+## t183u：膨腹位移（OrganRig.belly_gut_offset_world）。蒙皮后的路线点加上与肠壁着色器同式的位移，内窥镜 / 气球 / 标签不脱节。
+var deform_rig: Object = null
 
 
 func load_data(path: String = ROUTE_PATH) -> bool:
@@ -180,8 +182,16 @@ func posed_points() -> PackedVector3Array:
 	if f == _posed_frame and _posed.size() == P.size():
 		return _posed
 	_posed_frame = f
-	_posed = _skin_points()
+	_posed = _apply_belly(_skin_points())
 	return _posed
+
+
+func _apply_belly(pts: PackedVector3Array) -> PackedVector3Array:
+	if deform_rig == null or not is_instance_valid(deform_rig) or not bool(deform_rig.call("belly_active")):
+		return pts
+	for i in pts.size():
+		pts[i] += deform_rig.call("belly_gut_offset_world", pts[i])
+	return pts
 
 
 func _skin_points() -> PackedVector3Array:
@@ -263,7 +273,7 @@ func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 			acc += ((xfs[b] as Transform3D) * P[i]) * w
 			ws += w
 		out[k] = acc / ws if ws > 1e-6 else skel_xf * P[i]
-	return out
+	return _apply_belly(out)
 
 
 # ---------------------------------------------------------------- 显示

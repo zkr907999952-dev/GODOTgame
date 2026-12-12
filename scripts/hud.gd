@@ -114,6 +114,10 @@ var _chk_organs: CheckButton
 var _chk_peri: CheckButton
 var _chk_breast: CheckButton
 var _breast_slider: HSlider
+## t183u：腹部膨胀测试拉条（0–5000 ml，0 = 完全由体内真实量驱动；> 0 预览 max(拉条, 真实)，所有身体）
+var _belly_slider: HSlider
+var _belly_value: Label
+const OrganRigScript := preload("res://scripts/organs/organ_rig.gd")
 var _breast_value: Label
 var _tp_box: VBoxContainer
 var _fist_box: VBoxContainer
@@ -1723,6 +1727,27 @@ func _build_settings_panel() -> PanelContainer:
 	_breast_slider.value_changed.connect(_on_breast_strength)
 	v.add_child(_breast_slider)
 
+	var bl_row := HBoxContainer.new()
+	var bl_l := Label.new()
+	bl_l.text = "腹部膨胀（测试）"
+	bl_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bl_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	bl_row.add_child(bl_l)
+	_belly_value = Label.new()
+	_belly_value.text = "0 ml（真实）"
+	_belly_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	bl_row.add_child(_belly_value)
+	v.add_child(bl_row)
+	_belly_slider = HSlider.new()
+	_belly_slider.name = "BellyInflateSlider"
+	_belly_slider.min_value = 0.0
+	_belly_slider.max_value = OrganRigScript.BELLY_MAX_ML
+	_belly_slider.step = 50.0
+	_belly_slider.value = 0.0
+	_belly_slider.custom_minimum_size = Vector2(220, 18)
+	_belly_slider.value_changed.connect(_on_belly_test)
+	v.add_child(_belly_slider)
+
 	var sens_row := HBoxContainer.new()
 	var sens_l := Label.new()
 	sens_l.text = "鼠标灵敏度"
@@ -3156,6 +3181,13 @@ func _on_breast_toggled(on: bool) -> void:
 	var br := _breasts()
 	if br:
 		br.set("enabled", on)
+
+
+func _on_belly_test(v: float) -> void:
+	var r := clampf(v / OrganRigScript.BELLY_MAX_ML, 0.0, 1.0)
+	OrganRigScript.belly_test_ratio = r
+	if _belly_value:
+		_belly_value.text = "0 ml（真实）" if v < 1.0 else "%d ml · %d%%" % [int(v), int(round(r * 100.0))]
 
 
 func _on_breast_strength(v: float) -> void:

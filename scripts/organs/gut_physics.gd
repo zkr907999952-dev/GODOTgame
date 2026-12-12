@@ -22,6 +22,7 @@ const LEAK_RATE := 80.0         # 穿孔/断裂泄压：内容物流失 ml/s
 const BULLET_HP := 35.0         # 子弹命中一段的生命值打击
 const INJECT_GAS := 40.0        # 充气 ml/s
 const INJECT_FLUID := 35.0      # 灌肠 ml/s
+const SUCTION_RATE := 60.0      # t183u 内窥镜「抽出」：固定吸取速度 ml/s（充气模式先抽气、灌肠模式先抽液，本段该介质抽空后再抽另一种）
 const BALLOON_BLOCK := 0.50     # 0.4.85 气球自身压力 ≥ 50% 最大压力 → 堵住该段（气体 / 液体不进不出）
 const BALLOON_MAX_OVER := 1.30  # 气球体积上限 = 段容量 × 1.3（超 1.0 即满压掉血）
 const BALLOON_INIT := 0.08      # 放置时初始体积占段容量比例
@@ -181,6 +182,33 @@ func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = tru
 		inj["gas"] = float(inj.get("gas", 0.0)) + dg
 		inj["fluid"] = float(inj.get("fluid", 0.0)) + df
 		_injecting[id] = inj
+	return {"gas": dg, "fluid": df}
+
+
+## t183u：从指定段吸出内容物（与 inject 相反）。prefer = "gas" / "fluid"：先抽该介质，余量再抽另一种。返回实际吸出量。
+func extract(id: int, ml: float, prefer: String = "gas") -> Dictionary:
+	if not ok or id < 0 or id >= segments.count() or ml <= 0.0:
+		return {"gas": 0.0, "fluid": 0.0}
+	var r: Dictionary = segments.record(id)
+	var g0 := float(r.get("gas_ml", 0.0))
+	var f0 := float(r.get("fluid_ml", 0.0))
+	var dg := 0.0
+	var df := 0.0
+	if prefer == "fluid":
+		df = minf(ml, f0)
+		dg = minf(ml - df, g0)
+	else:
+		dg = minf(ml, g0)
+		df = minf(ml - dg, f0)
+	if dg + df <= 0.0:
+		return {"gas": 0.0, "fluid": 0.0}
+	r["gas_ml"] = maxf(g0 - dg, 0.0)
+	r["fluid_ml"] = maxf(f0 - df, 0.0)
+	_injecting.erase(id)
+	_sync_content_label(id)
+	_recompute_pressure(id)
+	segments.revision += 1
+	segments.changed.emit(id)
 	return {"gas": dg, "fluid": df}
 
 

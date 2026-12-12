@@ -7478,6 +7478,7 @@ func step(delta: float) -> void:
 		_push_uniforms()
 		_update_fx()
 		_update_props()
+		_step_belly(dt)
 		_tick_gut_route()
 		_sync_gut_balloons()
 		if viscera_only:
@@ -7496,6 +7497,7 @@ func step(delta: float) -> void:
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
 	_step_gut_physics(dt)
+	_step_belly(dt)
 	_sync_gut_balloons()
 	_step_drag(dt)
 	_step_tools(dt)
@@ -8571,6 +8573,7 @@ func _build_gut_route() -> void:
 				if is_instance_valid(mi):
 					mi.queue_free()
 	_gut_route = GutRouteScript.new()
+	_gut_route.deform_rig = self   # t183u：膨腹时路线 / 内窥镜 / 气球跟着肠子位移
 	var d := _route_dict_for_si_mode()
 	if not d.is_empty() and _gut_route.load_from_dict(d):
 		_gut_route.build_display(self, _skel)
@@ -8726,6 +8729,211 @@ func _sync_gut_balloons() -> void:
 
 
 const BALLOON_VIS_MAX := 1.3
+
+
+## ======================= t183u（0.4.88）真实腹部膨胀 =======================
+## 每个 OrganRig（主角 / 分身各一个）独立：膨胀来源 belly_sources（ml）→ 物理膨腹比例 = 总量 / BELLY_MAX_ML（5000 ml = 视觉最大）。
+## 来源："gut" = 消化道内气体 + 液体（+ 内窥镜气球体积），每帧从本体的 GutPhysics 汇总；"uterus" = 阶段 2 子宫气球（set_belly_source 写入）。
+## 设置面板「腹部膨胀」测试拉条 = 全局预览比例 belly_test_ratio（所有身体），目标 = max(测试, 物理)；拉回 0 即恢复真实量。
+## 形变全部是 uniform（shaders/belly_common.gdshaderinc）：皮肤球形外推 + 肠子前移 / 侧向铺开；不重建网格。
+const GUT_FX_SHADER := preload("res://shaders/gut_fx.gdshader")
+const BELLY_MAX_ML := 5000.0
+const BELLY_EASE := 3.5           # 显示比例追目标的速度（1/s）
+const BELLY_PROTRUDE := 0.25      # 最大膨腹时肚脐处前凸（m）
+const BELLY_GUT_FILL := 0.88      # 肠子前缘追上鼓起腹壁的比例（其余是被撑开的肠腔 / 液体空间）
+const BELLY_GUT_MARGIN := 0.025   # 肠子前缘离膨胀腹壁的余量（m）
+static var belly_test_ratio := 0.0
+var belly_sources := {"gut": 0.0, "uterus": 0.0}
+var belly_ratio := 0.0            # 当前显示用膨腹比例 0..1（平滑后）
+var belly_target := 0.0
+var _belly_params := {}
+var _belly_last := []
+
+
+## 阶段 2 预留：子宫气球等其它来源直接写 ml（"uterus"），同一套腹部膨胀。
+func set_belly_source(src: String, ml: float) -> void:
+	belly_sources[src] = maxf(ml, 0.0)
+
+
+func belly_volume_ml() -> float:
+	var t := 0.0
+	for k in belly_sources.keys():
+		t += float(belly_sources[k])
+	return t
+
+
+func belly_physical_ratio() -> float:
+	return clampf(belly_volume_ml() / BELLY_MAX_ML, 0.0, 1.0)
+
+
+## 体内灌入量（内窥镜 UI / HUD 读）：gas / fluid / balloon / total（ml），ratio = 物理膨腹比例。
+func belly_contents() -> Dictionary:
+	var g := 0.0
+	var f := 0.0
+	var b := 0.0
+	var gp = _gut_physics
+	if gp != null and bool(gp.ok):
+		var tc: Dictionary = gp.total_contents()
+		g = float(tc["gas"])
+		f = float(tc["fluid"])
+		for k in gp.balloons.keys():
+			b += float(gp.balloon_ml(int(k)))
+	var ut := float(belly_sources.get("uterus", 0.0))
+	return {"gas": g, "fluid": f, "balloon": b, "uterus": ut, "total": g + f + b + ut, "ratio": clampf((g + f + b + ut) / BELLY_MAX_ML, 0.0, 1.0), "max": BELLY_MAX_ML}
+
+
+func belly_contents_text() -> String:
+	var c := belly_contents()
+	var t := "体内 气 %d ml · 液 %d ml" % [int(round(float(c["gas"]))), int(round(float(c["fluid"])))]
+	if float(c["balloon"]) > 0.5:
+		t += " · 球 %d ml" % int(round(float(c["balloon"])))
+	if float(c["uterus"]) > 0.5:
+		t += " · 宫 %d ml" % int(round(float(c["uterus"])))
+	t += "  合计 %d / %d ml" % [int(round(float(c["total"]))), int(BELLY_MAX_ML)]
+	return t
+
+
+func _step_belly(dt: float) -> void:
+	var c := belly_contents()
+	belly_sources["gut"] = float(c["gas"]) + float(c["fluid"]) + float(c["balloon"])
+	belly_target = maxf(clampf(belly_test_ratio, 0.0, 1.0), belly_physical_ratio())
+	if dt <= 0.0:
+		belly_ratio = belly_target
+	else:
+		belly_ratio += (belly_target - belly_ratio) * (1.0 - exp(-BELLY_EASE * dt))
+		if absf(belly_target - belly_ratio) < 1e-4:
+			belly_ratio = belly_target
+	_push_belly_uniforms()
+	_sync_belly_fx()
+
+
+## 立即跳到目标（测试用）。
+func belly_snap() -> void:
+	_step_belly(0.0)
+
+
+## k（0..1）→ 膨腹几何（ab 坐标）。与 belly_common.gdshaderinc 的 uniform 一一对应。
+func belly_params(k: float) -> Dictionary:
+	k = clampf(k, 0.0, 1.0)
+	var cy := -0.03 - 0.012 * k
+	var zf := (_profile_at(cy) as Vector3).y
+	return {
+		"k": k, "cy": cy, "cz": zf - 0.06,
+		"ry_up": lerpf(0.11, 0.245, k), "ry_lo": lerpf(0.09, 0.165, k),
+		"rx": lerpf(0.10, 0.185, k), "rz_f": 0.06 + BELLY_PROTRUDE * k, "rz_b": 0.055,
+		"skin_on": smoothstep(0.0, 0.03, k), "gut_on": smoothstep(0.0, 0.03, k),
+	}
+
+
+func _push_belly_uniforms() -> void:
+	var p := belly_params(belly_ratio)
+	_belly_params = p
+	var on := belly_ratio > 1e-4
+	var a := Vector4(float(p["cz"]), float(p["cy"]), float(p["ry_up"]), float(p["ry_lo"]))
+	var b := Vector4(float(p["rx"]), float(p["rz_f"]), float(p["rz_b"]), float(p["skin_on"]) if on else 0.0)
+	var g := Vector4(BELLY_GUT_FILL, BELLY_GUT_MARGIN, 0.0, float(p["gut_on"]) if on else 0.0)
+	var snap := [a, b, g, _all_mats.size()]
+	if snap == _belly_last:
+		return
+	_belly_last = snap
+	for m in _all_mats:
+		m.set_shader_parameter("belly_a", a)
+		m.set_shader_parameter("belly_b", b)
+		m.set_shader_parameter("belly_g", g)
+
+
+func belly_active() -> bool:
+	return belly_ratio > 1e-4 and not _belly_params.is_empty()
+
+
+func _belly_f(y: float) -> float:
+	var p := _belly_params
+	var ry: float = float(p["ry_up"]) if y > float(p["cy"]) else float(p["ry_lo"])
+	var u := (y - float(p["cy"])) / maxf(ry, 1e-3)
+	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, 1.1 if y > float(p["cy"]) else 0.7)
+
+
+## CPU 复刻 belly_common.belly_gut_offset（ab 坐标）。
+func belly_gut_offset_ab(l: Vector3) -> Vector3:
+	if not belly_active():
+		return Vector3.ZERO
+	var p := _belly_params
+	var f := _belly_f(l.y)
+	if f <= 0.0:
+		return Vector3.ZERO
+	var pr := _profile_at(l.y)   # (半宽, 前 z, 后 z)
+	var z0 := pr.z + 0.035
+	var r := clampf((l.z - z0) / maxf(pr.y - z0, 0.02), 0.0, 1.0) * smoothstep(-0.17, -0.11, l.y) * (1.0 - smoothstep(0.15, 0.21, l.y)) * float(p["gut_on"])
+	var t := maxf(float(p["cz"]) + float(p["rz_f"]) * f - BELLY_GUT_MARGIN - pr.y + 0.02, 0.0) * BELLY_GUT_FILL
+	var sx := maxf((float(p["rx"]) * f - 0.03) / maxf(pr.x - 0.015, 0.03) - 1.0, 0.0)
+	return Vector3(l.x * sx, 0.0, t) * r
+
+
+## CPU 复刻 organ_common_extra.belly_skin_offset（ab 坐标，depth = 体表内侧深度）。
+func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> Vector3:
+	if not belly_active():
+		return Vector3.ZERO
+	var p := _belly_params
+	var f := _belly_f(l.y)
+	var d := Vector2(l.x, l.z - float(p["cz"]))
+	var tp := d.length()
+	if f <= 0.0 or tp < 1e-5:
+		return Vector3.ZERO
+	if hx < 0.0:
+		hx = _profile_at(l.y).x
+	var u := d / tp
+	var ax := Vector2(maxf(float(p["rx"]) * f, 1e-4), maxf((float(p["rz_f"]) if u.y > 0.0 else float(p["rz_b"])) * f, 1e-4))
+	var q := Vector2(u.x / ax.x, u.y / ax.y)
+	var tb := 1.0 / sqrt(maxf(q.dot(q), 1e-8))
+	var ts := tp + depth
+	const W := 0.022
+	var h := clampf(0.5 + 0.5 * (ts - tb) / W, 0.0, 1.0)
+	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
+	var m := smoothstep(-0.19, -0.125, l.y) * (1.0 - smoothstep(0.15, 0.21, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
+	return Vector3(u.x, 0.0, u.y) * ((nt - ts) * m)
+
+
+## 世界坐标版（GutRoute 蒙皮后调用：内窥镜路径 / 气球 / 路线标签跟着位移后的肠管）。
+func belly_gut_offset_world(p_world: Vector3) -> Vector3:
+	if not belly_active():
+		return Vector3.ZERO
+	var l: Vector3 = _frame.affine_inverse() * p_world
+	return _frame.basis * belly_gut_offset_ab(l)
+
+
+## 膨腹后前腹壁中线该高度的 z（ab）：rest = 静止，now = 膨胀后。测试 / 调参用。
+func belly_front_z(y: float = 0.0) -> Dictionary:
+	var pr := _profile_at(y)
+	var l := Vector3(0.0, y, pr.y)
+	return {"rest": pr.y, "now": pr.y + belly_skin_offset_ab(l).z}
+
+
+## 穿孔唇缘 / 断端小网格整体平移（它们不走 organ 着色器）：取所在路线点（已含位移）反推位移。
+func _sync_belly_fx() -> void:
+	var nodes: Array = []
+	for rec in _gut_hp_overlays.values():
+		if rec is Dictionary and rec.get("node") and is_instance_valid(rec["node"]):
+			nodes.append(rec["node"])
+	for t in _gut_tears:
+		if t is Dictionary:
+			for nd in (t.get("nodes", []) as Array):
+				if nd and is_instance_valid(nd):
+					nodes.append(nd)
+	for n in nodes:
+		var mi := n as MeshInstance3D
+		if mi == null or not mi.has_meta("belly_s"):
+			continue
+		var mat := mi.material_override as ShaderMaterial
+		if mat == null:
+			continue
+		var off := Vector3.ZERO
+		if belly_active() and _gut_route != null and bool(_gut_route.ok):
+			var sm: Dictionary = _gut_route.sample(float(mi.get_meta("belly_s")), true)
+			if not sm.is_empty():
+				var pw: Vector3 = sm.get("pos", Vector3.ZERO)
+				off = belly_gut_offset_world(pw)
+				off = belly_gut_offset_world(pw - off)
+		mat.set_shader_parameter("fx_off", off)
 
 
 var _gut_press_tex: Dictionary = {}   # kind -> ImageTexture
@@ -8899,6 +9107,7 @@ func _refresh_gut_damage_visuals() -> void:
 		var tn := (sm.get("tangent", Vector3.FORWARD) as Vector3).normalized()
 		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, _gut_perf_dir(tn), float(sm.get("radius", 0.012)), int(id2))
 		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
+		node.set_meta("belly_s", 0.5 * (float(rec["s0"]) + float(rec["s1"])))
 		_gut_hp_overlays[int(id2)] = {"node": node}
 	_sync_gut_tears()
 
@@ -8987,11 +9196,9 @@ func _finish_gut_fx_mesh(st: SurfaceTool, node_name: String) -> MeshInstance3D:
 	mi.name = node_name
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.mesh = st.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.35
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# t183u：原 StandardMaterial3D（顶点色 / 透明 / 粗糙 0.35 / 双面）换成同效果的小着色器，多一个整体平移 fx_off（膨腹位移）
+	var mat := ShaderMaterial.new()
+	mat.shader = GUT_FX_SHADER
 	mi.material_override = mat
 	mi.layers = ORGAN_LIGHT_LAYER   # 脏器层：不进房间灯，透视 / 内窥镜才看得到
 	return mi
@@ -9038,6 +9245,7 @@ func _sync_gut_tears() -> void:
 				continue
 			var node := _make_gut_stump_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)), float(away), (hash(key2) & 255) + away)
 			_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
+			node.set_meta("belly_s", s + float(away) * edge)
 			nodes.append(node)
 		_gut_tears.append({"key": key2, "nodes": nodes})
 

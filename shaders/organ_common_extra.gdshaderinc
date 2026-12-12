@@ -1,5 +1,25 @@
 // 0.4.84：organ.gdshader 用不到的子宫 / 弹道孔函数从 organ_common 挪到这里（v0480 语句预算腾出空间给肠壁损伤着色）。
 // 其它着色器（section_* / skin_xray）在 #include organ_common 之后再 #include 本文件。organ.gdshader 不要 include 它。
+#include "res://shaders/belly_common.gdshaderinc"
+
+// t183u（0.4.88）：皮肤膨腹。hx = 该高度躯干半宽（之外是手臂，不推）；depth = 顶点在体表内侧多深（手术壁按同一体表位移跟着走）。
+const float BELLY_W = 0.022;
+vec3 belly_skin_offset(vec3 l, float hx, float depth) {
+	if (belly_b.w <= 0.0) return vec3(0.0);
+	float f = belly_f(l.y);
+	vec2 d = vec2(l.x, l.z - belly_a.x);
+	float tp = length(d);
+	if (f <= 0.0 || tp < 1e-5) return vec3(0.0);
+	vec2 u = d / tp;
+	vec2 ax = max(vec2(belly_b.x, u.y > 0.0 ? belly_b.y : belly_b.z) * f, vec2(1e-4));
+	vec2 q = u / ax;
+	float tb = inversesqrt(max(dot(q, q), 1e-8));
+	float ts = tp + depth;
+	float h = clamp(0.5 + 0.5 * (ts - tb) / BELLY_W, 0.0, 1.0);
+	float nt = mix(tb, ts, h) + BELLY_W * h * (1.0 - h);
+	float m = smoothstep(-0.19, -0.125, l.y) * (1.0 - smoothstep(0.15, 0.21, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
+	return vec3(u.x, 0.0, u.y) * ((nt - ts) * m);
+}
 
 vec3 uter_offset(vec3 p) {
 	vec3 q = p - uter_pivot;

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.87 = vc130）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.88 = vc131）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -564,6 +564,17 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **操作**：`EndoscopeMode.TOOL_BALLOON`，`set_tool_trigger(true)` = `balloon_toggle()`（放置 / 取出）；`set_balloon_hold(±1)` 为触屏 + / - 按钮，桌面键盘 = + ] / - [ 按住；`balloon_target()` 选尖端所在段的球，否则最近的球。UI 在 `endoscope_ui.gd`（`btn_balloon_plus / minus`，在触发键上方）。
 - **3D**：`OrganRig._sync_gut_balloons()`（`step` 内、冻结尸体分支也调），共享 SphereMesh + 材质，top_level 节点每帧写 transform；不重建网格。
 - 测试：v0536_endoscope_balloon_check。
+
+### 12.23 真实腹部膨胀 第一阶段（t183u / t185u，0.4.88）
+
+- **文件**：`shaders/belly_common.gdshaderinc`（uniform `belly_a`=(Cz, cy, ry_up, ry_lo)、`belly_b`=(rx, rz_f, rz_b, skin_on)、`belly_g`=(fill, margin, 预留子宫推肠, gut_on)；`belly_f(y)`、`belly_gut_offset`）；`organ_common_extra.gdshaderinc` 的 `belly_skin_offset(l, hx, depth)`（W=0.022 smax）；皮肤在 `skin_common` vertex 里加偏移并重算 NORMAL/TANGENT/BINORMAL；`surgery_wall`（depth 0.012）、`section_body`（hx 固定 0.16）也加；`organ_vertex` 肠分支在 scope 推开之前加 `belly_gut_offset`。新 `shaders/gut_fx.gdshader`：穿孔 / 断裂特效改用它，`fx_off` 每帧按路线位置写。
+- **坐标**：ab 坐标（肚脐为原点，x 右 y 上 z 前）；躯干截面 `_profile_at(y)` → (hx, zf, zb)，来自 organs_meta.json。
+- **参数**（k = belly_ratio）：cy = -0.03-0.012k；Cz = zf(cy)-0.06；ry_up 0.11→0.245；ry_lo 0.09→0.165；rx 0.10→0.185；rz_f = 0.06+0.25k；rz_b 0.055；belly_f = (1-u²)^(上 1.1 / 下 0.7)；遮罩 y∈[-0.19,0.21]、排除手臂。肠：前移 T = max(Cz+rz_f·f-margin-zf+0.02,0)·fill，按深度 zb+0.035→zf 线性，横向放大 sx；BELLY_GUT_FILL 0.88、MARGIN 0.025、EASE 3.5/s、MAX 5000 ml。
+- **API（OrganRig，每身体独立）**：`set_belly_source(name, ml)`（gut / uterus）、`belly_volume_ml / belly_physical_ratio / belly_contents / belly_contents_text / belly_snap / belly_params / belly_active / belly_gut_offset_world / belly_front_z`；`static belly_test_ratio` = 设置拉条（全局预览）。uniform 只在快照变化时推给 `_all_mats`。`GutRoute.deform_rig` + `_apply_belly` 让 posed_points / skin_indices 跟着位移。`cross_section_view` 的 `_deform_keys` 含 belly_*。
+- **抽出 / 显示**：`GutPhysics.extract(id, ml, prefer)`、`SUCTION_RATE` 60 ml/s；`EndoscopeMode.set_suction / suction_available / belly_text`；UI `EndoscopeSuction`（仅充气 / 灌肠）与 `EndoscopeVolumeLabel`；HUD `BellyInflateSlider`。
+- **第二阶段接口**：子宫气球调 `set_belly_source("uterus", ml)`；子宫推肠用 `belly_g.z`（目前 0）。
+- **已知限制**：CPU 命中测试 / 手术切割 / x 光开孔 / 内窥镜体表鼓包仍用静止体表；手术壁、断面是近似深度；测试拉条全局不分身体；最大膨胀时肠管深度方向拉伸约 2.6 倍；抽出没有桌面按键；手机效果待真机确认。
+- 测试：v0537_belly_inflation_check（继承 v0535）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

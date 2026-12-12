@@ -141,6 +141,8 @@ var balloon_hold := 0
 var balloon_sel := -1            # 当前控制的气球所在肠段（尖端所在段有球时优先控制它）
 var tool_id := TOOL_INFLATE
 var tool_trigger := false
+## t183u：充气 / 灌肠模式的「抽出」（按住）：按 GutPhysics.SUCTION_RATE 吸当前段内容物，与触发相反。
+var suction := false
 var tool_flash := ""
 var tool_flash_t := 0.0
 var view_control := false
@@ -623,6 +625,21 @@ func set_tool_trigger(on: bool) -> void:
 		tool_trigger = false
 
 
+func set_suction(on: bool) -> void:
+	suction = on and (tool_id == TOOL_INFLATE or tool_id == TOOL_ENEMA)
+
+
+func suction_available() -> bool:
+	return tool_id == TOOL_INFLATE or tool_id == TOOL_ENEMA
+
+
+## 当前对象（自己 / 分身）的体内灌入量文本（内窥镜 UI 显示）。
+func belly_text() -> String:
+	if _organs != null and _organs.has_method("belly_contents_text"):
+		return str(_organs.call("belly_contents_text"))
+	return ""
+
+
 func tool_ready() -> bool:
 	return bool(TOOL_READY.get(tool_id, false))
 
@@ -715,6 +732,14 @@ func _tick_tool(delta: float) -> void:
 			var bgp = _gp()
 			if bt >= 0 and bgp != null:
 				bgp.adjust_balloon(bt, float(bd) * float(bgp.balloon_rate(bt)) * delta)
+		return
+	if suction and not suction_available():
+		suction = false
+	if suction and active and delta > 0.0:
+		var ssid := tip_segment_id()
+		var sgp = _gp()
+		if ssid >= 0 and sgp != null:
+			sgp.extract(ssid, float(sgp.SUCTION_RATE) * delta, "fluid" if tool_id == TOOL_ENEMA else "gas")
 		return
 	if not tool_trigger or not active or delta <= 0.0:
 		return

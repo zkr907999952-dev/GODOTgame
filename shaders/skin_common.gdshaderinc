@@ -232,6 +232,34 @@ void vertex() {
 	vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;
 	off += anus_dilate_offset(l + off, 0.0);
 	off += scope_skin_offset(l);
+	// t183u：球形膨腹（belly_common）。法线按形变梯度重算：切平面两邻点走同一位移，取位移后的叉积。
+	if (belly_b.w > 0.0) {
+		float bhx = torso_profile(l.y).x;
+		vec3 bo = belly_skin_offset(l, bhx, 0.0);
+		if (dot(bo, bo) > 1e-10) {
+			vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
+			vec3 nab = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
+			vec3 rf = abs(nab.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+			vec3 t1 = normalize(cross(nab, rf));
+			vec3 t2 = cross(nab, t1);
+			vec3 pa = t1 * 0.004 + belly_skin_offset(l + t1 * 0.004, bhx, 0.0) - bo;
+			vec3 pb = t2 * 0.004 + belly_skin_offset(l + t2 * 0.004, bhx, 0.0) - bo;
+			vec3 nn = cross(pa, pb);
+			if (dot(nn, nn) > 1e-14) {
+				vec3 nm = inverse(mat3(MODEL_MATRIX)) * ab_dir_to_world(normalize(nn));
+				if (dot(nm, nm) > 1e-12) {
+					NORMAL = normalize(nm);
+					vec3 tg = TANGENT - NORMAL * dot(NORMAL, TANGENT);
+					if (dot(tg, tg) > 1e-12) {
+						float bsg = dot(BINORMAL, cross(NORMAL, TANGENT)) < 0.0 ? -1.0 : 1.0;
+						TANGENT = normalize(tg);
+						BINORMAL = cross(NORMAL, TANGENT) * bsg;
+					}
+				}
+			}
+			off += bo;
+		}
+	}
 	l += off;
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;

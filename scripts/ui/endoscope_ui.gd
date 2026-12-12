@@ -49,6 +49,9 @@ var tool_buttons: Dictionary = {}
 var btn_tool_trigger: Button
 var btn_balloon_plus: Button
 var btn_balloon_minus: Button
+## t183u：充气 / 灌肠模式的「抽出」（按住，触发键上方）+ 体内总灌入量（气 / 液 / 合计 / 5000 ml）
+var btn_suction: Button
+var volume_label: Label
 var tool_hint: Label
 ## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
 var fullscreen := false
@@ -299,6 +302,23 @@ func setup(p_hud: Node, root: Control) -> void:
 			btn_balloon_plus = bb
 		else:
 			btn_balloon_minus = bb
+	btn_suction = hud.call("_make_chrome_button", "抽出")
+	btn_suction.name = "EndoscopeSuction"
+	btn_suction.visible = false
+	btn_suction.add_theme_font_size_override("font_size", 20)
+	btn_suction.button_down.connect(func(): _suction(true))
+	btn_suction.button_up.connect(func(): _suction(false))
+	root.add_child(btn_suction)
+	volume_label = Label.new()
+	volume_label.name = "EndoscopeVolumeLabel"
+	volume_label.visible = false
+	volume_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	volume_label.add_theme_font_size_override("font_size", 16)
+	volume_label.add_theme_color_override("font_color", Color(0.8, 0.95, 1.0))
+	volume_label.add_theme_color_override("font_outline_color", Color(0.0, 0.05, 0.1))
+	volume_label.add_theme_constant_override("outline_size", 4)
+	volume_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(volume_label)
 	tool_hint = Label.new()
 	tool_hint.name = "EndoscopeToolHint"
 	tool_hint.visible = false
@@ -471,6 +491,12 @@ func _balloon_hold(d: int) -> void:
 		em.call("set_balloon_hold", d)
 
 
+func _suction(on: bool) -> void:
+	var em := endoscope()
+	if em and em.has_method("set_suction"):
+		em.call("set_suction", on)
+
+
 func _trigger(on: bool) -> void:
 	var em := endoscope()
 	if em and em.has_method("set_tool_trigger"):
@@ -494,6 +520,13 @@ func _refresh_tool_buttons() -> void:
 			var gp = em.call("_gp")
 			var sid: int = int(em.call("tip_segment_id"))
 			btn_tool_trigger.text = "取出气球" if (gp != null and sid >= 0 and gp.has_balloon(sid)) else "放置气球"
+		if btn_suction:
+			var show_s := is_active() and (cur == "inflate" or cur == "enema")
+			btn_suction.visible = show_s
+			btn_suction.text = "抽气" if cur == "inflate" else "抽液"
+			if not show_s and em != null and bool(em.get("suction")):
+				em.call("set_suction", false)
+			hud.call("_style_button", btn_suction, em != null and bool(em.get("suction")))
 		if btn_balloon_plus:
 			var show_b := is_b and is_active()
 			btn_balloon_plus.visible = show_b
@@ -754,6 +787,15 @@ func _layout_tools(v: Vector2, safe: Vector4, show_hold: bool) -> void:
 			bbn.custom_minimum_size = bs
 			bbn.size = bs
 			bbn.position = Vector2(btn_tool_trigger.position.x + float(bp[1]) * (bs.x + 6.0), btn_tool_trigger.position.y - trg.y - 8.0)
+	if btn_suction:
+		var ss := Vector2(trg.x, trg.y * 0.8)
+		btn_suction.custom_minimum_size = ss
+		btn_suction.size = ss
+		btn_suction.position = Vector2(btn_tool_trigger.position.x, btn_tool_trigger.position.y - ss.y - 8.0)
+	if volume_label:
+		var vw := 360.0
+		volume_label.size = Vector2(vw, 24)
+		volume_label.position = Vector2(clampf(btn_tool_trigger.position.x + trg.x - vw, area.position.x, area.end.x - vw), maxf(area.position.y, tool_box.position.y - 30.0))
 	if tool_hint and tool_hint.visible:
 		tool_hint.size = Vector2(180, 28)
 		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, btn_tool_trigger.position.y - 32.0)
@@ -809,6 +851,11 @@ func _process(_dt: float) -> void:
 		var flash := str(emh.get("tool_flash")) if emh else ""
 		tool_hint.visible = show_tools and flash != ""
 		tool_hint.text = flash
+	if volume_label:
+		var emv := endoscope()
+		volume_label.visible = show_tools and emv != null
+		if volume_label.visible:
+			volume_label.text = str(emv.call("belly_text")) if emv.has_method("belly_text") else ""
 	if show_tools:
 		_refresh_tool_buttons()
 		_layout_tools(v, safe, show_hold)
