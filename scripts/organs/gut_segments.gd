@@ -271,10 +271,14 @@ func describe(id: int) -> String:
 		return ""
 	var g := float(r.get("gas_ml", 0.0))
 	var f := float(r.get("fluid_ml", 0.0))
-	return "%s（%s）\n生命值 %d / 100　压力 %d\n气体 %.0f ml　液体 %.0f ml（共 %.0f）\n断裂：%s　穿孔：%s\n内容物：%s" % [
+	var ex: Dictionary = r.get("extra", {})
+	var bl := ""
+	if ex.has("balloon_ml"):
+		bl = "\n气球：%.0f ml（压力 %d）%s" % [float(ex["balloon_ml"]), int(round(float(ex.get("balloon_p", 0.0)))), "　已堵住" if bool(ex.get("balloon_block", false)) else ""]
+	return "%s（%s）\n生命值 %d / 100　压力 %d\n气体 %.0f ml　液体 %.0f ml（共 %.0f）\n断裂：%s　穿孔：%s\n内容物：%s%s" % [
 		r["name"], KIND_LABEL.get(r["kind"], "大肠"), int(round(float(r["hp"]))), int(round(float(r["pressure"]))),
 		g, f, g + f,
-		"是" if r["ruptured"] else "否", "是" if r["perforated"] else "否", CONTENT_LABEL.get(r["content"], r["content"])]
+		"是" if r["ruptured"] else "否", "是" if r["perforated"] else "否", CONTENT_LABEL.get(r["content"], r["content"]), bl]
 
 
 func to_dict() -> Dictionary:

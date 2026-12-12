@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.86 = vc129）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.87 = vc130）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -556,6 +556,14 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 预算：organ.gdshader 展开语句 1222（腾出办法：无用函数挪到 `organ_common_extra.gdshaderinc`，其它着色器在 `organ_common` 之后 include 它；organ.gdshader 不要 include）。
 - 测试：`v0535_gut_physics_check`（损伤通道、穿孔行、断裂缺口、断端网格、着色器源码）。headless 不编译着色器，视觉效果需桌面 / 真机看。
 - 本地新 worktree 跑测试前要把主仓库里被 gitignore 的导入资源（`assets/characters/tifa/*_Image_*.png` 等）复制过来再 `godot --import`，否则场景加载失败、测试会卡死。
+
+### 12.22 内窥镜膨胀气球（t182u，0.4.87）
+
+- **数据**：`GutPhysics.balloons`（seg_id → {ml, s}），每段 ≤ 1 个；API：`place_balloon / remove_balloon / adjust_balloon / balloon_pressure / balloon_blocks / balloon_rate`；镜像到 `segments.extra.balloon_*`（HUD / describe 读）。气球体积计入 `fill_ml`（占容、压力、超限掉血、注入余量都含它）。压力 = ml / 段容量 × 100（小肠 100、大肠 400、胃池 1500、食管 50），所以同体积小肠压力远高于大肠。
+- **阻断**：`balloon_pressure ≥ 50`（`BALLOON_BLOCK`）时该段不参与相邻段扩散（进出都不行）；< 50 恢复。撑爆（hp 0）时气球自动移除。
+- **操作**：`EndoscopeMode.TOOL_BALLOON`，`set_tool_trigger(true)` = `balloon_toggle()`（放置 / 取出）；`set_balloon_hold(±1)` 为触屏 + / - 按钮，桌面键盘 = + ] / - [ 按住；`balloon_target()` 选尖端所在段的球，否则最近的球。UI 在 `endoscope_ui.gd`（`btn_balloon_plus / minus`，在触发键上方）。
+- **3D**：`OrganRig._sync_gut_balloons()`（`step` 内、冻结尸体分支也调），共享 SphereMesh + 材质，top_level 节点每帧写 transform；不重建网格。
+- 测试：v0536_endoscope_balloon_check。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

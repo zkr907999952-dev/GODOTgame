@@ -132,9 +132,13 @@ const TOOL_INFLATE := "inflate"
 const TOOL_ENEMA := "enema"
 const TOOL_SHOCK := "shock"
 const TOOL_DRILL := "drill"
-const TOOLS := [TOOL_INFLATE, TOOL_ENEMA, TOOL_SHOCK, TOOL_DRILL]
-const TOOL_LABEL := {"inflate": "充气", "enema": "灌肠", "shock": "电击", "drill": "钻孔"}
-const TOOL_READY := {"inflate": true, "enema": true, "shock": false, "drill": false}
+const TOOL_BALLOON := "balloon"
+const TOOLS := [TOOL_INFLATE, TOOL_ENEMA, TOOL_SHOCK, TOOL_DRILL, TOOL_BALLOON]
+const TOOL_LABEL := {"inflate": "充气", "enema": "灌肠", "shock": "电击", "drill": "钻孔", "balloon": "气球"}
+const TOOL_READY := {"inflate": true, "enema": true, "shock": false, "drill": false, "balloon": true}
+## 0.4.85 气球：触发 = 放置 / 取出；放大(+) / 缩小(-)：触屏按钮 balloon_hold，桌面 = / + / ] 放大，- / [ 缩小（按住）。
+var balloon_hold := 0
+var balloon_sel := -1            # 当前控制的气球所在肠段（尖端所在段有球时优先控制它）
 var tool_id := TOOL_INFLATE
 var tool_trigger := false
 var tool_flash := ""
@@ -607,6 +611,11 @@ func cycle_tool(dir: int = 1) -> String:
 
 
 func set_tool_trigger(on: bool) -> void:
+	if tool_id == TOOL_BALLOON:
+		tool_trigger = false
+		if on:
+			balloon_toggle()
+		return
 	tool_trigger = on
 	if on and not bool(TOOL_READY.get(tool_id, false)):
 		tool_flash = "开发中"
@@ -632,10 +641,81 @@ func tip_segment_id() -> int:
 	return int(gs.id_at_arc(ra))
 
 
+func _gp():
+	if _organs == null or not _organs.has_method("gut_physics"):
+		return null
+	var gp = _organs.call("gut_physics")
+	return gp if gp != null and bool(gp.ok) else null
+
+
+## 当前被「放大 / 缩小」控制的气球段：尖端所在段有球 → 它；否则最近选中 / 放置的球（还在的话）；再否则任意一个。
+func balloon_target() -> int:
+	var gp = _gp()
+	if gp == null or gp.balloons.is_empty():
+		return -1
+	var tid := tip_segment_id()
+	if tid >= 0 and gp.has_balloon(tid):
+		balloon_sel = tid
+		return tid
+	if gp.has_balloon(balloon_sel):
+		return balloon_sel
+	balloon_sel = int(gp.balloons.keys()[gp.balloons.size() - 1])
+	return balloon_sel
+
+
+## 尖端所在段已有气球 → 取出，否则在该段放置（路线位置 = 尖端弧长，钳在段内）。
+func balloon_toggle() -> bool:
+	var gp = _gp()
+	var sid := tip_segment_id()
+	if gp == null or sid < 0:
+		tool_flash = "不在消化道内"
+		tool_flash_t = 1.2
+		return false
+	if gp.has_balloon(sid):
+		gp.remove_balloon(sid)
+		if balloon_sel == sid:
+			balloon_sel = -1
+		tool_flash = "已取出气球"
+		tool_flash_t = 1.0
+		return true
+	var gs = _organs.call("gut_segments")
+	var ra: float = path.route_arc_at(depth)
+	ra = clampf(ra, float(gs.get_value(sid, "s0")), float(gs.get_value(sid, "s1")))
+	if gp.place_balloon(sid, ra):
+		balloon_sel = sid
+		tool_flash = "已放置气球"
+		tool_flash_t = 1.0
+		return true
+	tool_flash = "无法放置"
+	tool_flash_t = 1.0
+	return false
+
+
+func set_balloon_hold(d: int) -> void:
+	balloon_hold = clampi(d, -1, 1)
+
+
+func _balloon_key_dir() -> int:
+	var d := 0
+	if Input.is_key_pressed(KEY_EQUAL) or Input.is_key_pressed(KEY_KP_ADD) or Input.is_key_pressed(KEY_BRACKETRIGHT):
+		d += 1
+	if Input.is_key_pressed(KEY_MINUS) or Input.is_key_pressed(KEY_KP_SUBTRACT) or Input.is_key_pressed(KEY_BRACKETLEFT):
+		d -= 1
+	return d
+
+
 func _tick_tool(delta: float) -> void:
 	tool_flash_t = maxf(tool_flash_t - delta, 0.0)
 	if tool_flash_t <= 0.0:
 		tool_flash = ""
+	if tool_id == TOOL_BALLOON and active and delta > 0.0:
+		var bd := clampi(balloon_hold + _balloon_key_dir(), -1, 1)
+		if bd != 0:
+			var bt := balloon_target()
+			var bgp = _gp()
+			if bt >= 0 and bgp != null:
+				bgp.adjust_balloon(bt, float(bd) * float(bgp.balloon_rate(bt)) * delta)
+		return
 	if not tool_trigger or not active or delta <= 0.0:
 		return
 	if not bool(TOOL_READY.get(tool_id, false)):

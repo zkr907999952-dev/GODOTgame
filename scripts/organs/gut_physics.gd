@@ -22,6 +22,9 @@ const LEAK_RATE := 80.0         # 穿孔/断裂泄压：内容物流失 ml/s
 const BULLET_HP := 35.0         # 子弹命中一段的生命值打击
 const INJECT_GAS := 40.0        # 充气 ml/s
 const INJECT_FLUID := 35.0      # 灌肠 ml/s
+const BALLOON_BLOCK := 0.50     # 0.4.85 气球自身压力 ≥ 50% 最大压力 → 堵住该段（气体 / 液体不进不出）
+const BALLOON_MAX_OVER := 1.30  # 气球体积上限 = 段容量 × 1.3（超 1.0 即满压掉血）
+const BALLOON_INIT := 0.08      # 放置时初始体积占段容量比例
 const GATE_FWD := 0.60          # 口腔→肛门
 const GATE_REV := 0.80          # 肛门→口腔
 ## 关口：落在「右侧段」route_seg 上（越过该段起点才算过关）。与 endoscope_path GATE_DEFS 对齐并补贲门/肛门。
@@ -34,6 +37,7 @@ const GATE_ROUTE := {
 
 var segments = null              # GutSegments
 var _acc := 0.0
+var balloons := {}                # 0.4.85 seg_id -> {"ml": 体积, "s": 路线弧长}
 var _injecting := {}             # id -> {"gas": ml/s, "fluid": ml/s} 本步加压标记
 var last_step_usec := 0
 var ok := false
@@ -43,6 +47,7 @@ func bind(gs) -> bool:
 	segments = gs
 	ok = gs != null and bool(gs.ok)
 	_injecting.clear()
+	balloons.clear()
 	_acc = 0.0
 	if ok:
 		_ensure_fields()
@@ -84,7 +89,7 @@ func stomach_pool_fill() -> float:
 	var t := 0.0
 	for r in segments.segs:
 		if r["kind"] == "stomach":
-			t += float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0))
+			t += float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0)) + balloon_ml(int(r["id"]))
 	return t
 
 
@@ -92,7 +97,7 @@ func fill_ml(id: int) -> float:
 	var r: Dictionary = segments.record(id)
 	if r.is_empty():
 		return 0.0
-	return float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0))
+	return float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0)) + balloon_ml(id)
 
 
 func fill_ratio(id: int) -> float:
@@ -156,7 +161,7 @@ func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = tru
 	if str(r["kind"]) == "stomach":
 		room = maxf(CAP_STOMACH_POOL - stomach_pool_fill(), 0.0)
 	else:
-		room = maxf(capacity_of(id) - (g0 + f0), 0.0)
+		room = maxf(capacity_of(id) - (g0 + f0 + balloon_ml(id)), 0.0)
 	# 允许少量超注（用来触发超限掉血 / 继续加压），最多超额 15%
 	var hard := room + capacity_of(id) * 0.15
 	if str(r["kind"]) == "stomach":
@@ -185,6 +190,101 @@ func inject_gas(id: int, ml: float) -> float:
 
 func inject_fluid(id: int, ml: float) -> float:
 	return float(inject(id, 0.0, ml)["fluid"])
+
+
+## ---- 0.4.85 内窥镜膨胀气球：体积(ml)占段容量 → 压力贡献；小肠容量 100 / 大肠 400 → 同体积小肠压力是大肠 4 倍 ----
+func balloon_cap(id: int) -> float:
+	if segments.record(id).is_empty():
+		return CAP_SI
+	if str(segments.get_value(id, "kind")) == "stomach":
+		return CAP_STOMACH_POOL
+	return capacity_of(id)
+
+
+func has_balloon(id: int) -> bool:
+	return balloons.has(id)
+
+
+func balloon_ml(id: int) -> float:
+	var b: Dictionary = balloons.get(id, {})
+	return float(b.get("ml", 0.0))
+
+
+## 气球自身压力 0..100（= 体积 / 段容量 × 100，钳到 P_MAX）。
+func balloon_pressure(id: int) -> float:
+	if not balloons.has(id):
+		return 0.0
+	return clampf(balloon_ml(id) / maxf(balloon_cap(id), 1e-6) * P_MAX, 0.0, P_MAX)
+
+
+func balloon_ratio(id: int) -> float:
+	if not balloons.has(id):
+		return 0.0
+	return balloon_ml(id) / maxf(balloon_cap(id), 1e-6)
+
+
+func balloon_blocks(id: int) -> bool:
+	return balloons.has(id) and balloon_pressure(id) + 1e-6 >= P_MAX * BALLOON_BLOCK
+
+
+## 手动充 / 放气速度（ml/s）：随段容量缩放，保证几秒内可撑满。
+func balloon_rate(id: int) -> float:
+	return clampf(balloon_cap(id) * 0.2, 10.0, 120.0)
+
+
+func place_balloon(id: int, s: float, ml: float = -1.0) -> bool:
+	if not ok or id < 0 or id >= segments.count() or balloons.has(id) or _blocked(id):
+		return false
+	var v := balloon_cap(id) * BALLOON_INIT if ml < 0.0 else maxf(ml, 0.0)
+	balloons[id] = {"ml": minf(v, balloon_cap(id) * BALLOON_MAX_OVER), "s": s}
+	_balloon_changed(id)
+	return true
+
+
+func remove_balloon(id: int) -> bool:
+	if not balloons.has(id):
+		return false
+	balloons.erase(id)
+	_balloon_changed(id)
+	return true
+
+
+## 增减体积（ml，可负）；返回实际体积。增大时算「继续加压」→ 满容后快速掉血。
+func adjust_balloon(id: int, d_ml: float) -> float:
+	if not balloons.has(id):
+		return 0.0
+	var b: Dictionary = balloons[id]
+	var v := clampf(float(b["ml"]) + d_ml, 0.0, balloon_cap(id) * BALLOON_MAX_OVER)
+	var dv := v - float(b["ml"])
+	b["ml"] = v
+	if dv > 1e-6:
+		var inj: Dictionary = _injecting.get(id, {"gas": 0.0, "fluid": 0.0})
+		inj["gas"] = float(inj.get("gas", 0.0)) + dv
+		_injecting[id] = inj
+	_balloon_changed(id)
+	return v
+
+
+func _balloon_changed(id: int) -> void:
+	_sync_balloon_extra(id)
+	_recompute_pressure(id)
+	segments.revision += 1
+	segments.changed.emit(id)
+
+
+func _sync_balloon_extra(id: int) -> void:
+	var r: Dictionary = segments.record(id)
+	if r.is_empty():
+		return
+	var ex: Dictionary = r["extra"]
+	if balloons.has(id):
+		ex["balloon_ml"] = balloon_ml(id)
+		ex["balloon_p"] = balloon_pressure(id)
+		ex["balloon_block"] = balloon_blocks(id)
+	else:
+		ex.erase("balloon_ml")
+		ex.erase("balloon_p")
+		ex.erase("balloon_block")
 
 
 func is_gate_between(a: int, b: int) -> bool:
@@ -274,7 +374,7 @@ func _substep(h: float) -> void:
 		d_fluid[id] = 0.0
 	for a in n - 1:
 		var b := a + 1
-		if _blocked(a) or _blocked(b):
+		if _blocked(a) or _blocked(b) or balloon_blocks(a) or balloon_blocks(b):
 			continue
 		var ra: Dictionary = segments.segs[a]
 		var rb: Dictionary = segments.segs[b]
@@ -313,6 +413,8 @@ func _substep(h: float) -> void:
 		r4["peri_amp"] = clampf(1.0 - 0.75 * p, 0.15, 1.0)
 		r4["peri_speed"] = clampf(1.0 + 0.25 * p, 0.5, 1.4)
 	_injecting.clear()
+	for bid in balloons.keys():
+		_sync_balloon_extra(int(bid))
 	segments.revision += 1
 	segments.changed.emit(-1)
 
@@ -326,6 +428,8 @@ func _apply_damage_thresholds(id: int) -> void:
 		if not bool(r["ruptured"]):
 			segments.set_value(id, "ruptured", true)
 			segments.set_value(id, "perforated", true)
+			balloons.erase(id)
+			_sync_balloon_extra(id)
 			r["gas_ml"] = float(r.get("gas_ml", 0.0)) * 0.15
 			r["fluid_ml"] = float(r.get("fluid_ml", 0.0)) * 0.15
 			_recompute_pressure(id)
@@ -361,6 +465,7 @@ func reset() -> void:
 	if not ok:
 		return
 	_injecting.clear()
+	balloons.clear()
 	_acc = 0.0
 	for r in segments.segs:
 		r["gas_ml"] = 0.0

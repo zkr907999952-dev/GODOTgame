@@ -2185,8 +2185,15 @@ func _paint_gut_seg_cell(id: int) -> void:
 	b.add_theme_stylebox_override("pressed", pr)
 	# 方块文字附带简短气/液/压
 	var tag := str(r["name"])
-	if gml + fml > 0.5 or p > 0.05:
+	var bex: Dictionary = r.get("extra", {})
+	var has_b := bex.has("balloon_ml")
+	if gml + fml > 0.5 or p > 0.05 or has_b:
 		tag = "%s\nG%.0f L%.0f P%d" % [r["name"], gml, fml, int(round(float(r.get("pressure", 0.0))))]
+	if has_b:
+		tag += "\n" + ("球·堵" if bool(bex.get("balloon_block", false)) else "球")
+		sb.border_color = Color(1.0, 0.55, 0.85) if not sel else sb.border_color
+		sb.set_border_width_all(3)
+		b.add_theme_stylebox_override("normal", sb)
 	b.text = tag
 	b.tooltip_text = _gut_seg_src.describe(id)
 

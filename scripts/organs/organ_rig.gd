@@ -7479,6 +7479,7 @@ func step(delta: float) -> void:
 		_update_fx()
 		_update_props()
 		_tick_gut_route()
+		_sync_gut_balloons()
 		if viscera_only:
 			_sync_viscera_only()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
@@ -7495,6 +7496,7 @@ func step(delta: float) -> void:
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
 	_step_gut_physics(dt)
+	_sync_gut_balloons()
 	_step_drag(dt)
 	_step_tools(dt)
 	_step_navel(dt)
@@ -8654,6 +8656,76 @@ func _step_gut_physics(dt: float) -> void:
 		_gut_phys_rev = rev
 		_push_gut_press_windows()
 		_refresh_gut_damage_visuals()
+
+
+## ---- 0.4.85 内窥镜膨胀气球：共享一个 SphereMesh + 一个材质，每球一个 MeshInstance3D，只改 transform / scale（不重建网格）。
+## 球心取路线「蒙皮后」的点（世界坐标，跟骨骼 / 肠管走），所以节点 top_level、每帧只写 global_transform。
+var _balloon_nodes: Dictionary = {}   # seg_id -> MeshInstance3D
+var _balloon_mesh: SphereMesh = null
+var _balloon_mat: StandardMaterial3D = null
+
+
+func _sync_gut_balloons() -> void:
+	var gp = _gut_physics
+	var has_any: bool = gp != null and bool(gp.ok) and not gp.balloons.is_empty() and _gut_route != null and bool(_gut_route.ok)
+	if not has_any:
+		for k in _balloon_nodes.keys():
+			var n0: MeshInstance3D = _balloon_nodes[k]
+			if is_instance_valid(n0):
+				n0.queue_free()
+		_balloon_nodes.clear()
+		return
+	for k2 in _balloon_nodes.keys():
+		if not gp.balloons.has(int(k2)):
+			var n1: MeshInstance3D = _balloon_nodes[k2]
+			if is_instance_valid(n1):
+				n1.queue_free()
+			_balloon_nodes.erase(k2)
+	if _balloon_mesh == null:
+		_balloon_mesh = SphereMesh.new()
+		_balloon_mesh.radius = 1.0
+		_balloon_mesh.height = 2.0
+		_balloon_mesh.radial_segments = 24
+		_balloon_mesh.rings = 12
+		_balloon_mat = StandardMaterial3D.new()
+		_balloon_mat.albedo_color = Color(0.35, 0.75, 0.95, 0.55)
+		_balloon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_balloon_mat.roughness = 0.18
+		_balloon_mat.metallic_specular = 0.9
+		_balloon_mat.rim_enabled = true
+		_balloon_mat.rim = 0.7
+		_balloon_mat.emission_enabled = true
+		_balloon_mat.emission = Color(0.1, 0.3, 0.45)
+		_balloon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for id in gp.balloons.keys():
+		var b: Dictionary = gp.balloons[id]
+		var sm: Dictionary = _gut_route.sample(float(b.get("s", 0.0)), true)
+		if sm.is_empty():
+			continue
+		var mi: MeshInstance3D = _balloon_nodes.get(id, null)
+		if mi == null or not is_instance_valid(mi):
+			mi = MeshInstance3D.new()
+			mi.name = "GutBalloon_%d" % int(id)
+			mi.mesh = _balloon_mesh
+			mi.material_override = _balloon_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.layers = ORGAN_LIGHT_LAYER
+			mi.top_level = true
+			add_child(mi)
+			_balloon_nodes[id] = mi
+		var lumen := maxf(float(sm.get("radius", 0.01)), 0.004)
+		var ratio: float = gp.balloon_ratio(int(id))
+		var rad := lumen * (0.25 + 0.9 * clampf(ratio, 0.0, BALLOON_VIS_MAX))
+		var tdir: Vector3 = sm.get("tangent", Vector3.FORWARD)
+		var up := Vector3.UP if absf(tdir.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
+		var bx := tdir.cross(up).normalized()
+		var by := tdir.cross(bx).normalized()
+		# 沿肠管方向略拉长（腊肠形），截面半径 = rad
+		var bsis := Basis(bx * rad, by * rad, tdir * rad * 1.35)
+		mi.global_transform = Transform3D(bsis, sm.get("pos", Vector3.ZERO))
+
+
+const BALLOON_VIS_MAX := 1.3
 
 
 var _gut_press_tex: Dictionary = {}   # kind -> ImageTexture

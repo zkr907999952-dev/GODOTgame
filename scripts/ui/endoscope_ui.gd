@@ -47,6 +47,8 @@ var btn_extract: Button
 var tool_box: VBoxContainer
 var tool_buttons: Dictionary = {}
 var btn_tool_trigger: Button
+var btn_balloon_plus: Button
+var btn_balloon_minus: Button
 var tool_hint: Label
 ## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
 var fullscreen := false
@@ -284,6 +286,19 @@ func setup(p_hud: Node, root: Control) -> void:
 	btn_tool_trigger.button_down.connect(func(): _trigger(true))
 	btn_tool_trigger.button_up.connect(func(): _trigger(false))
 	root.add_child(btn_tool_trigger)
+	for pm in [["EndoscopeBalloonPlus", "放大 +", 1], ["EndoscopeBalloonMinus", "缩小 -", -1]]:
+		var bb: Button = hud.call("_make_chrome_button", str(pm[1]))
+		bb.name = str(pm[0])
+		bb.visible = false
+		bb.add_theme_font_size_override("font_size", 20)
+		var dd: int = int(pm[2])
+		bb.button_down.connect(func(): _balloon_hold(dd))
+		bb.button_up.connect(func(): _balloon_hold(0))
+		root.add_child(bb)
+		if dd > 0:
+			btn_balloon_plus = bb
+		else:
+			btn_balloon_minus = bb
 	tool_hint = Label.new()
 	tool_hint.name = "EndoscopeToolHint"
 	tool_hint.visible = false
@@ -450,6 +465,12 @@ func _select_tool(id: String) -> void:
 	_refresh_tool_buttons()
 
 
+func _balloon_hold(d: int) -> void:
+	var em := endoscope()
+	if em and em.has_method("set_balloon_hold"):
+		em.call("set_balloon_hold", d)
+
+
 func _trigger(on: bool) -> void:
 	var em := endoscope()
 	if em and em.has_method("set_tool_trigger"):
@@ -468,6 +489,15 @@ func _refresh_tool_buttons() -> void:
 		var ready := em != null and em.has_method("tool_ready") and bool(em.call("tool_ready"))
 		var lab := str(EndoscopeModeScript.TOOL_LABEL.get(cur, cur))
 		btn_tool_trigger.text = lab if ready else "%s（开发中）" % lab
+		var is_b := cur == "balloon" and em != null
+		if is_b:
+			var gp = em.call("_gp")
+			var sid: int = int(em.call("tip_segment_id"))
+			btn_tool_trigger.text = "取出气球" if (gp != null and sid >= 0 and gp.has_balloon(sid)) else "放置气球"
+		if btn_balloon_plus:
+			var show_b := is_b and is_active()
+			btn_balloon_plus.visible = show_b
+			btn_balloon_minus.visible = show_b
 		hud.call("_style_button", btn_tool_trigger, em != null and bool(em.get("tool_trigger")))
 
 
@@ -717,6 +747,13 @@ func _layout_tools(v: Vector2, safe: Vector4, show_hold: bool) -> void:
 	btn_tool_trigger.custom_minimum_size = trg
 	btn_tool_trigger.size = trg
 	btn_tool_trigger.position = Vector2(maxf(tx, area.position.x), ty)
+	if btn_balloon_plus and btn_balloon_minus:
+		var bs := Vector2(trg.x * 0.5 - 3.0, trg.y)
+		for bp in [[btn_balloon_minus, 0.0], [btn_balloon_plus, 1.0]]:
+			var bbn: Button = bp[0]
+			bbn.custom_minimum_size = bs
+			bbn.size = bs
+			bbn.position = Vector2(btn_tool_trigger.position.x + float(bp[1]) * (bs.x + 6.0), btn_tool_trigger.position.y - trg.y - 8.0)
 	if tool_hint and tool_hint.visible:
 		tool_hint.size = Vector2(180, 28)
 		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, btn_tool_trigger.position.y - 32.0)
