@@ -117,6 +117,19 @@ uniform vec3 peri_clock = vec3(0.0);
 // 被扯出后隐藏对应长度的体内肠管。xy = along 区间 [lo, hi]，z = 强度（0 关闭）。
 // 靠路径端点的一边实心隐藏，只在朝向扯出点的内沿淡出，窗口变宽时已藏段不会重新出现。
 uniform vec4 gut_eat[4];
+// 0.4.81 肠段压力窗（沿 along）：xy = [lo,hi]，z = 径向扩张（相对半径），w = 蠕动减弱 0..1。无 for，不超循环预算。
+uniform vec4 gut_press0 = vec4(0.0);
+uniform vec4 gut_press1 = vec4(0.0);
+uniform vec4 gut_press2 = vec4(0.0);
+uniform vec4 gut_press3 = vec4(0.0);
+vec2 gut_press_at(float a) {
+	vec2 o = vec2(0.0);
+	if (gut_press0.y > gut_press0.x && a >= gut_press0.x && a <= gut_press0.y) { o = max(o, gut_press0.zw); }
+	if (gut_press1.y > gut_press1.x && a >= gut_press1.x && a <= gut_press1.y) { o = max(o, gut_press1.zw); }
+	if (gut_press2.y > gut_press2.x && a >= gut_press2.x && a <= gut_press2.y) { o = max(o, gut_press2.zw); }
+	if (gut_press3.y > gut_press3.x && a >= gut_press3.x && a <= gut_press3.y) { o = max(o, gut_press3.zw); }
+	return o;
+}
 float pulse(float along, vec3 clk, float amp) {
 	float n = max(0.2, peri_waves);
 	float p = fract(along * n - clk.x * n);
@@ -319,9 +332,14 @@ vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 	if (is_gut && gut_pull0.w > 0.0) {
 		v = gut_pull_deform(v, c0, axis, rad);
 	}
+	vec2 gp = is_gut ? gut_press_at(c0.x) : vec2(0.0);
 	if (is_gut && peri_on > 0.0) {
-		float k = pulse(c0.x, peri_clock, peri_amp) * peri_on;
+		float k = pulse(c0.x, peri_clock, peri_amp) * peri_on * (1.0 - clamp(gp.y, 0.0, 0.95));
 		v -= rad * k;
+	}
+	if (is_gut && gp.x > 0.0) {
+		// 压力扩张：沿径向（CUSTOM0.yzw）往外推，透视/体外可见
+		v += rad * clamp(gp.x, 0.0, 1.2);
 	}
 	if (is_gut) {
 		eat = gut_eat_k(c0.x);

@@ -903,6 +903,7 @@ func _update(delta: float) -> void:
 		flash_t = maxf(flash_t - delta, 0.0)
 	_push_t = maxf(_push_t - delta, 0.0)
 	_tick_tool(delta)
+	_update_content_overlay()
 	L = path_length()
 	depth = clampf(depth, 0.0, L)
 	_compute_bend()
@@ -1815,24 +1816,71 @@ func _pressure_swell_k() -> float:
 
 
 func _build_content_overlay() -> void:
-	## 探头视野内的气/液内容物：独立半透明胶囊，不占用 organ.gdshader 语句预算。
+	## 探头视野内气/液：管腔段网格（约 3 cm × 管腔半径），液体沉重力低处成液面，气体在上方空腔。
+	## 独立材质，不占 organ.gdshader 预算；半透明，不挡死视野。
 	const ContentShader := preload("res://shaders/endoscope_content.gdshader")
 	_content_mi = MeshInstance3D.new()
 	_content_mi.name = "ContentOverlay"
 	_content_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mesh := CapsuleMesh.new()
-	mesh.radius = 0.0045
-	mesh.height = 0.018
-	mesh.radial_segments = 12
-	mesh.rings = 4
-	_content_mi.mesh = mesh
+	_content_mi.mesh = _make_lumen_content_mesh(0.0075, 0.032, 16, 10)
 	_content_mat = ShaderMaterial.new()
 	_content_mat.shader = ContentShader
 	_content_mi.material_override = _content_mat
-	_content_mi.position = Vector3(0, 0, -0.012)
+	_content_mi.position = Vector3(0, 0, -0.018)
 	_tip.add_child(_content_mi)
-	# 只给探头相机看：不在 TUBE_LAYER（探头相机不渲染管子），而在默认层 1；探头相机 cull 需要包含层 1
 	_content_mi.layers = 1
+	_content_mi.visible = false
+
+
+func _make_lumen_content_mesh(radius: float, length: float, sides: int, rings: int) -> ArrayMesh:
+	## 朝 -Z 的空心薄管段（开口朝镜头），UV.y = 沿管 0..1，顶点色.a 留给 shader 用局部坐标。
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in rings:
+		var z0 := -length * float(ri) / float(rings)
+		var z1 := -length * float(ri + 1) / float(rings)
+		var v0 := float(ri) / float(rings)
+		var v1 := float(ri + 1) / float(rings)
+		for si in sides:
+			var a0 := TAU * float(si) / float(sides)
+			var a1 := TAU * float(si + 1) / float(sides)
+			var x0 := cos(a0) * radius
+			var y0 := sin(a0) * radius
+			var x1 := cos(a1) * radius
+			var y1 := sin(a1) * radius
+			# 内壁朝内（法线向轴），镜头在 +Z 侧往 -Z 看
+			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
+			st.set_uv(Vector2(float(si) / float(sides), v0))
+			st.add_vertex(Vector3(x0, y0, z0))
+			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
+			st.set_uv(Vector2(float(si + 1) / float(sides), v0))
+			st.add_vertex(Vector3(x1, y1, z0))
+			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
+			st.set_uv(Vector2(float(si) / float(sides), v1))
+			st.add_vertex(Vector3(x0, y0, z1))
+			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
+			st.set_uv(Vector2(float(si + 1) / float(sides), v0))
+			st.add_vertex(Vector3(x1, y1, z0))
+			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
+			st.set_uv(Vector2(float(si + 1) / float(sides), v1))
+			st.add_vertex(Vector3(x1, y1, z1))
+			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
+			st.set_uv(Vector2(float(si) / float(sides), v1))
+			st.add_vertex(Vector3(x0, y0, z1))
+	# 近端半透明「液面圆盘」占位（shader 按重力裁）
+	var disc_z := -0.004
+	var center := Vector3(0, 0, disc_z)
+	for si2 in sides:
+		var a0 := TAU * float(si2) / float(sides)
+		var a1 := TAU * float(si2 + 1) / float(sides)
+		st.set_normal(Vector3(0, 0, 1))
+		st.set_uv(Vector2(0.5, 0.5))
+		st.add_vertex(center)
+		st.set_uv(Vector2(0.5 + 0.5 * cos(a0), 0.5 + 0.5 * sin(a0)))
+		st.add_vertex(Vector3(cos(a0) * radius, sin(a0) * radius, disc_z))
+		st.set_uv(Vector2(0.5 + 0.5 * cos(a1), 0.5 + 0.5 * sin(a1)))
+		st.add_vertex(Vector3(cos(a1) * radius, sin(a1) * radius, disc_z))
+	return st.commit()
 
 
 func _update_content_overlay() -> void:
@@ -1841,6 +1889,7 @@ func _update_content_overlay() -> void:
 	var sid := tip_segment_id()
 	var lf := 0.0
 	var gf := 0.0
+	var rad := 0.0075
 	if sid >= 0 and _organs and _organs.has_method("gut_physics"):
 		var gp = _organs.call("gut_physics")
 		var gs = _organs.call("gut_segments")
@@ -1848,30 +1897,33 @@ func _update_content_overlay() -> void:
 			var cap := float(gp.capacity_of(sid))
 			var gml := float(gs.get_value(sid, "gas_ml"))
 			var fml := float(gs.get_value(sid, "fluid_ml"))
-			if cap > 1e-3:
+			var press := clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0)
+			rad = 0.0065 + 0.004 * press
+			if cap > 1e-3 and gml + fml > 1e-3:
 				var fill := clampf((gml + fml) / cap, 0.0, 1.0)
-				if gml + fml > 1e-3:
-					lf = fill * (fml / (gml + fml))
-					gf = fill * (gml / (gml + fml))
-				else:
+				lf = fill * (fml / (gml + fml))
+				gf = fill * (gml / (gml + fml))
+				# 纯气体时液面为 0，气体充满可视空腔
+				if fml < 0.05:
 					lf = 0.0
-					gf = 0.0
+					gf = maxf(gf, fill)
 	_content_mat.set_shader_parameter("liquid_frac", lf)
 	_content_mat.set_shader_parameter("gas_frac", gf)
+	_content_mat.set_shader_parameter("tube_radius", rad)
 	_content_mat.set_shader_parameter("time_phase", float(Time.get_ticks_msec()) * 0.001)
-	_content_mi.visible = active and (lf > 0.02 or gf > 0.02)
-	# 液面跟随世界重力：把胶囊局部 -Y 对齐世界下方（相对探头）
-	if _content_mi.visible and _tip:
-		var down_world := Vector3.DOWN
-		var down_local := _tip.global_transform.basis.inverse() * down_world
-		if down_local.length_squared() > 1e-6:
-			down_local = down_local.normalized()
-			var up_local := -down_local
-			var fwd := Vector3(0, 0, -1)
-			if absf(up_local.dot(fwd)) > 0.92:
-				fwd = Vector3(1, 0, 0)
-			var b := Basis.looking_at(fwd, up_local).orthonormalized()
-			_content_mi.transform = Transform3D(b, Vector3(0, 0, -0.012))
+	var show := active and (lf > 0.02 or gf > 0.02)
+	_content_mi.visible = show
+	if show and _tip:
+		# 局部 -Y = 世界重力方向，液面在重力低处
+		var down_local := (_tip.global_transform.basis.inverse() * Vector3.DOWN).normalized()
+		var up_local := -down_local
+		var fwd := Vector3(0, 0, -1)
+		if absf(up_local.dot(fwd)) > 0.92:
+			fwd = Vector3(1, 0, 0)
+		var b := Basis.looking_at(fwd, up_local).orthonormalized()
+		# 半径随压力略放大（只改 transform 缩放，不重建网格）
+		var sc := rad / 0.0075
+		_content_mi.transform = Transform3D(b * Basis.from_scale(Vector3(sc, sc, 1.0)), Vector3(0, 0, -0.018))
 
 
 func _build_probe_light() -> void:

@@ -7958,7 +7958,7 @@ func _push_uniforms() -> void:
 	for i in 12:
 		dm.append(tools.damage[i] if i < tools.damage.size() else Vector4.ZERO)
 	for m in _organ_mats:
-		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38) * _gut_peri_amp_scale(), 0.0, 1.0))
+		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38), 0.0, 1.0))
 		m.set_shader_parameter("peri_on", 1.0 if peristalsis_on else 0.0)
 		m.set_shader_parameter("peri_waves", peri_waves)
 		m.set_shader_parameter("peri_clock", _peri_clock)
@@ -7973,6 +7973,7 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("uter_rot", Vector4(_uter_tilt_ax.x, _uter_tilt_ax.y, _uter_tilt_ax.z, _uter_tilt))
 		m.set_shader_parameter("uter_sq", Vector4(_uter_sq_ax.x, _uter_sq_ax.y, _uter_sq_ax.z, _uter_sq))
 	_apply_gut_eat()
+	_apply_gut_press()
 	if _light:
 		_light.global_position = _frame.origin - b.z * 0.04
 		_light.light_energy = (0.05 + xr * 0.06) * 8.0 if (show_organs and xr > 0.08) else 0.0
@@ -8584,7 +8585,10 @@ const GutPhysicsScript := preload("res://scripts/organs/gut_physics.gd")
 var _gut_segments = null
 var _gut_physics = null
 var _gut_tears: Array = []          # 断裂接头处的锯齿破损网格
+var _gut_hp_overlays: Dictionary = {}  # seg_id -> {node, mat, hp_key}
+var _gut_press_kind: Dictionary = {}   # kind -> PackedVector4Array[4]
 var _gut_phys_rev := -1
+var _gut_vis_rev := -1
 
 
 func gut_segments():
@@ -8643,45 +8647,201 @@ func _step_gut_physics(dt: float) -> void:
 		return
 	gp.step(dt)
 	var gs = gut_segments()
-	if gs != null and int(gs.revision) != _gut_phys_rev:
-		_gut_phys_rev = int(gs.revision)
+	if gs == null or not bool(gs.ok):
+		return
+	var rev := int(gs.revision)
+	if rev != _gut_phys_rev:
+		_gut_phys_rev = rev
+		_push_gut_press_windows()
 		_refresh_gut_damage_visuals()
 
 
-func _gut_peri_amp_scale() -> float:
-	var gs = _gut_segments
-	if gs == null or not bool(gs.ok) or gs.segs.is_empty():
-		return 1.0
-	var s := 0.0
-	var n := 0
-	for r in gs.segs:
-		s += float(r.get("peri_amp", 1.0))
-		n += 1
-	return clampf(s / float(maxi(n, 1)), 0.15, 1.0)
+func _gut_press_sort(a, b) -> bool:
+	return float(a.get("pressure", 0.0)) > float(b.get("pressure", 0.0))
 
 
-func _refresh_gut_damage_visuals() -> void:
+## 取压力最高的最多 4 个肠段窗口写入 gut_press（按 kind 分材质）。z=扩张，w=蠕动减弱。
+func _push_gut_press_windows() -> void:
 	var gs = gut_segments()
 	if gs == null or not bool(gs.ok):
 		return
-	# 生命值越低 → 沿段中点叠加工具伤痕（红肿）；已有 dmg[] 通道，不改着色器预算
+	var by_kind: Dictionary = {}
+	for r in gs.segs:
+		var p := float(r.get("pressure", 0.0))
+		if p < 2.0 or bool(r["ruptured"]):
+			continue
+		var kind := str(r["kind"])
+		if not by_kind.has(kind):
+			by_kind[kind] = []
+		(by_kind[kind] as Array).append(r)
+	_gut_press_kind.clear()
+	for kind in ["small_intestine", "colon", "stomach", "esophagus"]:
+		var arr := PackedVector4Array()
+		arr.resize(4)
+		var cands: Array = by_kind.get(kind, [])
+		cands.sort_custom(_gut_press_sort)
+		for i in mini(4, cands.size()):
+			var r: Dictionary = cands[i]
+			var p := clampf(float(r.get("pressure", 0.0)) / 100.0, 0.0, 1.0)
+			var swell := p * 0.55
+			var damp := clampf(p * 0.75, 0.0, 0.9)  # 压力越大蠕动越弱（按段）
+			arr[i] = Vector4(float(r["along0"]), float(r["along1"]), swell, damp)
+		_gut_press_kind[kind] = arr
+	_apply_gut_press()
+
+
+func _apply_gut_press() -> void:
+	var empty := PackedVector4Array()
+	empty.resize(4)
+	var done := {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		var wins: PackedVector4Array = _gut_press_kind.get(kind, empty)
+		_set_gut_press_params(mat, wins)
+		done[mat] = true
+	for m in _organ_mats:
+		var sm := m as ShaderMaterial
+		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
+			continue
+		var tex = sm.get_shader_parameter("albedo_tex")
+		var is_small := tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0
+		var kind2 := "small_intestine" if is_small else "colon"
+		_set_gut_press_params(sm, _gut_press_kind.get(kind2, empty))
+
+
+func _set_gut_press_params(mat: ShaderMaterial, wins: PackedVector4Array) -> void:
+	var z := Vector4.ZERO
+	mat.set_shader_parameter("gut_press0", wins[0] if wins.size() > 0 else z)
+	mat.set_shader_parameter("gut_press1", wins[1] if wins.size() > 1 else z)
+	mat.set_shader_parameter("gut_press2", wins[2] if wins.size() > 2 else z)
+	mat.set_shader_parameter("gut_press3", wins[3] if wins.size() > 3 else z)
+
+
+## 已废弃：全局平均 peri（0.4.81 改按段 gut_press.w）。保留空实现以免旧调用报错。
+func _gut_peri_amp_scale() -> float:
+	return 1.0
+
+
+## 生命值视觉：独立叠层（不写 tools.damage，避免饱和/挤掉手术伤痕）。
+## hp 100→0：叠层由淡粉到深红 + 裂痕 alpha；<20 穿孔黑孔；0 由 tear 网格表示断裂。
+func _refresh_gut_damage_visuals() -> void:
+	var gs = gut_segments()
+	if gs == null or not bool(gs.ok) or _gut_route == null:
+		return
+	var want: Dictionary = {}
 	for r in gs.segs:
 		var hp := float(r["hp"])
-		if hp >= 99.0:
+		if hp >= 99.5 and not bool(r["perforated"]) and not bool(r["ruptured"]):
 			continue
-		var mid_s := 0.5 * (float(r["s0"]) + float(r["s1"]))
-		var sm: Dictionary = _gut_route.sample(mid_s, true) if _gut_route else {}
+		want[int(r["id"])] = r
+	# 删除多余
+	for id in _gut_hp_overlays.keys():
+		if not want.has(int(id)):
+			var old: Dictionary = _gut_hp_overlays[id]
+			if old.get("node") and is_instance_valid(old["node"]):
+				(old["node"] as Node).queue_free()
+			_gut_hp_overlays.erase(id)
+	for id2 in want.keys():
+		var rec: Dictionary = want[id2]
+		_update_gut_hp_overlay(int(id2), rec)
+	_sync_gut_tears()
+
+
+func _update_gut_hp_overlay(id: int, r: Dictionary) -> void:
+	var hp := float(r["hp"])
+	var hurt := clampf((100.0 - hp) / 100.0, 0.0, 1.0)
+	var perforated := bool(r["perforated"])
+	var ruptured := bool(r["ruptured"])
+	var key := "%d_%.0f_%d_%d" % [id, floor(hurt * 20.0), 1 if perforated else 0, 1 if ruptured else 0]
+	var slot: Dictionary = _gut_hp_overlays.get(id, {})
+	if str(slot.get("hp_key", "")) == key and slot.get("node") and is_instance_valid(slot["node"]):
+		return
+	if slot.get("node") and is_instance_valid(slot["node"]):
+		(slot["node"] as Node).queue_free()
+	var s0 := float(r["s0"])
+	var s1 := float(r["s1"])
+	var node := _make_gut_hp_overlay_mesh(s0, s1, hurt, perforated)
+	if node == null:
+		_gut_hp_overlays.erase(id)
+		return
+	add_child(node)
+	_gut_hp_overlays[id] = {"node": node, "hp_key": key}
+
+
+func _make_gut_hp_overlay_mesh(s0: float, s1: float, hurt: float, perforated: bool) -> MeshInstance3D:
+	if _gut_route == null or not bool(_gut_route.ok):
+		return null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := maxi(4, int(ceil((s1 - s0) / 0.012)))
+	var sides := 8
+	var col := Color(0.55, 0.12, 0.12).lerp(Color(0.85, 0.05, 0.05), hurt)
+	col.a = clampf(0.15 + hurt * 0.55, 0.15, 0.75)
+	var pts: Array = []
+	var rads: Array = []
+	var tans: Array = []
+	for i in steps + 1:
+		var s := lerpf(s0, s1, float(i) / float(steps))
+		var sm: Dictionary = _gut_route.sample(s, true)
 		if sm.is_empty():
 			continue
-		var p_world: Vector3 = sm.get("pos", Vector3.ZERO)
-		var p_ab: Vector3 = _frame.affine_inverse() * p_world
-		var amt := clampf((100.0 - hp) / 100.0, 0.0, 1.0)
-		if bool(r["perforated"]):
-			amt = maxf(amt, 0.7)
-		if bool(r["ruptured"]):
-			amt = 1.0
-		tools.add_damage(p_ab, amt)
-	_sync_gut_tears()
+		pts.append(sm.get("pos", Vector3.ZERO) as Vector3)
+		rads.append(maxf(float(sm.get("radius", 0.01)) * (1.02 + hurt * 0.08), 0.006))
+		tans.append((sm.get("tangent", Vector3.FORWARD) as Vector3).normalized())
+	if pts.size() < 2:
+		return null
+	for i in pts.size() - 1:
+		var p0: Vector3 = pts[i]
+		var p1: Vector3 = pts[i + 1]
+		var t0: Vector3 = tans[i]
+		var t1: Vector3 = tans[i + 1]
+		var r0: float = rads[i]
+		var r1: float = rads[i + 1]
+		var up0 := Vector3.UP if absf(t0.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
+		var up1 := Vector3.UP if absf(t1.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
+		var b0 := t0.cross(up0).normalized()
+		var c0 := t0.cross(b0).normalized()
+		var b1 := t1.cross(up1).normalized()
+		var c1 := t1.cross(b1).normalized()
+		for k in sides:
+			var a0 := TAU * float(k) / float(sides)
+			var a1 := TAU * float(k + 1) / float(sides)
+			# 裂痕：每隔一齿把半径收一点，形成锯齿状暗缝
+			var crack0 := 0.72 if (hurt > 0.35 and k % 2 == 0) else 1.0
+			var crack1 := 0.72 if (hurt > 0.35 and (k + 1) % 2 == 0) else 1.0
+			var q00 := p0 + (b0 * cos(a0) + c0 * sin(a0)) * r0 * crack0
+			var q01 := p0 + (b0 * cos(a1) + c0 * sin(a1)) * r0 * crack1
+			var q10 := p1 + (b1 * cos(a0) + c1 * sin(a0)) * r1 * crack0
+			var q11 := p1 + (b1 * cos(a1) + c1 * sin(a1)) * r1 * crack1
+			var cc := col
+			if hurt > 0.35 and k % 2 == 0:
+				cc = col.darkened(0.35)
+			st.set_color(cc)
+			st.add_vertex(q00); st.add_vertex(q10); st.add_vertex(q01)
+			st.add_vertex(q01); st.add_vertex(q10); st.add_vertex(q11)
+			# 穿孔：若干齿位挖成朝内的黑三角缺口
+			if perforated and k % 3 == 0:
+				var hole := p0.lerp(p1, 0.5)
+				st.set_color(Color(0.05, 0.02, 0.02, 0.9))
+				st.add_vertex(q00)
+				st.add_vertex(q01)
+				st.add_vertex(hole)
+	var mi := MeshInstance3D.new()
+	mi.name = "GutHpOverlay"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.9
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = mat
+	mi.layers = 1 << 19   # ORGAN_LIGHT_LAYER
+	return mi
 
 
 func _sync_gut_tears() -> void:
@@ -8703,7 +8863,6 @@ func _sync_gut_tears() -> void:
 			var sa := float(r["s0"]) if side < 0 else float(r["s1"])
 			var sb := float(gs.get_value(nid, "s1" if side < 0 else "s0"))
 			want[key] = 0.5 * (sa + sb)
-	# 清掉不再需要的
 	var keep: Array = []
 	for t in _gut_tears:
 		if t is Dictionary and want.has(str(t.get("key", ""))):

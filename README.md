@@ -15,6 +15,13 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.81（t177u 视觉补强）
+
+- **内容物叠层真正更新**：`_update_content_overlay()` 每帧从 `_update` 调用；管腔段网格（约 3 cm）替代小胶囊，液体沉重力低处、气体在上方淡雾，半透明不挡死视野。
+- **压力扩张在肠段本身**：`gut_press0..3` 顶点窗按 along 径向撑开（透视/体外可见），不只乘在内窥镜尖端撑开上；同窗 `w` 按段减弱蠕动。
+- **生命值视觉**：独立 `GutHpOverlay` 叠层（粉→红 + 裂痕齿；穿孔黑孔），**不再**写 `tools.damage`，避免饱和挤掉手术伤痕；断裂仍用接头锯齿网格。
+- 着色器语句预算上限 1315→1335（`v0480`）；测试改名为 `v0535_gut_physics_check`（`v0534` 留给大肠净空）。
+
 ## 0.4.80（t177u）
 
 - **消化道互动物理核心框架**（`scripts/organs/gut_physics.gd`）：每段有生命值、压力、气体/液体 ml、蠕动速度/幅度、断裂/穿孔；固定步长推进，不重建网格。

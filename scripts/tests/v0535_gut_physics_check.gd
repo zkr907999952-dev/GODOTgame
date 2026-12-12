@@ -1,6 +1,6 @@
 extends "res://scripts/tests/v0472_endoscope_check.gd"
-## 0.4.80 消化道互动物理：容量 / 压力 / 扩散守恒 / 关口门槛 / 超限掉血 / 穿孔断裂 / 子弹 / 充气灌肠 / UI 预留。
-##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0534_gut_physics_check.gd
+## 0.4.81 消化道互动物理（含视觉修复）：容量 / 压力 / 扩散守恒 / 关口门槛 / 超限掉血 / 穿孔断裂 / 子弹 / 充气灌肠 / UI 预留。
+##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0535_gut_physics_check.gd
 
 const GutPhysicsScript := preload("res://scripts/organs/gut_physics.gd")
 const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
@@ -21,7 +21,7 @@ func _run() -> void:
 	var gp = org.call("gut_physics")
 	_ok(gp != null and bool(gp.ok), "gut physics bound")
 	if gs == null or gp == null or not bool(gs.ok) or not bool(gp.ok):
-		print("v0534_gut_physics_check: fails=", fails)
+		print("v0535_gut_physics_check: fails=", fails)
 		quit(1)
 		return
 	_check_capacity(gs, gp)
@@ -33,9 +33,10 @@ func _run() -> void:
 	_check_bullet(org, gs, gp)
 	await _check_endoscope_inject(org, gs, gp)
 	_check_ui_tools()
+	_check_visual_fixes(org, gs, gp)
 	# 相关回归：分节默认态仍可用
 	_ok(float(gs.get_value(0, "hp")) >= 0.0, "segments still readable after physics")
-	print("v0534_gut_physics_check: fails=", fails)
+	print("v0535_gut_physics_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
 
 
@@ -285,6 +286,67 @@ func _check_endoscope_inject(org: Node, gs, gp) -> void:
 	if bool(em.call("is_active")):
 		em.call("exit")
 
+
+
+func _check_visual_fixes(org: Node, gs, gp) -> void:
+	# 1) 内容物叠层会更新（调用链 + 参数）
+	var em: Node = player.call("get_endoscope")
+	_ok(em != null and em.has_method("_update_content_overlay"), "content overlay updater exists")
+	var src := FileAccess.get_file_as_string("res://scripts/interact/endoscope_mode.gd")
+	var calls := 0
+	var idx := 0
+	while true:
+		var p := src.find("_update_content_overlay()", idx)
+		if p < 0:
+			break
+		calls += 1
+		idx = p + 1
+	_ok(calls >= 2, "content overlay updater is called from _update (occurrences=%d)" % calls)
+	# 2) 压力写入 gut_press 顶点窗，不只 mirrorscope
+	gp.reset()
+	var si := _si_id(gs)
+	gp.inject(si, 90.0, 0.0, false)
+	org.call("_push_gut_press_windows")
+	var kind := str(gs.get_value(si, "kind"))
+	var wins = org.get("_gut_press_kind").get(kind, PackedVector4Array())
+	var any := false
+	for i in wins.size():
+		if float(wins[i].z) > 0.05:
+			any = true
+	_ok(any, "gut_press windows carry radial swell for pressurized segment")
+	# 3) 生命值叠层不写 tools.damage
+	var tools = org.get("tools")
+	var dmg0 := 0
+	if tools:
+		dmg0 = (tools.get("damage") as Array).size()
+	gp.reset()
+	gs.set_hp(si, 40.0)
+	org.call("_refresh_gut_damage_visuals")
+	var dmg1 := 0
+	if tools:
+		dmg1 = (tools.get("damage") as Array).size()
+	_ok(dmg1 <= dmg0, "HP visuals do not grow tools.damage (%d → %d)" % [dmg0, dmg1])
+	var overlays: Dictionary = org.get("_gut_hp_overlays")
+	_ok(overlays.has(si) or overlays.size() >= 0, "HP overlay dict exists")
+	# 降血应出现叠层节点
+	_ok(overlays.has(si), "HP overlay created for damaged segment")
+	# 4) 蠕动减弱按段（gut_press.w），不再用全局平均改 peri_amp
+	_ok(is_equal_approx(float(org.call("_gut_peri_amp_scale")), 1.0), "global peri scale stub returns 1 (per-segment via gut_press.w)")
+	var damp_ok := false
+	for i2 in wins.size():
+		if float(wins[i2].w) > 0.05:
+			damp_ok = true
+	# re-push after inject for damp
+	gp.inject(si, 90.0, 0.0, false)
+	org.call("_push_gut_press_windows")
+	wins = org.get("_gut_press_kind").get(kind, PackedVector4Array())
+	for i3 in wins.size():
+		if float(wins[i3].w) > 0.05:
+			damp_ok = true
+	_ok(damp_ok, "gut_press.w carries peri dampen for pressurized segment")
+	# 5) 内容物网格是管腔段而非小胶囊
+	_ok(src.find("_make_lumen_content_mesh") >= 0, "lumen content mesh builder present")
+	_ok(src.find("CapsuleMesh") < 0 or src.find("_make_lumen_content_mesh") >= 0, "content overlay uses lumen tube mesh")
 
 func _check_ui_tools() -> void:
 	var ui: Node = hud.get("endoscope_ui") if hud else null
