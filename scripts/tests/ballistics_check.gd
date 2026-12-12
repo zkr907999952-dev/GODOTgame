@@ -188,8 +188,9 @@ func _run() -> void:
 	organs.call("apply_ballistic_hit", origin, dir, {"energy": 1.0, "impulse": 0.82, "overpen": 0.85, "category": "rifle"}, q)
 	_ok(int(organs.call("active_waves")) > waves0, "impulse applied (waves %d -> %d)" % [waves0, organs.call("active_waves")])
 	var dmg1: int = (organs.get("tools") as RefCounted).get("damage").size()
-	var wounds1: int = (organs.get("tools") as RefCounted).get("wounds").size()
-	_ok(wounds1 >= 1, "entry wound created (wounds=%d)" % wounds1)
+	# t204u：子弹腹部命中改为皮肤弹孔贴图（skin_bullet_mark），不再生成刺刀样式伤口贴花
+	var wounds1: int = int(organs.call("skin_bullet_mark_count")) if organs.has_method("skin_bullet_mark_count") else 0
+	_ok(wounds1 >= 1, "entry skin bullet mark created (marks=%d)" % wounds1)
 	_ok(dmg1 >= dmg0, "organ damage marks (before=%d after=%d)" % [dmg0, dmg1])
 
 	# 真弹头打身体

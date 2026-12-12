@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.98 = vc141）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.99 = vc142）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -666,3 +666,10 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - t147u 保持中（held）与肛门球 / 球杆同时用会共用 `set_anus_insert`，互相覆盖（未处理）；held 时显示器画面只在显示器在主相机视野里才隔帧刷新。显示器屏幕不带鱼眼（鱼眼若做在 HUD 的 TextureRect 上，显示器看到的是原始视口）。显示器是占位几何。
 - 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是尖端球的径向推开（t132u 见 12.9）；输卵管里的撑开靠插入管折线 12 点（宫颈前 1.5 cm → 尖端）+ 尖端球；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。
+
+### 12.33 非网格穿孔皮肤弹孔贴图（t204u，0.4.99）
+
+- 贴图：`assets/props/skin_bullet_hole.png`（自绘，非第三方素材；中心深色创口 + 凝血缘 + 擦伤圈 + 血晕，边缘柔和淡出）。
+- 逻辑 / 显示：`scripts/organs/skin_bullet_marks.gd`（OrganRig `skin_marks`，分身各一份）。`marks` 存皮肤网格三角形绑定（mi / i0..i2 / 重心坐标 / 尺寸 / 弹道方向 fd）。`OrganRig.apply_ballistic_hit`：腹部命中未冲出真孔 → 入口贴图，贯穿且出口未冲孔 → 出口贴图；没命中腹部椭球但打在身上 → 非腹部皮肤贴图。只对 `BellyLeakScript.ammo_leaves_wall_hole(par)` 为真的弹药贴。`punched.entry/exit` 为真（特写 + 弹孔贯穿）不贴。
+- 每帧 `OrganRig._update_skin_bullet_marks()`（`step` 里 `_update_props` 之后）：`_skin_posed_visible` = 蒙皮 + `belly_skin_displace_world`；外法线按 fd 定向；距 `SurgerySystem.hernia_breaches()` 真破口 < 2.5 cm 隐藏；网格被手术替换后按上一帧位置 `skin_locate(..., use_ray=false)` 重新绑定。`reset_interaction` 调 `clear_skin_bullet_marks()`。
+- 测试：`v0545_skin_bullet_mark_check`（继承 v0401）。
