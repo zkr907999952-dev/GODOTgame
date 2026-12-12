@@ -534,6 +534,25 @@ func _refresh_tool_buttons() -> void:
 		hud.call("_style_button", btn_tool_trigger, em != null and bool(em.get("tool_trigger")))
 
 
+## t194u：退出内窥镜模式（含保持 / 取出 / 关机）后隐藏模式专属的抽气·抽液、气球 +/-，复位按住状态。
+func _hide_tool_extras() -> void:
+	if btn_suction:
+		btn_suction.visible = false
+	if btn_balloon_plus:
+		btn_balloon_plus.visible = false
+	if btn_balloon_minus:
+		btn_balloon_minus.visible = false
+	var em := endoscope()
+	if em == null:
+		return
+	if bool(em.get("suction")):
+		em.call("set_suction", false)
+	if int(em.get("balloon_hold")) != 0:
+		em.call("set_balloon_hold", 0)
+	if bool(em.get("tool_trigger")) and str(em.get("tool_id")) != "balloon":
+		em.call("set_tool_trigger", false)
+
+
 func _hold(d: int) -> void:
 	var em := endoscope()
 	if em:
@@ -860,6 +879,10 @@ func _process(_dt: float) -> void:
 		_refresh_tool_buttons()
 		_layout_tools(v, safe, show_hold)
 	if not active:
+		# t194u：抽气 / 抽液与气球 放大 / 缩小 不在 tool_box 里，可见性只在 _refresh_tool_buttons（仅模式中调用）里更新，
+		# 退出后会残留并挡住触屏按键；这里统一隐藏，并清掉按住状态。同时恢复模式中隐藏的 HUD 按键。
+		_hide_tool_extras()
+		_sync_chrome_hide(false)
 		return
 	var em := endoscope()
 	# t132u：探头画面可拖拽悬浮窗

@@ -15,6 +15,12 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.92（t194u 修复退出内窥镜后抽气等按钮残留）
+
+- **根因**：`endoscope_ui.gd` 的「抽气 / 抽液」按钮和气球「放大 + / 缩小 -」按钮不在 `tool_box` 里，它们的可见性只在 `_refresh_tool_buttons()` 中更新，而 `_process` 只在内窥镜模式中调用它；退出模式后这些按钮保持可见，挡住触屏按键。另外 `_process` 在非模式时提前 return，`_sync_chrome_hide(false)` 不会执行，模式中隐藏的 HUD 按键记录不会被清理。
+- **修复**：退出内窥镜模式（含保持 / 取出）后每帧隐藏抽气 / 抽液、放大 +、缩小 -，复位 suction / balloon_hold / tool_trigger 按住状态，并调用 `_sync_chrome_hide(false)` 恢复模式中隐藏的 HUD 按键。重新进入模式时按钮照常显示。
+- 测试：v0537 新增 `_check_exit_ui_cleanup`（充气 / 灌肠 / 气球三种工具：模式中按钮可见，退出并跑若干帧后所有内窥镜专属控件隐藏、按住状态复位、HUD 按键恢复、第一 / 三人称可切换）。
+
 ## 0.4.91（t192u 爆肠泄压转入腹腔，体内总量不变）
 
 - **腹腔游离量**：`gut_physics.gd` 每个角色 / 分身独立记录 `cavity_fluid_ml` / `cavity_gas_ml`，`reset()` 归零。肠段穿孔（hp<20）/ 断裂（hp=0）后每步泄压扣掉的气液，以及断裂瞬间倒出的 85%，都累加进腹腔游离量（含气球撑爆、过压爆肠、子弹打穿，均走同一泄压路径）。

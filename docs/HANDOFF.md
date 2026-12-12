@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.91 = vc134）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.92 = vc135）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -602,6 +602,11 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - `total_contents()` 返回值新增 `cavity_gas` / `cavity_fluid`，`gas` / `fluid` / `total` 已含腹腔游离量 → `OrganRig.belly_contents()` / `belly_contents_text()` / `_step_belly` 自动计入。`_count_belly_regions` 把腹腔游离量加到 `gut`（中腹）。
 - `extract()`（抽出）不写 cavity，照常减少总量。
 - 测试：v0537 `_check_cavity_leak`。
+
+### 12.27 退出内窥镜后抽气等按钮残留修复（t194u，0.4.92）
+
+- `endoscope_ui.gd`：`btn_suction` / `btn_balloon_plus` / `btn_balloon_minus` 直接挂在 HUD 根节点，可见性只由 `_refresh_tool_buttons()` 设置，而它只在 `show_tools`（模式中）被调用 → 退出后残留。现在 `_process` 在 `not active` 分支调用 `_hide_tool_extras()` 隐藏这三个按钮并复位 `suction` / `balloon_hold` / `tool_trigger`，同时 `_sync_chrome_hide(false)` 恢复模式中隐藏的 HUD 按键（原来因提前 return 不会执行）。
+- 测试：v0537 `_check_exit_ui_cleanup`。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

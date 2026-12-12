@@ -41,6 +41,7 @@ func _run() -> void:
 	_check_gut_follow(org)
 	await _check_endoscope(org)
 	await _check_cavity_leak(org, corg)
+	await _check_exit_ui_cleanup()
 	_check_shaders()
 	OrganRigScript.belly_test_ratio = 0.0
 	print("v0537_belly_inflation_check: fails=", fails)
@@ -454,3 +455,70 @@ func _check_cavity_leak(org: Node, corg: Node) -> void:
 	org.call("belly_snap")
 	corg.call("belly_snap")
 	_ok(float(gp.cavity_fluid_ml) == 0.0 and float(gp.cavity_gas_ml) == 0.0 and float((org.call("belly_contents") as Dictionary)["total"]) < 1e-3, "reset after leak clears cavity")
+
+
+
+## t194u：退出内窥镜模式后，所有内窥镜专属按钮（抽气 / 抽液、气球 +/-、触发、工具栏、总量、前进后退等）都要隐藏，
+## 按住状态复位，模式中隐藏的 HUD 按键恢复，第一 / 三人称可正常切换。
+func _endo_only_visible(ui: Node) -> Array:
+	var left: Array = []
+	for n in ["btn_suction", "btn_balloon_plus", "btn_balloon_minus", "btn_tool_trigger", "tool_box", "volume_label",
+			"tool_hint", "btn_fwd", "btn_back", "btn_extract", "btn_view_ctl", "view_frame", "btn_exit_full"]:
+		var c = ui.get(n)
+		if c != null and (c as Control).is_visible_in_tree():
+			left.append(n)
+	for tb in (ui.get("tool_buttons") as Dictionary).values():
+		if (tb as Control).is_visible_in_tree() and not left.has("tool_buttons"):
+			left.append("tool_buttons")
+	return left
+
+
+func _check_exit_ui_cleanup() -> void:
+	var em: Node = player.call("get_endoscope")
+	var ui: Node = hud.get("endoscope_ui")
+	if em == null or ui == null:
+		_ok(false, "t194u endoscope / ui present")
+		return
+	var touch_prev = hud.get("touch_ui")
+	hud.set("touch_ui", true)
+	ui.set("force_hold_buttons", true)
+	var bsuc: Button = ui.get("btn_suction")
+	var bplus: Button = ui.get("btn_balloon_plus")
+	var bminus: Button = ui.get("btn_balloon_minus")
+	for tool in ["inflate", "enema", "balloon"]:
+		em.call("force_off")
+		await _frames(4)
+		var entered := bool(em.call("enter", "anus"))
+		await _frames(6)
+		_ok(entered and bool(em.call("is_active")), "t194u enter endoscope (%s)" % tool)
+		em.call("set_tool", tool)
+		await _frames(3)
+		if tool == "balloon":
+			_ok(bplus.visible and bminus.visible and not bsuc.visible, "t194u balloon tool shows +/- in mode")
+			em.call("set_balloon_hold", 1)
+		else:
+			_ok(bsuc.visible and bsuc.text == ("抽气" if tool == "inflate" else "抽液"), "t194u %s shows suction button in mode" % tool)
+			em.call("set_suction", true)
+		em.call("exit")
+		await _frames(8)
+		_ok(not bool(em.call("is_active")), "t194u exited endoscope mode (%s)" % tool)
+		var left := _endo_only_visible(ui)
+		_ok(left.is_empty(), "t194u after exit (%s) no endoscope-only controls visible: %s" % [tool, str(left)])
+		_ok(not bool(em.get("suction")) and int(em.get("balloon_hold")) == 0 and not bool(em.get("tool_trigger")),
+			"t194u after exit (%s) held states reset (suction=%s balloon_hold=%s trigger=%s)" % [tool, str(em.get("suction")), str(em.get("balloon_hold")), str(em.get("tool_trigger"))])
+		var chrome_hidden: Array = []
+		for key in (ui.get("_hidden_chrome") as Dictionary).keys():
+			chrome_hidden.append(key)
+		_ok(chrome_hidden.is_empty(), "t194u after exit (%s) hidden HUD chrome restored: %s" % [tool, str(chrome_hidden)])
+		var fp0 := bool(player.get("first_person"))
+		var dm0 = player.get("display_mode")
+		player.call("toggle_play_mode")
+		await _frames(6)
+		var changed: bool = bool(player.get("first_person")) != fp0 or player.get("display_mode") != dm0
+		_ok(changed, "t194u after exit (%s) play mode toggles (fp %s to %s)" % [tool, str(fp0), str(player.get("first_person"))])
+		player.call("toggle_play_mode")
+		await _frames(6)
+	em.call("force_off")
+	await _frames(4)
+	ui.set("force_hold_buttons", false)
+	hud.set("touch_ui", touch_prev)
