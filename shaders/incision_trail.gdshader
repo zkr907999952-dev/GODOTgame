@@ -5,6 +5,7 @@ render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specula
 #include "res://shaders/organ_common.gdshaderinc"
 #include "res://shaders/organ_common_extra.gdshaderinc"
 #include "res://shaders/surgery_pull.gdshaderinc"
+#include "res://shaders/incision_surface.gdshaderinc"
 #define SAFE_LIGHT_F0 0.04
 #include "res://shaders/safe_light.gdshaderinc"
 
@@ -16,13 +17,8 @@ uniform float trail_alpha = 0.72;
 
 
 void vertex() {
-	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 l = to_ab(wp);
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + surgery_pull_offset(l);
-	vec3 off_w = ab_dir_to_world(off);
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
-	// 沿法线微微抬起，避免被不透明皮肤深度盖住，看起来像写在皮肤上。
-	VERTEX += NORMAL * surface_lift;
+	// t202u：strike/drag/dent/拉扯 + 球形膨腹（belly_skin_offset，含 jiggle）与皮肤同一套，沿膨胀后的体表法线微微抬起（防 z-fighting / 卡进腹壁）。
+	VERTEX = incision_surface_vertex(VERTEX, NORMAL, MODEL_MATRIX, surface_lift);
 }
 
 void fragment() {

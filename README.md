@@ -15,6 +15,12 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.98（t202u 腹部膨胀时手术切割预览贴合新腹部形状）
+
+- **症状**：腹部膨胀后，手术刀的预览（红色虚线、黄色端点 / 椭圆手柄、已绘切口涂鸦）还画在原来未膨胀的腹壁位置，卡进了鼓起的腹壁里；落刀射线也打到里面那层原腹壁。
+- **预览显示**：新增共用顶点变形 `shaders/incision_surface.gdshaderinc`——与皮肤着色器同一套 strike / drag / dent / 手术拉扯 + `belly_skin_offset`（球形膨腹 + jiggle，躯干半宽限幅走同一张剖面纹理），再沿**膨胀后**的体表法线（和皮肤一样取位移后切平面叉积）外浮 1.6–2 mm 防 z-fighting。`incision_trail.gdshader`（切口涂鸦）改用它；预览虚线 / 手柄原来是 StandardMaterial（不带任何形变），换成新 `shaders/incision_preview.gdshader`（unshaded 纯色，同一变形），并和涂鸦材质一起登记到**当前手术目标**的 OrganRig（`register_deform_material`），所以膨腹 / 回落 / 晃动 / 内窥镜或子宫气球充放气时预览自动跟着变，每个克隆体读自己的膨腹量。只有 uniform，不重建网格；organ.gdshader 没动（语句预算不变）。
+- **落刀 / 拖动 / 手柄拾取**：新增 `OrganRig.belly_skin_offset_world / belly_skin_displace_world`（CPU 复刻着色器公式，批量版把参数提到循环外、腹部区间外的点跳过），`SurgerySystem._pick_world()` = 蒙皮腹网 + 膨腹位移（0 ml 时原样返回 `_posed_world()`，零开销；按姿态采样 / 膨腹比例 / jiggle / 腹部帧缓存）。手术刀射线、拖动、预览平面反投、手柄拾取（`_approx_world_bind_vis`）、切割动画刀尖、拿取皮瓣射线都改读它（弹孔 / 捅穿冲压仍用未位移腹网：world_p 来自弹道的静止腹部椭球命中点，见 t200u / t201u），所以射线落在看得见的膨胀体表上，预览线和落点贴着同一张皮。
+- 测试：新增 `v0544_surgery_preview_belly_check`（0 ml 预览贴原腹壁且与原先逐字一致；2500 / 5000 ml 预览沿前向外移 12 / 18 cm 贴在膨胀体表上方 0–0.7 mm、旧位置会埋进腹壁 11 / 18 cm；5000→3000→1000→0 回落与 jiggle 实时跟随；批量位移 = 逐点公式；材质 belly_b 与皮肤一致；克隆体各读自己的膨腹量；着色器源码检查）。headless 与 xvfb opengl3 着色器编译均无报错。v0480（语句预算）、v0537、v0542、ballistics、v0469、surgery_check `fails=0`；v0401 / v0407 / v0423_surgery 的失败清单与基线完全相同（老失败）。
 ## 0.4.97（t201u 腹壁手术切口 / 弹孔高压肠挤出）
 
 - **前提**：腹壁有破口（手术直切口两唇、剥皮瓣的洞、能留孔子弹打出的弹孔、肚脐捅穿 / 刺刀孔），且消化道完好（`GutPhysics.has_digestive_leak()` 为假、没有弹道经过肠道的弹孔）。消化道已穿孔 / 断裂 → 走 0.4.96 破腹喷水，两者互斥。每个身体 / 分身独立。

@@ -8942,6 +8942,75 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> V
 	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
 
+## t202u：世界坐标版皮肤膨腹位移（手术切割预览 / 射线拾取用，与 belly_skin_offset 着色器同一公式，含 jiggle）。
+## 用 _frame（与 _push_uniforms 写入着色器 ab 轴同一份）；本 OrganRig 的膨腹状态，各克隆体互不影响。
+func belly_skin_offset_world(p_world: Vector3, hx: float = -1.0, depth: float = 0.0) -> Vector3:
+	if not belly_active():
+		return Vector3.ZERO
+	var l: Vector3 = _frame.affine_inverse() * p_world
+	return _frame.basis * belly_skin_offset_ab(l, hx, depth)
+
+
+## 批量版：posed 世界点 → 位移后的世界点（膨腹不开时原样返回）。公式与 belly_skin_offset_ab 逐项一致，
+## 但把参数提到循环外、腹部高度区间外的点直接跳过、躯干半宽限幅只在 |x| 大时才查剖面，手术悬停拾取每帧也够快。
+func belly_skin_displace_world(pts: PackedVector3Array) -> PackedVector3Array:
+	if not belly_active():
+		return pts
+	var out := pts.duplicate()
+	var inv: Transform3D = _frame.affine_inverse()
+	var bas: Basis = _frame.basis
+	var p := _belly_params
+	var cy := float(p["cy"])
+	var ry_up := float(p["ry_up"])
+	var ry_lo := float(p["ry_lo"])
+	var cz := float(p["cz"])
+	var rx := float(p["rx"])
+	var rzf := float(p["rz_f"])
+	var rzb := float(p["rz_b"])
+	var rd := float(p.get("round", 0.0))
+	var skin_on := float(p["skin_on"])
+	var jig := belly_jig
+	var e_up := lerpf(0.85, 0.56, rd)
+	var e_lo := lerpf(0.7, 0.5, rd)
+	var lm_a := -0.19 - 0.025 * rd
+	var lm_b := -0.125 - 0.04 * rd
+	const W := 0.022
+	var y_hi := minf(cy + ry_up, 0.23)
+	var y_lo := cy - ry_lo
+	for i in pts.size():
+		var l: Vector3 = inv * pts[i]
+		var y := l.y
+		if y >= y_hi or y <= y_lo:
+			continue
+		var up := y > cy
+		var u1 := (y - cy) / maxf(ry_up if up else ry_lo, 1e-3)
+		var f := 0.0 if u1 * u1 >= 1.0 else pow(1.0 - u1 * u1, e_up if up else e_lo)
+		var dx := l.x
+		var dz := l.z - cz
+		var tp := sqrt(dx * dx + dz * dz)
+		if f <= 0.0 or tp < 1e-5:
+			continue
+		var ux := dx / tp
+		var uz := dz / tp
+		var axx := maxf(rx * f, 1e-4)
+		var axz := maxf((rzf if uz > 0.0 else rzb) * f, 1e-4)
+		var qx := ux / axx
+		var qz := uz / axz
+		var tb := 1.0 / sqrt(maxf(qx * qx + qz * qz, 1e-8))
+		var h := clampf(0.5 + 0.5 * (tp - tb) / W, 0.0, 1.0)
+		var nt := lerpf(tb, tp, h) + W * h * (1.0 - h)
+		var hx := 1.0
+		if absf(dx) > 0.09:
+			hx = _profile_at(y).x
+		var m := smoothstep(lm_a, lm_b, y) * (1.0 - smoothstep(0.16, 0.23, y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(dx))) * skin_on
+		if m <= 0.0:
+			continue
+		var sag := 0.3 * rd * smoothstep(cy, cy - 0.08, y)
+		var o := Vector3(ux, -sag, uz) * ((nt - tp) * m) + jig * (clampf((nt - tp) / 0.06, 0.0, 1.0) * m)
+		out[i] = pts[i] + bas * o
+	return out
+
+
 ## 世界坐标版（GutRoute 蒙皮后调用：内窥镜路径 / 气球 / 路线标签跟着位移后的肠管）。
 func belly_gut_offset_world(p_world: Vector3) -> Vector3:
 	if not gut_deform_active():

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.97 = vc140）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.98 = vc141）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -645,6 +645,14 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 膨腹跟随：`_belly_shift(p, depth)` = p + OrganRig.`belly_skin_offset_ab`（`belly_active()` 为假时原样返回），只用在 `_update_guts` 的创缘 / 锚点 / 皮肤采样上（所有体外肠袢共用；未膨胀时行为不变）。手术钳拾取 / `_wound_center_world` 仍是未膨胀坐标（膨腹时手术钳与肠袢可能差几厘米，未处理）。
 - 已知限制：挤出只出小肠（大肠 / 子宫不挤出）；与手术钳扯肠共用小肠 3 处上限；手术「环切未剥皮瓣」不算破口；新开肠袢的 along 由创口下方可见小肠决定，多处可能相近。
 - 测试：`v0543_belly_extrusion_check`（继承 v0411；纯逻辑 + 主角手术切口 / 弹孔 + 分身）。
+### 12.32 手术切割预览贴合膨胀腹壁（t202u，0.4.98）
+
+- 现象：膨腹后预览（虚线 / 手柄 / 切口涂鸦）卡进腹壁，落刀射线也打在里层原腹壁。根因：涂鸦着色器只加 strike/drag/dent/拉扯、没有 `belly_skin_offset`；虚线 / 手柄是不带任何形变的 StandardMaterial；射线用的 `_posed_world()` 是没含膨腹位移的蒙皮腹网。
+- 显示：`shaders/incision_surface.gdshaderinc::incision_surface_vertex(vtx, nrm, MODEL_MATRIX, lift)`——与 `skin_common` 顶点同一套（`belly_skin_offset(l, 躯干半宽, 0)` + 位移后切平面叉积法线），再沿新法线外浮 lift。`incision_trail.gdshader`（lift 1.6 mm）、`incision_preview.gdshader`（虚线 2 mm；手柄 lift = 0，因为八面体法线是面法线）都走它。躯干半宽来自 `prof_tex`（`SurgerySystem._ensure_profile_params()` 从 `OrganRig.section_profile_params()` 灌一次，bake 后重置）。新增 include 只给这两个着色器用，**不要 include 进 organ.gdshader**（v0480 语句预算）。
+- 材质登记：`_make_preview_shader_mat` 建 `_dash_mat` / `_handles_mat` 并 `register_deform_material`（`_bake_if_needed` 里和 `_trail_mat` 一起重新登记），belly_a/b/g/jig 由 OrganRig 同帧推送；每个手术系统绑定自己的 OrganRig，分身互不影响。着色器加载失败时退回原 StandardMaterial。
+- 拾取：`SurgerySystem._pick_world()`（`pick_displace_builds` 是调试计数）；凡是「屏幕射线打腹网」都必须用它而不是 `_posed_world()`（测试里有源码断言：除 `_punch_bullet_hole_world` 外不得再出现 `Geom.ray_hit_mesh(_outer, _posed_world()`）。**例外**：`_punch_bullet_hole_world` / `_closest_mesh_hit_world` 的 world_p 来自弹道（静止腹部椭球命中点，不含膨腹），必须继续对未位移腹网求交，否则 t201u 肠挤出出口会偏离弹孔（v0543_belly_extrusion_check 会挂）。`_approx_world_bind_vis` = `_approx_world_bind` + 膨腹位移，用于手柄拾取 / 切割动画刀尖；`_approx_world_bind` 本身保持原样（皮瓣 / 拉扯几何仍用它）。CPU 位移批量版 `OrganRig.belly_skin_displace_world` 必须与 `belly_skin_offset_ab` / 着色器 `belly_skin_offset` 同步改（v0543 有批量 = 逐点断言）。
+- 限制：CPU 位移只含膨腹（含 jiggle），不含 strike / drag / fist / navel 等皮肤其它形变（这些只在着色器里作用于预览，拾取面不含）。预览 lift 在极陡的侧腹壁处沿位移后法线，若再叠加拖拽形变仍可能略陷，真机未验证。
+- 测试：`v0544_surgery_preview_belly_check`（继承 v0401_check 取床 / 手术入口）。着色器编译用 `xvfb-run -a godot --path . --rendering-driver opengl3` 加载材质即可看到 SHADER ERROR（已用故意写错的着色器验证过能报错）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

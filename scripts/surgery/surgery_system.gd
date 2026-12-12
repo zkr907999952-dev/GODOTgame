@@ -1538,7 +1538,7 @@ func _flush_pending_drag() -> void:
 
 
 func _do_drag_stroke(origin: Vector3, dir: Vector3) -> void:
-	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	var bind_p: Vector3
 	if hit != null:
 		bind_p = (hit as Dictionary)["bind"]
@@ -1736,7 +1736,7 @@ func try_peel_at(origin: Vector3, dir: Vector3) -> bool:
 		return false
 	# 点到腹部即可剥离（测试与游玩都不必精确点中皮瓣中心）。
 	_refresh_posed()
-	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	if hit == null:
 		# 仍然允许在拿取工具下直接剥离（闭环已确认）。
 		return peel_flap()
@@ -1859,7 +1859,7 @@ func _ray_hits_free_flap(origin: Vector3, dir: Vector3) -> bool:
 	if comp.is_empty():
 		return false
 	_refresh_posed()
-	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	return hit != null and comp.has(int((hit as Dictionary)["tri"]))
 
 
@@ -2504,10 +2504,44 @@ func _gut_pick_dist() -> float:
 
 
 ## 精确命中腹网；触屏时允许射线与网格最近点有几厘米容差。
+## t202u：射线拾取用的「可见体表」世界点 = 蒙皮后的腹网 + 与皮肤着色器同一公式的膨腹位移（OrganRig.belly_skin_displace_world，含 jiggle）。
+## 未膨腹（0 ml）时原样返回 _posed_world()，零额外开销；缓存按 姿态采样 / 膨腹比例 / jiggle / 腹部帧 判脏。
+var _pick_cache: PackedVector3Array = PackedVector3Array()
+var _pick_sig: Array = []
+var pick_displace_builds: int = 0
+
+
+func _belly_pick_on() -> bool:
+	return _organs != null and is_instance_valid(_organs) and _organs.has_method("belly_skin_displace_world") and bool(_organs.call("belly_active"))
+
+
+func _pick_world() -> PackedVector3Array:
+	var posed := _posed_world()
+	if posed.is_empty() or not _belly_pick_on():
+		return posed
+	var n := posed.size()
+	var fr: Transform3D = _organs.call("abdomen_frame") if _organs.has_method("abdomen_frame") else Transform3D.IDENTITY
+	var sig: Array = [n, posed[0], posed[n / 2], posed[n - 1], posed[n / 4], _organs.get("belly_ratio"), _organs.get("belly_jig"), fr.origin, fr.basis.z]
+	if sig == _pick_sig and _pick_cache.size() == n:
+		return _pick_cache
+	_pick_cache = _organs.call("belly_skin_displace_world", posed)
+	_pick_sig = sig
+	pick_displace_builds += 1
+	return _pick_cache
+
+
+## 绑定点 → 世界点（与 _approx_world_bind 同源）再加膨腹位移，得到屏幕上看到的体表位置（手柄拾取 / 切割动画刀尖用）。
+func _approx_world_bind_vis(bind_p: Vector3) -> Vector3:
+	var w := _approx_world_bind(bind_p)
+	if _belly_pick_on():
+		w += _organs.call("belly_skin_offset_world", w) as Vector3
+	return w
+
+
 func _mesh_hit(origin: Vector3, dir: Vector3) -> Variant:
 	if _outer == null:
 		return null
-	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	if hit != null or not touch_pick:
 		return hit
 	return _nearest_mesh_on_ray(origin, dir, _touch_slop())
@@ -2517,7 +2551,7 @@ func _nearest_mesh_on_ray(origin: Vector3, dir: Vector3, slop: float) -> Variant
 	if _outer == null or slop <= 1e-6:
 		return null
 	var d := dir.normalized()
-	var posed := _posed_world()
+	var posed := _pick_world()
 	var best_i := -1
 	var best_perp := slop
 	var best_t := 1e9
@@ -2975,6 +3009,10 @@ func _bake_if_needed() -> bool:
 		_parent_trail(_preview)
 	if _trail_mat:
 		_register_deform_mat(_trail_mat)
+	_register_deform_mat(_dash_mat)
+	_register_deform_mat(_handles_mat)
+	_profile_params_ok = false
+	_ensure_profile_params()
 	_baked = true
 	_posed_dirty = true
 	_update_cavity_visibility()
@@ -3502,6 +3540,7 @@ func _update_preview() -> void:
 func _update_trail() -> void:
 	if _preview == null:
 		return
+	_ensure_profile_params()
 	if _trail_bind.size() < 2 or _skel == null:
 		_preview.visible = false
 		return
@@ -3638,7 +3677,7 @@ func _nearest_outer(bind_p: Vector3) -> int:
 
 
 func _approx_world_and_normal(bind_p: Vector3) -> Array:
-	var w := _approx_world_bind(bind_p)
+	var w := _approx_world_bind_vis(bind_p)
 	var nrm := Vector3(0, 0, 1)
 	if _outer == null:
 		return [w, nrm]
@@ -4546,7 +4585,7 @@ func _begin_flap_grab(origin: Vector3, dir: Vector3) -> bool:
 
 func _begin_skin_grab(origin: Vector3, dir: Vector3) -> bool:
 	_refresh_posed()
-	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	var world_p: Vector3
 	var bind_p: Vector3
 	# 0.4.03：优先按射线最近的唇缘顶点选侧（点到截面 / 腹腔而没点中外皮时，原来一律退回左唇，另一侧选不中）。
@@ -5756,7 +5795,7 @@ func _ray_cavity_hit(origin: Vector3, dir: Vector3) -> Variant:
 		near = minf(near, q.distance_to(hit))
 	if near > (0.09 if touch_pick else 0.06):
 		return null
-	var sh: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, dir)
+	var sh: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	if sh != null:
 		var sp: Vector3 = (sh as Dictionary)["point"]
 		if sp.distance_to(origin) < t - 0.004:
@@ -9181,6 +9220,8 @@ func _punch_bullet_hole_world(world_p: Vector3, world_dir: Vector3, radius: floa
 		return false
 	_posed_dirty = true
 	var origin: Vector3 = world_p - world_dir * 0.25
+	# t202u：弹孔 / 捅穿的 world_p 来自弹道（静止腹部椭球命中点，不含膨腹，见 t200u 限制），这里仍对**未位移**的腹网求交；
+	# 膨腹后孔环靠着色器 / _belly_shift 的 belly_skin_offset 跟着体表走。不要改成 _pick_world()（t201u 肠挤出出口会偏）。
 	var hit: Variant = Geom.ray_hit_mesh(_outer, _posed_world(), origin, world_dir)
 	if hit == null:
 		# 从另一侧再试（出口）。
@@ -9477,7 +9518,7 @@ func _pick_preview_handle(origin: Vector3, dir: Vector3, bind_hint: Vector3) -> 
 	var best_s := _handle_pick_r2()
 	for h in names:
 		var hb: Vector3 = _handle_bind(h)
-		var hw: Vector3 = _approx_world_bind(hb)
+		var hw: Vector3 = _approx_world_bind_vis(hb)
 		# 射线到点的距离。
 		var d := dir.normalized()
 		var w := origin - hw
@@ -9499,7 +9540,7 @@ func _pick_preview_handle(origin: Vector3, dir: Vector3, bind_hint: Vector3) -> 
 
 
 func debug_handle_world(h: String) -> Vector3:
-	return _approx_world_bind(_handle_bind(h))
+	return _approx_world_bind_vis(_handle_bind(h))
 
 
 func debug_pick_handle_ray(origin: Vector3, dir: Vector3) -> String:
@@ -9525,7 +9566,7 @@ func _ray_to_preview_plane(origin: Vector3, dir: Vector3) -> Vector3:
 	# 0.3.8：拖动中姿态已锁定（_posed_frozen），不要每个事件都重新蒙皮整张腹网。
 	if not pose_locked:
 		_posed_dirty = true
-	var posed := _posed_world()
+	var posed := _pick_world()
 	var best := 0
 	var best_s := 1e9
 	for i in posed.size():
@@ -9564,6 +9605,7 @@ func _apply_preview_drag(bind_p: Vector3) -> void:
 func _update_cut_preview() -> void:
 	if _dash == null:
 		_make_dash()
+	_ensure_profile_params()
 	var path := _preview_path_bind()
 	path_points = path
 	if path.size() < 2:
@@ -9598,6 +9640,42 @@ func _handles_key() -> String:
 	return "%s|%s|%s|%s|%s|%s|%s" % [cut_mode, _preview_a, _preview_b, _preview_center, _preview_rx, _preview_ry, has_cut_preview()]
 
 
+## t202u：预览虚线 / 手柄用 incision_preview.gdshader（顶点与皮肤同一套含球形膨腹的贴皮变形），并登记到本目标的 OrganRig 取 belly_* uniform。
+var _dash_mat: ShaderMaterial = null
+var _handles_mat: ShaderMaterial = null
+var _profile_params_ok: bool = false
+var belly_preview_syncs: int = 0
+
+
+func _make_preview_shader_mat(col: Color, lift: float, prio: int) -> ShaderMaterial:
+	var sh: Shader = load("res://shaders/incision_preview.gdshader")
+	if sh == null:
+		return null
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.render_priority = prio
+	m.set_shader_parameter("albedo_color", col)
+	m.set_shader_parameter("surface_lift", lift)
+	_register_deform_mat(m)
+	return m
+
+
+## 躯干截面轮廓纹理（与皮肤 / 断面同一份）：贴皮着色器用它算每个高度的躯干半宽，膨腹不推手臂。organ 就绪后才有，成功一次即可。
+func _ensure_profile_params() -> void:
+	if _profile_params_ok or _organs == null or not _organs.has_method("section_profile_params"):
+		return
+	var pr: Dictionary = _organs.call("section_profile_params")
+	if pr.is_empty():
+		return
+	for m in [_trail_mat, _dash_mat, _handles_mat]:
+		if m == null:
+			continue
+		for k in pr:
+			if pr[k] != null:
+				(m as ShaderMaterial).set_shader_parameter(k, pr[k])
+	_profile_params_ok = true
+
+
 func _make_dash() -> void:
 	if _dash:
 		return
@@ -9605,13 +9683,18 @@ func _make_dash() -> void:
 	_dash.name = "IncisionPreviewDash"
 	_dash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_dash.sorting_offset = 0.025
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.95, 0.15, 0.12, 0.92)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.no_depth_test = false
-	mat.render_priority = 2
+	var mat: Material = _make_preview_shader_mat(Color(0.95, 0.15, 0.12, 0.92), 0.0020, 2)
+	if mat == null:
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.albedo_color = Color(0.95, 0.15, 0.12, 0.92)
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sm.no_depth_test = false
+		sm.render_priority = 2
+		mat = sm
+	else:
+		_dash_mat = mat as ShaderMaterial
 	_dash.material_override = mat
 	_parent_trail(_dash)
 	_dash.visible = false
@@ -9619,12 +9702,17 @@ func _make_dash() -> void:
 	_handles.name = "IncisionPreviewHandles"
 	_handles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_handles.sorting_offset = 0.03
-	var hm := StandardMaterial3D.new()
-	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	hm.albedo_color = Color(1.0, 0.92, 0.2, 0.95)
-	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	hm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	hm.render_priority = 3
+	var hm: Material = _make_preview_shader_mat(Color(1.0, 0.92, 0.2, 0.95), 0.0, 3)
+	if hm == null:
+		var hs := StandardMaterial3D.new()
+		hs.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		hs.albedo_color = Color(1.0, 0.92, 0.2, 0.95)
+		hs.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		hs.cull_mode = BaseMaterial3D.CULL_DISABLED
+		hs.render_priority = 3
+		hm = hs
+	else:
+		_handles_mat = hm as ShaderMaterial
 	_handles.material_override = hm
 	_parent_trail(_handles)
 	_handles.visible = false
