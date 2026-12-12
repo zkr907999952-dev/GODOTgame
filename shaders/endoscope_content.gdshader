@@ -1,52 +1,194 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_opaque, blend_mix, shadows_disabled;
+render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, blend_premul_alpha, shadows_disabled;
 
-// 内窥镜管腔内气/液（独立网格）。局部坐标：圆管半径在 xz，沿 -Z 深入；
-// 运行时把网格的局部 -Y 对齐世界重力，液体沉在 -Y，气体在上方。
-uniform float liquid_frac : hint_range(0.0, 1.0) = 0.0;
-uniform float gas_frac : hint_range(0.0, 1.0) = 0.0;
-uniform float tube_radius = 0.0075;
-uniform vec3 liquid_color : source_color = vec3(0.42, 0.26, 0.10);
-uniform vec3 gas_color : source_color = vec3(0.88, 0.95, 1.0);
+// 内窥镜肠内内容物（0.4.84 重做）：探头摄像机前的全屏四边形，读场景深度还原肠壁世界坐标，
+// 在「世界水平」液面（world Y = liquid_level）处解析求交：
+//   液体 = 沿视线的水下吸收（清液/淡黄）+ 液面反光/涟漪/弯月面亮线 + 水线泡沫；
+//   气体 = 世界空间缓慢上升的细小气泡 + 薄雾 + 充气压力下肠壁的掠射光感。
+// 无网格重建、无灯光；仅在探头 SubViewport 里被探头摄像机渲染（专用层）。
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
+uniform float liquid_level = 0.0;        // 世界 Y（m）
+uniform float liquid_amt : hint_range(0.0, 1.0) = 0.0;
+uniform float gas_amt : hint_range(0.0, 1.0) = 0.0;
+uniform float pressure : hint_range(0.0, 1.0) = 0.0;
 uniform float time_phase = 0.0;
+uniform vec3 liquid_color : source_color = vec3(0.78, 0.74, 0.38);
+uniform vec3 gas_color : source_color = vec3(0.86, 0.93, 1.0);
 
-varying vec3 v_local;
+float hash13(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return fract((p.x + p.y) * p.z);
+}
+
+// 世界空间气泡层：q 上升，返回 x=环边亮度 y=高光
+vec2 bubbles(vec3 p, float cs, float dens, float t) {
+	vec3 q = p / cs;
+	q.y -= t * 0.45;
+	q.x += 0.18 * sin(t * 0.8 + q.y * 1.7);
+	vec3 id = floor(q);
+	vec3 f = fract(q);
+	float h0 = hash13(id);
+	if (h0 > dens) {
+		return vec2(0.0);
+	}
+	float h1 = hash13(id + 17.1);
+	float h2 = hash13(id + 53.7);
+	vec3 c = vec3(0.3 + 0.4 * h1, 0.3 + 0.4 * h2, 0.3 + 0.4 * fract(h1 * 7.3 + h2));
+	float r = 0.12 + 0.2 * h2;
+	vec3 dv = f - c;
+	float d = length(dv);
+	float rim = smoothstep(r * 0.5, r, d) * (1.0 - smoothstep(r * 0.95, r * 1.12, d));
+	float hl = (1.0 - smoothstep(0.0, r * 0.35, length(dv.xy - vec2(-0.35, 0.4) * r))) * step(d, r);
+	return vec2(rim, hl);
+}
 
 void vertex() {
-	v_local = VERTEX;
+	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
 void fragment() {
-	float lf = clamp(liquid_frac, 0.0, 1.0);
-	float gf = clamp(gas_frac, 0.0, 1.0);
-	if (lf < 0.02 && gf < 0.02) {
-		discard;
+	float la = clamp(liquid_amt, 0.0, 1.0);
+	float ga = clamp(gas_amt, 0.0, 1.0);
+	float dz = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, dz);
+	vec4 vp = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
+	vp.xyz /= vp.w;
+	vec3 C = INV_VIEW_MATRIX[3].xyz;
+	vec3 P = (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).xyz;
+	vec3 vray = normalize(vp.xyz);
+	if (dz < 1e-6) {
+		// 无几何（管腔深处）：取一个有限远的点，保证雾/水仍有长度
+		vec4 vf = vec4(vray * 0.25, 1.0);
+		P = (INV_VIEW_MATRIX * vf).xyz;
 	}
-	float R = max(tube_radius, 1e-4);
-	float y = v_local.y;
-	// 液面高度：-R .. +R
-	float level = mix(-R, R, lf);
-	float wobble = 0.0009 * sin(time_phase * 2.7 + v_local.x * 55.0 + v_local.z * 40.0) * lf;
-	level += wobble;
-	bool in_liquid = lf > 0.02 && y <= level + 0.0006;
-	float fres = pow(1.0 - clamp(abs(dot(normalize(VIEW), normalize(NORMAL))), 0.0, 1.0), 2.2);
-	vec3 col;
-	float alpha;
-	if (in_liquid) {
-		// 液体：琥珀半透明 + 液面亮边，不挡死
-		float depth_k = clamp((level - y) / max(R * 2.0, 1e-4), 0.0, 1.0);
-		col = liquid_color * (0.65 + 0.35 * fres) * (0.85 + 0.2 * depth_k);
-		alpha = mix(0.22, 0.55, clamp(lf, 0.0, 1.0));
-		alpha += 0.28 * smoothstep(0.0022, 0.0, abs(y - level));
-		alpha = min(alpha, 0.62);
-	} else {
-		// 气体空腔：很淡的雾 + 稀疏小泡，保持能看清黏膜
-		float spark = step(0.985, fract(sin(dot(v_local.xz * 70.0 + time_phase * 1.3, vec2(12.9898, 78.233))) * 43758.5453));
-		col = gas_color * (0.7 + 0.3 * spark);
-		alpha = 0.04 + 0.10 * gf + 0.18 * spark * gf;
-		alpha = min(alpha, 0.28);
+	vec3 rd = P - C;
+	float D = max(length(rd), 1e-5);
+	vec3 d = rd / D;
+	float t = time_phase;
+
+	vec3 acc = vec3(0.0);   // 预乘颜色
+	float a = 0.0;          // 累计不透明度
+
+	// ---------- 液体 ----------
+	if (la > 0.005) {
+		float L = liquid_level;
+		float sdist = abs(d.y) > 1e-5 ? (L - C.y) / d.y : 1e9;
+		bool cam_in = C.y < L;
+		float t0 = 0.0;
+		float t1 = 0.0;
+		bool surf = false;
+		if (cam_in) {
+			t1 = D;
+			if (d.y > 0.0 && sdist < D) {
+				t1 = sdist;
+				surf = true;
+			}
+		} else if (d.y < 0.0 && sdist < D) {
+			t0 = sdist;
+			t1 = D;
+			surf = true;
+		}
+		float plen = min(max(t1 - t0, 0.0), 0.08);
+		// 水下吸收：越深越浓，封顶，避免糊死
+		float wa = (1.0 - exp(-plen * 55.0)) * 0.78;
+		vec3 wcol = liquid_color * mix(1.0, 0.55, wa);
+		acc += wcol * wa;
+		a += wa;
+		if (surf) {
+			vec3 S = C + d * sdist;
+			// 涟漪：几组方向不同的小波叠加，解析梯度作法线扰动
+			vec2 sp = S.xz;
+			float amp = 0.10 + 0.10 * ga;
+			float g1 = cos(sp.x * 420.0 + sp.y * 170.0 + t * 2.3);
+			float g2 = cos(sp.x * -230.0 + sp.y * 380.0 + t * 1.7);
+			float g3 = cos(sp.x * 610.0 + sp.y * -90.0 - t * 3.1);
+			vec3 n = normalize(vec3(-(g1 * 420.0 + g2 * -230.0 + g3 * 610.0) * 0.00028 * amp * 10.0,
+				1.0,
+				-(g1 * 170.0 + g2 * 380.0 + g3 * -90.0) * 0.00028 * amp * 10.0));
+			if (cam_in) {
+				n = -n;
+			}
+			float nd = abs(dot(n, d));
+			float fres = 0.04 + 0.96 * pow(1.0 - nd, 3.0);
+			float sa = clamp(0.16 + 0.6 * fres, 0.0, 0.8);
+			// 探头灯在镜头处：镜面热点 = n·(-d)，随距离衰减
+			float spec = pow(clamp(dot(n, -d), 0.0, 1.0), 55.0) / (1.0 + pow(sdist * 38.0, 2.0));
+			vec3 sky = vec3(0.62, 0.72, 0.80);
+			vec3 srgb = (sky * fres * 0.9 + liquid_color * 0.18 + vec3(1.0, 0.98, 0.92) * spec * 1.6);
+			if (cam_in) {
+				sa = clamp(0.25 + 0.55 * fres, 0.0, 0.85);
+				srgb = sky * (0.35 + 0.5 * fres);
+			}
+			// 弯月面：靠近肠壁交线处的亮边 + 水线泡沫
+			float sd = length(S - P);
+			float men = (1.0 - smoothstep(0.0, 0.0045, sd));
+			srgb += vec3(0.9, 0.9, 0.8) * men * 0.22;
+			vec2 fb = bubbles(S + vec3(0.0, 0.0, 0.0), 0.0016, 0.55, t * 0.2);
+			float foam = (fb.x * 0.8 + fb.y) * men * (0.35 + 0.65 * ga);
+			srgb += vec3(0.95) * foam;
+			sa = clamp(sa + foam * 0.5 + men * 0.12, 0.0, 0.9);
+			acc = srgb * sa * 0.9 + acc * (1.0 - sa);
+			a = sa + a * (1.0 - sa);
+		}
+		// 肠壁水线：贴壁的细亮弯月线 + 泡沫带
+		float wy = P.y - L;
+		if (dz >= 1e-6 && abs(wy) < 0.004) {
+			float line = (1.0 - smoothstep(0.0, 0.0007, abs(wy - 0.0002)));
+			vec2 wb = bubbles(P, 0.0014, 0.6, t * 0.15);
+			float band = smoothstep(-0.0012, 0.0004, wy) * (1.0 - smoothstep(0.0008, 0.0032, wy));
+			float wf = (wb.x * 0.7 + wb.y) * band * (0.3 + 0.7 * ga);
+			float wl = line * 0.5 + wf;
+			acc += vec3(0.95, 0.96, 0.9) * wl * 0.8;
+			a = clamp(a + wl * 0.25, 0.0, 1.0);
+		}
+		// 水中细气泡（与气量成正比，缓慢上升）
+		float bd = 0.05 + 0.5 * ga;
+		float bacc = 0.0;
+		float bhl = 0.0;
+		for (int i = 0; i < 4; i++) {
+			float tt = 0.006 + 0.0085 * float(i * i + i);
+			if (tt > t0 && tt < t1) {
+				vec2 b = bubbles(C + d * tt, 0.0042, bd, t);
+				bacc += b.x;
+				bhl += b.y;
+			}
+		}
+		acc += vec3(0.92, 0.97, 1.0) * (bacc * 0.55 + bhl * 0.9);
+		a = clamp(a + (bacc * 0.3 + bhl * 0.4), 0.0, 1.0);
 	}
-	ALBEDO = col;
-	ALPHA = alpha;
-	EMISSION = col * (in_liquid ? (0.12 + 0.35 * fres) : (0.05 + 0.2 * gf));
+
+	// ---------- 气体 ----------
+	if (ga > 0.005) {
+		// 液面以上的气腔里：空气中缓慢飘升的微小颗粒/泡
+		float bacc2 = 0.0;
+		for (int j = 0; j < 4; j++) {
+			float tt2 = 0.005 + 0.0075 * float(j * j + j);
+			if (tt2 < D) {
+				vec3 pp = C + d * tt2;
+				bool inw = la > 0.005 && pp.y < liquid_level;
+				if (!inw) {
+					vec2 b2 = bubbles(pp + vec3(3.7, 1.3, 9.1), 0.0035, 0.1 + 0.28 * ga, t * 0.8);
+					bacc2 += b2.x * 0.5 + b2.y;
+				}
+			}
+		}
+		acc += gas_color * bacc2 * 0.5;
+		a = clamp(a + bacc2 * 0.25, 0.0, 1.0);
+		// 薄雾：随气量，沿视线积累
+		float mist = (1.0 - exp(-min(D, 0.2) * 14.0)) * 0.16 * ga;
+		acc += gas_color * mist * 0.8;
+		a = a + (1.0 - a) * mist;
+		// 充气扩张光感：肠壁在高压下绷紧，掠射角出现冷白光泽
+		if (dz >= 1e-6) {
+			vec3 nw = normalize(cross(dFdx(P), dFdy(P)));
+			float gl = pow(1.0 - clamp(abs(dot(nw, d)), 0.0, 1.0), 2.2);
+			float sheen = gl * (0.10 + 0.34 * pressure) * ga;
+			acc += gas_color * sheen;
+			a = clamp(a + sheen * 0.3, 0.0, 1.0);
+		}
+	}
+
+	ALBEDO = acc;
+	ALPHA = clamp(a, 0.0, 1.0);
 }

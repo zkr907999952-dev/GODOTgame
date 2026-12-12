@@ -108,6 +108,7 @@ const DRAG_RAD_PER_PX := 0.006
 const VIEW_SIZE := Vector2i(320, 240)
 const TUBE_LAYER := 1 << 11      # 插入管 / 先端部：探头摄像机不渲染
 const ORGAN_LIGHT_LAYER := 1 << 19
+const PROBE_FX_LAYER := 1 << 20     # 探头专用特效层（内容物全屏层），主相机默认掩码不含
 const SECTION_BITS := (1 << 13) | (1 << 15) | (1 << 16)
 const NPTS := 256                # 与 endoscope_tube.gdshader 的 NPTS 一致
 const NPTS_PATH := 232           # 路径段（尖端 → 体外起点）点数，其余给体外悬垂段
@@ -194,6 +195,9 @@ var _ov_tip: Node3D
 var _tip: Node3D
 var _content_mi: MeshInstance3D
 var _content_mat: ShaderMaterial
+var _content_lf := 0.0      # 平滑后的液/气显示量
+var _content_gf := 0.0
+var _content_press := 0.0
 var _spot: SpotLight3D
 ## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
 ## 0.4.70 真机进内窥镜后脏器整体消失：唯一在「进入」那一刻才出现的渲染器级变化 = 场景里第一次出现 SpotLight3D，
@@ -425,6 +429,11 @@ func _shutdown() -> void:
 		return
 	var was_active := active
 	active = false
+	if _content_mi:
+		_content_mi.visible = false
+	_content_lf = 0.0
+	_content_gf = 0.0
+	_content_press = 0.0
 	held = false
 	extracting = false
 	fullscreen = false
@@ -1788,13 +1797,14 @@ func _ensure_rig() -> void:
 	_cam.fov = 100.0
 	_cam.near = 0.002
 	_cam.far = 3.0
-	_cam.cull_mask = 0xFFFFF & ~(TUBE_LAYER | SECTION_BITS)
+	_cam.cull_mask = (0xFFFFF & ~(TUBE_LAYER | SECTION_BITS)) | PROBE_FX_LAYER
 	# 腔内画面整体压暗一点（肠壁本身也受场景灯光照着，不靠这一点就会像开着灯），探头灯仍是主要的近处照明
 	var attrs := CameraAttributesPractical.new()
 	attrs.exposure_multiplier = PROBE_EXPOSURE
 	_cam.attributes = attrs
 	_viewport.add_child(_cam)
 	_cam.current = true
+	_cam.add_child(_content_mi)
 	# t147u / t148u：显示器不再挂在插入管上 → 载具菜单里的「内窥镜显示器」（scripts/props/endoscope_monitor.gd，无线）
 	_rig.visible = false
 
@@ -1816,114 +1826,82 @@ func _pressure_swell_k() -> float:
 
 
 func _build_content_overlay() -> void:
-	## 探头视野内气/液：管腔段网格（约 3 cm × 管腔半径），液体沉重力低处成液面，气体在上方空腔。
-	## 独立材质，不占 organ.gdshader 预算；半透明，不挡死视野。
+	## 0.4.84：内容物 = 探头摄像机前的全屏四边形（专用层，主相机看不到），shader 读深度还原肠壁，
+	## 在世界水平液面处解析求交（见 shaders/endoscope_content.gdshader）。网格只建一次，之后只改 uniform。
 	const ContentShader := preload("res://shaders/endoscope_content.gdshader")
+	var qm := QuadMesh.new()
+	qm.size = Vector2(2.0, 2.0)
 	_content_mi = MeshInstance3D.new()
 	_content_mi.name = "ContentOverlay"
 	_content_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_content_mi.mesh = _make_lumen_content_mesh(0.0075, 0.032, 16, 10)
+	_content_mi.mesh = qm
+	_content_mi.extra_cull_margin = 16384.0
+	_content_mi.ignore_occlusion_culling = true
 	_content_mat = ShaderMaterial.new()
 	_content_mat.shader = ContentShader
+	_content_mat.render_priority = 50
 	_content_mi.material_override = _content_mat
-	_content_mi.position = Vector3(0, 0, -0.018)
-	_tip.add_child(_content_mi)
-	_content_mi.layers = 1
+	_content_mi.layers = PROBE_FX_LAYER
 	_content_mi.visible = false
 
 
-func _make_lumen_content_mesh(radius: float, length: float, sides: int, rings: int) -> ArrayMesh:
-	## 朝 -Z 的空心薄管段（开口朝镜头），UV.y = 沿管 0..1，顶点色.a 留给 shader 用局部坐标。
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for ri in rings:
-		var z0 := -length * float(ri) / float(rings)
-		var z1 := -length * float(ri + 1) / float(rings)
-		var v0 := float(ri) / float(rings)
-		var v1 := float(ri + 1) / float(rings)
-		for si in sides:
-			var a0 := TAU * float(si) / float(sides)
-			var a1 := TAU * float(si + 1) / float(sides)
-			var x0 := cos(a0) * radius
-			var y0 := sin(a0) * radius
-			var x1 := cos(a1) * radius
-			var y1 := sin(a1) * radius
-			# 内壁朝内（法线向轴），镜头在 +Z 侧往 -Z 看
-			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
-			st.set_uv(Vector2(float(si) / float(sides), v0))
-			st.add_vertex(Vector3(x0, y0, z0))
-			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
-			st.set_uv(Vector2(float(si + 1) / float(sides), v0))
-			st.add_vertex(Vector3(x1, y1, z0))
-			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
-			st.set_uv(Vector2(float(si) / float(sides), v1))
-			st.add_vertex(Vector3(x0, y0, z1))
-			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
-			st.set_uv(Vector2(float(si + 1) / float(sides), v0))
-			st.add_vertex(Vector3(x1, y1, z0))
-			st.set_normal(Vector3(-cos(a1), -sin(a1), 0).normalized())
-			st.set_uv(Vector2(float(si + 1) / float(sides), v1))
-			st.add_vertex(Vector3(x1, y1, z1))
-			st.set_normal(Vector3(-cos(a0), -sin(a0), 0).normalized())
-			st.set_uv(Vector2(float(si) / float(sides), v1))
-			st.add_vertex(Vector3(x0, y0, z1))
-	# 近端半透明「液面圆盘」占位（shader 按重力裁）
-	var disc_z := -0.004
-	var center := Vector3(0, 0, disc_z)
-	for si2 in sides:
-		var a0 := TAU * float(si2) / float(sides)
-		var a1 := TAU * float(si2 + 1) / float(sides)
-		st.set_normal(Vector3(0, 0, 1))
-		st.set_uv(Vector2(0.5, 0.5))
-		st.add_vertex(center)
-		st.set_uv(Vector2(0.5 + 0.5 * cos(a0), 0.5 + 0.5 * sin(a0)))
-		st.add_vertex(Vector3(cos(a0) * radius, sin(a0) * radius, disc_z))
-		st.set_uv(Vector2(0.5 + 0.5 * cos(a1), 0.5 + 0.5 * sin(a1)))
-		st.add_vertex(Vector3(cos(a1) * radius, sin(a1) * radius, disc_z))
-	return st.commit()
+func _content_targets(sid: int) -> Dictionary:
+	## 当前探头所在肠段的显示目标：lf/gf = 液/气占容量比例，press 0..1，rad = 管腔估计半径（m）
+	var out := {"lf": 0.0, "gf": 0.0, "press": 0.0, "rad": 0.0075}
+	if sid < 0 or _organs == null or not _organs.has_method("gut_physics"):
+		return out
+	var gp = _organs.call("gut_physics")
+	var gs = _organs.call("gut_segments")
+	if gp == null or gs == null or not bool(gs.ok):
+		return out
+	var cap := float(gp.capacity_of(sid))
+	var gml := float(gs.get_value(sid, "gas_ml"))
+	var fml := float(gs.get_value(sid, "fluid_ml"))
+	var press := clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0)
+	out["press"] = press
+	out["rad"] = 0.0065 + 0.004 * press
+	if cap > 1e-3 and gml + fml > 1e-3:
+		var fill := clampf((gml + fml) / cap, 0.0, 1.0)
+		out["lf"] = fill * (fml / (gml + fml))
+		out["gf"] = fill * (gml / (gml + fml))
+		if fml > 0.05:
+			out["lf"] = maxf(float(out["lf"]), 0.06)   # 少量液体也要看得见
+	return out
 
 
-func _update_content_overlay() -> void:
+static func _level_height_frac(area_frac: float) -> float:
+	## 圆管截面：液体面积占比 → 液面高度占直径比（近似反函数，0..1）
+	var a := clampf(area_frac, 0.0, 1.0)
+	if a < 0.5:
+		return 0.5 * pow(2.0 * a, 0.67)
+	return 1.0 - 0.5 * pow(2.0 * (1.0 - a), 0.67)
+
+
+func _update_content_overlay(snap: bool = false) -> void:
 	if _content_mi == null or _content_mat == null:
 		return
-	var sid := tip_segment_id()
-	var lf := 0.0
-	var gf := 0.0
-	var rad := 0.0075
-	if sid >= 0 and _organs and _organs.has_method("gut_physics"):
-		var gp = _organs.call("gut_physics")
-		var gs = _organs.call("gut_segments")
-		if gp and gs and bool(gs.ok):
-			var cap := float(gp.capacity_of(sid))
-			var gml := float(gs.get_value(sid, "gas_ml"))
-			var fml := float(gs.get_value(sid, "fluid_ml"))
-			var press := clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0)
-			rad = 0.0065 + 0.004 * press
-			if cap > 1e-3 and gml + fml > 1e-3:
-				var fill := clampf((gml + fml) / cap, 0.0, 1.0)
-				lf = fill * (fml / (gml + fml))
-				gf = fill * (gml / (gml + fml))
-				# 纯气体时液面为 0，气体充满可视空腔
-				if fml < 0.05:
-					lf = 0.0
-					gf = maxf(gf, fill)
-	_content_mat.set_shader_parameter("liquid_frac", lf)
-	_content_mat.set_shader_parameter("gas_frac", gf)
-	_content_mat.set_shader_parameter("tube_radius", rad)
-	_content_mat.set_shader_parameter("time_phase", float(Time.get_ticks_msec()) * 0.001)
-	var show := active and (lf > 0.02 or gf > 0.02)
+	var tg := _content_targets(tip_segment_id() if active else -1)
+	var k := 1.0 if snap else clampf(get_process_delta_time() * 4.0, 0.0, 1.0)
+	_content_lf = lerpf(_content_lf, float(tg["lf"]), k)
+	_content_gf = lerpf(_content_gf, float(tg["gf"]), k)
+	_content_press = lerpf(_content_press, float(tg["press"]), k)
+	if float(tg["lf"]) < 0.005 and _content_lf < 0.012:
+		_content_lf = 0.0
+	if float(tg["gf"]) < 0.005 and _content_gf < 0.012:
+		_content_gf = 0.0
+	var show := active and (_content_lf > 0.0 or _content_gf > 0.0)
 	_content_mi.visible = show
-	if show and _tip:
-		# 局部 -Y = 世界重力方向，液面在重力低处
-		var down_local := (_tip.global_transform.basis.inverse() * Vector3.DOWN).normalized()
-		var up_local := -down_local
-		var fwd := Vector3(0, 0, -1)
-		if absf(up_local.dot(fwd)) > 0.92:
-			fwd = Vector3(1, 0, 0)
-		var b := Basis.looking_at(fwd, up_local).orthonormalized()
-		# 半径随压力略放大（只改 transform 缩放，不重建网格）
-		var sc := rad / 0.0075
-		_content_mi.transform = Transform3D(b * Basis.from_scale(Vector3(sc, sc, 1.0)), Vector3(0, 0, -0.018))
+	if not show:
+		return
+	# 液面 = 世界水平面：镜头所在高度 ± 管腔半径，随液量平滑升高；与视角朝向无关
+	var rad := float(tg["rad"])
+	var cy := _cam.global_position.y if _cam != null else _tip.global_position.y
+	var level := cy - rad + 2.0 * rad * _level_height_frac(_content_lf)
+	_content_mat.set_shader_parameter("liquid_level", level)
+	_content_mat.set_shader_parameter("liquid_amt", _content_lf)
+	_content_mat.set_shader_parameter("gas_amt", _content_gf)
+	_content_mat.set_shader_parameter("pressure", _content_press)
+	_content_mat.set_shader_parameter("time_phase", fmod(float(Time.get_ticks_msec()) * 0.001, 600.0))
 
 
 func _build_probe_light() -> void:

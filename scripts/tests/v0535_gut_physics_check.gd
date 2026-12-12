@@ -271,6 +271,7 @@ func _check_endoscope_inject(org: Node, gs, gp) -> void:
 	em.call("set_tool_trigger", false)
 	var f1 := float(gs.get_value(sid, "fluid_ml"))
 	_ok(f1 > f0 + 1.0, "enema injects fluid into tip segment (%.1f → %.1f)" % [f0, f1])
+	await _check_content_display(em, gs, gp, sid)
 	# 预留无效果
 	var g2 := float(gs.get_value(sid, "gas_ml"))
 	var f2 := float(gs.get_value(sid, "fluid_ml"))
@@ -296,7 +297,7 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 	var calls := 0
 	var idx := 0
 	while true:
-		var p := src.find("_update_content_overlay()", idx)
+		var p := src.find("_update_content_overlay(", idx)
 		if p < 0:
 			break
 		calls += 1
@@ -367,8 +368,9 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 			var bones = arr[Mesh.ARRAY_BONES]
 			_ok(bones != null and bones.size() > 0, "HP overlay vertices carry bone weights")
 	# 5) 内容物网格是管腔段而非小胶囊
-	_ok(src.find("_make_lumen_content_mesh") >= 0, "lumen content mesh builder present")
-	_ok(src.find("CapsuleMesh") < 0 or src.find("_make_lumen_content_mesh") >= 0, "content overlay uses lumen tube mesh")
+	_ok(src.find("_make_lumen_content_mesh") < 0 and src.find("PROBE_FX_LAYER") >= 0, "old lumen-tube overlay replaced by probe-camera fullscreen layer")
+	var sh := FileAccess.get_file_as_string("res://shaders/endoscope_content.gdshader")
+	_ok(sh.find("hint_depth_texture") >= 0 and sh.find("liquid_level") >= 0 and sh.find("blend_premul_alpha") >= 0, "content shader: depth-based, world-level liquid surface")
 
 func _check_ui_tools() -> void:
 	var ui: Node = hud.get("endoscope_ui") if hud else null
@@ -384,3 +386,49 @@ func _check_ui_tools() -> void:
 	var gs = org.call("gut_segments")
 	var d: String = gs.describe(_si_id(gs))
 	_ok(d.find("气体") >= 0 and d.find("液体") >= 0 and d.find("压力") >= 0, "HUD describe shows gas/fluid/pressure")
+
+
+func _check_content_display(em: Node, gs, gp, sid: int) -> void:
+	## 内容物显示：随液量/气量驱动，液面为世界水平（与镜头朝向无关），无内容物时隐藏，网格不重建，无 SpotLight3D
+	var mi: MeshInstance3D = em.get("_content_mi")
+	var mat: ShaderMaterial = em.get("_content_mat")
+	var cam: Camera3D = em.call("probe_camera")
+	_ok(mi != null and mat != null and cam != null, "content overlay nodes exist")
+	if mi == null or mat == null or cam == null:
+		return
+	_ok(mi.get_parent() == cam, "content quad is child of probe camera")
+	_ok(mi.layers == EndoscopeModeScript.PROBE_FX_LAYER and (cam.cull_mask & mi.layers) != 0, "content quad on probe-only layer")
+	var mesh_id := mi.mesh.get_instance_id()
+	var spots := 0
+	for n in em.find_children("*", "SpotLight3D", true, false):
+		spots += 1
+	_ok(spots == 0 or not (cam.find_children("*", "SpotLight3D", true, false).size() > 0), "no SpotLight3D under probe camera")
+	# 当前段已有气+液
+	em.call("_update_content_overlay", true)
+	_ok(mi.visible, "content visible when segment has gas+fluid")
+	var lf1 := float(mat.get_shader_parameter("liquid_amt"))
+	var gf1 := float(mat.get_shader_parameter("gas_amt"))
+	_ok(lf1 > 0.0 and gf1 > 0.0, "liquid/gas amounts driven (lf=%.3f gf=%.3f)" % [lf1, gf1])
+	var lv1 := float(mat.get_shader_parameter("liquid_level"))
+	# 液面是世界水平面：旋转镜头不改变液面世界高度
+	var xf0 := cam.global_transform
+	cam.global_transform = Transform3D(xf0.basis * Basis(Vector3(1, 0, 0), 0.9) * Basis(Vector3(0, 0, 1), 0.7), xf0.origin)
+	em.call("_update_content_overlay", true)
+	_ok(absf(float(mat.get_shader_parameter("liquid_level")) - lv1) < 1e-5, "liquid level independent of camera rotation (world horizontal)")
+	cam.global_transform = xf0
+	# 更多液体 → 液面升高
+	gp.inject(sid, 0.0, 15.0, false)
+	em.call("_update_content_overlay", true)
+	var lv2 := float(mat.get_shader_parameter("liquid_level"))
+	_ok(lv2 >= lv1 and float(mat.get_shader_parameter("liquid_amt")) >= lf1, "more fluid raises the liquid level (%.5f → %.5f)" % [lv1, lv2])
+	# 只有气体：液体量为 0，气体可见
+	var cap := float(gp.capacity_of(sid))
+	gs.set_value(sid, "fluid_ml", 0.0)
+	gs.set_value(sid, "gas_ml", cap * 0.5)
+	em.call("_update_content_overlay", true)
+	_ok(float(mat.get_shader_parameter("liquid_amt")) == 0.0 and float(mat.get_shader_parameter("gas_amt")) > 0.2 and mi.visible, "gas only: no liquid, gas shown")
+	# 清空 → 彻底隐藏
+	gp.reset()
+	em.call("_update_content_overlay", true)
+	_ok(not mi.visible, "content hidden when segment empty")
+	_ok(mi.mesh.get_instance_id() == mesh_id, "content mesh not rebuilt")
