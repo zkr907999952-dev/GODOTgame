@@ -7478,6 +7478,7 @@ func step(delta: float) -> void:
 		_push_uniforms()
 		_update_fx()
 		_update_props()
+		_update_frame()
 		_step_belly(dt)
 		_tick_gut_route()
 		_sync_gut_balloons()
@@ -7497,6 +7498,7 @@ func step(delta: float) -> void:
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
 	_step_gut_physics(dt)
+	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
 	_step_belly(dt)
 	_sync_gut_balloons()
 	_step_drag(dt)
@@ -8741,6 +8743,8 @@ const BELLY_MAX_ML := 5000.0
 const BELLY_EASE := 3.5           # 显示比例追目标的速度（1/s）
 const BELLY_PROTRUDE := 0.25      # 前 0–45%：前半径增长率（m / k）
 const BELLY_PROTRUDE_ROUND := 0.145  # 后段圆球腹的前半径增长率（最大前凸 ≈ 18.5 cm）
+const BELLY_UP_R0 := 0.125         # t196u：上腹（脐上）半径起点（原 0.11）
+const BELLY_UPPER_BASE := 0.012    # t196u：上腹基础膨胀——球心整体上抬（m，k≥0.3 满额），胃区不再落后于中下腹
 const BELLY_GUT_FILL := 0.88      # 肠子前缘追上鼓起腹壁的比例（其余是被撑开的肠腔 / 液体空间）
 const BELLY_GUT_MARGIN := 0.025   # 肠子前缘离膨胀腹壁的余量（m）
 static var belly_test_ratio := 0.0
@@ -8828,11 +8832,12 @@ func belly_snap() -> void:
 func belly_params(k: float) -> Dictionary:
 	k = clampf(k, 0.0, 1.0)
 	var rd := smoothstep(0.45, 1.0, k)
-	var cy := lerpf(-0.03 - 0.012 * k, -0.03 + 0.02 * k, rd) + belly_bias_dy
+	var ku := sqrt(k)   # t196u：上腹半径先快后缓，小 / 中膨胀时上腹（胃区）就跟着鼓起
+	var cy := lerpf(-0.03 - 0.012 * k, -0.03 + 0.02 * k, rd) + belly_bias_dy + BELLY_UPPER_BASE * smoothstep(0.0, 0.3, k)
 	var zf := (_profile_at(cy) as Vector3).y
 	return {
 		"k": k, "cy": cy, "cz": zf - lerpf(0.06, 0.02, rd), "round": rd,
-		"ry_up": lerpf(lerpf(0.11, 0.245, k), lerpf(0.11, 0.215, k), rd), "ry_lo": lerpf(lerpf(0.09, 0.165, k), lerpf(0.09, 0.175, k), rd),
+		"ry_up": lerpf(lerpf(BELLY_UP_R0, 0.245, ku), lerpf(BELLY_UP_R0, 0.215, ku), rd), "ry_lo": lerpf(lerpf(0.09, 0.165, k), lerpf(0.09, 0.175, k), rd),
 		"rx": lerpf(0.10, 0.185, k) + 0.01 * rd, "rz_f": lerpf(0.06 + BELLY_PROTRUDE * k, 0.06 + BELLY_PROTRUDE_ROUND * k, rd), "rz_b": 0.055 + 0.04 * rd,
 		"skin_on": smoothstep(0.0, 0.03, k), "gut_on": smoothstep(0.0, 0.03, k),
 	}
@@ -8845,7 +8850,10 @@ func _push_belly_uniforms() -> void:
 	var a := Vector4(float(p["cz"]), float(p["cy"]), float(p["ry_up"]), float(p["ry_lo"]))
 	var b := Vector4(float(p["rx"]), float(p["rz_f"]), float(p["rz_b"]), float(p["skin_on"]) if on else 0.0)
 	var g := Vector4(BELLY_GUT_FILL * _belly_gut_share(), BELLY_GUT_MARGIN, float(p["round"]), float(p["gut_on"]) if on else 0.0)
-	var snap := [a, b, g, belly_jig.snapped(Vector3(1e-4, 1e-4, 1e-4)), _all_mats.size()]
+	var msig := 0
+	for mm in _all_mats:
+		msig += mm.get_instance_id()
+	var snap := [a, b, g, belly_jig, _all_mats.size(), msig]
 	if snap == _belly_last:
 		return
 	_belly_last = snap
@@ -8865,7 +8873,7 @@ func _belly_f(y: float) -> float:
 	var ry: float = float(p["ry_up"]) if y > float(p["cy"]) else float(p["ry_lo"])
 	var u := (y - float(p["cy"])) / maxf(ry, 1e-3)
 	var rd := float(p.get("round", 0.0))
-	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, lerpf(1.1, 0.62, rd) if y > float(p["cy"]) else lerpf(0.7, 0.5, rd))
+	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, lerpf(0.85, 0.56, rd) if y > float(p["cy"]) else lerpf(0.7, 0.5, rd))
 
 
 func _belly_low_mask(y: float, a0: float, b0: float) -> float:
@@ -8890,7 +8898,7 @@ func belly_gut_offset_ab(l: Vector3) -> Vector3:
 		return Vector3.ZERO
 	var pr := _profile_at(l.y)   # (半宽, 前 z, 后 z)
 	var z0 := pr.z + 0.035
-	var r := clampf((l.z - z0) / maxf(pr.y - z0, 0.02), 0.0, 1.0) * _belly_low_mask(l.y, -0.17, -0.11) * (1.0 - smoothstep(0.15, 0.21, l.y)) * float(p["gut_on"])
+	var r := clampf((l.z - z0) / maxf(pr.y - z0, 0.02), 0.0, 1.0) * _belly_low_mask(l.y, -0.17, -0.11) * (1.0 - smoothstep(0.16, 0.23, l.y)) * float(p["gut_on"])
 	var t := maxf(float(p["cz"]) + float(p["rz_f"]) * f - BELLY_GUT_MARGIN - pr.y + 0.02, 0.0) * BELLY_GUT_FILL * _belly_gut_share()
 	var sx := maxf((float(p["rx"]) * f - 0.03) / maxf(pr.x - 0.015, 0.03) - 1.0, 0.0)
 	return (Vector3(l.x * sx, 0.0, t) + belly_jig * f) * r
@@ -8916,7 +8924,7 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> V
 	const W := 0.022
 	var h := clampf(0.5 + 0.5 * (ts - tb) / W, 0.0, 1.0)
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
-	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.15, 0.21, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
+	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
 	var sag := 0.3 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
 	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
@@ -8971,66 +8979,62 @@ func _sync_belly_fx() -> void:
 		mat.set_shader_parameter("fx_off", off)
 
 
-## ======================= t190u（0.4.89）膨腹惯性颤动 =======================
-## 腹部坐标系原点（肚脐）的世界加速度 → 反向惯性力；二阶弹簧阻尼（比乳摇稳重：固有频率 ~2.4 Hz、阻尼比 ~0.35），
-## 位移上限 BELLY_JIG_MAX × k（平腹 0）。结果 belly_jig（ab 位移）按鼓起量叠加到皮肤 / 肠子，不动脊柱 / 胯部边缘。
-const BELLY_JIG_MAX := 0.016
-const BELLY_JIG_K := 230.0
-const BELLY_JIG_C := 10.5
-const BELLY_JIG_GAIN := 0.9
+## ======================= t190u / t195u（0.4.92）膨腹惯性颤动 =======================
+## 稳定管线对齐乳摇（见 belly_jiggle.gd）：腹壁质点弹簧阻尼（世界系，240Hz 固定子步，锚点帧内插值）+ 转身 / 转视角切向惯性，
+## 不再对肚脐位置做逐帧二阶差分。结果 belly_jig（ab 位移，上限约 1.6 cm × k，平腹 0）按鼓起量叠加到皮肤 / 肠子，
+## 且每帧只算一次、同一帧内一次写到所有共享腹部形变的材质（第一 / 第三人称、皮肤、手术壁、断面、肠管）。
+const BellyJiggleScript = preload("res://scripts/organs/belly_jiggle.gd")
 var belly_jig := Vector3.ZERO
-var belly_jig_vel := Vector3.ZERO
-var _jig_prev_o := Vector3.ZERO
-var _jig_prev_v := Vector3.ZERO
-var _jig_have := false
-var _jig_prev_k := 0.0
+var _bjig = BellyJiggleScript.new()
+var _jig_carrier_host: Node = null
+
+
+func _belly_carrier() -> Variant:
+	if _jig_carrier_host == null or not is_instance_valid(_jig_carrier_host):
+		_jig_carrier_host = null
+		var n: Node = get_parent()
+		for _i in 4:
+			if n == null:
+				break
+			if n.has_method("vehicle_carrier"):
+				_jig_carrier_host = n
+				break
+			n = n.get_parent()
+	if _jig_carrier_host == null:
+		return null
+	return _jig_carrier_host.call("vehicle_carrier")
 
 
 func _step_belly_jiggle(dt: float) -> void:
-	var o := _frame.origin
 	if dt <= 0.0 or belly_ratio <= 1e-4:
+		_bjig.reset()
 		belly_jig = Vector3.ZERO
-		belly_jig_vel = Vector3.ZERO
-		_jig_prev_o = o
-		_jig_prev_v = Vector3.ZERO
-		_jig_have = dt > 0.0
 		_jig_prev_k = belly_ratio
 		return
-	var v := Vector3.ZERO
-	var acc := Vector3.ZERO
-	if _jig_have:
-		v = (o - _jig_prev_o) / dt
-		acc = (v - _jig_prev_v) / dt
-		# 瞬移（传送 / 换场景）不算冲击
-		if acc.length() > 400.0:
-			acc = Vector3.ZERO
-	_jig_prev_o = o
-	_jig_prev_v = v
-	_jig_have = true
-	var a_ab := _frame.basis.inverse() * acc
-	# 膨胀度突变也给一点前后回弹
-	var dk := belly_ratio - _jig_prev_k
+	# 膨胀度变化给一点前后回弹（有界：总量 ≈ Δk × 0.15 m/s）
+	var dk := clampf(belly_ratio - _jig_prev_k, -0.05, 0.05)
 	_jig_prev_k = belly_ratio
-	var kick := Vector3(0.0, 0.0, dk / dt * 0.02) if absf(dk) > 1e-5 else Vector3.ZERO
-	var h := minf(dt, 1.0 / 30.0)
-	var steps := maxi(1, int(ceil(dt / h)))
-	h = dt / float(steps)
-	for _i in steps:
-		var f := -BELLY_JIG_K * belly_jig - BELLY_JIG_C * belly_jig_vel - a_ab * BELLY_JIG_GAIN + kick * BELLY_JIG_K
-		belly_jig_vel += f * h
-		belly_jig += belly_jig_vel * h
-	var lim := BELLY_JIG_MAX * belly_ratio
-	if belly_jig.length() > lim:
-		belly_jig = belly_jig.normalized() * lim
-		belly_jig_vel *= 0.5
-	if belly_jig.length() < 2e-5 and belly_jig_vel.length() < 1e-4:
-		belly_jig = Vector3.ZERO
-		belly_jig_vel = Vector3.ZERO
+	if absf(dk) > 1e-5:
+		_bjig.impulse(Vector3(0.0, 0.0, dk * 0.15))
+	belly_jig = _bjig.step(_frame, belly_ratio, dt, _belly_carrier())
+
+
+var _jig_prev_k := 0.0
+
+
+## 观察模式相机环绕角速度（player_controller 每帧推，和乳摇 push_view_spin 同源）。
+func push_view_spin(yaw_vel: float, pitch_vel: float) -> void:
+	_bjig.push_view_spin(yaw_vel, pitch_vel)
 
 
 ## 测试 / 外部冲击：直接给颤动速度（ab，m/s）。
 func belly_jiggle_impulse(v_ab: Vector3) -> void:
-	belly_jig_vel += v_ab
+	_bjig.impulse(v_ab)
+
+
+## 调试：膨腹颤动物理对象（belly_jiggle.gd）。
+func belly_jiggle_state() -> RefCounted:
+	return _bjig
 
 
 ## ======================= t189u（0.4.89）膨腹部位偏置 =======================

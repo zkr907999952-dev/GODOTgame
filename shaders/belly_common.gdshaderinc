@@ -16,7 +16,7 @@ float belly_f(float y) {
 	float u = (y - belly_a.y) / max(y > belly_a.y ? belly_a.z : belly_a.w, 1e-3);
 	// 上半 1.1 次方：在肋弓下缘切线连续地并回胸廓（无台阶）；下半 0.7：圆润垂到耻骨上方
 	// t186u–t188u：圆润度 r → 上下都趋近球面 sqrt(1-u²)（0.5 次方），侧面是饱满圆弧而不是前冲尖峰
-	return u * u >= 1.0 ? 0.0 : pow(1.0 - u * u, y > belly_a.y ? mix(1.1, 0.62, belly_g.z) : mix(0.7, 0.5, belly_g.z));
+	return u * u >= 1.0 ? 0.0 : pow(1.0 - u * u, y > belly_a.y ? mix(0.85, 0.56, belly_g.z) : mix(0.7, 0.5, belly_g.z));
 }
 
 // 下缘遮罩：圆润时下缘下移（-0.215 → -0.165），下腹向下圆润兜起，不在耻骨上方平切出折痕
@@ -28,7 +28,7 @@ float belly_low_mask(float y, float a0, float b0) {
 vec3 belly_gut_offset(vec3 l, vec3 pr) {
 	float f = belly_f(l.y);
 	float z0 = pr.z + 0.035;
-	float r = clamp((l.z - z0) / max(pr.y - z0, 0.02), 0.0, 1.0) * belly_low_mask(l.y, -0.17, -0.11) * (1.0 - smoothstep(0.15, 0.21, l.y)) * belly_g.w;
+	float r = clamp((l.z - z0) / max(pr.y - z0, 0.02), 0.0, 1.0) * belly_low_mask(l.y, -0.17, -0.11) * (1.0 - smoothstep(0.16, 0.23, l.y)) * belly_g.w;
 	float t = max(belly_a.x + belly_b.y * f - belly_g.y - pr.y + 0.02, 0.0) * belly_g.x;
 	float sx = max((belly_b.x * f - 0.03) / max(pr.x - 0.015, 0.03) - 1.0, 0.0);
 	return f > 0.0 ? (vec3(l.x * sx, 0.0, t) + belly_jig * f) * r : vec3(0.0);

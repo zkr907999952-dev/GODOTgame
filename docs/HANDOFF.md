@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.92 = vc135）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.93 = vc136）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -607,6 +607,15 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 
 - `endoscope_ui.gd`：`btn_suction` / `btn_balloon_plus` / `btn_balloon_minus` 直接挂在 HUD 根节点，可见性只由 `_refresh_tool_buttons()` 设置，而它只在 `show_tools`（模式中）被调用 → 退出后残留。现在 `_process` 在 `not active` 分支调用 `_hide_tool_extras()` 隐藏这三个按钮并复位 `suction` / `balloon_hold` / `tool_trigger`，同时 `_sync_chrome_hide(false)` 恢复模式中隐藏的 HUD 按键（原来因提前 return 不会执行）。
 - 测试：v0537 `_check_exit_ui_cleanup`。
+
+### 12.28 膨腹颤动对齐乳摇 + 上腹基础膨胀（t195u / t196u，0.4.93）
+
+- **颤动（取代 12.25 的旧实现，`belly_jig_vel` 已删）**：`scripts/organs/belly_jiggle.gd`（无 class_name，OrganRig 里 `_bjig` preload 实例；`belly_jiggle_state()` 调试用）。锚点 = 肚脐 + 躯干前向 × LEVER 0.16 m → 14 Hz 临界阻尼跟随器 `_as/_asv`（滤 60Hz 物理阶梯）→ 质点 p/v 弹簧阻尼（FREQ 2.2、DAMPING 0.32，力 −k(p−as)−c(v−asv)）；240Hz 子步、MAX_SUBSTEPS 24（超出清累计）、TELEPORT 0.6 m 复位、相对速度钳 3 m/s、NaN 复位。输出 = (p−as)·GAIN 0.55，椭球软限幅 LIM(0.013,0.016,0.014)·k，k≤1e-4 复位为 0。
+- **根因（t195u 重影）**：旧版对 `_frame.origin` 逐帧二阶差分当外力：物理 60Hz 阶梯 / 第一人称动作 / 帧时间抖动 → 加速度 0↔2V 交替并顶限幅（只有 >400 m/s² 才被清零），腹部逐帧在两个位置闪；颤动还在 `_update_frame()` 之前算（读上一帧躯干系）；推送签名对 belly_jig 取 1e-4 量化且只比较材质数量。
+- **转视角**：`OrganRig.push_view_spin(yaw, pitch)`，`player_controller._push_spin_to` 与乳摇同时推（观察模式 TP；第一人称推 0，身体转动靠锚点圆周运动）。偏移 = −(yaw_f·0.007 + yaw_v·0.0015)·0.8（x，上限 1.6 cm，tanh）、俯仰 y（1.2 cm）、z 随 |yaw_f|（0.8 cm）；跟随 7 /s。载具：沿父节点链找 `vehicle_carrier()`，在载具局部系积分。`_jig_prev_k` 的 Δk 给 ≤0.05×0.15 m/s 的前后冲量。
+- **同步**：`step()` 在 `_step_belly` 前调 `_update_frame()`；`_push_belly_uniforms` 快照 = [a, b, g, belly_jig(精确), 材质数, 材质实例 id 之和]，变了才对 `_all_mats` 全量写。
+- **上腹（t196u）**：`BELLY_UP_R0` 0.125（ry_up = lerp(R0→0.245/0.215, √k)）、`BELLY_UPPER_BASE` 0.012·smoothstep(0,0.3,k) 加到 cy、belly_f 上半指数 mix(0.85, 0.56, rd)（shader 与 CPU `_belly_f` 同步）、上缘遮罩 smoothstep(0.16, 0.23)（4 处：belly_common、organ_common_extra、CPU 两处）。
+- 测试：v0537 `_check_jiggle_physics`（阶梯输入新旧对照、大 dt / 瞬移 / 抖动、冲刺后归零无振荡、转视角 / 转身、k 缩放 / 平腹 0 / 分身独立、全材质 belly_jig 同步）与 `_check_upper_belly`（脐上 6 / 10 cm 占比、单峰平滑、胸廓不顶）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

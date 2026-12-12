@@ -1746,11 +1746,11 @@ var _spin_has_prev: bool = false
 func _push_view_spin(delta: float) -> void:
 	var sec := get_secondary()
 	var br: RefCounted = sec.get("breasts") if sec else null
-	if br == null:
+	if br == null and _organs == null:
 		return
 	if delta <= 0.0:
 		_spin_has_prev = false
-		br.call("push_view_spin", 0.0, 0.0)
+		_push_spin_to(br, 0.0, 0.0)
 		return
 	var cur := Vector2(_tp_yaw, _tp_elev)
 	if not _spin_has_prev:
@@ -1760,7 +1760,15 @@ func _push_view_spin(delta: float) -> void:
 	var yaw_v := wrapf(cur.x - _spin_prev.x, -PI, PI) * inv
 	var pitch_v := (cur.y - _spin_prev.y) * inv
 	_spin_prev = cur
-	br.call("push_view_spin", clampf(yaw_v, -14.0, 14.0), clampf(pitch_v, -10.0, 10.0))
+	_push_spin_to(br, clampf(yaw_v, -14.0, 14.0), clampf(pitch_v, -10.0, 10.0))
+
+
+## t195u：观察相机角速度同时推给乳摇和膨胀腹部（OrganRig.push_view_spin）。
+func _push_spin_to(br: RefCounted, yaw_v: float, pitch_v: float) -> void:
+	if br != null:
+		br.call("push_view_spin", yaw_v, pitch_v)
+	if _organs != null and _organs.has_method("push_view_spin"):
+		_organs.call("push_view_spin", yaw_v, pitch_v)
 
 
 func set_first_person(enabled: bool) -> void:

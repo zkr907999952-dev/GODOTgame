@@ -42,6 +42,10 @@ func _run() -> void:
 	await _check_endoscope(org)
 	await _check_cavity_leak(org, corg)
 	await _check_exit_ui_cleanup()
+
+
+	_check_jiggle_physics(org, corg)
+	_check_upper_belly(org)
 	_check_shaders()
 	OrganRigScript.belly_test_ratio = 0.0
 	print("v0537_belly_inflation_check: fails=", fails)
@@ -522,3 +526,253 @@ func _check_exit_ui_cleanup() -> void:
 	await _frames(4)
 	ui.set("force_hold_buttons", false)
 	hud.set("touch_ui", touch_prev)
+
+
+## ======================= t195u（0.4.92）膨腹颤动：对齐乳摇的稳定管线 =======================
+const BellyJiggleScript := preload("res://scripts/organs/belly_jiggle.gd")
+
+
+## 旧算法（逐帧二阶差分 + 单步弹簧）的对照实现，只在测试里量化「重影」根因。
+class OldJig:
+	var jig := Vector3.ZERO
+	var vel := Vector3.ZERO
+	var prev_o := Vector3.ZERO
+	var prev_v := Vector3.ZERO
+	var have := false
+
+	func step(frame: Transform3D, k: float, dt: float) -> Vector3:
+		var v := Vector3.ZERO
+		var acc := Vector3.ZERO
+		if have:
+			v = (frame.origin - prev_o) / dt
+			acc = (v - prev_v) / dt
+			if acc.length() > 400.0:
+				acc = Vector3.ZERO
+		prev_o = frame.origin
+		prev_v = v
+		have = true
+		var a_ab := frame.basis.inverse() * acc
+		var h := minf(dt, 1.0 / 30.0)
+		var steps := maxi(1, int(ceil(dt / h)))
+		h = dt / float(steps)
+		for _i in steps:
+			var f := -230.0 * jig - 10.5 * vel - a_ab * 0.9
+			vel += f * h
+			jig += vel * h
+		var lim := 0.016 * k
+		if jig.length() > lim:
+			jig = jig.normalized() * lim
+			vel *= 0.5
+		return jig
+
+
+## 第一人称式阶梯输入：物理 60Hz 位置阶梯，渲染 144Hz（物理插值缺失 / 步进时位置在两帧间 0 ↔ 2V 跳）。
+func _stair_origin(t: float, speed: float) -> Vector3:
+	var tick := floorf(t * 60.0) / 60.0
+	return Vector3(speed * tick, 1.0 + 0.004 * sin(tick * TAU * 1.8), 0.0)
+
+
+func _check_jiggle_physics(org: Node, corg: Node) -> void:
+	var dt := 1.0 / 144.0
+	var fr := Transform3D(Basis.IDENTITY, Vector3.ZERO)
+	# 1) 阶梯式位置输入（匀速走 + 步伐起伏）：新管线平滑，旧管线逐帧闪
+	var oj := OldJig.new()
+	var nj = BellyJiggleScript.new()
+	var old_prev := Vector3.ZERO
+	var new_prev := Vector3.ZERO
+	var old_step := 0.0
+	var new_step := 0.0
+	var new_peak := 0.0
+	var n_steps := 0
+	for i in 432:
+		var t := float(i) * dt
+		fr.origin = _stair_origin(t, 0.8)
+		var a := oj.step(fr, 1.0, dt)
+		var b: Vector3 = nj.step(fr, 1.0, dt)
+		if i > 144:
+			old_step = maxf(old_step, (a - old_prev).length())
+			new_step = maxf(new_step, (b - new_prev).length())
+			new_peak = maxf(new_peak, b.length())
+		old_prev = a
+		new_prev = b
+		n_steps += int(nj.last_steps)
+	print("v0537 jiggle stair-input: max frame-to-frame jump old %.2f mm → new %.2f mm (new peak %.2f mm, substeps/frame %.1f)" % [old_step * 1000.0, new_step * 1000.0, new_peak * 1000.0, float(n_steps) / 432.0])
+	_ok(old_step > 0.003, "对照：旧二阶差分在阶梯输入下逐帧跳 %.2f mm（重影根因）" % (old_step * 1000.0))
+	_ok(new_step < 0.0015 and new_step < old_step * 0.35, "新管线阶梯输入下帧间跳变 %.2f mm < 1.5 mm（零重影）" % (new_step * 1000.0))
+	_ok(new_peak <= 0.0161, "新管线幅度上限内 %.2f mm" % (new_peak * 1000.0))
+	# 2) 大 dt / 瞬移 / 帧时间抖动：有界、有限、不发散
+	var rj = BellyJiggleScript.new()
+	var bad := false
+	var peak := 0.0
+	var tt := 0.0
+	var seed_i := 7
+	for i in 600:
+		seed_i = (seed_i * 1103515245 + 12345) & 0x7fffffff
+		var dtr := lerpf(1.0 / 240.0, 0.2, pow(float(seed_i % 1000) / 999.0, 3.0))
+		tt += dtr
+		fr = Transform3D(Basis(Vector3.UP, tt * 2.0), Vector3(sin(tt * 5.0) * 3.0, 1.0 + sin(tt * 9.0) * 0.1, cos(tt * 4.0) * 3.0))
+		if i == 300:
+			fr.origin += Vector3(80.0, 0.0, -40.0)   # 瞬移
+		var d: Vector3 = rj.step(fr, 1.0, dtr)
+		if not (is_finite(d.x) and is_finite(d.y) and is_finite(d.z)) or d.length() > 0.0161:
+			bad = true
+		peak = maxf(peak, d.length())
+	_ok(not bad, "大 dt（≤0.2 s）/ 瞬移 / 抖动帧时间：输出有限且 ≤ 16 mm（peak %.2f mm）" % (peak * 1000.0))
+	var tj = BellyJiggleScript.new()
+	tj.step(Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)), 1.0, 1.0 / 60.0)
+	tj.step(Transform3D(Basis.IDENTITY, Vector3(500, 1, 0)), 1.0, 1.0 / 60.0)
+	_ok(tj.disp_ab.length() < 0.0005, "瞬移 500 m 不产生冲击（%.3f mm）" % (tj.disp_ab.length() * 1000.0))
+	# 3) 匀速直线后静止：衰减归零、无高频振荡
+	var sj = BellyJiggleScript.new()
+	var crossings := 0
+	var last_sign := 0
+	var rest_amp := 0.0
+	fr = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
+	for i in 144 * 6:
+		if i < 144:
+			fr.origin.x += 4.0 * dt   # 冲刺 1 s
+		var d2: Vector3 = sj.step(fr, 1.0, dt)
+		if i > 144 * 3:
+			var sg := 1 if d2.x > 1e-4 else (-1 if d2.x < -1e-4 else 0)
+			if sg != 0 and last_sign != 0 and sg != last_sign:
+				crossings += 1
+			if sg != 0:
+				last_sign = sg
+		if i > 144 * 5:
+			rest_amp = maxf(rest_amp, d2.length())
+	_ok(rest_amp < 0.0003 and crossings <= 2, "冲刺后静止 5 s：回弹衰减归零（%.3f mm，过零 %d）" % [rest_amp * 1000.0, crossings])
+	# 4) 转视角（观察模式相机环绕角速度）带动横向摇动，停转后平滑归零
+	var vj = BellyJiggleScript.new()
+	fr = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
+	var vpeak := Vector3.ZERO
+	var vnext := 0.0
+	for i in 144 * 5:
+		var spin := 4.0 if i < 72 else 0.0
+		vj.push_view_spin(spin, 0.0)
+		var d3: Vector3 = vj.step(fr, 1.0, dt)
+		if i < 144 * 2:
+			vpeak = vpeak.max(d3.abs())
+		if i > 144 * 4:
+			vnext = maxf(vnext, d3.length())
+	_ok(vpeak.x > 0.0015 and vpeak.x <= 0.0131, "转视角 4 rad/s → 腹部横向摇动 %.2f mm（≤ 13 mm，比乳摇克制）" % (vpeak.x * 1000.0))
+	_ok(vnext < 0.0003, "停止转视角后平滑归零（%.3f mm）" % (vnext * 1000.0))
+	# 5) 角色转身（第一 / 第三人称同一套躯干参考系）→ 切向惯性
+	var yj = BellyJiggleScript.new()
+	var ypeak := 0.0
+	var yend := 0.0
+	for i in 144 * 5:
+		var ang := 3.0 * minf(float(i) * dt, 0.5)
+		fr = Transform3D(Basis(Vector3.UP, ang), Vector3(0, 1, 0))
+		var d4: Vector3 = yj.step(fr, 1.0, dt)
+		if i < 144 * 2:
+			ypeak = maxf(ypeak, absf(d4.x))
+		if i > 144 * 4:
+			yend = maxf(yend, d4.length())
+	_ok(ypeak > 0.0015, "转身 3 rad/s → 切向惯性横向摇动 %.2f mm" % (ypeak * 1000.0))
+	_ok(yend < 0.0003, "转身停止后归零（%.3f mm）" % (yend * 1000.0))
+	# 6) 平腹 k=0 为 0；幅度随 k 缩放；两个实例互不干扰
+	var kj = BellyJiggleScript.new()
+	kj.impulse(Vector3(0, 0, 0.5))
+	var z: Vector3 = kj.step(fr, 0.0, dt)
+	_ok(z == Vector3.ZERO and kj.disp_ab == Vector3.ZERO, "平腹 k=0 摇动恒为 0")
+	var h1 = BellyJiggleScript.new()
+	var h2 = BellyJiggleScript.new()
+	h1.step(fr, 1.0, dt)
+	h2.step(fr, 0.4, dt)
+	h1.impulse(Vector3(0, 0, 0.6))
+	h2.impulse(Vector3(0, 0, 0.6))
+	var m1 := 0.0
+	var m2 := 0.0
+	for i in 144:
+		m1 = maxf(m1, (h1.step(fr, 1.0, dt) as Vector3).length())
+		m2 = maxf(m2, (h2.step(fr, 0.4, dt) as Vector3).length())
+	_ok(m2 < m1 * 0.6 and m2 <= 0.0161 * 0.4, "幅度随膨胀度缩放（k=1 %.2f mm / k=0.4 %.2f mm）" % [m1 * 1000.0, m2 * 1000.0])
+	# 7) OrganRig：分身独立；所有共享腹部形变的材质同帧拿到完全一致的 belly_jig
+	OrganRigScript.belly_test_ratio = 1.0
+	org.call("belly_snap")
+	corg.call("belly_snap")
+	await_frames_noop()
+	org.call("belly_jiggle_impulse", Vector3(0.0, 0.0, 0.6))
+	var peak_org := 0.0
+	var peak_clone := 0.0
+	var sync_bad := 0
+	var fp_frames := 0
+	for i in 40:
+		org.call("_step_belly", 1.0 / 60.0)
+		corg.call("_step_belly", 1.0 / 60.0)
+		peak_org = maxf(peak_org, (org.get("belly_jig") as Vector3).length())
+		peak_clone = maxf(peak_clone, (corg.get("belly_jig") as Vector3).length())
+		var jg: Vector3 = org.get("belly_jig")
+		for m in (org.get("_all_mats") as Array):
+			fp_frames += 1
+			if (m as ShaderMaterial).get_shader_parameter("belly_jig") != jg:
+				sync_bad += 1
+	_ok(peak_org > 0.003, "OrganRig 受冲击颤动 %.2f mm" % (peak_org * 1000.0))
+	_ok(peak_clone < peak_org * 0.5, "分身独立（A %.2f mm / B %.2f mm）" % [peak_org * 1000.0, peak_clone * 1000.0])
+	_ok(fp_frames > 0 and sync_bad == 0, "全部 %d 次材质写入 belly_jig 与 CPU 值逐帧一致（不一致 %d）" % [fp_frames, sync_bad])
+	# 新注册的材质（手术壁 / 断面 / 重建）下一帧也立刻拿到同一个值
+	var mats: Array = org.get("_all_mats")
+	if mats.size() > 0:
+		var nm := (mats[0] as ShaderMaterial).duplicate() as ShaderMaterial
+		nm.set_shader_parameter("belly_jig", Vector3.ZERO)
+		mats.append(nm)
+		org.call("_step_belly", 1.0 / 60.0)
+		_ok(nm.get_shader_parameter("belly_jig") == (org.get("belly_jig") as Vector3), "后注册的材质下一帧同步 belly_jig")
+		mats.erase(nm)
+	for i in 240:
+		org.call("_step_belly", 1.0 / 60.0)
+	_ok((org.get("belly_jig") as Vector3).length() < 0.0005, "颤动衰减回静止")
+	OrganRigScript.belly_test_ratio = 0.0
+	org.call("belly_snap")
+	corg.call("belly_snap")
+	org.call("belly_jiggle_impulse", Vector3(0, 0, 0.5))
+	org.call("_step_belly", 1.0 / 60.0)
+	_ok((org.get("belly_jig") as Vector3) == Vector3.ZERO, "OrganRig 平腹不颤")
+
+
+func await_frames_noop() -> void:
+	pass
+
+
+## t196u：上腹（胃区）基础膨胀——脐上各高度的前凸不再落后于中腹，且上缘与胸廓之间平滑过渡无凹陷 / 断层。
+func _protrusion(org: Node, y: float) -> float:
+	var d: Dictionary = org.call("belly_front_z", y)
+	return float(d["now"]) - float(d["rest"])
+
+
+func _check_upper_belly(org: Node) -> void:
+	for kk in [0.2, 0.35, 0.5, 0.75, 1.0]:
+		OrganRigScript.belly_test_ratio = kk
+		org.call("belly_snap")
+		var prof := []
+		var y := -0.12
+		while y <= 0.301:
+			prof.append(_protrusion(org, y))
+			y += 0.02
+		var pk := 0.0
+		var pi := 0
+		for i in prof.size():
+			if float(prof[i]) > pk:
+				pk = float(prof[i])
+				pi = i
+		# 上腹（脐上 6 / 10 cm）前凸占峰值的比例：胃区跟上膨胀
+		var r6: float = float(prof[9]) / maxf(pk, 1e-4)
+		var r10: float = float(prof[11]) / maxf(pk, 1e-4)
+		print("v0537 upper belly k=%.2f: peak %.0f mm @ y=%.2f, y=+6 cm %.0f%%, y=+10 cm %.0f%%" % [kk, pk * 1000.0, -0.12 + 0.02 * pi, r6 * 100.0, r10 * 100.0])
+		_ok(r6 >= (0.55 if kk < 0.3 else 0.7), "k=%.2f 脐上 6 cm 前凸 %.0f%% 峰值（上腹跟上）" % [kk, r6 * 100.0])
+		if kk >= 0.3:
+			_ok(r10 >= 0.38, "k=%.2f 脐上 10 cm 前凸 %.0f%% 峰值（胃区 / 胸下不落后）" % [kk, r10 * 100.0])
+		# 平滑：峰前不降、峰后不升（无凹陷 / 断层），二阶差分有界（法线无折角）
+		var mono := true
+		var kink := 0.0
+		for j in range(1, prof.size()):
+			var dj: float = float(prof[j]) - float(prof[j - 1])
+			if (j <= pi and dj < -0.0015) or (j > pi and dj > 0.0015):
+				mono = false
+			if j >= 2:
+				kink = maxf(kink, absf(float(prof[j]) - 2.0 * float(prof[j - 1]) + float(prof[j - 2])))
+		_ok(mono and kink < 0.06, "k=%.2f 前凸轮廓单峰平滑（无凹陷，最大二阶差分 %.0f mm）" % [kk, kink * 1000.0])
+		# 上缘与胸廓衔接：y ≥ 0.26 完全不动（不穿胸 / 乳房底）
+		_ok(float(prof[prof.size() - 1]) < 0.0005 and float(prof[prof.size() - 2]) < 0.003, "k=%.2f 胸廓上缘不被顶出（%.1f mm）" % [kk, float(prof[prof.size() - 2]) * 1000.0])
+	OrganRigScript.belly_test_ratio = 0.0
+	org.call("belly_snap")
