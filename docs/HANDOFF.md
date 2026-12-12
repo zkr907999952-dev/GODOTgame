@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.88 = vc131）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.89 = vc132）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -575,6 +575,14 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - **第二阶段接口**：子宫气球调 `set_belly_source("uterus", ml)`；子宫推肠用 `belly_g.z`（目前 0）。
 - **已知限制**：CPU 命中测试 / 手术切割 / x 光开孔 / 内窥镜体表鼓包仍用静止体表；手术壁、断面是近似深度；测试拉条全局不分身体；最大膨胀时肠管深度方向拉伸约 2.6 倍；抽出没有桌面按键；手机效果待真机确认。
 - 测试：v0537_belly_inflation_check（继承 v0535）。
+
+### 12.24 内窥镜气液比液面 + 肠腔撑开视觉（t191u，0.4.89）
+
+- **液面**：`EndoscopeMode.lumen_metrics(fml, gml, cap, press)`（static 纯函数，`_content_targets` 调它）返回 lf / gf / expand / rad / share / fold_flat / tension / level_frac。ex = press（占容比）；rad = `LUMEN_R0` 6.5 mm × (1 + `LUMEN_EXPAND` 0.6·ex)；lf = (fml/cap) ÷ (1+0.6ex)² × (1 − `LUMEN_GAS_DROP` 0.45·(1−share))，钳 [0.04（有液时）, 0.92]；液面世界高度 = 镜头高 − rad + 2rad·`_level_height_frac(lf)`（rad 用平滑后的 `_content_ex`）。`lumen_view_state()` 给测试 / 调试。
+- **几何**：`organ_vertex.gdshaderinc` uniform `scope_dil`（x/y 当前段 along 区间、z 过渡宽 = 3 cm × along/米、w 增益 `SCOPE_DIL_GAIN` 0.6），压力扩张 `gp.x·(1+sdw)`（仍钳 1.2）。`EndoscopeMode._push_scope_dilate(sid)` 只在段 / 开关变化时写四种肠材质；`_shutdown` 清零。CPU 的 `_pressure_swell_k` 未跟着放大（插入管净空只会更宽，v0478 通过）。
+- **黏膜**：`gut_mucosa(..., nrm, fl_k, ...)`，organ.gdshader 传 `smoothstep(0.04, 0.45, gq.r)`（`mu_x`）。注意 GLSL 关键字 `flat` 不能做变量名。黏膜 include 仍 71 条语句 / 5 个超越函数（上限 75 / 6），organ 展开 1238。
+- **画面**：`endoscope_content.gdshader` 新 uniform `expand / tension / lumen_rad`，ex > 0.01 时叠加：血管网 + 透红（近处、液面上更明显）、镜面热点 + 掠射光泽、远处变暗（`lumen_rad`×5→×28）、液面上气腔穹顶；overlay 在 ex > 0.02 时也显示。FOV = 100 + 5·smoothstep(0.1, 1, ex)。
+- 测试：v0539_endoscope_lumen_expansion_check（继承 v0535）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

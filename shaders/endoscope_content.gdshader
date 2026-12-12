@@ -5,6 +5,8 @@ render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, blen
 // 在「世界水平」液面（world Y = liquid_level）处解析求交：
 //   液体 = 沿视线的水下吸收（清液/淡黄）+ 液面反光/涟漪/弯月面亮线 + 水线泡沫；
 //   气体 = 世界空间缓慢上升的细小气泡 + 薄雾 + 充气压力下肠壁的掠射光感。
+// t191u 肠腔撑开：随 expand / tension 叠加 —— 黏膜被撑薄的湿润镜面热点 + 掠射绷紧光泽、透红与细血管网显露（近处肠壁）、
+//   远处管腔加深（纵深感）、液面以上的明亮气腔穹顶；气泡随扩张更活跃。全部在本全屏四边形里，不占 organ.gdshader 预算。
 // 无网格重建、无灯光；仅在探头 SubViewport 里被探头摄像机渲染（专用层）。
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float liquid_level = 0.0;        // 世界 Y（m）
@@ -12,6 +14,10 @@ uniform float liquid_amt : hint_range(0.0, 1.0) = 0.0;
 uniform float gas_amt : hint_range(0.0, 1.0) = 0.0;
 uniform float pressure : hint_range(0.0, 1.0) = 0.0;
 uniform float time_phase = 0.0;
+// t191u：管腔扩张度 0..1（=压力占容比）、黏膜绷紧度（expand^1.3）、有效管腔半径（m）
+uniform float expand : hint_range(0.0, 1.0) = 0.0;
+uniform float tension : hint_range(0.0, 1.0) = 0.0;
+uniform float lumen_rad = 0.0065;
 uniform vec3 liquid_color : source_color = vec3(0.78, 0.74, 0.38);
 uniform vec3 gas_color : source_color = vec3(0.86, 0.93, 1.0);
 
@@ -50,6 +56,8 @@ void vertex() {
 void fragment() {
 	float la = clamp(liquid_amt, 0.0, 1.0);
 	float ga = clamp(gas_amt, 0.0, 1.0);
+	float ex = clamp(expand, 0.0, 1.0);
+	float tk = clamp(tension, 0.0, 1.0);
 	float dz = textureLod(depth_tex, SCREEN_UV, 0.0).r;
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, dz);
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
@@ -143,7 +151,7 @@ void fragment() {
 			a = clamp(a + wl * 0.25, 0.0, 1.0);
 		}
 		// 水中细气泡（与气量成正比，缓慢上升）
-		float bd = 0.05 + 0.5 * ga;
+		float bd = 0.05 + 0.5 * ga + 0.2 * ex * ga;
 		float bacc = 0.0;
 		float bhl = 0.0;
 		for (int i = 0; i < 4; i++) {
@@ -168,7 +176,7 @@ void fragment() {
 				vec3 pp = C + d * tt2;
 				bool inw = la > 0.005 && pp.y < liquid_level;
 				if (!inw) {
-					vec2 b2 = bubbles(pp + vec3(3.7, 1.3, 9.1), 0.0035, 0.1 + 0.28 * ga, t * 0.8);
+					vec2 b2 = bubbles(pp + vec3(3.7, 1.3, 9.1), 0.0035, 0.1 + 0.28 * ga + 0.12 * ex, t * (0.8 + 0.6 * ex));
 					bacc2 += b2.x * 0.5 + b2.y;
 				}
 			}
@@ -186,6 +194,45 @@ void fragment() {
 			float sheen = gl * (0.10 + 0.34 * pressure) * ga;
 			acc += gas_color * sheen;
 			a = clamp(a + sheen * 0.3, 0.0, 1.0);
+		}
+	}
+
+	// ---------- t191u 肠腔撑开 ----------
+	if (ex > 0.01) {
+		bool under = la > 0.005 && C.y < liquid_level;
+		if (dz >= 1e-6) {
+			vec3 nw2 = normalize(cross(dFdx(P), dFdy(P)));
+			float ndv = clamp(abs(dot(nw2, d)), 0.0, 1.0);
+			float near = 1.0 - smoothstep(0.015, 0.09, D);
+			bool dry = !(la > 0.005 && P.y < liquid_level);
+			// 被撑薄的黏膜：透红 + 细血管网（世界空间，毫米级，三组扭曲正弦取最小 → 分叉细线）
+			vec3 q = P * 650.0;
+			float w1 = abs(sin(q.x * 1.65 + q.y * 0.45 + q.z * 0.85 + 1.3 * sin(q.y * 0.7 + q.z * 0.3)));
+			float w2 = abs(sin(q.y * 2.15 - q.x * 0.55 + q.z * 0.35 + 1.1 * sin(q.x * 0.9)));
+			float w3 = abs(sin(q.z * 1.9 + q.x * 0.7 - q.y * 0.4));
+			float veins = smoothstep(0.935, 0.995, 1.0 - min(w1, min(w2, w3)));
+			float vk = veins * near * tk * (dry ? 0.6 : 0.3) * (1.0 - a);
+			acc += vec3(0.40, 0.02, 0.05) * vk;
+			a += vk;
+			float flush = 0.12 * tk * near * (1.0 - a);
+			acc += vec3(0.86, 0.32, 0.30) * flush;
+			a += flush;
+			// 绷紧的湿润表面：探头灯在镜头处 → 正对处镜面热点（随距离衰减）+ 掠射冷白光泽
+			float hot = pow(ndv, 28.0) / (1.0 + pow(D * 26.0, 2.0));
+			float graz = pow(1.0 - ndv, 2.4);
+			float sh = (hot * 0.85 + graz * 0.22) * (0.25 + 0.75 * tk) * ex * (dry ? 1.0 : 0.4);
+			acc += vec3(1.0, 0.97, 0.94) * sh * 0.65;
+			a = clamp(a + sh * 0.18, 0.0, 1.0);
+		}
+		// 管腔纵深：远处更暗（像被吹胀的长管道），近处不受影响
+		float deep = smoothstep(lumen_rad * 5.0, lumen_rad * 28.0, D) * 0.38 * ex;
+		a = a + (1.0 - a) * deep;
+		acc *= 1.0 - deep * 0.5;
+		// 液面以上的明亮扩张气腔穹顶
+		if (!under) {
+			float dome = smoothstep(0.05, 0.85, d.y) * ex * (0.05 + 0.10 * ga);
+			acc += gas_color * dome;
+			a = clamp(a + dome * 0.3, 0.0, 1.0);
 		}
 	}
 

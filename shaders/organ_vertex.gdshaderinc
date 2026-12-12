@@ -144,6 +144,8 @@ float pulse(float along, vec3 clk, float amp) {
 uniform vec4 scope_tube = vec4(0.0);
 uniform vec4 scope_sph = vec4(0.0);
 uniform vec4 scope_sph_d = vec4(0.0);
+// t191u：探头所在肠段的压力扩张额外放大（endoscope_mode._push_scope_dilate）：x/y = 该段 along 区间，z = 两端过渡宽（along），w = 增益（0 = 关）。
+uniform vec4 scope_dil = vec4(0.0);
 // t124u 生殖道（宫体 / 宫腔 / 输卵管 / 卵巢，rigid 分支）：scope_line = 探头尖端后方的插入管折线（ab，w = 撑开半径，w ≤ 0 = 该点不用），
 // 按到折线的距离把壁推到半径外（宫颈管 / 输卵管被插入管撑开）；scope_wall = 该网格额外壁厚（子宫外膜 = 壁厚，内膜 / 输卵管 = 0）。
 // t132u：6 → 12 点（输卵管全程 / 宫腔里的插入管都撑开）；肠管也用（弯曲部那一段插入管，scope_wall = 0）。
@@ -329,8 +331,9 @@ vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 		v -= rad * k;
 	}
 	if (is_gut && gp.x > 0.0) {
-		// 压力扩张：沿径向（CUSTOM0.yzw）往外推，透视/体外可见
-		v += rad * clamp(gp.x, 0.0, 1.2);
+		// 压力扩张：沿径向（CUSTOM0.yzw）往外推，透视/体外可见；t191u：内窥镜所在段额外撑开（腔内看得出管腔变宽）
+		float sdw = scope_dil.w * smoothstep(scope_dil.x - scope_dil.z, scope_dil.x, c0.x) * (1.0 - smoothstep(scope_dil.y, scope_dil.y + scope_dil.z, c0.x));
+		v += rad * clamp(gp.x * (1.0 + sdw), 0.0, 1.2);
 	}
 	if (is_gut) {
 		eat = gut_eat_k(c0.x);

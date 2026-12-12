@@ -193,12 +193,14 @@ void fragment() {
 	// 0.4.84：肠壁损伤（贴图 b 通道 = 1-hp/100）直接驱动本体变红 → 暗红 → 紫红；a 通道 / 第 1 行 = 断裂缺口 / 穿孔孔洞（discard + 暗红创缘）。
 	float dmg_k = 0.0;
 	float hole = -1.0;
+	float mu_x = 0.0;
 	float jg = sin(v_l0.x * 520.0 + v_l0.y * 410.0) + sin(v_l0.z * 470.0 - v_l0.x * 330.0);
 	if (is_gut) {
 		vec4 gq = texture(gut_press_tex, vec2(clamp(v_alg, 0.0, 1.0), 0.25));
 		vec4 gh = texture(gut_press_tex, vec2(clamp(v_alg, 0.0, 1.0), 0.75));
 		float sd = dot(v_rad, gh.rgb * 2.0 - 1.0) / max(length(v_rad), 1e-4);
 		dmg_k = gq.b;
+		mu_x = gq.r;
 		hole = max(gq.a + jg * 0.12 - 0.7, gh.a * (sd * 2.0 + 2.0) - 2.9 + jg * 0.1);
 	}
 	if (hole > 0.0) {
@@ -223,7 +225,7 @@ void fragment() {
 	float mu_film = 0.0;
 	if (mu_on) {
 		vec3 mu_c;
-		gut_mucosa(v_alg, UV.x, VERTEX, NORMAL, mu_c, mu_rough, mu_spec, mu_film);
+		gut_mucosa(v_alg, UV.x, VERTEX, NORMAL, smoothstep(0.04, 0.45, mu_x), mu_c, mu_rough, mu_spec, mu_film);
 		c = mu_c * hurt_k;
 	} else if (!FRONT_FACING) {
 		c *= 0.55;

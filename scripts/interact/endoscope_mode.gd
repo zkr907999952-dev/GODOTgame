@@ -119,6 +119,14 @@ const SPOT_DECAY := 0.4          # t132u：距离衰减指数（spot_attenuation
 const SPOT_ANGLE := 75.0         # t132u：光锥半角（原 55°）
 const SPOT_ANGLE_ATTEN := 0.6    # t132u：锥内角向衰减（<1 = 从中心开始渐暗，没有平顶亮斑）
 const PROBE_EXPOSURE := 0.6      # 探头画面曝光倍率
+## t191u 气液比液面 + 管腔撑开（见 lumen_metrics）：
+const LUMEN_R0 := 0.0065          # 未撑开管腔半径（m）
+const LUMEN_EXPAND := 0.6         # 满扩张时半径放大比例（0.0065 → 0.0104 m，截面 ×2.56）
+const LUMEN_GAS_DROP := 0.45      # 气体占比把液面额外压低的权重（全是气时液面 ×0.55）
+const SCOPE_DIL_GAIN := 0.6       # 探头所在肠段：着色器径向扩张额外放大（仅当前段 + 3 cm 过渡，外轮廓只在该段略鼓）
+const SCOPE_DIL_EDGE_M := 0.03
+const PROBE_FOV := 100.0
+const PROBE_FOV_EXPAND := 5.0     # 满扩张时 FOV 只加 5°（极克制，避免眩晕）
 
 var player: Node
 var active := false
@@ -204,6 +212,8 @@ var _content_mat: ShaderMaterial
 var _content_lf := 0.0      # 平滑后的液/气显示量
 var _content_gf := 0.0
 var _content_press := 0.0
+var _content_ex := 0.0      # t191u：平滑后的管腔扩张度 0..1（撑开半径 / 皱襞展平 / 黏膜绷紧 / FOV 微调共用）
+var _scope_dil_key := ""    # t191u：最近一次写进肠壁材质的 scope_dil（只在探头换段 / 开关时重写，不每帧设参）
 var _spot: SpotLight3D
 ## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
 ## 0.4.70 真机进内窥镜后脏器整体消失：唯一在「进入」那一刻才出现的渲染器级变化 = 场景里第一次出现 SpotLight3D，
@@ -440,6 +450,10 @@ func _shutdown() -> void:
 	_content_lf = 0.0
 	_content_gf = 0.0
 	_content_press = 0.0
+	_content_ex = 0.0
+	_push_scope_dilate(-1)
+	if _cam != null:
+		_cam.fov = PROBE_FOV
 	held = false
 	extracting = false
 	fullscreen = false
@@ -1899,7 +1913,7 @@ func _ensure_rig() -> void:
 	_cam = Camera3D.new()
 	_cam.name = "ProbeCamera"
 	_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u
-	_cam.fov = 100.0
+	_cam.fov = PROBE_FOV
 	_cam.near = 0.002
 	_cam.far = 3.0
 	_cam.cull_mask = (0xFFFFF & ~(TUBE_LAYER | SECTION_BITS)) | PROBE_FX_LAYER
@@ -1951,27 +1965,87 @@ func _build_content_overlay() -> void:
 
 
 func _content_targets(sid: int) -> Dictionary:
-	## 当前探头所在肠段的显示目标：lf/gf = 液/气占容量比例，press 0..1，rad = 管腔估计半径（m）
-	var out := {"lf": 0.0, "gf": 0.0, "press": 0.0, "rad": 0.0075}
+	## 当前探头所在肠段的显示目标（t191u：气液比 + 管腔撑开，算法见 lumen_metrics）
+	var out := lumen_metrics(0.0, 0.0, 0.0, 0.0)
 	if sid < 0 or _organs == null or not _organs.has_method("gut_physics"):
 		return out
 	var gp = _organs.call("gut_physics")
 	var gs = _organs.call("gut_segments")
 	if gp == null or gs == null or not bool(gs.ok):
 		return out
-	var cap := float(gp.capacity_of(sid))
-	var gml := float(gs.get_value(sid, "gas_ml"))
-	var fml := float(gs.get_value(sid, "fluid_ml"))
-	var press := clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0)
-	out["press"] = press
-	out["rad"] = 0.0065 + 0.004 * press
-	if cap > 1e-3 and gml + fml > 1e-3:
-		var fill := clampf((gml + fml) / cap, 0.0, 1.0)
-		out["lf"] = fill * (fml / (gml + fml))
-		out["gf"] = fill * (gml / (gml + fml))
-		if fml > 0.05:
-			out["lf"] = maxf(float(out["lf"]), 0.06)   # 少量液体也要看得见
+	return lumen_metrics(float(gs.get_value(sid, "fluid_ml")), float(gs.get_value(sid, "gas_ml")),
+		float(gp.capacity_of(sid)), clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0))
+
+
+## t191u：肠段内容物 → 内窥镜液面 / 管腔扩张（纯函数，测试直接调）。
+##   ex    = 管腔扩张度 = 压力（占容比，0..1）；有效半径 rad = R0·(1 + 0.6·ex)，截面 ×(1 + 0.6·ex)²
+##   share = 液体 / (液 + 气)
+##   lf    = (液 / 容量) ÷ 截面放大 × (1 - 0.45·(1 - share))   —— 液体截面占比（再经 _level_height_frac 换成液面高度）
+##   注气时：ex↑（截面变大）且 share↓（气体穹顶压液面）→ 同样液量液面平滑、单调下降；抽气 / 放气则回升。
+##   fold_flat = 皱襞展平（ex 0.08→0.85 平滑到 1），tension = 黏膜绷紧（高光 / 透红 / 血管显露，ex^1.3）
+static func lumen_metrics(fml: float, gml: float, cap: float, press: float) -> Dictionary:
+	var ex := clampf(press, 0.0, 1.0)
+	var rk := 1.0 + LUMEN_EXPAND * ex
+	var out := {"lf": 0.0, "gf": 0.0, "press": ex, "expand": ex, "rad": LUMEN_R0 * rk,
+		"share": 1.0, "fold_flat": smoothstep(0.08, 0.85, ex), "tension": pow(ex, 1.3), "level_frac": 0.0}
+	fml = maxf(fml, 0.0)
+	gml = maxf(gml, 0.0)
+	if cap <= 1e-3 or fml + gml <= 1e-3:
+		return out
+	var share := fml / maxf(fml + gml, 1e-4)
+	var lf := (fml / cap) / (rk * rk) * (1.0 - LUMEN_GAS_DROP * (1.0 - share))
+	lf = clampf(lf, 0.0, 0.92)
+	if fml > 0.05:
+		lf = maxf(lf, 0.04)   # 少量液体也要看得见
+	out["share"] = share
+	out["lf"] = lf
+	out["gf"] = clampf(gml / cap, 0.0, 1.0)
+	out["level_frac"] = _level_height_frac(lf)
 	return out
+
+
+## 测试 / HUD：当前（平滑后）内窥镜管腔视图状态。
+func lumen_view_state() -> Dictionary:
+	var tg := _content_targets(tip_segment_id() if active else -1)
+	tg["smooth_lf"] = _content_lf
+	tg["smooth_ex"] = _content_ex
+	tg["fov"] = _cam.fov if _cam != null else PROBE_FOV
+	tg["scope_dil_key"] = _scope_dil_key
+	return tg
+
+
+## t191u：探头所在肠段的着色器径向扩张额外放大（organ_vertex.gdshaderinc scope_dil：x/y = 该段 along 区间，z = 过渡宽，w = 增益）。
+## 只在换段 / 开关时写一次材质参数；sid < 0 = 关。
+func _push_scope_dilate(sid: int) -> void:
+	if _organs == null or not is_instance_valid(_organs):
+		_scope_dil_key = ""
+		return
+	var kind := ""
+	var v := Vector4.ZERO
+	if sid >= 0 and _organs.has_method("gut_segments"):
+		var gs = _organs.call("gut_segments")
+		if gs != null and bool(gs.ok) and sid < gs.count():
+			kind = str(gs.get_value(sid, "kind"))
+			var a0 := float(gs.get_value(sid, "along0"))
+			var a1 := float(gs.get_value(sid, "along1"))
+			var apm := absf(a1 - a0) / maxf(float(gs.get_value(sid, "s1")) - float(gs.get_value(sid, "s0")), 1e-4)
+			v = Vector4(minf(a0, a1), maxf(a0, a1), SCOPE_DIL_EDGE_M * apm, SCOPE_DIL_GAIN)
+	var key := "%s:%d" % [kind, sid] if kind != "" else ""
+	if key == _scope_dil_key:
+		return
+	_scope_dil_key = key
+	var meshes = _organs.get("organ_meshes")
+	if not (meshes is Array):
+		return
+	for mi in meshes:
+		if not is_instance_valid(mi):
+			continue
+		var mat := (mi as MeshInstance3D).material_override as ShaderMaterial
+		if mat == null:
+			continue
+		var k := str((mi as Node).get_meta("organ_kind", ""))
+		if k in ["small_intestine", "colon", "stomach", "esophagus"]:
+			mat.set_shader_parameter("scope_dil", v if k == kind else Vector4.ZERO)
 
 
 static func _level_height_frac(area_frac: float) -> float:
@@ -1990,22 +2064,29 @@ func _update_content_overlay(snap: bool = false) -> void:
 	_content_lf = lerpf(_content_lf, float(tg["lf"]), k)
 	_content_gf = lerpf(_content_gf, float(tg["gf"]), k)
 	_content_press = lerpf(_content_press, float(tg["press"]), k)
+	_content_ex = lerpf(_content_ex, float(tg["expand"]), k)
+	_push_scope_dilate(tip_segment_id() if active else -1)
+	if _cam != null:
+		_cam.fov = PROBE_FOV + PROBE_FOV_EXPAND * smoothstep(0.1, 1.0, _content_ex) if active else PROBE_FOV
 	if float(tg["lf"]) < 0.005 and _content_lf < 0.012:
 		_content_lf = 0.0
 	if float(tg["gf"]) < 0.005 and _content_gf < 0.012:
 		_content_gf = 0.0
-	var show := active and (_content_lf > 0.0 or _content_gf > 0.0)
+	var show := active and (_content_lf > 0.0 or _content_gf > 0.0 or _content_ex > 0.02)
 	_content_mi.visible = show
 	if not show:
 		return
 	# 液面 = 世界水平面：镜头所在高度 ± 管腔半径，随液量平滑升高；与视角朝向无关
-	var rad := float(tg["rad"])
+	var rad := LUMEN_R0 * (1.0 + LUMEN_EXPAND * _content_ex)
 	var cy := _cam.global_position.y if _cam != null else _tip.global_position.y
 	var level := cy - rad + 2.0 * rad * _level_height_frac(_content_lf)
 	_content_mat.set_shader_parameter("liquid_level", level)
 	_content_mat.set_shader_parameter("liquid_amt", _content_lf)
 	_content_mat.set_shader_parameter("gas_amt", _content_gf)
 	_content_mat.set_shader_parameter("pressure", _content_press)
+	_content_mat.set_shader_parameter("expand", _content_ex)
+	_content_mat.set_shader_parameter("tension", pow(_content_ex, 1.3))
+	_content_mat.set_shader_parameter("lumen_rad", rad)
 	_content_mat.set_shader_parameter("time_phase", fmod(float(Time.get_ticks_msec()) * 0.001, 600.0))
 
 

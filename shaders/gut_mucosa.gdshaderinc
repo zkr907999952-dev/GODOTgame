@@ -42,15 +42,16 @@ float mu_h11(float p) {
 }
 
 // nrm：视图空间法线（朝向观察者 = 朝腔内），返回扰动后的法线、颜色、粗糙度、镜面强度、黏液膜量。
-void gut_mucosa(float along, float uraw, vec3 vtx, inout vec3 nrm, out vec3 col, out float rough, out float spec_k, out float film) {
+// t191u：fl_k = 管腔扩张度（gut_press_tex.r 平滑）：皱襞随撑开变低（×1-0.75f）、间距拉宽（×1+0.6f），黏膜被撑薄 → 更亮更粉、更湿更光滑。
+void gut_mucosa(float along, float uraw, vec3 vtx, inout vec3 nrm, float fl_k, out vec3 col, out float rough, out float spec_k, out float film) {
 	float u = (uraw - 50.0 * step(50.0, uraw)) * mucosa_uscale;
 	float x = along * mucosa_len;
 	float t = smoothstep(0.08, 1.0, along);
 	float xp = mix(x, u * mucosa_circ, mucosa_axis);          // 皱襞相位坐标（mm）
 	float p0 = fold_period.x;
 	float sl = (fold_period.y - p0) / max(mucosa_len, 1.0) * (1.0 - mucosa_axis);
-	float ph = xp / (p0 + 0.5 * sl * xp);
-	float p_here = p0 + sl * xp;
+	float ph = xp / ((p0 + 0.5 * sl * xp) * (1.0 + 0.6 * fl_k));
+	float p_here = (p0 + sl * xp) * (1.0 + 0.6 * fl_k);
 	// 贴图：斜率 + 高度（细节）与黏液膜遮罩（另一个缩放，打破重复；遮罩同时让皱襞环弯曲 / 局部缺口，不再额外算 sin）
 	vec2 tc = vec2(u * mucosa_circ, x) / mucosa_tile;
 	vec4 mt = texture(mucosa_tex, tc);
@@ -62,7 +63,7 @@ void gut_mucosa(float along, float uraw, vec3 vtx, inout vec3 nrm, out vec3 col,
 	float hr2 = mu_h11(fi * 1.7 + 11.0);
 	float ridge = mix(fold_height.x, fold_height.y, t) * (0.65 + 0.35 * hr2) * step(hr, mix(fold_cover.x, fold_cover.y, t));
 	ridge *= 1.0 - 0.7 * smoothstep(0.93, 1.0, along);        // 出口 / 瓣前渐消
-	ridge *= mix(1.0, smoothstep(0.25, 0.65, mask), 0.15 + 0.5 * t) * fold_strength;   // 远端：不完整的环
+	ridge *= mix(1.0, smoothstep(0.25, 0.65, mask), 0.15 + 0.5 * t) * fold_strength * (1.0 - 0.75 * fl_k);   // 远端：不完整的环
 	float sn = sin(3.14159265 * ff);
 	float bump = sn * sn * (3.0 - 2.0 * sn);
 	float slope_f = clamp(ridge * 6.0 * sn * (1.0 - sn) * 3.14159265 * cos(3.14159265 * ff) / p_here, -1.6, 1.6);
@@ -107,7 +108,7 @@ void gut_mucosa(float along, float uraw, vec3 vtx, inout vec3 nrm, out vec3 col,
 	c = mix(c, c * vec3(0.96, 0.80, 0.80), (1.0 - bump) * wf * 0.45);
 	c *= mix(1.0, mix(0.82, 1.06, mt.b), clamp(abs(mucosa_micro), 0.0, 1.0) * (1.0 - 0.6 * film));
 	c = mix(c, c * vec3(1.06, 1.02, 1.0) + vec3(0.025), film * 0.4);
-	col = c;
-	rough = clamp(mix(mix(0.40, 0.26, mucosa_wet), 0.13, film * mucosa_wet) - 0.04 * bump * wf, 0.12, 0.55);
-	spec_k = 0.40 + 0.35 * film * mucosa_wet + 0.10 * mucosa_wet;
+	col = mix(c, c * vec3(1.08, 0.84, 0.86) + vec3(0.07, 0.01, 0.01), fl_k * 0.55);
+	rough = clamp(mix(mix(0.40, 0.26, mucosa_wet), 0.13, film * mucosa_wet) - 0.04 * bump * wf - 0.10 * fl_k, 0.12, 0.55);
+	spec_k = 0.40 + 0.35 * film * mucosa_wet + 0.10 * mucosa_wet + 0.30 * fl_k;
 }
