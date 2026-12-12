@@ -2154,12 +2154,28 @@ func _paint_gut_seg_cell(id: int) -> void:
 		return
 	var r: Dictionary = _gut_seg_src.record(id)
 	var col: Color = _gut_seg_src.hp_color(float(r["hp"]))
+	# 0.4.80：压力越高底色越偏青蓝；有液体偏褐、有气体偏浅青（生命值色仍主导）
+	var p := clampf(float(r.get("pressure", 0.0)) / 100.0, 0.0, 1.0)
+	var gml := float(r.get("gas_ml", 0.0))
+	var fml := float(r.get("fluid_ml", 0.0))
+	if p > 0.02:
+		col = col.lerp(Color(0.35, 0.75, 0.95), p * 0.45)
+	if fml > 0.5:
+		col = col.lerp(Color(0.55, 0.38, 0.18), clampf(fml / 80.0, 0.0, 0.35))
+	elif gml > 0.5:
+		col = col.lerp(Color(0.75, 0.92, 1.0), clampf(gml / 80.0, 0.0, 0.3))
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = col
 	sb.set_corner_radius_all(4)
 	var sel := id == _gut_seg_sel
-	sb.set_border_width_all(3 if sel else (2 if (r["ruptured"] or r["perforated"]) else 1))
-	sb.border_color = Color(1.0, 0.95, 0.3) if sel else (Color(0.1, 0.1, 0.12) if not (r["ruptured"] or r["perforated"]) else Color(0.95, 0.95, 1.0))
+	var hurt := bool(r["ruptured"]) or bool(r["perforated"])
+	sb.set_border_width_all(3 if sel else (2 if hurt else 1))
+	sb.border_color = Color(1.0, 0.95, 0.3) if sel else (Color(0.95, 0.95, 1.0) if hurt else Color(0.1, 0.1, 0.12))
+	# 压力环：右边一条按压力比例加亮（用 shadow 近似）
+	if p > 0.05:
+		sb.shadow_color = Color(0.2, 0.7, 1.0, 0.35 + 0.5 * p)
+		sb.shadow_size = int(2.0 + 6.0 * p)
+		sb.shadow_offset = Vector2(0, 0)
 	b.add_theme_stylebox_override("normal", sb)
 	var hv := sb.duplicate() as StyleBoxFlat
 	hv.bg_color = col.lightened(0.18)
@@ -2167,6 +2183,11 @@ func _paint_gut_seg_cell(id: int) -> void:
 	var pr := sb.duplicate() as StyleBoxFlat
 	pr.bg_color = col.darkened(0.15)
 	b.add_theme_stylebox_override("pressed", pr)
+	# 方块文字附带简短气/液/压
+	var tag := str(r["name"])
+	if gml + fml > 0.5 or p > 0.05:
+		tag = "%s\nG%.0f L%.0f P%d" % [r["name"], gml, fml, int(round(float(r.get("pressure", 0.0))))]
+	b.text = tag
 	b.tooltip_text = _gut_seg_src.describe(id)
 
 

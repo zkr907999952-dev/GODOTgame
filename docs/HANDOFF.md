@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.78 = vc121）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.80 = vc123）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -26,7 +26,8 @@
 | `scripts/lighting_rig.gd` | 房间 / 城市光照；移动端阴影 bias 常量 |
 | `scripts/organs/organ_rig.gd`（8400 行） | **体内脏器总管**：加载 `organs_mesh.bin`、蒙皮、蠕动、透视窗口、阴道 / 子宫形变、扯肠 uniform（`set_gut_pull` / `set_gut_eaten`）、肠段高亮、`set_si_mode`、`gut_route()` / `gut_segments()` |
 | `scripts/organs/gut_route.gd` | 肠道中心路线（口腔→肛门，约 2.5 m）：`sample(s)`、段名、路线显示管 |
-| `scripts/organs/gut_segments.gd` | 肠段分节框架（每节 hp / 压力 / 断裂 / 穿孔 / 内容物），HUD 矩阵的数据源 |
+| `scripts/organs/gut_segments.gd` | 肠段分节框架（每节 hp / 压力 / 气液 ml / 蠕动 / 断裂 / 穿孔），HUD 矩阵的数据源 |
+| `scripts/organs/gut_physics.gd` | **0.4.80 消化道互动物理**：注入/扩散/关口门槛/超限掉血/穿孔断裂；`OrganRig.gut_physics()` |
 | `scripts/surgery/surgery_system.gd`（9800 行） | 手术模式：切口、层状腹壁、皮瓣、**扯肠（`_new_gut_pull`、`_update_gut_pull_fx`、`_update_guts`）** |
 | `scripts/surgery/gut_rope.gd` | 扯出体外的肠袢（Verlet 链，带路线细管） |
 | `scripts/surgery/soft_organ.gd` / `surgery_geom.gd` / `adnexa_chain.gd` / `hang_grab.gd` | 子宫 / 膀胱动态链、腹网格切割、输卵管链、悬垂物抓取 |

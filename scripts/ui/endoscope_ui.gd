@@ -43,6 +43,11 @@ const HOLD_FWD_Y := Vector2(0.50, 0.65)
 const HOLD_BACK_Y := Vector2(0.70, 0.88)
 ## t147u：「取出内窥镜」（模式里，和「探头视角」同一行）；入口按钮常驻在「透视」左边（任何状态都在）。
 var btn_extract: Button
+## 0.4.80 右侧功能切换（充气/灌肠/电击/钻孔）+ 右下角触发
+var tool_box: VBoxContainer
+var tool_buttons: Dictionary = {}
+var btn_tool_trigger: Button
+var tool_hint: Label
 ## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
 var fullscreen := false
 var btn_exit_full: Button
@@ -253,6 +258,41 @@ func setup(p_hud: Node, root: Control) -> void:
 		if em and em.has_method("extract"):
 			em.call("extract"))
 	root.add_child(btn_extract)
+	# 0.4.80 功能切换（右侧竖排，前进按钮左侧）+ 触发（右下）
+	tool_box = VBoxContainer.new()
+	tool_box.name = "EndoscopeToolBox"
+	tool_box.add_theme_constant_override("separation", 6)
+	tool_box.visible = false
+	root.add_child(tool_box)
+	for tid in EndoscopeModeScript.TOOLS:
+		var tb: Button = hud.call("_make_chrome_button", str(EndoscopeModeScript.TOOL_LABEL.get(tid, tid)))
+		tb.name = "EndoscopeTool_%s" % tid
+		tb.toggle_mode = true
+		tb.custom_minimum_size = Vector2(72, 44)
+		tb.add_theme_font_size_override("font_size", 16)
+		if not bool(EndoscopeModeScript.TOOL_READY.get(tid, false)):
+			tb.text = "%s·预留" % str(EndoscopeModeScript.TOOL_LABEL.get(tid, tid))
+		var id_captured := str(tid)
+		tb.pressed.connect(func(): _select_tool(id_captured))
+		tool_box.add_child(tb)
+		tool_buttons[tid] = tb
+	btn_tool_trigger = hud.call("_make_chrome_button", "触发")
+	btn_tool_trigger.name = "EndoscopeToolTrigger"
+	btn_tool_trigger.visible = false
+	btn_tool_trigger.custom_minimum_size = Vector2(120, 64)
+	btn_tool_trigger.add_theme_font_size_override("font_size", 22)
+	btn_tool_trigger.button_down.connect(func(): _trigger(true))
+	btn_tool_trigger.button_up.connect(func(): _trigger(false))
+	root.add_child(btn_tool_trigger)
+	tool_hint = Label.new()
+	tool_hint.name = "EndoscopeToolHint"
+	tool_hint.visible = false
+	tool_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tool_hint.add_theme_font_size_override("font_size", 18)
+	tool_hint.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	tool_hint.add_theme_color_override("font_outline_color", Color(0.1, 0.05, 0.0))
+	tool_hint.add_theme_constant_override("outline_size", 4)
+	root.add_child(tool_hint)
 	btn_exit_full = hud.call("_make_chrome_button", "退出全屏")
 	btn_exit_full.name = "EndoscopeExitFullscreen"
 	btn_exit_full.visible = false
@@ -401,6 +441,34 @@ func choose_site(id: String) -> bool:
 	if hud and hud.has_method("close_panels"):
 		hud.call("close_panels")
 	return bool(em.call("enter", id))
+
+
+func _select_tool(id: String) -> void:
+	var em := endoscope()
+	if em and em.has_method("set_tool"):
+		em.call("set_tool", id)
+	_refresh_tool_buttons()
+
+
+func _trigger(on: bool) -> void:
+	var em := endoscope()
+	if em and em.has_method("set_tool_trigger"):
+		em.call("set_tool_trigger", on)
+
+
+func _refresh_tool_buttons() -> void:
+	var em := endoscope()
+	var cur := str(em.get("tool_id")) if em else "inflate"
+	for tid in tool_buttons.keys():
+		var b: Button = tool_buttons[tid]
+		var on := str(tid) == cur
+		b.set_pressed_no_signal(on)
+		hud.call("_style_button", b, on)
+	if btn_tool_trigger:
+		var ready := em != null and em.has_method("tool_ready") and bool(em.call("tool_ready"))
+		var lab := str(EndoscopeModeScript.TOOL_LABEL.get(cur, cur))
+		btn_tool_trigger.text = lab if ready else "%s（开发中）" % lab
+		hud.call("_style_button", btn_tool_trigger, em != null and bool(em.get("tool_trigger")))
 
 
 func _hold(d: int) -> void:
@@ -620,6 +688,41 @@ func _layout_hold_buttons(v: Vector2, safe: Vector4) -> void:
 		b.position = pair[2]
 		b.add_theme_font_size_override("font_size", int(clampf(fh * 0.3, 18.0, 40.0)))
 
+## 0.4.80：功能键在前进按钮左侧竖排；触发在右下角（不挡前进/后退）。
+func _layout_tools(v: Vector2, safe: Vector4, show_hold: bool) -> void:
+	if tool_box == null or btn_tool_trigger == null:
+		return
+	var area := _safe_rect(v, safe, 8.0)
+	var tw := clampf(v.x * 0.11, 72.0, 120.0)
+	var th := clampf(v.y * 0.055, 36.0, 52.0)
+	var gap := 6.0
+	var total_h := float(tool_buttons.size()) * th + float(maxi(tool_buttons.size() - 1, 0)) * gap
+	var hold_x := clampf(0.86 * v.x, area.position.x, area.end.x)
+	if show_hold and btn_fwd:
+		hold_x = btn_fwd.position.x
+	var x := clampf(hold_x - tw - 10.0, area.position.x, area.end.x - tw)
+	var y0 := clampf(0.48 * v.y, area.position.y, area.end.y - total_h)
+	tool_box.position = Vector2(x, y0)
+	tool_box.size = Vector2(tw, total_h)
+	for tid in tool_buttons.keys():
+		var b: Button = tool_buttons[tid]
+		b.custom_minimum_size = Vector2(tw, th)
+		b.size = Vector2(tw, th)
+		b.add_theme_font_size_override("font_size", int(clampf(th * 0.38, 13.0, 20.0)))
+	var trg := Vector2(clampf(v.x * 0.22, 110.0, 160.0), clampf(v.y * 0.09, 56.0, 72.0))
+	var tx := clampf(area.end.x - trg.x - 8.0, area.position.x, area.end.x - trg.x)
+	var ty := clampf(area.end.y - trg.y - 8.0, area.position.y, area.end.y - trg.y)
+	if show_hold and btn_back and btn_back.visible:
+		tx = minf(tx, btn_back.position.x - trg.x - 10.0)
+	btn_tool_trigger.custom_minimum_size = trg
+	btn_tool_trigger.size = trg
+	btn_tool_trigger.position = Vector2(maxf(tx, area.position.x), ty)
+	if tool_hint and tool_hint.visible:
+		tool_hint.size = Vector2(180, 28)
+		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, btn_tool_trigger.position.y - 32.0)
+
+
+
 
 func _process(_dt: float) -> void:
 	if hud == null:
@@ -659,6 +762,19 @@ func _process(_dt: float) -> void:
 	var show_hold := active and (touch or force_hold_buttons)
 	btn_fwd.visible = show_hold
 	btn_back.visible = show_hold
+	var show_tools := active
+	if tool_box:
+		tool_box.visible = show_tools
+	if btn_tool_trigger:
+		btn_tool_trigger.visible = show_tools
+	if tool_hint:
+		var emh := endoscope()
+		var flash := str(emh.get("tool_flash")) if emh else ""
+		tool_hint.visible = show_tools and flash != ""
+		tool_hint.text = flash
+	if show_tools:
+		_refresh_tool_buttons()
+		_layout_tools(v, safe, show_hold)
 	if not active:
 		return
 	var em := endoscope()

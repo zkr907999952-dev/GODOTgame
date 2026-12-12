@@ -126,6 +126,18 @@ var path: EndoscopePathScript = null
 var depth := 0.0                 # 尖端静止弧长（0 = 体外起点）
 var depth_goal := 0.0
 var hold_dir := 0
+## 0.4.80 互动工具：充气 / 灌肠（实现）；电击 / 钻孔（预留）
+const TOOL_INFLATE := "inflate"
+const TOOL_ENEMA := "enema"
+const TOOL_SHOCK := "shock"
+const TOOL_DRILL := "drill"
+const TOOLS := [TOOL_INFLATE, TOOL_ENEMA, TOOL_SHOCK, TOOL_DRILL]
+const TOOL_LABEL := {"inflate": "充气", "enema": "灌肠", "shock": "电击", "drill": "钻孔"}
+const TOOL_READY := {"inflate": true, "enema": true, "shock": false, "drill": false}
+var tool_id := TOOL_INFLATE
+var tool_trigger := false
+var tool_flash := ""
+var tool_flash_t := 0.0
 var view_control := false
 var yaw := 0.0
 var pitch := 0.0
@@ -180,6 +192,8 @@ var _ov_tube: MeshInstance3D
 var _ov_mat: ShaderMaterial
 var _ov_tip: Node3D
 var _tip: Node3D
+var _content_mi: MeshInstance3D
+var _content_mat: ShaderMaterial
 var _spot: SpotLight3D
 ## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
 ## 0.4.70 真机进内窥镜后脏器整体消失：唯一在「进入」那一刻才出现的渲染器级变化 = 场景里第一次出现 SpotLight3D，
@@ -564,6 +578,72 @@ func hold_speed() -> float:
 
 
 ## 手机按钮按住：1 = 前进，-1 = 后退，0 = 停。
+func set_tool(id: String) -> bool:
+	if not TOOLS.has(id):
+		return false
+	tool_id = id
+	if not bool(TOOL_READY.get(id, false)):
+		tool_flash = "开发中"
+		tool_flash_t = 1.2
+	return true
+
+
+func cycle_tool(dir: int = 1) -> String:
+	var i := TOOLS.find(tool_id)
+	if i < 0:
+		i = 0
+	i = (i + dir + TOOLS.size()) % TOOLS.size()
+	set_tool(str(TOOLS[i]))
+	return tool_id
+
+
+func set_tool_trigger(on: bool) -> void:
+	tool_trigger = on
+	if on and not bool(TOOL_READY.get(tool_id, false)):
+		tool_flash = "开发中"
+		tool_flash_t = 1.2
+		tool_trigger = false
+
+
+func tool_ready() -> bool:
+	return bool(TOOL_READY.get(tool_id, false))
+
+
+func tip_segment_id() -> int:
+	if path == null or _organs == null or not _organs.has_method("gut_segments"):
+		return -1
+	if depth < path.entry_s - 0.002 or (path.has_exit() and depth > path.exit_s + 0.002):
+		return -1
+	if site == "vagina":
+		return -1
+	var gs = _organs.call("gut_segments")
+	if gs == null or not bool(gs.ok):
+		return -1
+	var ra: float = path.route_arc_at(depth)
+	return int(gs.id_at_arc(ra))
+
+
+func _tick_tool(delta: float) -> void:
+	tool_flash_t = maxf(tool_flash_t - delta, 0.0)
+	if tool_flash_t <= 0.0:
+		tool_flash = ""
+	if not tool_trigger or not active or delta <= 0.0:
+		return
+	if not bool(TOOL_READY.get(tool_id, false)):
+		return
+	var sid := tip_segment_id()
+	if sid < 0:
+		return
+	var gp = _organs.call("gut_physics") if _organs.has_method("gut_physics") else null
+	if gp == null or not bool(gp.ok):
+		return
+	match tool_id:
+		TOOL_INFLATE:
+			gp.inject_gas(sid, float(gp.INJECT_GAS) * delta)
+		TOOL_ENEMA:
+			gp.inject_fluid(sid, float(gp.INJECT_FLUID) * delta)
+
+
 func hold(dir: int) -> void:
 	hold_dir = clampi(dir, -1, 1)
 
@@ -822,6 +902,7 @@ func _update(delta: float) -> void:
 		shake_t = maxf(shake_t - delta, 0.0)
 		flash_t = maxf(flash_t - delta, 0.0)
 	_push_t = maxf(_push_t - delta, 0.0)
+	_tick_tool(delta)
 	L = path_length()
 	depth = clampf(depth, 0.0, L)
 	_compute_bend()
@@ -1227,7 +1308,7 @@ func _tube_states(d_in_ok: bool) -> Dictionary:
 	var out := {}
 	if not d_in_ok:
 		return out
-	var clear_r := GUT_SHAFT_CLEAR
+	var clear_r := GUT_SHAFT_CLEAR * _pressure_swell_k()
 	for kind in path.kind_range:
 		var r: Array = path.kind_range[kind]
 		var s0 := float(r[0])
@@ -1291,7 +1372,7 @@ func _push_deform(tip: Vector3) -> void:
 		if path.has_exit():
 			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
 		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
-		var r := maxf(lr * GUT_SWELL_K, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
+		var r := (maxf(lr * GUT_SWELL_K, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac) * _pressure_swell_k()
 		st["sph_r"] = r * fade
 		# t132u：转向时球心往视线方向挪（那一侧肠壁撑得更开），尖端背面仍留 ≥ HEAD_CLEAR
 		var shift := minf(r * BEND_VIEW_SHIFT * bend_frac, minf(maxf(r - HEAD_CLEAR, 0.0), maxf(lr, SHAFT_CLEAR) * 0.25))
@@ -1686,6 +1767,7 @@ func _ensure_rig() -> void:
 		mi.position = Vector3((f[1] as Vector2).x * fk, (f[1] as Vector2).y * fk, -0.0002)
 		_tip.add_child(mi)
 	_set_layers(_tip, TUBE_LAYER)
+	_build_content_overlay()
 	# 同轴照明：暗、近距离、只照脏器层，不投影
 	_build_probe_light()
 	# 探头画面
@@ -1719,6 +1801,77 @@ func _ensure_rig() -> void:
 ## 探头灯（聚光灯或全向灯，取决于 probe_light_omni）。
 func probe_light() -> Light3D:
 	return _lamp if probe_light_omni else _spot
+
+
+func _pressure_swell_k() -> float:
+	var sid := tip_segment_id()
+	if sid < 0 or _organs == null or not _organs.has_method("gut_segments"):
+		return 1.0
+	var gs = _organs.call("gut_segments")
+	if gs == null or not bool(gs.ok):
+		return 1.0
+	var p := clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0)
+	return 1.0 + 0.55 * p
+
+
+func _build_content_overlay() -> void:
+	## 探头视野内的气/液内容物：独立半透明胶囊，不占用 organ.gdshader 语句预算。
+	const ContentShader := preload("res://shaders/endoscope_content.gdshader")
+	_content_mi = MeshInstance3D.new()
+	_content_mi.name = "ContentOverlay"
+	_content_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mesh := CapsuleMesh.new()
+	mesh.radius = 0.0045
+	mesh.height = 0.018
+	mesh.radial_segments = 12
+	mesh.rings = 4
+	_content_mi.mesh = mesh
+	_content_mat = ShaderMaterial.new()
+	_content_mat.shader = ContentShader
+	_content_mi.material_override = _content_mat
+	_content_mi.position = Vector3(0, 0, -0.012)
+	_tip.add_child(_content_mi)
+	# 只给探头相机看：不在 TUBE_LAYER（探头相机不渲染管子），而在默认层 1；探头相机 cull 需要包含层 1
+	_content_mi.layers = 1
+
+
+func _update_content_overlay() -> void:
+	if _content_mi == null or _content_mat == null:
+		return
+	var sid := tip_segment_id()
+	var lf := 0.0
+	var gf := 0.0
+	if sid >= 0 and _organs and _organs.has_method("gut_physics"):
+		var gp = _organs.call("gut_physics")
+		var gs = _organs.call("gut_segments")
+		if gp and gs and bool(gs.ok):
+			var cap := float(gp.capacity_of(sid))
+			var gml := float(gs.get_value(sid, "gas_ml"))
+			var fml := float(gs.get_value(sid, "fluid_ml"))
+			if cap > 1e-3:
+				var fill := clampf((gml + fml) / cap, 0.0, 1.0)
+				if gml + fml > 1e-3:
+					lf = fill * (fml / (gml + fml))
+					gf = fill * (gml / (gml + fml))
+				else:
+					lf = 0.0
+					gf = 0.0
+	_content_mat.set_shader_parameter("liquid_frac", lf)
+	_content_mat.set_shader_parameter("gas_frac", gf)
+	_content_mat.set_shader_parameter("time_phase", float(Time.get_ticks_msec()) * 0.001)
+	_content_mi.visible = active and (lf > 0.02 or gf > 0.02)
+	# 液面跟随世界重力：把胶囊局部 -Y 对齐世界下方（相对探头）
+	if _content_mi.visible and _tip:
+		var down_world := Vector3.DOWN
+		var down_local := _tip.global_transform.basis.inverse() * down_world
+		if down_local.length_squared() > 1e-6:
+			down_local = down_local.normalized()
+			var up_local := -down_local
+			var fwd := Vector3(0, 0, -1)
+			if absf(up_local.dot(fwd)) > 0.92:
+				fwd = Vector3(1, 0, 0)
+			var b := Basis.looking_at(fwd, up_local).orthonormalized()
+			_content_mi.transform = Transform3D(b, Vector3(0, 0, -0.012))
 
 
 func _build_probe_light() -> void:

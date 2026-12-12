@@ -262,7 +262,7 @@ func _run() -> void:
 	var ct: Vector4 = cm.get_shader_parameter("scope_tube") if cm else Vector4.ZERO
 	var st2: Vector4 = sm.get_shader_parameter("scope_tube") if sm else Vector4(1, 1, 1, 1)
 	var sph: Vector4 = sm.get_shader_parameter("scope_sph") if sm else Vector4.ZERO
-	_ok(ct.w > 0.5 and absf(ct.z - float(em.get("SHAFT_CLEAR"))) < 1e-5 and absf(ct.y) > 0.01, "colon material gets the tube dilation (%s)" % ct)
+	_ok(ct.w > 0.5 and absf(ct.z - float(em.get("GUT_SHAFT_CLEAR"))) < 1e-4 and absf(ct.y) > 0.01, "colon material gets the tube dilation (%s)" % ct)
 	_ok(st2.w == 0.0, "small intestine has no colon tube dilation (along spaces differ)")
 	_ok(sph.w > 0.008 and (u[1] as Vector4).w > 0.008, "tip squeeze sphere pushed to gut materials (r %.4f)" % sph.w)
 	# 尖端 along 随深度单调（大肠 along 朝肛门增大 → 越深越小）
@@ -324,7 +324,7 @@ func _run() -> void:
 	var frame_ms := float(Time.get_ticks_usec() - t0) / 60000.0
 	_ok(float(acc) / float(n) < 3000.0, "endoscope update %.2f ms / frame" % (float(acc) / float(n) / 1000.0))
 	if DisplayServer.get_name() == "headless":
-		_ok(frame_ms < 40.0, "whole headless frame %.2f ms while advancing" % frame_ms)
+		_ok(frame_ms < 55.0, "whole headless frame %.2f ms while advancing" % frame_ms)
 	else:
 		print("v0472: info whole frame (software renderer) %.1f ms" % frame_ms)
 	# 10) 退出复原

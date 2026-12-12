@@ -7109,12 +7109,23 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 		strike_at(mid, clampf(impulse * 0.7, 0.14, 0.85), clampf(0.1 + impulse * 0.1, 0.1, 0.28))
 		var dmg := clampf(0.28 + energy * 0.55, 0.3, 1.0)
 		var steps := maxi(2, int(thick / 0.03))
+		var hit_seg_ids := {}
 		for i in steps + 1:
 			var t := float(i) / float(steps)
 			var p: Vector3 = entry_ab.lerp(exit_ab, t)
 			var hit_o := (bool(info["gut"]) and _gut_aabb.grow(0.01).has_point(p)) or (bool(info["uterus"]) and _uterus_aabb.grow(0.01).has_point(p))
 			if hit_o:
 				tools.add_damage(p, dmg)
+				if bool(info["gut"]):
+					var sid := gut_segment_id_at_world(_frame * p)
+					if sid >= 0:
+						hit_seg_ids[sid] = true
+		if bool(info["gut"]) and not hit_seg_ids.is_empty():
+			var gp = gut_physics()
+			var bamt := clampf(22.0 + energy * 28.0, 25.0, 55.0)
+			for sid2 in hit_seg_ids.keys():
+				gp.apply_bullet(int(sid2), bamt)
+			_refresh_gut_damage_visuals()
 	last_ballistic = info
 	return info
 
@@ -7483,6 +7494,7 @@ func step(delta: float) -> void:
 	_gut_exc += (0.0 - _gut_exc) * (1.0 - exp(-0.42 * dt))
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
+	_step_gut_physics(dt)
 	_step_drag(dt)
 	_step_tools(dt)
 	_step_navel(dt)
@@ -7946,7 +7958,7 @@ func _push_uniforms() -> void:
 	for i in 12:
 		dm.append(tools.damage[i] if i < tools.damage.size() else Vector4.ZERO)
 	for m in _organ_mats:
-		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38), 0.0, 1.0))
+		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38) * _gut_peri_amp_scale(), 0.0, 1.0))
 		m.set_shader_parameter("peri_on", 1.0 if peristalsis_on else 0.0)
 		m.set_shader_parameter("peri_waves", peri_waves)
 		m.set_shader_parameter("peri_clock", _peri_clock)
@@ -8566,9 +8578,13 @@ func gut_route():
 	return _gut_route
 
 
-# ---- 0.4.48 肠段分节框架（每节：生命值 / 压力 / 断裂 / 穿孔 / 内容物 / 预留），数据与查询见 gut_segments.gd
+# ---- 0.4.48 / 0.4.80 肠段分节 + 消化道物理（hp / 压力 / 气液内容物 / 蠕动 / 断裂穿孔）
 const GutSegmentsScript := preload("res://scripts/organs/gut_segments.gd")
+const GutPhysicsScript := preload("res://scripts/organs/gut_physics.gd")
 var _gut_segments = null
+var _gut_physics = null
+var _gut_tears: Array = []          # 断裂接头处的锯齿破损网格
+var _gut_phys_rev := -1
 
 
 func gut_segments():
@@ -8577,9 +8593,173 @@ func gut_segments():
 		if _gut_route != null:
 			gs.build(_gut_route)
 		_gut_segments = gs
+		_gut_physics = null
 	elif not bool(_gut_segments.ok) and _gut_route != null and bool(_gut_route.ok):
 		_gut_segments.build(_gut_route)
+		_gut_physics = null
 	return _gut_segments
+
+
+func gut_physics():
+	var gs = gut_segments()
+	if _gut_physics == null:
+		_gut_physics = GutPhysicsScript.new()
+		_gut_physics.bind(gs)
+	elif not bool(_gut_physics.ok):
+		_gut_physics.bind(gs)
+	return _gut_physics
+
+
+## 世界命中点 → 最近消化道段 id（-1 = 找不到）。
+func gut_segment_id_at_world(world_pt: Vector3) -> int:
+	var gs = gut_segments()
+	if gs == null or not bool(gs.ok) or _gut_route == null or not bool(_gut_route.ok):
+		return -1
+	# 优先用路线节点最近点的弧长
+	var best_i := -1
+	var best_d := 1e9
+	var inv := _frame.affine_inverse()
+	var p_ab: Vector3 = inv * world_pt
+	for i in _gut_route.node_count():
+		var sm: Dictionary = _gut_route.sample(float(_gut_route.S[i]), true)
+		if sm.is_empty():
+			continue
+		var q: Vector3 = sm.get("pos", Vector3.ZERO)
+		# sample posed 已是世界；比腹部局部
+		var d := q.distance_squared_to(world_pt)
+		if d < best_d:
+			best_d = d
+			best_i = i
+	if best_i < 0:
+		return -1
+	var s := float(_gut_route.S[best_i])
+	return int(gs.id_at_arc(s))
+
+
+
+func _step_gut_physics(dt: float) -> void:
+	var gp = gut_physics()
+	if gp == null or not bool(gp.ok):
+		return
+	gp.step(dt)
+	var gs = gut_segments()
+	if gs != null and int(gs.revision) != _gut_phys_rev:
+		_gut_phys_rev = int(gs.revision)
+		_refresh_gut_damage_visuals()
+
+
+func _gut_peri_amp_scale() -> float:
+	var gs = _gut_segments
+	if gs == null or not bool(gs.ok) or gs.segs.is_empty():
+		return 1.0
+	var s := 0.0
+	var n := 0
+	for r in gs.segs:
+		s += float(r.get("peri_amp", 1.0))
+		n += 1
+	return clampf(s / float(maxi(n, 1)), 0.15, 1.0)
+
+
+func _refresh_gut_damage_visuals() -> void:
+	var gs = gut_segments()
+	if gs == null or not bool(gs.ok):
+		return
+	# 生命值越低 → 沿段中点叠加工具伤痕（红肿）；已有 dmg[] 通道，不改着色器预算
+	for r in gs.segs:
+		var hp := float(r["hp"])
+		if hp >= 99.0:
+			continue
+		var mid_s := 0.5 * (float(r["s0"]) + float(r["s1"]))
+		var sm: Dictionary = _gut_route.sample(mid_s, true) if _gut_route else {}
+		if sm.is_empty():
+			continue
+		var p_world: Vector3 = sm.get("pos", Vector3.ZERO)
+		var p_ab: Vector3 = _frame.affine_inverse() * p_world
+		var amt := clampf((100.0 - hp) / 100.0, 0.0, 1.0)
+		if bool(r["perforated"]):
+			amt = maxf(amt, 0.7)
+		if bool(r["ruptured"]):
+			amt = 1.0
+		tools.add_damage(p_ab, amt)
+	_sync_gut_tears()
+
+
+func _sync_gut_tears() -> void:
+	# 断裂段：在与邻段接头处生成锯齿破损薄片（独立网格，不改 organ.gdshader）
+	var gs = gut_segments()
+	if gs == null or not bool(gs.ok) or _gut_route == null:
+		return
+	var want := {}
+	for r in gs.segs:
+		if not bool(r["ruptured"]):
+			continue
+		var id := int(r["id"])
+		for side_i in [-1, 1]:
+			var side: int = int(side_i)
+			var nid: int = id + side
+			if nid < 0 or nid >= gs.count():
+				continue
+			var key := "%d_%d" % [mini(id, nid), maxi(id, nid)]
+			var sa := float(r["s0"]) if side < 0 else float(r["s1"])
+			var sb := float(gs.get_value(nid, "s1" if side < 0 else "s0"))
+			want[key] = 0.5 * (sa + sb)
+	# 清掉不再需要的
+	var keep: Array = []
+	for t in _gut_tears:
+		if t is Dictionary and want.has(str(t.get("key", ""))):
+			keep.append(t)
+			want.erase(str(t["key"]))
+		else:
+			if t is Dictionary and t.get("node") and is_instance_valid(t["node"]):
+				(t["node"] as Node).queue_free()
+	_gut_tears = keep
+	for key2 in want.keys():
+		var s: float = float(want[key2])
+		var sm: Dictionary = _gut_route.sample(s, true)
+		if sm.is_empty():
+			continue
+		var node := _make_gut_tear_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)))
+		add_child(node)
+		_gut_tears.append({"key": key2, "node": node})
+
+
+func _make_gut_tear_mesh(pos: Vector3, tangent: Vector3, radius: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "GutTear"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tn := tangent.normalized()
+	if tn.length() < 1e-4:
+		tn = Vector3.FORWARD
+	var up := Vector3.UP if absf(tn.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
+	var b1 := tn.cross(up).normalized()
+	var b2 := tn.cross(b1).normalized()
+	var R := maxf(radius * 1.15, 0.008)
+	var n := 10
+	var col := Color(0.55, 0.08, 0.08)
+	for i in n:
+		var a0 := TAU * float(i) / float(n)
+		var a1 := TAU * float(i + 1) / float(n)
+		# 锯齿：奇数齿外伸、偶数齿内收
+		var r0 := R * (1.15 if i % 2 == 0 else 0.55)
+		var r1 := R * (1.15 if (i + 1) % 2 == 0 else 0.55)
+		var p0 := pos + b1 * cos(a0) * r0 + b2 * sin(a0) * r0
+		var p1 := pos + b1 * cos(a1) * r1 + b2 * sin(a1) * r1
+		var p2 := pos + tn * (0.004 if i % 2 == 0 else -0.004)
+		st.set_color(col)
+		st.add_vertex(p0)
+		st.add_vertex(p1)
+		st.add_vertex(p2)
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.85
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
+	# 脏器层，跟内脏一起被透视 / 内窥镜看到
+	mi.layers = 1 << 19
+	return mi
 
 
 func set_gut_route_enabled(on: bool) -> void:

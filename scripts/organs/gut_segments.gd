@@ -4,8 +4,9 @@ extends RefCounted
 ## - 段名 = 解剖学名词 + 数字序号（每个名词内从 1 开始）：十二指肠降部2、空肠7、回肠12、横结肠3 …；route_seg 与 GutRoute 段名一一对应（映射）。
 ## - 小肠分得密（目标每节约 SMALL_LEN），大肠分得疏（约 COLON_LEN）。
 ## - 每节属性：hp 生命值 0..100（默认 100）、pressure 压力 0..100（默认 0 = 静息）、ruptured 是否断裂、perforated 是否破损穿孔、
-##   content 内容物状态（CONTENT_*）、extra 预留扩展字典。读写走 get_value / set_value / set_hp 等，修改会 revision += 1 并发 changed。
-## 本框架只管数据与查询，不做真实损伤逻辑。
+##   content 内容物状态（CONTENT_*）、gas_ml / fluid_ml（毫升，共享容量上限）、peri_speed / peri_amp（蠕动）、extra 预留。
+##   读写走 get_value / set_value / set_hp 等，修改会 revision += 1 并发 changed。
+## 真实步进（扩散 / 超限掉血 / 关口）见 gut_physics.gd；本类只管数据与查询。
 class_name GutSegments
 
 signal changed(id: int)
@@ -26,7 +27,7 @@ const CONTENT_BLOOD := "blood"    # 血
 const CONTENTS := [CONTENT_EMPTY, CONTENT_CHYME, CONTENT_FLUID, CONTENT_GAS, CONTENT_STOOL, CONTENT_BLOOD]
 const CONTENT_LABEL := {"empty": "空", "chyme": "食糜", "fluid": "液体", "gas": "气体", "stool": "粪便", "blood": "血液"}
 ## 路线段名 → 肠段名词（与 GutRoute.SEG_LABEL 一致；肛管 / 回盲部各 1 节起）
-const FIELDS := ["hp", "pressure", "ruptured", "perforated", "content", "extra"]
+const FIELDS := ["hp", "pressure", "ruptured", "perforated", "content", "gas_ml", "fluid_ml", "peri_speed", "peri_amp", "extra"]
 
 ## 生命值颜色：100 绿 → 66 黄 → 33 橙 → 0 红（参考常见游戏血条 / 热力图配色）
 const HP_STOPS := [
@@ -93,7 +94,8 @@ func build(route) -> bool:
 				"group": "duodenum" if str(sg2).begins_with("duodenum") else kind,
 				"s0": a0, "s1": a1,
 				"along0": _along_at(route, a0), "along1": _along_at(route, a1),
-				"hp": HP_MAX, "pressure": 0.0, "ruptured": false, "perforated": false, "content": CONTENT_EMPTY, "extra": {},
+				"hp": HP_MAX, "pressure": 0.0, "ruptured": false, "perforated": false, "content": CONTENT_EMPTY,
+				"gas_ml": 0.0, "fluid_ml": 0.0, "peri_speed": 1.0, "peri_amp": 1.0, "extra": {},
 			}
 			_by_name[rec["name"]] = segs.size()
 			if not _route_seg_ids.has(sg2):
@@ -204,6 +206,10 @@ func set_value(id: int, field: String, value) -> bool:
 			value = clampf(float(value), 0.0, HP_MAX)
 		"pressure":
 			value = clampf(float(value), 0.0, 100.0)
+		"gas_ml", "fluid_ml":
+			value = maxf(float(value), 0.0)
+		"peri_speed", "peri_amp":
+			value = clampf(float(value), 0.0, 4.0)
 		"ruptured", "perforated":
 			value = bool(value)
 		"content":
@@ -249,6 +255,10 @@ func reset(id: int = -1) -> void:
 		r["ruptured"] = false
 		r["perforated"] = false
 		r["content"] = CONTENT_EMPTY
+		r["gas_ml"] = 0.0
+		r["fluid_ml"] = 0.0
+		r["peri_speed"] = 1.0
+		r["peri_amp"] = 1.0
 		r["extra"] = {}
 	revision += 1
 	changed.emit(id)
@@ -259,8 +269,11 @@ func describe(id: int) -> String:
 	var r := record(id)
 	if r.is_empty():
 		return ""
-	return "%s（%s）\n生命值 %d / 100　压力 %d\n断裂：%s　穿孔：%s\n内容物：%s" % [
+	var g := float(r.get("gas_ml", 0.0))
+	var f := float(r.get("fluid_ml", 0.0))
+	return "%s（%s）\n生命值 %d / 100　压力 %d\n气体 %.0f ml　液体 %.0f ml（共 %.0f）\n断裂：%s　穿孔：%s\n内容物：%s" % [
 		r["name"], KIND_LABEL.get(r["kind"], "大肠"), int(round(float(r["hp"]))), int(round(float(r["pressure"]))),
+		g, f, g + f,
 		"是" if r["ruptured"] else "否", "是" if r["perforated"] else "否", CONTENT_LABEL.get(r["content"], r["content"])]
 
 

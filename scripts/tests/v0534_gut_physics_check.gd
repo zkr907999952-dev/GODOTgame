@@ -1,0 +1,302 @@
+extends "res://scripts/tests/v0472_endoscope_check.gd"
+## 0.4.80 消化道互动物理：容量 / 压力 / 扩散守恒 / 关口门槛 / 超限掉血 / 穿孔断裂 / 子弹 / 充气灌肠 / UI 预留。
+##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0534_gut_physics_check.gd
+
+const GutPhysicsScript := preload("res://scripts/organs/gut_physics.gd")
+const EndoscopeModeScript := preload("res://scripts/interact/endoscope_mode.gd")
+
+
+func _run() -> void:
+	if DisplayServer.get_name() == "headless":
+		root.size = Vector2i(1280, 720)
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await _frames(24)
+	await _phys(4)
+	player = main.get_node("Player")
+	hud = main.get_node("HUD")
+	var org: Node = player.call("get_organs")
+	var gs = org.call("gut_segments")
+	_ok(gs != null and bool(gs.ok), "gut segments available")
+	var gp = org.call("gut_physics")
+	_ok(gp != null and bool(gp.ok), "gut physics bound")
+	if gs == null or gp == null or not bool(gs.ok) or not bool(gp.ok):
+		print("v0534_gut_physics_check: fails=", fails)
+		quit(1)
+		return
+	_check_capacity(gs, gp)
+	_check_pressure(gs, gp)
+	_check_diffusion(gs, gp)
+	_check_gates(gs, gp)
+	_check_overfill_hp(gs, gp)
+	_check_rupture(gs, gp)
+	_check_bullet(org, gs, gp)
+	await _check_endoscope_inject(org, gs, gp)
+	_check_ui_tools()
+	# 相关回归：分节默认态仍可用
+	_ok(float(gs.get_value(0, "hp")) >= 0.0, "segments still readable after physics")
+	print("v0534_gut_physics_check: fails=", fails)
+	quit(1 if fails > 0 else 0)
+
+
+func _si_id(gs) -> int:
+	for r in gs.segs:
+		if r["kind"] == "small_intestine":
+			return int(r["id"])
+	return 0
+
+
+func _colon_id(gs) -> int:
+	for r in gs.segs:
+		if r["kind"] == "colon":
+			return int(r["id"])
+	return 0
+
+
+func _stomach_ids(gs) -> Array:
+	var out: Array = []
+	for r in gs.segs:
+		if r["kind"] == "stomach":
+			out.append(int(r["id"]))
+	return out
+
+
+func _check_capacity(gs, gp) -> void:
+	gp.reset()
+	var si := _si_id(gs)
+	var co := _colon_id(gs)
+	_ok(is_equal_approx(gp.capacity_of(si), 100.0), "small intestine cap 100 ml")
+	_ok(is_equal_approx(gp.capacity_of(co), 400.0), "colon cap 400 ml")
+	var sto: Array = _stomach_ids(gs)
+	_ok(not sto.is_empty(), "stomach segments exist")
+	var per: float = float(gp.capacity_of(int(sto[0])))
+	_ok(is_equal_approx(per * float(sto.size()), 1500.0), "stomach pool 1500 ml shared (%d segs × %.1f)" % [sto.size(), per])
+	# 气液共享上限
+	var got: Dictionary = gp.inject(si, 70.0, 70.0, false)
+	var fill := float(gs.get_value(si, "gas_ml")) + float(gs.get_value(si, "fluid_ml"))
+	_ok(fill <= 100.0 * 1.16, "gas+fluid share SI capacity (fill=%.1f)" % fill)
+	_ok(float(got["gas"]) + float(got["fluid"]) <= 100.0 * 1.16 + 1e-3, "inject returns clamped amounts")
+	# 食管合理上限
+	var eso := -1
+	for r in gs.segs:
+		if r["kind"] == "esophagus":
+			eso = int(r["id"])
+			break
+	if eso >= 0:
+		_ok(is_equal_approx(gp.capacity_of(eso), 50.0), "esophagus/oral/pharynx cap 50 ml/seg")
+
+
+func _check_pressure(gs, gp) -> void:
+	gp.reset()
+	var si := _si_id(gs)
+	gp.inject(si, 50.0, 0.0, false)
+	var p := float(gs.get_value(si, "pressure"))
+	_ok(p > 40.0 and p < 60.0, "pressure ≈ 50 at half fill (p=%.1f)" % p)
+	gp.inject(si, 50.0, 0.0, false)
+	p = float(gs.get_value(si, "pressure"))
+	_ok(p >= 99.0, "pressure ≈ 100 at full (p=%.1f)" % p)
+	_ok(float(gs.get_value(si, "peri_amp")) <= 1.0, "peri_amp field present")
+
+
+func _check_diffusion(gs, gp) -> void:
+	gp.reset()
+	var a := _si_id(gs)
+	var b := a + 1
+	# 确保 a、b 同属小肠且中间无关口
+	while b < gs.count() and (str(gs.get_value(b, "kind")) != "small_intestine" or gp.is_gate_between(a, b)):
+		a = b
+		b = a + 1
+	_ok(b < gs.count() and str(gs.get_value(a, "kind")) == "small_intestine", "found adjacent SI pair %d/%d" % [a, b])
+	gp.inject(a, 80.0, 0.0, false)
+	gp.inject(a, 0.0, 80.0, false)  # may clamp
+	# 只留气体测气体快
+	gs.set_value(a, "gas_ml", 80.0)
+	gs.set_value(a, "fluid_ml", 0.0)
+	gs.set_value(b, "gas_ml", 0.0)
+	gs.set_value(b, "fluid_ml", 0.0)
+	gp._recompute_pressure(a)
+	gp._recompute_pressure(b)
+	var t0 = gp.total_contents()
+	for i in 10:
+		gp.step(GutPhysicsScript.STEP)
+	var t1 = gp.total_contents()
+	_ok(absf(float(t1["total"]) - float(t0["total"])) < 0.05, "gas diffusion conserves total (%.3f → %.3f)" % [t0["total"], t1["total"]])
+	var gb := float(gs.get_value(b, "gas_ml"))
+	_ok(gb > 5.0, "gas moved to neighbor (%.1f ml)" % gb)
+	# 液体更慢
+	gp.reset()
+	gs.set_value(a, "gas_ml", 0.0)
+	gs.set_value(a, "fluid_ml", 80.0)
+	gs.set_value(b, "gas_ml", 0.0)
+	gs.set_value(b, "fluid_ml", 0.0)
+	gp._recompute_pressure(a)
+	gp._recompute_pressure(b)
+	for i2 in 10:
+		gp.step(GutPhysicsScript.STEP)
+	var fb := float(gs.get_value(b, "fluid_ml"))
+	_ok(fb > 0.2, "fluid also diffuses (%.2f)" % fb)
+	_ok(gb > fb * 2.0, "gas diffuses much faster than fluid (gas_moved=%.1f fluid_moved=%.1f)" % [gb, fb])
+
+
+func _check_gates(gs, gp) -> void:
+	gp.reset()
+	# 找一个关口边
+	var gate_a := -1
+	var gate_b := -1
+	for i in gs.count() - 1:
+		if gp.is_gate_between(i, i + 1):
+			gate_a = i
+			gate_b = i + 1
+			break
+	_ok(gate_a >= 0, "found a pressure gate between segments")
+	if gate_a < 0:
+		return
+	_ok(is_equal_approx(gp.gate_threshold(gate_a, gate_b), 60.0), "forward gate threshold 60%")
+	_ok(is_equal_approx(gp.gate_threshold(gate_b, gate_a), 80.0), "reverse gate threshold 80%")
+	gs.set_value(gate_a, "gas_ml", 10.0)
+	gs.set_value(gate_a, "fluid_ml", 0.0)
+	gp._recompute_pressure(gate_a)
+	_ok(not gp.can_cross(gate_a, gate_b), "cannot cross forward at low pressure")
+	# 灌到正向门槛以上
+	var cap: float = float(gp.capacity_of(gate_a))
+	gs.set_value(gate_a, "gas_ml", cap * 0.65)
+	gp._recompute_pressure(gate_a)
+	_ok(gp.can_cross(gate_a, gate_b), "can cross forward at ≥60% pressure")
+	_ok(not gp.can_cross(gate_b, gate_a), "still cannot cross reverse at 65%")
+	gs.set_value(gate_a, "gas_ml", cap * 0.85)
+	gp._recompute_pressure(gate_a)
+	_ok(gp.can_cross(gate_b, gate_a) or float(gs.get_value(gate_a, "pressure")) >= 80.0 - 1e-3, "reverse needs ~80% (p=%.1f)" % float(gs.get_value(gate_a, "pressure")))
+
+
+func _check_overfill_hp(gs, gp) -> void:
+	gp.reset()
+	var si := _si_id(gs)
+	# 堵住邻段扩散：把左右标成断裂，满容掉血不被立刻分走
+	for nb in [si - 1, si + 1]:
+		if nb >= 0 and nb < gs.count():
+			gs.set_value(nb, "ruptured", true)
+	gs.set_value(si, "gas_ml", 100.0)
+	gs.set_value(si, "fluid_ml", 0.0)
+	gp._recompute_pressure(si)
+	var hp0 := float(gs.get_value(si, "hp"))
+	for i in 20:
+		gp.step(GutPhysicsScript.STEP)
+	var hp1 := float(gs.get_value(si, "hp"))
+	_ok(hp1 < hp0 - 1.0, "overfill drains HP (%.1f → %.1f)" % [hp0, hp1])
+	# 继续加压掉更快
+	gp.reset()
+	for nb2 in [si - 1, si + 1]:
+		if nb2 >= 0 and nb2 < gs.count():
+			gs.set_value(nb2, "ruptured", true)
+	gs.set_value(si, "gas_ml", 100.0)
+	gs.set_value(si, "fluid_ml", 0.0)
+	gp._recompute_pressure(si)
+	var hp_a := float(gs.get_value(si, "hp"))
+	for i2 in 20:
+		gp.inject_gas(si, GutPhysicsScript.INJECT_GAS * GutPhysicsScript.STEP)
+		gp.step(GutPhysicsScript.STEP)
+	var hp2 := float(gs.get_value(si, "hp"))
+	var drop_press := hp_a - hp2
+	var drop_idle := hp0 - hp1
+	_ok(drop_press > drop_idle + 1.0, "continued pressurization drains faster (idle drop %.1f vs press drop %.1f)" % [drop_idle, drop_press])
+
+
+func _check_rupture(gs, gp) -> void:
+	gp.reset()
+	var si := _si_id(gs)
+	gs.set_value(si, "gas_ml", 120.0)
+	gp._recompute_pressure(si)
+	segments_set_hp_fast(gs, gp, si, 19.0)
+	_ok(bool(gs.get_value(si, "perforated")), "hp<20 perforates")
+	_ok(float(gs.get_value(si, "pressure")) < 100.0, "perforation vents pressure")
+	segments_set_hp_fast(gs, gp, si, 0.0)
+	_ok(bool(gs.get_value(si, "ruptured")), "hp=0 ruptures/breaks")
+
+
+func segments_set_hp_fast(gs, gp, id: int, hp: float) -> void:
+	gs.set_hp(id, hp)
+	gp._apply_damage_thresholds(id)
+
+
+func _check_bullet(org: Node, gs, gp) -> void:
+	gp.reset()
+	var si := _si_id(gs)
+	var mid := 0.5 * (float(gs.get_value(si, "s0")) + float(gs.get_value(si, "s1")))
+	var sm: Dictionary = org.call("gut_route").sample(mid, true)
+	_ok(not sm.is_empty(), "sample segment midpoint")
+	var sid := int(org.call("gut_segment_id_at_world", sm.get("pos", Vector3.ZERO)))
+	_ok(sid == si or sid >= 0, "gut_segment_id_at_world finds a segment (%d want %d)" % [sid, si])
+	var hp0 := float(gs.get_value(si, "hp"))
+	gp.apply_bullet(si, 40.0)
+	_ok(float(gs.get_value(si, "hp")) <= hp0 - 39.0, "bullet lowers segment HP")
+	# 打到爆
+	for i in 5:
+		gp.apply_bullet(si, 40.0)
+	_ok(bool(gs.get_value(si, "ruptured")) or float(gs.get_value(si, "hp")) < 20.0, "repeated bullets reach rupture/perforation")
+
+
+func _check_endoscope_inject(org: Node, gs, gp) -> void:
+	gp.reset()
+	# 进内窥镜肛门，前进一段，充气
+	var em: Node = player.call("get_endoscope")
+	_ok(em != null, "endoscope present")
+	if em == null:
+		return
+	if not bool(em.call("is_active")):
+		var ok_enter := bool(em.call("enter", "anus"))
+		_ok(ok_enter, "enter anus endoscope")
+		await _frames(6)
+	em.call("set_tool", EndoscopeModeScript.TOOL_INFLATE)
+	_ok(str(em.get("tool_id")) == "inflate", "tool inflate selected")
+	# 推进到体内
+	em.set("depth_goal", float(em.call("path_length")) * 0.15)
+	em.set("depth", float(em.get("depth_goal")))
+	await _frames(4)
+	var sid: int = int(em.call("tip_segment_id"))
+	_ok(sid >= 0, "tip_segment_id in body (%d)" % sid)
+	var g0 := float(gs.get_value(sid, "gas_ml")) if sid >= 0 else 0.0
+	em.call("set_tool_trigger", true)
+	for i in 30:
+		em.call("_tick_tool", 0.05)
+	em.call("set_tool_trigger", false)
+	var g1 := float(gs.get_value(sid, "gas_ml")) if sid >= 0 else 0.0
+	_ok(g1 > g0 + 1.0, "inflate injects gas into tip segment (%.1f → %.1f)" % [g0, g1])
+	# 灌肠
+	em.call("set_tool", EndoscopeModeScript.TOOL_ENEMA)
+	var f0 := float(gs.get_value(sid, "fluid_ml"))
+	em.call("set_tool_trigger", true)
+	for i2 in 30:
+		em.call("_tick_tool", 0.05)
+	em.call("set_tool_trigger", false)
+	var f1 := float(gs.get_value(sid, "fluid_ml"))
+	_ok(f1 > f0 + 1.0, "enema injects fluid into tip segment (%.1f → %.1f)" % [f0, f1])
+	# 预留无效果
+	var g2 := float(gs.get_value(sid, "gas_ml"))
+	var f2 := float(gs.get_value(sid, "fluid_ml"))
+	em.call("set_tool", EndoscopeModeScript.TOOL_SHOCK)
+	em.call("set_tool_trigger", true)
+	em.call("_tick_tool", 0.2)
+	em.call("set_tool_trigger", false)
+	_ok(is_equal_approx(float(gs.get_value(sid, "gas_ml")), g2) and is_equal_approx(float(gs.get_value(sid, "fluid_ml")), f2), "shock reserved: no content change")
+	_ok(str(em.get("tool_flash")) == "开发中" or float(em.get("tool_flash_t")) >= 0.0, "reserved tool shows 开发中 flash")
+	em.call("set_tool", EndoscopeModeScript.TOOL_DRILL)
+	em.call("set_tool_trigger", true)
+	_ok(not bool(em.get("tool_trigger")), "drill trigger forced off (not ready)")
+	if bool(em.call("is_active")):
+		em.call("exit")
+
+
+func _check_ui_tools() -> void:
+	var ui: Node = hud.get("endoscope_ui") if hud else null
+	_ok(ui != null, "endoscope_ui in group")
+	if ui == null:
+		return
+	_ok(ui.get("tool_box") != null, "tool_box exists")
+	_ok(ui.get("btn_tool_trigger") != null, "trigger button exists")
+	var btns: Dictionary = ui.get("tool_buttons")
+	_ok(btns.has("inflate") and btns.has("enema") and btns.has("shock") and btns.has("drill"), "four tool buttons")
+	# HUD describe 含气液
+	var org: Node = player.call("get_organs")
+	var gs = org.call("gut_segments")
+	var d: String = gs.describe(_si_id(gs))
+	_ok(d.find("气体") >= 0 and d.find("液体") >= 0 and d.find("压力") >= 0, "HUD describe shows gas/fluid/pressure")
