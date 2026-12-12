@@ -7,14 +7,21 @@ extends Node3D
 const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")   # t146u 鱼眼
 
 const KIND := "endo_monitor"
-## t152u：整台显示器的线性缩放（**只改这一个数**）。屏幕面积 = SCREEN_LINEAR_SCALE² 倍；t152u 要屏幕面积 ×4 → 2.0。
-## 屏幕、机身边框、厚度、底座、立杆粗细、名牌都按它放大；屏幕中心高度随之抬高，底座始终落地。
-const SCREEN_LINEAR_SCALE := 4.0   # t153u：线性 ×4（屏幕 0.56×0.42 → 2.24×1.68 m）
+## t153u：屏幕线性 ×4（0.56×0.42 → 2.24×1.68 m）。t170u：**只放大屏幕**（边框 / 厚度适度 ×FRAME_SCALE），
+## 底座、立杆、名牌恢复到放大前（缩放 1）的尺寸；立杆顶 = 原来屏幕下沿高度，机身下沿坐在立杆顶上（不悬空、不插进底座）。
+const SCREEN_LINEAR_SCALE := 4.0
+const FRAME_SCALE := 2.0           # 机身边框 / 厚度的放大（屏幕部分）
 const SCREEN_BASE := Vector2(0.56, 0.42)   # 缩放 1 时的屏幕（0.4.72 的尺寸；再之前的占位显示器 0.30 × 0.225）
 const SCREEN_SIZE := SCREEN_BASE * SCREEN_LINEAR_SCALE
-const CASE_PAD := 0.03 * SCREEN_LINEAR_SCALE
-const CASE_DEPTH := 0.05 * SCREEN_LINEAR_SCALE
-const SCREEN_Y := 1.32 * SCREEN_LINEAR_SCALE   # 屏幕中心离地高度（米）
+const CASE_PAD := 0.03 * FRAME_SCALE
+const CASE_DEPTH := 0.05 * FRAME_SCALE
+const BASE_R_TOP := 0.22           # 底座（原尺寸）
+const BASE_R_BOTTOM := 0.25
+const BASE_H := 0.04
+const POLE_R := 0.016              # 立杆（原粗细）
+const POLE_TOP := 1.32 - 0.42 * 0.5   # 原来屏幕下沿高度 1.11 m
+const CASE_BOTTOM := POLE_TOP
+const SCREEN_Y := CASE_BOTTOM + CASE_PAD + SCREEN_SIZE.y * 0.5   # 屏幕中心离地高度（≈ 2.01 m）
 const DISPLAY_NAME := "内窥镜显示器"
 
 var vehicle_id := ""
@@ -51,9 +58,9 @@ func _build() -> void:
 	var base := MeshInstance3D.new()
 	base.name = "Base"
 	var bm := CylinderMesh.new()
-	bm.top_radius = 0.22 * SCREEN_LINEAR_SCALE
-	bm.bottom_radius = 0.25 * SCREEN_LINEAR_SCALE
-	bm.height = 0.04 * SCREEN_LINEAR_SCALE
+	bm.top_radius = BASE_R_TOP
+	bm.bottom_radius = BASE_R_BOTTOM
+	bm.height = BASE_H
 	bm.radial_segments = 16
 	base.mesh = bm
 	base.material_override = _flat(Color(0.18, 0.18, 0.2))
@@ -62,13 +69,13 @@ func _build() -> void:
 	var pole := MeshInstance3D.new()
 	pole.name = "Pole"
 	var pm := CylinderMesh.new()
-	pm.top_radius = 0.016 * SCREEN_LINEAR_SCALE
-	pm.bottom_radius = 0.016 * SCREEN_LINEAR_SCALE
-	pm.height = SCREEN_Y - SCREEN_SIZE.y * 0.5
+	pm.top_radius = POLE_R
+	pm.bottom_radius = POLE_R
+	pm.height = POLE_TOP + CASE_PAD   # 顶端伸进机身下沿一点（机身背面挂在杆上）
 	pm.radial_segments = 8
 	pole.mesh = pm
 	pole.material_override = _flat(Color(0.2, 0.2, 0.22))
-	pole.position = Vector3(0, pm.height * 0.5, -0.03 * SCREEN_LINEAR_SCALE)
+	pole.position = Vector3(0, pm.height * 0.5, -0.03)
 	add_child(pole)
 	# 机身
 	var case := MeshInstance3D.new()
@@ -88,16 +95,16 @@ func _build() -> void:
 	_screen_mat = ProbeFisheye.new_screen_material()   # unshaded、黑屏起步；和 HUD 小窗同一个鱼眼函数 / 强度
 	_screen.material_override = _screen_mat
 	_screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_screen.position = Vector3(0, SCREEN_Y, CASE_DEPTH * 0.5 + 0.0005 * SCREEN_LINEAR_SCALE)
+	_screen.position = Vector3(0, SCREEN_Y, CASE_DEPTH * 0.5 + 0.001)
 	add_child(_screen)
 	# 名牌
 	var lbl := Label3D.new()
 	lbl.name = "NameTag"
 	lbl.text = DISPLAY_NAME
 	lbl.font_size = 28
-	lbl.pixel_size = 0.0012 * SCREEN_LINEAR_SCALE
+	lbl.pixel_size = 0.0012
 	lbl.modulate = Color(0.85, 0.88, 0.92)
-	lbl.position = Vector3(0, SCREEN_Y - SCREEN_SIZE.y * 0.5 - CASE_PAD * 0.5, CASE_DEPTH * 0.5 + 0.002 * SCREEN_LINEAR_SCALE)
+	lbl.position = Vector3(0, SCREEN_Y - SCREEN_SIZE.y * 0.5 - CASE_PAD * 0.5, CASE_DEPTH * 0.5 + 0.003)
 	add_child(lbl)
 	_notifier = VisibleOnScreenNotifier3D.new()
 	_notifier.name = "OnScreen"

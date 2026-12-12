@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.72 = vc115）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.78 = vc121）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -149,11 +149,15 @@ godot --headless --path . --script res://scripts/validate_headless.gd
   | `shaders/gut_mucosa.gdshaderinc` | 小肠腔内黏膜（t128u）：皱襞 / 绒毛 / 粉橙湿润，被 `organ.gdshader` 引入，见第 7 节第 14 条 | 改外观就改它顶部的默认值 |
   | `tools/gb37_smooth_seams.py` | 平滑管子 UV 缝 / 大肠接口的分裂法线（t111u） | **每次重建网格后必跑** |
   | `tools/gb44_cervix_rezip.py` | 宫颈口拉链重做（外壁 + 宫腔内膜绕序 / 塌缩环 / 内膜整体翻面，t144u，见 §12.12） | **重跑 `build_uterus_cavity.py` 后必跑**；`--check` 只报告 |
-  | `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
+  | tools/gb46_junction_smooth.py | t170u：通用关口接口平滑。cardia：食管末 15 点 + 贲门 / 胃侧 9 点做局部圆角（转角 > 9° 的节点小步拉普拉斯，直到都 ≤ 9°），食管 / 胃网格按 CUSTOM0.x 插值位移，食管末节点与胃首节点用同一位移（不裂缝）。ileocecal 可用但**没应用**（见下）。全局最小曲率 / 双调和迭代都试过：两端固定 + 短弦会鼓包或收敛太慢 | **gb39 重跑后要再跑 cardia**；--check 只报告 |
+| tools/gb45_pylorus_smooth.py | t170u：幽门 → 十二指肠球部接口双调和平滑（球部前 18 节点，两端各固定 3 点，最大转角 25° → 8°），小肠网格按 CUSTOM0.x 插值同样位移；就地改当前包 / 路线，确定性 | **gb39 重跑后要再跑一次**；--check 只报告 |
+| `tools/gb32_export_classic_si.py` | 从 0.4.46 前的包导出经典小肠 | 一次性，已出资源 |
   | `tools/gb27_si_layout.py` | 0.4.53 格点排布（已被取代，印刷电路板式，用户否决） | **过时** |
   | `tools/bake_organs.py`（Blender） | 网页脏器摆进腹腔的最初烘焙 | 极少再跑 |
 - ⚠ 这些脚本以 `/workspace/notes/wip/organs_mesh.pre_gb*.bin`、`gut_route.pre_gb*.json`（各阶段备份，不在仓库里）为输入，`gb32_si_natural.py` 在备份不存在时会退回读仓库当前资源（结果叠加在当前资源上）；`gb36_lower_stomach.py` 的用法是 `python3 tools/gb36_lower_stomach.py SRC_PACK SRC_ROUTE OUT_PACK OUT_ROUTE`；重跑前先备份 `assets/organs/` 并看脚本顶部的环境变量（`GB323_SRC_PACK` / `GB323_SRC_ROUTE` 等）。生成后必须跑 `v0446`/`v0448`/`v0456`/`v0461`/`v0466`。
 - 生成脚本把「路线节点、分节、网格、权重」一起改，改完总要重跑路线 / 分节测试，别只看外观。
+
+- **关口路线转角（t170u 实测，2026-12-11）**：幽门 / 球部已平滑（≤ 8°）。贲门已平滑（0.4.77，窗口内每节点 ≤ 9°，胃侧原有 16° 不动）；回盲部 772–774 转 16–21°（与回肠盘绕正常弯曲同级，局部平滑会把折角推到固定节点上，未改），升结肠 782 有一处 90°（盲肠重做后的路线点），直肠 → 肛门平顺。
 
 ### 6.2 真实 / 经典两种小肠模式
 - 设置面板第一屏「触屏操作」正下方两个大按钮「真实（密铺）」/「经典」（`GameSettings.si_mode`，默认真实；`OrganRig.set_si_mode` 只换一次小肠网格并把路线里的 `small_intestine` 节点换成经典路线；食管 / 胃 / 大肠不动；剖面拷贝跟着更新）。
@@ -193,6 +197,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 > 0.4.72 实测（v0520 修复前）：**房间**里脏器配对 CeilingLamp + Lamp + BellyLight = 3 盏全向灯（脏器网格带第 1 层、玩家又给它加了 CHAR_LIGHT_LAYER，而房间灯 cull_mask 全层）→「多全向灯」变体；**城市**只有 BellyLight（≤ 1）。真机：城市正常、进房间脏器消失、回城市又出现 = 房间那份大变体驱动编不过。0.4.70「进内窥镜消失」= 房间里再加第一盏聚光灯（又一份更大的变体）；0.4.71 改全向探头灯后仍是已编好的「多全向」变体，所以看起来修好了；0.4.72 黏膜改写后，房间的「多全向」变体本身也编不过了。**之前把根因单独归到「运行时第一次出现 SpotLight3D」不准确**——聚光灯只是触发变体切换的一种方式；真正的规则是不要让脏器进更大的灯光变体。
 > **现在的做法（t154u）**：脏器网格 `layers = ORGAN_LIGHT_LAYER`（1<<19）只这一层（`player_controller._apply_fp_mesh_visibility` 不再给它加 CHAR_LIGHT_LAYER）；房间全向灯（`lighting_rig._omni`，`NON_ORGAN_LIGHT_MASK`）、枪口闪光、喷气尾焰的 `light_cull_mask` 排除这一层；BellyLight 不亮（能量 0）或探头灯亮着时 `visible = false`。平行光不受影响（directional 数用运行时计数，不是常量循环）。测试 `v0520_indoor_organ_lights_check`：两张地图 × 四种透视 × 往返切换——脏器在树里 / 跟着角色 / 只在脏器层 / 配对全向灯 ≤ 1 / 无聚光灯。**加新灯时**：不照脏器的灯一律排除 1<<19；要照脏器就保证同时只有一盏。另：用户问的「模型没跟过来」也查了——切图后脏器节点在树里、可见、包围盒中心在角色 1.5 m 内（v0520），不是原因。镜子 `MIRROR_LAYER` 与 `ORGAN_LIGHT_LAYER` 同为 1<<19，镜中相机因此不画脏器（只影响镜子里透视窗口内的脏器，已知限制）。
 > **置信度**：中高——室内 / 室外配对灯数差异是实测的，变体机制来自引擎源码，能同时解释 0.4.70 / 0.4.71 / 0.4.72 三次现象；但驱动编译失败本身本机复现不了，待真机确认。若 0.4.73 进房间脏器仍消失：要 `adb logcat | grep -i -E "godot|vulkan|pipeline|shader"`（找 pipeline 创建失败 / VK_ERROR）和机型 / GPU。
+>
+> **t172u–t174u（0.4.79）同一类问题出现在躯干皮肤上**：真机室内开透视时皮肤完全不开孔（用户截图：按钮「透视」高亮、腹部皮肤完整），室外正常。实测：躯干皮肤（PurpleDress / Skin / VulvaFlaps，`skin_xray`；VulvaVestibule，`vulva_soft`）层 = 第 1 层 | 补光层 1<<17 | 贴花层 1<<14，**室内配对 CeilingLamp + Lamp = 2 盏全向灯，室外 0 盏**；皮肤着色器引入整个 `organ_common.gdshaderinc`，同样是大着色器。注意现象与脏器那次不同：皮肤本身照画（只是不挖孔），不是整个不画。
+> **修法**：`organ_rig._install_skin_xray` 把躯干皮肤改成 `(layers & ~1) | CHAR_LIGHT_LAYER`（外阴皮瓣 / 前庭随后复制 dress.layers）；`surgery_system._make_skinned_mi` 的 SurgicalAbdomen 复制 `_dress.layers`；房间两盏全向灯改用 `lighting_rig.SKIN_NO_ROOM_LAMP_MASK`（= 全层 − 脏器层 − 补光层 − 贴花层）。平行光仍照皮肤。结果：第三人称室内 / 室外皮肤配对全向灯都是 0；第一人称只多 CameraFill（1 盏）。主相机 / 镜子相机 cull_mask 含这两层，皮肤照常可见；内脏模式保存 / 还原 layers 不受影响。枪口闪光 / 尾焰仍可照皮肤（只在开火 / 喷气时，且是单盏）。
+> **外观代价**：室内躯干皮肤失去两盏暖色全向灯，略暗（GL 读回角色区域平均亮度约 −7%），四肢 / 头等仍在第 1 层的网格和房间不变。测试 `v0533_indoor_skin_lights_check`（两图 × 往返 × 透视开 / 关、分身、第一人称、手术腹网、房间灯仍照第 1 层）。本机无 Vulkan（lavapipe 不可用），只在 GL 验证；**待真机确认**。
 >
 > 以下是 t140u 时的旧表述（保留作历史；「第一盏聚光灯」只是上面规则的一个特例）：
 > **⚠️（旧）手机上运行中绝不能让场景里第一次出现一种新灯光类型（尤其是第一盏 `SpotLight3D`）。**
@@ -267,6 +275,9 @@ godot --headless --path . --script res://scripts/validate_headless.gd
    - **没做 / 限制**：不用顶点位移 / 视差（外表面共用顶点，会连带改外观）；食管只有一层内层的纵褶，没有咽 / 口腔；直肠没有单独的 Houston 瓣（只是大肠袋渐低）；只在腔内（背面 / 内层）可见——透视 / 内脏模式看外表面不变；**未真机验证**（颜色 / 皱襞强度 / 高光大小都可能要调，`fold_strength`、`mucosa_micro`、`mucosa_film`）。
    - **测试**：`v0477_si_mucosa_check`（着色器引入关系 / 分支条件 / uniform / 默认参数 / 各器官材质 mucosa_on、经典 ↔ 真实切换、UV 与路线长度）；`v0480_mucosa_budget_check`（预算天花板、防护、参数表一致、贴图无缝、启动无 SpotLight3D）；`v0481_mucosa_render_check`（只在有画面时：真实网格 + 腔内相机 + 小全向灯，开 / 关像素统计——有限、无黑洞、方差增大、粉橙、不变暗；`xvfb-run -a godot --path . --rendering-driver opengl3 -s …`，`V0481_SPOT=1` 换聚光灯，Vulkan Mobile 用 §12.10 的 lavapipe 做法）。着色器编译错误只出现在 stderr 的 `SHADER ERROR`，测试本身抓不到，GL / lavapipe 跑完请 grep 一下。t144u 实测：GL 兼容、Vulkan Mobile（lavapipe，omni 灯 + `V0481_SPOT=1` 聚光灯各跑一遍）都无 `SHADER ERROR`、像素有限无黑洞——但 lavapipe 编得过不代表真机驱动编得过（0.4.70 就是本机编得过、真机编不过）。
 
+### 肠蠕动幅度（t170u）
+organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.16 + amp * 0.42，默认 gut_amp 0.3 时约 ×1.4）。HUD 滑条 / PERI_DEFAULTS 不变；路线显示走同一函数。
+
 ### 透视四态
 `GameRoot.cycle_xray_mode`（X 键与手机按钮共用）：透视 + 显示路线 → 不透视 → 透视不显示路线 → 内脏模式（只显示内脏）→ 回到第一个。按钮文字「透视+路径」「透视关」「透视」「内脏」。设置里「透视显示肠道路线」开关与之同步。手术 X 光保持 0.4.19 行为。
 
@@ -277,6 +288,9 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `validate_headless`：「camera panel」（点摄像机按钮开面板）失败。
 - 判断是不是回归：在干净的基线 worktree（`git worktree add .../base <上一个版本提交>`）上同样跑一遍，对比失败清单。
 - 修老失败不是当前任务；若顺手修了，要在提交里说明。
+- v0469_three_si_pulls_check：手机长按路径 9 条（touch: …，0 根肠袢）——在未改动的 1e294d7 上同样 9 条，电脑路径全过（2026-12-11 实测）。
+- v0476_endoscope_mobile_ui_check：2 条「buttons stacked on the right edge」（2400×1080 / 2340×1080），0.4.74 上同样。
+- v0510_endoscope_window_touch_check：约 10 条触摸 / 双击相关（见 12.16，结果混合未查清）。
 
 ## 9. 长任务工作方式
 
@@ -373,6 +387,8 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | 常量 | 值 | 说明 |
 |---|---|---|
 | `SPOT_ENERGY` / `SPOT_DECAY` / `SPOT_ANGLE` / `SPOT_ANGLE_ATTEN` | 0.8 / 0.4 / 75° / 0.6 | 同轴探头灯（t132u：距离衰减 decay 1.2 → 0.4，贴壁 5 mm 时不再是一团白；`light_specular` 0.1）。有效亮度 ≈ energy × d^-decay：5 mm ≈ 6.6、3 cm ≈ 3.2、8 cm ≈ 2.2 |
+| GUT_SWELL_K / GUT_SHAFT_CLEAR | 1.4 / 8.5 mm | t170u：肠道膨胀加强——消化道尖端挤压球 = max(管腔 × 1.4, HEAD_CLEAR)（原 ×1.12），各肠管 scope_tube.z 撑开半径 8.5 mm（原 SHAFT_CLEAR 7） |
+| TUBE_LINE_R / TUBE_SWELL_K | 9.5 mm / 1.6 | t170u：输卵管段插入管折线撑开半径（原 7 mm，折线弦切到细弯管壁 → 穿模）、输卵管里尖端球系数 |
 | `TUBE_R` / `TIP_R` | 3.9 / 4.5 mm | 插入管 / 先端部**视觉**半径（t132u 细 30%）；先端面贴片按 `TIP_R / TIP_R_REF(6.5 mm)` 缩放 |
 | `SHAFT_CLEAR` / `HEAD_CLEAR` / `CERV_LINE_R` | 7 / 9 / 5.2 mm | 撑开半径，**固定、与 TUBE_R 解耦**：插入管处管壁 / 先端部处（入口扩张、尖端球下限）/ 宫颈管段折线。v0478 守净空 |
 | `HOLD_SPEED` / `HOLD_SPEED_VAG` / `DEPTH_SLOW_K` / `MOVE_SPEED` | 0.05 / 0.025 / 0.6 / 0.12 | t144u：按住恒速 = 起步 × `depth_speed_k()`（入口 1 → 末端 0.6，按路线长度比例）；不再按住加速 |
@@ -381,7 +397,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 | `GATE_LURCH` / `BURST_SPEED` / `POP_TIME` / `POP_GAIN` / `STRAIN_GAIN` / `SHAKE_*` / `FLASH_TIME` | 2.5 cm / 1.2 m/s / 0.35 s / +60% / +60% / 0.3 s, 1.2 mm / 1.3 s | 突破效果 |
 | `BEND_LEN` / `BEND_PUSH` | 8.5 cm / 0.35 | 弯曲部长度；弯满时挤压球再加 管腔半径 × 0.35 |
 | `MOUTH_DOWN` / `MOUTH_UP` / `MOUTH_SPEED` | 13 mm / 3 mm / 2.5 /s | 张嘴 |
-| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` | 12 mm / 45 mm / 3.5–8.5 cm | 体表鼓包（固定，不随管径缩放；阴道路线 skin_k 最多 1.6） |
+| `OrganRig.SCOPE_SKIN_H` / `SCOPE_SKIN_R` / `SCOPE_SKIN_FADE` | 18 mm / 52 mm / 3.5–8.5 cm（t170u 加强，原 12 / 45） | 体表鼓包（固定，不随管径缩放；阴道路线 skin_k 最多 1.6） |
 | `OrganRig.SCOPE_SKIN_XMAX` / `SCOPE_SKIN_FRONT_N` | 0.8 / (0.4, 0.8) | t132u：鼓包只在腹部正面——尖端沿 +z 投到前腹壁（x 限 ±0.8 半宽），强度 × (1 − smoothstep(0.4, 0.8, \|x\|/半宽))，侧腹 / 胯部不鼓 |
 
 ### 12.4 关口 / 弯曲 / 张嘴 / 体表鼓包的实现要点
@@ -499,9 +515,30 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **小窗单击进全屏 / 拖不动的根因**（已用最小工程复现 GUI 事件顺序）：`emulate_mouse_from_touch` 默认开，真机一次手指在 GUI 上派发两次：触摸模拟的鼠标（`device = DEVICE_ID_EMULATION = -1`，**先到**）+ `ScreenTouch`；拖动时 `MouseMotion(-1)` + `ScreenDrag`；抬起时模拟鼠标抬起 + `ScreenTouch` 抬起。0.4.72 的双击判定把两次「按下」当成双击 → 单击就全屏；第二次按下重置 `_view_drag`、模拟鼠标抬起又结束拖动 → 拖不动。**修法**（`endoscope_ui._on_view_gui_input`）：鼠标事件若 `device == -1`，或距最近一次触摸 < `EMU_IGNORE_MS` 250 ms → 忽略；按指针记账 `_ptr`（鼠标 / 触摸），同一指针重复按下、另一来源在按住期间的事件都忽略。桌面真鼠标 device=32，不受影响。
 - **退出全屏**：贴屏幕顶端（y = 安全区顶 `safe.y`），水平居中。
 - **内窥镜模式隐藏的 HUD 按键**（`endoscope_ui.HIDE_IN_MODE`，只隐藏进入前可见的，退出时还原并刷新）：地图、载具、摄像机、互动、提示文字、载具进出 / 放分身 / 观察 / 载具视角切换。保留：透视、设置（菜单）、内窥镜自己的按钮。触屏层（摇杆 / 切换·控制 / 动作键）**没隐藏**：它同时处理划屏手势。
-- **内窥镜显示器**（t153u）：`endoscope_monitor.gd` 单一常量 `SCREEN_LINEAR_SCALE := 4.0`（线性 ×4）：屏幕 0.56×0.42 → **2.24×1.68 m**，机身 / 边框 / 厚度 / 底座 / 立杆 / 名牌同倍放大；屏幕中心离地 5.28 m，底座落地。
+- **内窥镜显示器**（t153u → t170u）：SCREEN_LINEAR_SCALE 4.0 **只放大屏幕**（2.24×1.68 m），机身边框 / 厚度 FRAME_SCALE ×2；底座（r 0.22/0.25、高 4 cm）、立杆（r 16 mm）、名牌恢复原尺寸（t170u 用户要求）；立杆顶 = 原屏幕下沿 1.11 m = 机身下沿，屏幕中心 ≈ 2.01 m。v0510 守这些尺寸。
 - **测试**：v0510（触摸引擎管线 / 纯触摸 / 鼠标：单击、拖动、双击全屏、全屏拖动转探头；退出全屏位置；隐藏按键；显示器尺寸）——**结果混合、未查清**：单次轻点不进全屏全部通过；引擎管线的拖动 / 双击退出全屏、纯触摸的全屏拖动转探头、鼠标拖动 / 双击有失败，可能是测试坐标 / 时序问题，也可能是残留 bug，需要继续查。v0476、v0495、v0482 通过。
 - **t158u 已修（v0500）**：① 路线蒙皮改用 `GutRoute.interp_xf()`（= organ_rig `_skel_world_xf()`：插值后的骨架 / 网格变换，离即时值 > 0.5 m 回退），`gut_route.skin_indices` / `repro_route._mesh_xfs` / `_skin`；`EndoscopeRig`、`ProbeCamera` 设 `PHYSICS_INTERPOLATION_MODE_OFF`；`EndoscopeMode.process_priority = 5`（晚于 priority 0 的 organ_rig.step / 动画）。② `camera_s()`：相机在尖端后 `CAM_BACK` 2 mm，且对每个还没越过的关口钳在关口前 `CAM_GATE_CLEAR` 12 mm，越过后按斜率 1.4 在 `GATE_LURCH` 内连续放开（无跳变）；`_update` 里相机 = 尖端 + (路线(cs) − 路线(depth))。v0500：保持中走 / 跑 240 帧路线点 = 渲染前重新蒙皮点；肛门路线 3 个关口、阴道路线宫颈关口蓄力到突破前相机 s ≤ 关口 − 12 mm 且世界位置在关口前。headless 里插值值与即时值几乎相同，所以「跟随」测试在 headless 只能守住顺序 / 不回退；真机效果未验证。入口（肛门 / 阴道）由 §12.12 的入口等待（尖端 1 cm 外）负责。
+
+### 12.17 透视+路径模式的内窥镜上层显示（t170u，0.4.74）
+- endoscope_mode._build_overlay()：OverlayTube（复用插入管网格，shaders/endoscope_overlay.gdshader：unshaded + depth_test_disabled + blend_mix，render_priority 100，半径 TUBE_R × 1.15，青色）+ OverlayTip（unshaded no_depth 橙色球 2×TIP_R + Label3D「镜头」）。都在 TUBE_LAYER（探头相机看不到），不加灯。
+- _update_tube() 给 pts.w 写 1 = 该点在体内（s > entry_s 且不 is_outside），上层着色器把 w = 0 的段半径收成 0 → 只画体内段。
+- 显示条件 overlay_wanted()：镜子模式中 / 保持中 / 取出中，depth > entry_s，且脏器 gut_route_enabled + xray_enabled + xray_amount > 0.05 + show_organs，且不是 viscera_only（= 四态里的「透视+路径」）。注意原来的消化道路线在内窥镜中被 set_gut_route_suppressed 隐藏，上层显示不受它影响。
+- 测试 v0530_endoscope_xray_overlay_check（四态切换、只标体内段、头部位置、保持中仍显示、无灯）；xvfb GL 下无 SHADER ERROR。
+
+### 12.18 内窥镜给分身用（t170u，0.4.75）
+- EndoscopeMode.target（null = 自己）/ subject() / organs()（= subject 的脏器）/ using_on_other() / set_target(t)：镜子插着（active / held / extracting）时拒绝换对象；_shutdown 后 target 回到 null。
+- aimed_clone()：玩家 first_person、主相机视线 2 m 内（AIM_MAX_DIST）、视线到分身「脚 → 头」线段最近距离 ≤ 35 cm（AIM_MAX_OFF）、分身活着且有脏器。
+- endoscope_ui.show_picker()：有对准的分身 → picker_stage "target"（EndoscopeTargetBox：「对自己使用（默认）」获得焦点、「对她使用」）→ choose_target() → "site"（标题「选择插入位置（她）」）；没有 → 直接 "site" 并 set_target(null)。入口按钮和显示器 open_picker 都走它。
+- 对分身：_attach_player 不接管相机（_owns_camera = false）；_session_ok 检查分身有效 / 活着；张嘴骨骼缓存按当前身体的骨架刷新（换身体时旧唇骨回 rest）；blocks_vagina_mode 只在插在自己身上时挡阴道互动；_vagina_mode_on 查对象自己的阴道互动。
+- 测试 v0531_endoscope_other_clone_check。
+
+### 12.19 宫颈 / 穹窿破面（t170u，0.4.78 已修）
+- 静态网格本来就干净：gb44 --check、v0488 全过（os 环 12 边，子宫外壁 / 宫腔 / 两块阴道网格共用同一圈位置）；破面全在形变里。
+- **实测（CPU 复刻 scope_clearance.deformed_world，测试 v0532）**：修前阴道 os 环 vs 子宫外壁 / 宫腔环裂 2.7–7.4 mm（尖端在宫颈前 5.5 cm 就有 2.7 mm），关口前 2 mm 子宫外壁 30 个三角形翻面、阴道 1–3 个。
+- **原因 1（静态 2.5 mm）**：cervix_canal_offset（宫颈口小通道）只作用阴道，同一圈的子宫外壁 / 宫腔没吃 → 一直裂着。修：着色器刚体分支 is_uterus（外壁 + 宫腔）也加 cervix_canal_offset，scope_clearance.gd 同步。
+- **原因 2（内窥镜时再裂 ~6 mm）**：阴道 os 环还吃 dilate_offset（通道扩张，约 8 mm）、rod_clearance_offset（杆净空，约 8.4 mm）、canal_bow_offset（约 1.3 mm），子宫 / 宫腔只吃 scope_line。修：阴道内窥镜开着时（OrganRig.set_scope_vag_on，endoscope_mode._push_deform_vagina 每帧调、变了才写；阴道材质的 scope_wall 只当这个标志），宫颈口附近（scope_os_w = 1 − smoothstep(8 mm, 16 mm, 到 cervix_os 距离)）的阴道顶点这三项按 (1 − os_w) 淡出，改吃和宫腔一样的 scope_line ×2（wall 0）；子宫外壁的 scope_wall 也在 os 附近淡到 0。宽一点的淡出带（10–30 mm）反而让穹窿多 1 个翻面，别改大。金属球 / 窥器不设这个标志，不受影响。
+- CPU 同步：OrganRig.deform_offset_world（_scope_vag_on、scope_os_w_at、scope_line_offset_ab）、scope_clearance.gd 刚体分支。三处公式必须一致，否则 v0532 / v0478 看不到效果。
+- 结果：整段插入（关口前 5.5 cm → 过宫颈 4 cm）os 环 gap 0.0 mm，阴道 / 子宫外壁宫颈附近 0 翻面；和 gb44 宫颈重缝（v0488）一起通过。宫腔膜在宫颈附近仍有 1–4 个小翻面（原来就有，被尖端球顶起的帐篷，看不到）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
@@ -511,7 +548,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 插入管体内段沿静止路线（只跟蒙皮），远离尖端处约 1.5 cm 一个中心线点，小肠急弯处管子可能切角；没做肠袢被推着延展（结袢）。
 - 关口是在路线段交界的一个点上，括约肌本身没有单独的收缩形变（「收紧」靠挤压球 + 画面圆环表达）。
 - 断面图拷贝没写 `scope_*`，断面里看不到内窥镜撑开。
-- 只支持受控角色自己（不支持检查床上的分身做内窥镜）。
+- 使用对象：受控角色自己或第一人称近距离对准的分身（t170u，见 12.18）；分身被附身 / 删除 / 死亡时会话结束。
 - t147u 保持中（held）与肛门球 / 球杆同时用会共用 `set_anus_insert`，互相覆盖（未处理）；held 时显示器画面只在显示器在主相机视野里才隔帧刷新。显示器屏幕不带鱼眼（鱼眼若做在 HUD 的 TextureRect 上，显示器看到的是原始视口）。显示器是占位几何。
 - 阴道插入（t124u）：子宫脱垂 / 摘除时直接禁用（没有沿脱垂柔体模型走的路线）；宫腔「壁距」用宫腔网格抽样（每 24 个顶点 1 个）+ 15° 锥近似，宫角很窄的地方可能偏大几毫米；顶壁是尖端球的径向推开（t132u 见 12.9）；输卵管里的撑开靠插入管折线 12 点（宫颈前 1.5 cm → 尖端）+ 尖端球；卵巢只是被尖端球顶凹，不会整体移位；阴道段插入管沿路线中心，不随阴道互动里的支点平移。
 - 真机未验证（Mobile 下的 SubViewport 性能、探头画面亮度、FP16、震动）。本机没有 Vulkan，`xvfb-run ... --rendering-method mobile` 会回退到 OpenGL 兼容渲染（llvmpipe）；在那里着色器（含 256 点插入管、肛门内侧杆分支）能编译。Mobile 渲染器本身没跑过。

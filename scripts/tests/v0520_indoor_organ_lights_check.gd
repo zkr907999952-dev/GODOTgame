@@ -83,7 +83,7 @@ func _check_map(id: String) -> void:
 
 func _run() -> void:
 	var lr := FileAccess.get_file_as_string("res://scripts/lighting_rig.gd")
-	_ok(lr.find("l.light_cull_mask = NON_ORGAN_LIGHT_MASK") >= 0, "room omni lamps exclude the organ layer")
+	_ok(lr.find("l.light_cull_mask = SKIN_NO_ROOM_LAMP_MASK") >= 0 and lr.find("const SKIN_NO_ROOM_LAMP_MASK := 0xFFFFFFFF & ~ORGAN_LIGHT_LAYER") >= 0, "room omni lamps exclude the organ layer")  # t172u：掩码改名，仍排除脏器层
 	_ok(FileAccess.get_file_as_string("res://scripts/weapons/weapon_system.gd").find("flash_light.light_cull_mask = 0xFFFFFFFF & ~(1 << 19)") >= 0, "muzzle flash excludes organ layer")
 	_ok(FileAccess.get_file_as_string("res://scripts/vehicles/jet_exhaust.gd").find("light.light_cull_mask = 0xFFFFFFFF & ~(1 << 19)") >= 0, "jet exhaust light excludes organ layer")
 	main = load("res://scenes/main.tscn").instantiate()

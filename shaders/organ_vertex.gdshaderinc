@@ -129,7 +129,7 @@ float pulse(float along, vec3 clk, float amp) {
 	float ms = mixv * mixv * (3.0 - 2.0 * mixv);
 	float seg = hs * 0.45 + ms * 0.25;
 	float shape = perist * 0.62 + perist2 * 0.28 + seg * 0.18 * peri_seg;
-	return shape * (0.16 + amp * 0.42);
+	return shape * (0.22 + amp * 0.62);   // t170u：蠕动幅度加大（原 0.16 + amp × 0.42，默认 amp 0.3 时 ×1.42）
 }
 
 // t117u 内窥镜（scripts/interact/endoscope_mode.gd → OrganRig.set_scope_state）：
@@ -179,7 +179,16 @@ vec3 scope_sphere_offset(vec3 p) {
 	return v / d * smooth_push(d, R, soft);
 }
 
-vec3 scope_line_offset(vec3 p) {
+// t170u：宫颈口（os 环）是阴道 / 子宫外壁 / 宫腔三块网格共用的一圈。内窥镜撑开时三者必须走同一个形变，否则环裂开（实测 2.5–7.4 mm）。
+// scope_os_w = 1（离静止 os 中心 ≤ 10 mm）→ 0（≥ 20 mm）：阴道在这里淡出通道扩张、改用插入管折线（壁厚 0），子宫外壁折线壁厚淡到 0。
+float scope_os_w(vec3 l) {
+	if (cervix_os.w <= 1e-6) {
+		return 0.0;
+	}
+	return 1.0 - smoothstep(0.008, 0.016, length(l - cervix_os.xyz));
+}
+
+vec3 scope_line_offset_w(vec3 p, float wall) {
 	float best = 1e9;
 	vec3 dir = vec3(0.0);
 	float need = 0.0;
@@ -202,11 +211,15 @@ vec3 scope_line_offset(vec3 p) {
 	if (need <= 0.0 || best < 1e-6) {
 		return vec3(0.0);
 	}
-	need += scope_wall;
+	need += wall;
 	if (best >= need + 0.003) {
 		return vec3(0.0);
 	}
 	return dir / best * smooth_push(best, need, 0.003);
+}
+
+vec3 scope_line_offset(vec3 p) {
+	return scope_line_offset_w(p, scope_wall);
 }
 
 float gut_eat_k(float along) {
@@ -390,6 +403,9 @@ float uter_cap_dist(vec3 p) {
 }
 
 vec3 organ_offsets(vec3 l, inout vec3 nrm) {
+	// t170u：阴道材质的 scope_wall > 0.5 = 阴道内窥镜开着（organ_rig.set_scope_state 写入；阴道不用壁厚）→ 宫颈口附近（scope_os_w）
+	// 的阴道顶点不吃通道扩张 / 杆净空 / 通道弯曲，改和宫腔一样只被插入管折线推开，os 环不裂。金属球 / 窥器不受影响。
+	float os_w = (!is_gut && !is_uterus && !rigid_follow && scope_wall > 0.5) ? scope_os_w(l) : 0.0;
 	vec3 off = strike_offset(l) * strike_k + drag_offset(l) * organ_soft + dent_offset(l) * organ_soft + ball_tear(l) + jello_offset(l);
 	// 腹部鼓包/搅动时，肠子和其它脏器跟着体表一起走（对照网页 FistPlay.deformColon + 肚皮 fist_offset）。
 	vec3 belly = organ_fist_offset(l);
@@ -415,6 +431,9 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 	} else if (is_uterus || rigid_follow) {
 		// 顶升宫体/附件只走刚体实例变换；宫体/宫腔只保留被球（和杆）撑开。
 		if (is_uterus) {
+			// t170u：宫颈口小通道（cervix_canal_offset）以前只加在阴道上，子宫外壁 / 宫腔在 os 环处不动 →
+			// 三块网格共用的 os 环常驻裂开约 2–2.5 mm（内窥镜近看就是「撕裂破面」）。现在宫体 / 宫腔同样加，环保持焊在一起。
+			off += cervix_canal_offset(l + off);
 			off += uterus_ball_offset(l + off);
 		}
 		// t124u：阴道内窥镜插入管 / 尖端撑开宫颈管、输卵管，顶动卵巢
@@ -423,8 +442,9 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		off += scope_sphere_offset(l + off);
 		if (scope_line[0].w > 0.0) {
 			// 推两遍：弯曲处（输卵管）按最近一段推开的顶点可能仍在相邻段的圆柱里，第二遍补齐
-			off += scope_line_offset(l + off);
-			off += scope_line_offset(l + off);
+			float wall_os = scope_wall * (1.0 - scope_os_w(l));   // t170u：os 环处外壁壁厚淡到 0（和阴道 / 宫腔同一圈）
+			off += scope_line_offset_w(l + off, wall_os);
+			off += scope_line_offset_w(l + off, wall_os);
 			// 折线在球外侧经过时会把已推到球面的顶点又往球心推（宫角 / 输卵管口处尖端净空掉到 0）：再过一遍球
 			off += scope_sphere_offset(l + off);
 		}
@@ -437,7 +457,7 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 	} else {
 		// 阴道等：不加内脏胶囊排斥，以免宫颈端被挤扭。
 		if (shell_classify > 0.5) {
-			off += canal_bow_offset(l + off);
+			off += canal_bow_offset(l + off) * (1.0 - os_w);
 		}
 		stir_v = canal_stir_offset(l + off);
 		off += stir_v;
@@ -449,8 +469,14 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 		}
 		off += spec_center_offset(l + off);
 		off += speculum_offset(l + off);
-		off += dilate_offset(l + off);
+		off += dilate_offset(l + off) * (1.0 - os_w);
 		off += cervix_canal_offset(l + off);
+		if (os_w > 0.0 && scope_line[0].w > 0.0) {
+			// t170u：宫颈口附近和宫腔同样被插入管折线推开（两遍、壁厚 0）
+			vec3 lo1 = scope_line_offset_w(l + off, 0.0);
+			lo1 += scope_line_offset_w(l + off + lo1, 0.0);
+			off += lo1 * os_w;
+		}
 		vec4 po = prolapse_offset4(l + off);
 		off += po.xyz;
 		if (po.w > 0.5) {
@@ -464,7 +490,7 @@ vec3 organ_offsets(vec3 l, inout vec3 nrm) {
 			off += canal_reach_offset(l, l + off);
 		}
 		if (!is_gut) {
-			off += rod_clearance_offset(l + off);
+			off += rod_clearance_offset(l + off) * (1.0 - os_w);
 		}
 	}
 	off += uterus_live_offset(l + off);

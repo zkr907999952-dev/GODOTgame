@@ -22,6 +22,11 @@ const CHAR_LIGHT_LAYER := 1 << 17
 ## （循环上限 8、自定义 light() 被内联多份，最大的变体）→ 真机驱动编不过 → 室内脏器整个不画（室外只有 BellyLight，正常）。
 const ORGAN_LIGHT_LAYER := 1 << 19
 const NON_ORGAN_LIGHT_MASK := 0xFFFFFFFF & ~ORGAN_LIGHT_LAYER
+## t172u：躯干皮肤渲染层（第 1 层去掉，只留补光层 + 贴花层，见 organ_rig._install_skin_xray）。
+## 房间吸顶灯 / 台灯再排除这两层 → 皮肤配对的全向灯：室内 0 盏，与室外一致。
+## 之前室内皮肤同时配对吸顶灯 + 台灯 = 2 盏 → Mobile「多全向灯」特化管线（室外没有的变体），
+## 真机上室内开透视皮肤不开孔（t154u 只处理了脏器层）。
+const SKIN_NO_ROOM_LAMP_MASK := 0xFFFFFFFF & ~ORGAN_LIGHT_LAYER & ~CHAR_LIGHT_LAYER & ~(1 << 14)
 const KEY_BIAS := 0.02
 const KEY_NORMAL_BIAS := 0.6
 const KEY_BIAS_MOBILE := 0.03
@@ -134,7 +139,7 @@ func _omni(nm: String, pos: Vector3, color: Color, energy: float, rng: float) ->
 	l.light_energy = energy
 	l.omni_range = rng
 	l.omni_attenuation = 1.4
-	l.light_cull_mask = NON_ORGAN_LIGHT_MASK
+	l.light_cull_mask = SKIN_NO_ROOM_LAMP_MASK
 	l.light_specular = 0.15  # 墙面是光滑材质，高光太强会出现亮斑
 	l.shadow_enabled = false
 	return l

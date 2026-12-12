@@ -33,6 +33,7 @@ const STRIKE_LIFE := 3.6
 const InsertTools := preload("res://scripts/organs/insert_tools.gd")
 const PropMeshes := preload("res://scripts/organs/prop_meshes.gd")
 const SKIN_DECAL_LAYER := 1 << 14  # 伤口贴花只投到躯干皮肤（Decal.cull_mask）
+const CHAR_LIGHT_LAYER := 1 << 17  # 只照角色的补光层（= lighting_rig.CHAR_LIGHT_LAYER，CameraFill）
 ## 网页 findCrotch / findAnus 在本模型上的结果（骨架静止空间）
 const CROTCH_REST := Vector3(0.0, 0.9024, 0.105)
 const ANUS_REST := Vector3(0.0, 0.8969, -0.0021)
@@ -4641,6 +4642,52 @@ func posed_surfaces_world(mi: MeshInstance3D) -> Array:
 
 
 ## 与器官着色器同一套腹部变形（世界空间位移），给断面求交用。
+var _scope_line_cur := PackedVector4Array()   # t170u：当前插入管折线（ab），CPU 复刻 scope_os_w 用
+var _scope_vag_on := false                     # t170u：阴道内窥镜开着（同阴道材质 scope_wall 标志）
+
+
+## t170u：同着色器 scope_os_w（宫颈口 10 → 20 mm 淡出）。
+func scope_os_w_at(l: Vector3) -> float:
+	if _cervix_os.w <= 1e-6:
+		return 0.0
+	return 1.0 - smoothstep(0.008, 0.016, l.distance_to(Vector3(_cervix_os.x, _cervix_os.y, _cervix_os.z)))
+
+
+## t170u：同着色器 scope_line_offset_w（ab）。
+func scope_line_offset_ab(p: Vector3, wall: float) -> Vector3:
+	var line := _scope_line_cur
+	var best := 1e9
+	var dir := Vector3.ZERO
+	var need := 0.0
+	for i in range(line.size() - 1):
+		var a: Vector4 = line[i]
+		var b: Vector4 = line[i + 1]
+		if a.w <= 0.0 or b.w <= 0.0:
+			continue
+		var pa := Vector3(a.x, a.y, a.z)
+		var ab := Vector3(b.x, b.y, b.z) - pa
+		var t := clampf((p - pa).dot(ab) / maxf(ab.dot(ab), 1e-10), 0.0, 1.0)
+		var d := p - (pa + ab * t)
+		var dl := d.length()
+		if dl < best:
+			best = dl
+			dir = d
+			need = lerpf(a.w, b.w, t)
+	if need <= 0.0 or best < 1e-6:
+		return Vector3.ZERO
+	need += wall
+	if best >= need + 0.003:
+		return Vector3.ZERO
+	var w := 0.003
+	var push := 0.0
+	if best <= need - w:
+		push = need - best
+	else:
+		var tt := need + w - best
+		push = tt * tt / (4.0 * w)
+	return dir / best * push
+
+
 func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	if _frame == Transform3D.IDENTITY:
 		_update_frame()
@@ -4649,8 +4696,9 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 	if kind == "skin" or kind == "flaps" or kind == "rod" or kind == "prolapse_uterus" or kind == "sleeve":
 		return Vector3.ZERO
 	# 与 organ.gdshader 顺序接近：搅动 → 扩张 → 宫体胶囊 → 宫底顶起 → 脱垂撑开。
+	var os_w := scope_os_w_at(l) if (kind == "vagina" and _scope_vag_on) else 0.0   # t170u：同着色器
 	if kind == "vagina":
-		off += canal_bow_offset_at(l)
+		off += canal_bow_offset_at(l) * (1.0 - os_w)
 	off += canal_stir_offset_at(l + off)
 	if kind == "vagina":
 		off += canal_link_offset_ab(l)  # 0.4.40：与着色器同序，先平移到宫颈再撑开
@@ -4662,7 +4710,12 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 		wall = uterus_shell_wall()
 	elif kind == "vagina":
 		wall = vagina_shell_wall()
-	off += dilate_offset_at(l + off, wall)
+	# t170u：扩张在宫颈口附近按 scope_os_w 淡出，改由插入管折线推开（同着色器）
+	off += dilate_offset_at(l + off, wall) * (1.0 - os_w)
+	if os_w > 0.0 and _scope_line_cur.size() >= 2 and _scope_line_cur[0].w > 0.0:
+		var lo1 := scope_line_offset_ab(l + off, 0.0)
+		lo1 += scope_line_offset_ab(l + off + lo1, 0.0)
+		off += lo1 * os_w
 	if kind == "uterus" or kind == "uterus_cavity":
 		off += uterus_ball_offset_at(l + off)
 	off += fundus_lift_offset_at(l + off)
@@ -4670,7 +4723,7 @@ func deform_offset_world(p_world: Vector3, kind: String) -> Vector3:
 		var po := prolapse_offset_ab(l + off)
 		off += Vector3(po.x, po.y, po.z)
 		off += canal_reach_offset_at(l, l + off)
-		off += rod_clearance_offset_at(l + off, wall)
+		off += rod_clearance_offset_at(l + off, wall) * (1.0 - os_w)
 	return _frame.basis * off
 
 
@@ -4997,6 +5050,20 @@ func _scope_value_ok(v) -> bool:
 			return true
 
 
+## t170u：阴道内窥镜插在阴道里（endoscope_mode._push_deform_vagina 每帧调；变了才写）。阴道材质的 scope_wall 只当这个标志用：
+## 宫颈口附近（scope_os_w）的阴道顶点不吃扩张 / 杆净空 / 通道弯曲，os 环和宫体 / 宫腔不裂。
+func set_scope_vag_on(on: bool) -> void:
+	if on == _scope_vag_on:
+		return
+	_scope_vag_on = on
+	for mi in organ_meshes:
+		if not is_instance_valid(mi) or str(mi.get_meta("organ_kind", "")) != "vagina":
+			continue
+		var mat := mi.material_override as ShaderMaterial
+		if mat:
+			mat.set_shader_parameter("scope_wall", 1.0 if on else 0.0)
+
+
 func set_scope_state(st: Dictionary) -> void:
 	if not st.is_empty() and not _scope_value_ok(st):
 		push_warning("OrganRig.set_scope_state: non-finite scope state ignored")
@@ -5040,6 +5107,7 @@ func set_scope_state(st: Dictionary) -> void:
 	if rigid_on and st.has("cav_sph_c"):
 		var cc: Vector3 = _frame.affine_inverse() * (st["cav_sph_c"] as Vector3)
 		csph = Vector4(cc.x, cc.y, cc.z, float(st.get("cav_sph_r", 0.0)))
+	_scope_line_cur = line
 	var snap := [tubes, sph, sphd, organ_meshes.size(), line, rsph, gut_on, gline, csph]
 	if snap == _scope_last:
 		return
@@ -5051,6 +5119,9 @@ func set_scope_state(st: Dictionary) -> void:
 			continue
 		if not bool(mat.get_shader_parameter("is_gut")):
 			var kind_r := str(mi.get_meta("organ_kind", ""))
+			if kind_r == "vagina":
+				mat.set_shader_parameter("scope_line", line)   # t170u：宫颈口附近阴道也被插入管折线推开（scope_os_w）
+				continue
 			if _is_uterus_rigid_kind(kind_r, mi):
 				mat.set_shader_parameter("scope_line", line)
 				var is_cav_m := kind_r == "uterus_cavity" or bool(mi.get_meta("is_cavity", false))
@@ -5083,8 +5154,8 @@ func _scope_line_ab(src: Array) -> PackedVector4Array:
 ## 体表鼓包：在尖端所在高度的躯干截面（椭圆近似，_profile_at）上取离尖端最近的点和外法线；
 ## 尖端离体表 ≤ 3.5 cm 时满高（SCOPE_SKIN_H），8.5 cm 外淡出为 0；探头在体外 / 刚进入时也是 0。
 ## t121u：只投到躯干椭圆的前半（腹壁一侧）：骨盆里直肠贴着骶骨，旧版会在屁股 / 背上鼓；现在离前腹壁远就自然淡出。
-const SCOPE_SKIN_H := 0.012     # t121u：0.007 → 0.012（用户要更明显）
-const SCOPE_SKIN_R := 0.045     # t121u：0.032 → 0.045
+const SCOPE_SKIN_H := 0.018     # t121u：0.007 → 0.012；t170u：→ 0.018（用户要鼓包更明显）
+const SCOPE_SKIN_R := 0.052     # t121u：0.032 → 0.045；t170u：→ 0.052
 const SCOPE_SKIN_FADE := Vector2(0.035, 0.085)
 const SCOPE_SKIN_FRONT := 0.2   # 椭圆参数角的前向分量下限（t132u 起不再用：改为向前投影）
 const SCOPE_SKIN_XMAX := 0.8    # t132u：鼓包中心 x 最多到躯干半宽的 80%
@@ -8006,6 +8077,9 @@ func _install_skin_xray() -> void:
 		base.next_pass = fade
 		mi.set_surface_override_material(0, base)
 		mi.layers |= SKIN_DECAL_LAYER
+		# t172u：躯干皮肤离开第 1 层，只留补光层（CameraFill 仍照）+ 贴花层；房间吸顶灯 / 台灯的 cull_mask
+		# 排除这两层（lighting_rig.SKIN_NO_ROOM_LAMP_MASK）→ 室内皮肤配对全向灯 0 盏，与室外一致。外阴皮瓣 / 前庭建在其后，直接复制 dress.layers。
+		mi.layers = (mi.layers & ~1) | CHAR_LIGHT_LAYER
 		skin_meshes.append(mi)
 
 

@@ -17,6 +17,7 @@ class_name EndoscopeMode
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
 const EndoscopePathScript := preload("res://scripts/interact/endoscope_path.gd")
 const TUBE_SHADER := preload("res://shaders/endoscope_tube.gdshader")
+const OVERLAY_SHADER := preload("res://shaders/endoscope_overlay.gdshader")   # t170u 透视+路径上层显示
 
 signal mode_changed(active: bool)
 signal view_control_changed(on: bool)
@@ -30,6 +31,12 @@ const WALL := 0.0015             # 撑开时保留的壁厚
 ## t132u（用户更正）：撑开 / 入口扩张 / 鼓包强度和管子粗细解耦 —— 管子变细只改外观，撑开保持原来的强度（固定常量），
 ## 只要求 ≥ 管 / 先端部半径 + 壁厚（净空正确），v0478 守着。
 const SHAFT_CLEAR := 0.007       # 插入管处肠壁 / 阴道壁 / 输卵管壁被撑到的半径（= 原 5.5 mm 管 + 1.5 mm 壁厚）
+## t170u：肠道膨胀加强——尖端挤压球 = max(管腔 × GUT_SWELL_K, HEAD_CLEAR)（原 ×1.12），已插入段肠管撑到 GUT_SHAFT_CLEAR（原 SHAFT_CLEAR 7 mm）。
+const GUT_SWELL_K := 1.4
+const GUT_SHAFT_CLEAR := 0.0085
+## t170u：输卵管里插入管折线撑开半径（原 SHAFT_CLEAR 7 mm，细弯管里管壁被折线弦切到 → 穿模）与尖端球系数（原 ×1.12）
+const TUBE_LINE_R := 0.0095
+const TUBE_SWELL_K := 1.6
 const HEAD_CLEAR := 0.009        # 先端部处的最小撑开半径（尖端挤压球下限 = 原 6.5 + 2.5 mm；入口扩张的「球」）
 const DILATE_PRE_FAR := 0.05      # t139u：入口提前撑开——尖端离入口 5 cm 时开始（t144u 4 → 5 cm，更缓；路线起点就在入口外 5 cm，进内窥镜时入口是闭合的）、1 cm 时已撑到先端部半径（管不会撞上还闭着的肛门 / 阴道口）
 ## t144u（用户：阴道和肛门缓慢逐渐地张开）：开口程度 f（0..1）随时间平滑跟随按距离算出的目标，满开至少要 DILATE_OPEN_TIME 秒，
@@ -168,6 +175,10 @@ var _rotating := false
 var _rig: Node3D
 var _tube: MeshInstance3D
 var _tube_mat: ShaderMaterial
+## t170u：透视 + 路径模式下上层显示插入管体内段 + 头部位置（unshaded、不测深度，不加灯）
+var _ov_tube: MeshInstance3D
+var _ov_mat: ShaderMaterial
+var _ov_tip: Node3D
 var _tip: Node3D
 var _spot: SpotLight3D
 ## t140u：探头灯类型。真机（mobile）用 OmniLight3D、桌面用 SpotLight3D（见 _build_probe_light）。
@@ -211,10 +222,80 @@ func is_active() -> bool:
 	return active
 
 
+## t170u：使用对象。null = 受控角色自己（默认）；分身 = 第一人称近距离对准她时在选择框里选「对她使用」。
+## 只有镜子没插入（未开机）时能换；取出关机后自动回到自己。
+var target: Node = null
+const AIM_MAX_DIST := 2.0     # 对准判定：沿视线最远 2 m
+const AIM_MAX_OFF := 0.35     # 视线到分身身体（脚 → 头线段）的最近距离 ≤ 35 cm
+
+
+## 当前被插入的身体（自己或分身）。
+func subject() -> Node:
+	if target != null and is_instance_valid(target) and not target.is_queued_for_deletion():
+		return target
+	return player
+
+
 func organs() -> Node:
-	if player and player.has_method("get_organs"):
-		return player.call("get_organs")
+	var sb := subject()
+	if sb and sb.has_method("get_organs"):
+		return sb.call("get_organs")
 	return null
+
+
+func using_on_other() -> bool:
+	return subject() != player
+
+
+## t170u：换使用对象（null / player = 自己）。镜子插着（模式中 / 保持中 / 取出中）时拒绝。
+func set_target(t: Node) -> bool:
+	if t == player:
+		t = null
+	if active or held or extracting:
+		return t == target
+	if t != null and (not is_instance_valid(t) or not t.has_method("get_organs") or t.call("get_organs") == null):
+		return false
+	if t != null and t.has_method("is_dead") and bool(t.call("is_dead")):
+		return false
+	target = t
+	return true
+
+
+## t170u：第一人称、视线近距离对准的分身（活着、有脏器），没有 = null。
+func aimed_clone() -> Node:
+	if player == null or not bool(player.get("first_person")):
+		return null
+	var cam: Camera3D = player.call("get_camera") if player.has_method("get_camera") else null
+	var g := _game()
+	if cam == null or g == null or not g.has_method("get_clones"):
+		return null
+	var o := cam.global_position
+	var f := -cam.global_basis.z
+	var best: Node = null
+	var best_d := INF
+	for c in g.call("get_clones"):
+		if not (c is Node3D) or not c.has_method("get_organs") or c.call("get_organs") == null:
+			continue
+		if c.has_method("is_dead") and bool(c.call("is_dead")):
+			continue
+		var a := (c as Node3D).global_position
+		var b: Vector3 = c.call("get_head_world_position") if c.has_method("get_head_world_position") else a + Vector3.UP * 1.6
+		# 视线射线与身体线段的最近点
+		var best_off := INF
+		var best_t := INF
+		for k in 9:
+			var q := a.lerp(b, float(k) / 8.0)
+			var t := (q - o).dot(f)
+			if t <= 0.05 or t > AIM_MAX_DIST:
+				continue
+			var off := (q - (o + f * t)).length()
+			if off < best_off:
+				best_off = off
+				best_t = t
+		if best_off <= AIM_MAX_OFF and best_t < best_d:
+			best_d = best_t
+			best = c
+	return best
 
 
 func _game() -> Node:
@@ -226,6 +307,9 @@ func can_enter() -> bool:
 	if active or player == null:
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
+	var sb := subject()
+	if sb != player and sb.has_method("is_dead") and bool(sb.call("is_dead")):
 		return false
 	# t147u：任何状态都能打开（保持中的镜子直接续上；新插入不再要求观察站立 / 检查床，见 _owns_camera）
 	if held:
@@ -345,6 +429,8 @@ func _shutdown() -> void:
 		if site == "vagina":
 			if o.has_method("clear_canal_dilate"):
 				o.call("clear_canal_dilate")
+			if o.has_method("set_scope_vag_on"):
+				o.call("set_scope_vag_on", false)
 			if o.has_method("clear_uterus_ball"):
 				o.call("clear_uterus_ball")
 			if o.get("vulva") and o.vulva.has_method("set_inserter"):
@@ -364,6 +450,7 @@ func _shutdown() -> void:
 	_inserter = null
 	_uball_on = false
 	_organs = null
+	target = null   # t170u：取出关机后回到「对自己使用」
 	site = ""
 	depth = 0.0
 	depth_goal = 0.0
@@ -688,6 +775,11 @@ func _session_ok() -> bool:
 	if player == null or not is_instance_valid(player):
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
+		return false
+	var sb := subject()
+	if target != null and sb == player:
+		return false   # t170u：分身被删除
+	if sb != player and sb.has_method("is_dead") and bool(sb.call("is_dead")):
 		return false
 	var o := organs()
 	if o == null or o != _organs or path == null:
@@ -1135,7 +1227,7 @@ func _tube_states(d_in_ok: bool) -> Dictionary:
 	var out := {}
 	if not d_in_ok:
 		return out
-	var clear_r := SHAFT_CLEAR
+	var clear_r := GUT_SHAFT_CLEAR
 	for kind in path.kind_range:
 		var r: Array = path.kind_range[kind]
 		var s0 := float(r[0])
@@ -1199,7 +1291,7 @@ func _push_deform(tip: Vector3) -> void:
 		if path.has_exit():
 			fade *= clampf((path.exit_s - depth) / 0.01, 0.0, 1.0)
 		var strain := 1.0 + STRAIN_GAIN * gate_charge + POP_GAIN * (pop_t / POP_TIME)
-		var r := maxf(lr * 1.12, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
+		var r := maxf(lr * GUT_SWELL_K, HEAD_CLEAR) * strain + maxf(lr, SHAFT_CLEAR) * BEND_PUSH * bend_frac
 		st["sph_r"] = r * fade
 		# t132u：转向时球心往视线方向挪（那一侧肠壁撑得更开），尖端背面仍留 ≥ HEAD_CLEAR
 		var shift := minf(r * BEND_VIEW_SHIFT * bend_frac, minf(maxf(r - HEAD_CLEAR, 0.0), maxf(lr, SHAFT_CLEAR) * 0.25))
@@ -1292,6 +1384,8 @@ func _push_deform_vagina(tip: Vector3) -> void:
 			o.call("set_canal_dilate", open_ab, axis_ab, bd, r + VAG_SHAFT_ROOM, mixv, sh + VAG_SHAFT_ROOM, 0.0, clen)
 		else:
 			o.call("clear_canal_dilate")
+		if o.has_method("set_scope_vag_on"):
+			o.call("set_scope_vag_on", mixv > 0.0)   # t170u：宫颈口 os 环不裂（见 OrganRig.set_scope_vag_on）
 		if o.get("vulva") and o.vulva.has_method("set_inserter"):
 			if _inserter == null:
 				_inserter = InserterScript.new()
@@ -1342,7 +1436,7 @@ func _push_deform_vagina(tip: Vector3) -> void:
 	if cav:
 		r_sph = cav_r * strain
 	elif path != _canal_path:
-		r_sph = maxf(lr * 1.12, HEAD_CLEAR) * strain + ovary_push
+		r_sph = maxf(lr * TUBE_SWELL_K, HEAD_CLEAR * 1.15) * strain + ovary_push
 		if ovary_push > 0.0:
 			# 顶卵巢：球心停在输卵管路径末端（卵巢外），半径随推入量变大 → 卵巢表面被顶凹（不被劈开）
 			sph_c = path.position_at(path.length())
@@ -1393,6 +1487,8 @@ func _line_points(s_lo: float, radius: float) -> Array:
 		# 宫颈管壁薄：按 SHAFT_CLEAR 撑开会把子宫外表面一起压扁翻面；这里只撑到 CERV_LINE_R（仍 > TUBE_R）
 		if site == "vagina" and path.segment_at(sk) == "cervix":
 			rk = minf(radius, CERV_LINE_R)
+		elif site == "vagina" and str(path.segment_at(sk)).begins_with("tube_"):
+			rk = maxf(radius, TUBE_LINE_R)   # t170u：输卵管撑得更开，避免折线弦切到管壁穿模
 		out.append(Vector4(q.x, q.y, q.z, rk))
 	return out
 
@@ -1453,8 +1549,14 @@ func _update_mouth(delta: float) -> void:
 
 
 func _mouth_setup() -> bool:
-	if _mouth_skel and is_instance_valid(_mouth_skel) and not _mouth_bones.is_empty():
+	var o0 := _organs if _organs else organs()
+	var sk0: Skeleton3D = o0.get("_skel") if o0 else null
+	if _mouth_skel and is_instance_valid(_mouth_skel) and not _mouth_bones.is_empty() and _mouth_skel == sk0:
 		return true
+	if _mouth_skel and is_instance_valid(_mouth_skel) and _mouth_applied:
+		for e in _mouth_bones:
+			_mouth_skel.set_bone_pose_position(int(e[0]), e[1])   # t170u：换了身体 → 旧身体唇骨先回 rest
+		_mouth_applied = false
 	_mouth_bones = []
 	_mouth_skel = null
 	var o := _organs if _organs else organs()
@@ -1544,6 +1646,7 @@ func _ensure_rig() -> void:
 	_tube.custom_aabb = AABB(Vector3(-5000, -5000, -5000), Vector3(10000, 10000, 10000))
 	_rig.add_child(_tube)
 	_pts.resize(NPTS)
+	_build_overlay()
 	# 先端部：黑色圆柱 + 前端面镜头 + 两个导光窗 + 钳道口（-Z = 前）
 	_tip = Node3D.new()
 	_tip.name = "Tip"
@@ -1709,7 +1812,9 @@ func _update_tube() -> void:
 		else:
 			s = depth - near_len - far_len * float(k - NPTS_BEND) / float(NPTS_PATH - 1 - NPTS_BEND)
 		var p := tube_position_at(maxf(s, 0.0))
-		_pts[k] = Vector4(p.x, p.y, p.z, 0.0)
+		# t170u：w = 1 = 该点在体内（上层显示只画这一段）
+		var inb := 1.0 if (s > path.entry_s + 0.002 and not path.is_outside(s)) else 0.0
+		_pts[k] = Vector4(p.x, p.y, p.z, inb)
 	# t148u：显示器是无线的 → 体外只剩一小段自由尾段（TAIL_LEN，末端略下垂）；tail_anchor 预留给将来的随身设备
 	var s0 := path.position_at(0.0)
 	var out_dir: Vector3 = -(path.axis_fn.call() as Vector3)
@@ -1724,6 +1829,83 @@ func _update_tube() -> void:
 		_pts[NPTS_PATH + k] = Vector4(p.x, p.y, p.z, 0.0)
 	_tube_mat.set_shader_parameter("pts", _pts)
 	_tube_mat.set_shader_parameter("npts", NPTS)
+	_update_overlay()
+
+
+## t170u：上层显示的条件 = 透视 + 显示路径（不是内脏模式 / 透视关 / 透视不显示路径），且镜子已插入体内（模式中或保持中）。
+func overlay_wanted() -> bool:
+	var o := _organs
+	if o == null or path == null or not (active or held or extracting):
+		return false
+	if depth <= path.entry_s + 0.002:
+		return false
+	if bool(o.get("viscera_only")):
+		return false
+	return bool(o.get("gut_route_enabled")) and bool(o.get("xray_enabled")) and float(o.get("xray_amount")) > 0.05 and bool(o.get("show_organs"))
+
+
+func _build_overlay() -> void:
+	_ov_tube = MeshInstance3D.new()
+	_ov_tube.name = "OverlayTube"
+	_ov_tube.mesh = _tube.mesh
+	_ov_mat = ShaderMaterial.new()
+	_ov_mat.shader = OVERLAY_SHADER
+	_ov_mat.set_shader_parameter("radius", TUBE_R * 1.15)
+	_ov_mat.render_priority = 100
+	_ov_tube.material_override = _ov_mat
+	_ov_tube.layers = TUBE_LAYER
+	_ov_tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ov_tube.custom_aabb = _tube.custom_aabb
+	_ov_tube.visible = false
+	_rig.add_child(_ov_tube)
+	_ov_tip = Node3D.new()
+	_ov_tip.name = "OverlayTip"
+	_ov_tip.visible = false
+	_rig.add_child(_ov_tip)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.no_depth_test = true
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_color = Color(1.0, 0.55, 0.12, 0.9)
+	sm.render_priority = 101
+	var ball := MeshInstance3D.new()
+	ball.name = "Head"
+	var sp := SphereMesh.new()
+	sp.radius = TIP_R * 2.0
+	sp.height = TIP_R * 4.0
+	sp.radial_segments = 12
+	sp.rings = 6
+	ball.mesh = sp
+	ball.material_override = sm
+	ball.layers = TUBE_LAYER
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ov_tip.add_child(ball)
+	var lbl := Label3D.new()
+	lbl.name = "HeadLabel"
+	lbl.text = "镜头"
+	lbl.font_size = 24
+	lbl.pixel_size = 0.0007
+	lbl.no_depth_test = true
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.modulate = Color(1.0, 0.75, 0.35)
+	lbl.outline_size = 6
+	lbl.render_priority = 102
+	lbl.position = Vector3(0, TIP_R * 2.0 + 0.012, 0)
+	lbl.layers = TUBE_LAYER
+	_ov_tip.add_child(lbl)
+
+
+func _update_overlay() -> void:
+	if _ov_tube == null:
+		return
+	var on := overlay_wanted()
+	_ov_tube.visible = on
+	_ov_tip.visible = on
+	if not on:
+		return
+	_ov_mat.set_shader_parameter("pts", _pts)
+	_ov_mat.set_shader_parameter("npts", NPTS)
+	_ov_tip.global_position = tip_world()
 
 
 ## 测试用：当前写进着色器的中心线点。
@@ -1820,7 +2002,8 @@ func force_off() -> void:
 
 
 func _attach_player() -> void:
-	_owns_camera = can_enter_classic()
+	# t170u：对分身使用时不接管玩家相机 / 姿势（玩家照常第一人称看着她）
+	_owns_camera = can_enter_classic() and not using_on_other()
 	_standing = _owns_camera and str(player.get("occupancy")) == ""
 	_resume_play_mode = -1
 	if not _owns_camera:
@@ -1911,10 +2094,11 @@ func _update_feed() -> void:
 
 
 func _vagina_mode_on() -> bool:
-	var vm: Node = player.call("get_vagina_mode") if player and player.has_method("get_vagina_mode") else null
+	var sb := subject()
+	var vm: Node = sb.call("get_vagina_mode") if sb and sb.has_method("get_vagina_mode") else null
 	return vm != null and bool(vm.call("is_active"))
 
 
 ## 保持中的阴道内窥镜占着阴道撑开通道（vulva inserter / canal dilate）→ 这时不让进阴道互动（GameRoot.can_toggle_vagina 用）。
 func blocks_vagina_mode() -> bool:
-	return is_inserted() and site == "vagina"
+	return is_inserted() and site == "vagina" and not using_on_other()   # t170u：插在分身身上时不挡自己的阴道互动
