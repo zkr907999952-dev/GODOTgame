@@ -7108,6 +7108,7 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 		_ball_ch.pop_front()
 	strike_at(info["entry"], clampf(impulse, 0.16, 1.0), clampf(0.14 + impulse * 0.16, 0.14, 0.36))
 	# 沿通道再推一下脏器（步枪更明显）
+	var leak_segs := {}
 	if bool(info.get("gut", false)) or bool(info.get("uterus", false)):
 		var mid: Vector3 = info["entry"].lerp(info["exit"], 0.5)
 		strike_at(mid, clampf(impulse * 0.7, 0.14, 0.85), clampf(0.1 + impulse * 0.1, 0.1, 0.28))
@@ -7129,7 +7130,9 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 			var bamt := clampf(22.0 + energy * 28.0, 25.0, 55.0)
 			for sid2 in hit_seg_ids.keys():
 				gp.apply_bullet(int(sid2), bamt)
+			leak_segs = hit_seg_ids
 			_refresh_gut_damage_visuals()
+	_register_ballistic_leak(info, par, leak_segs)
 	last_ballistic = info
 	return info
 
@@ -7208,6 +7211,7 @@ func reset_interaction() -> void:
 	clear_canal_stir()
 	clear_uterus_straighten()
 	clear_speculum_deform()
+	clear_belly_leaks()
 
 
 func is_dragging() -> bool:
@@ -7484,6 +7488,7 @@ func step(delta: float) -> void:
 		_update_props()
 		_update_frame()
 		_step_belly(dt)
+		_sync_belly_leak_fx()
 		_tick_gut_route()
 		_sync_gut_balloons()
 		if viscera_only:
@@ -7502,8 +7507,10 @@ func step(delta: float) -> void:
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
 	_step_gut_physics(dt)
+	_step_belly_leak(dt)
 	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
 	_step_belly(dt)
+	_sync_belly_leak_fx()
 	_sync_gut_balloons()
 	_step_drag(dt)
 	_step_tools(dt)
@@ -9883,3 +9890,158 @@ func _update_fx() -> void:
 		_poke.visible = true
 	else:
 		_poke.visible = false
+
+
+
+## ======================= t200u 膨胀腹壁弹孔 / 手术破口破腹喷水泄压 =======================
+## 逻辑 / 显示见 belly_leak.gd（每个 OrganRig 一份，分身独立）。弹孔存静止腹部局部坐标（ab）+ 外法线，
+## 每帧叠加 belly_skin_offset_ab（膨腹 + 颤动）→ 喷口始终贴在当前（回缩中的）膨胀腹壁上，随躯干 _frame 移动旋转。
+const BellyLeakScript := preload("res://scripts/organs/belly_leak.gd")
+const BELLY_LEAK_SURG_POLL := 0.25
+var belly_leak = BellyLeakScript.new()
+var _leak_surg_t := 0.0
+var _leak_surg_center_t := 0.0
+
+
+## 弹道命中腹部后登记腹壁弹孔（apply_ballistic_hit 调用）。只认能在腹壁留孔的子弹；
+## 弹道经过肠道（命中段非空）= 前提 B；膨腹高压（> 1500 ml）下命中段同时直接穿孔。
+func _register_ballistic_leak(info: Dictionary, par: Dictionary, hit_segs: Dictionary) -> void:
+	if not bool(info.get("hit", false)) or not BellyLeakScript.ammo_leaves_wall_hole(par):
+		return
+	var via_gut := bool(info.get("gut", false)) and not hit_segs.is_empty()
+	var gp = gut_physics()
+	if via_gut and gp != null and bool(gp.ok):
+		_sync_leak_serial(gp)
+		var tot := float((gp.total_contents() as Dictionary)["total"])
+		if tot > BellyLeakScript.RESIDUAL_ML:
+			for sid in hit_segs.keys():
+				gp.force_perforate(int(sid))
+			_refresh_gut_damage_visuals()
+	var e_ab: Vector3 = info.get("entry_ab", Vector3.ZERO)
+	register_belly_hole(e_ab, _ellipsoid_normal(e_ab), via_gut)
+	if bool(info.get("overpen", false)):
+		var x_ab: Vector3 = info.get("exit_ab", Vector3.ZERO)
+		register_belly_hole(x_ab, _ellipsoid_normal(x_ab), via_gut)
+
+
+## 直接登记一个腹壁弹孔（ab 坐标 + 外法线）；测试 / 其它武器用。
+func register_belly_hole(ab: Vector3, n_ab: Vector3, via_gut: bool = false) -> void:
+	var gp = gut_physics()
+	if gp != null and bool(gp.ok):
+		_sync_leak_serial(gp)
+	belly_leak.add_hole(ab, n_ab, via_gut)
+
+
+func clear_belly_leaks() -> void:
+	belly_leak.clear()
+
+
+func _sync_leak_serial(gp) -> void:
+	if int(gp.reset_serial) != int(belly_leak.gp_serial):
+		belly_leak.gp_serial = int(gp.reset_serial)
+		belly_leak.clear()
+
+
+func belly_leak_state() -> Dictionary:
+	var bl = belly_leak
+	return {
+		"holes": bl.holes.size(), "active": bl.active_holes, "surgery": bl.surgery_active, "surgery_open": bl.surgery_open,
+		"rate": bl.leak_rate, "weight": bl.leak_weight, "excess": bl.excess_ml, "vis": bl.vis, "visible": bl.visible_count(),
+		"strength": bl.strength(),
+	}
+
+
+func _step_belly_leak(dt: float) -> void:
+	var gp = _gut_physics
+	if gp == null or not bool(gp.ok):
+		return
+	_sync_leak_serial(gp)
+	_poll_surgical_breach(dt)
+	if belly_leak.holes.is_empty() and not belly_leak.surgery_open and belly_leak.leak_rate <= 0.0 and belly_leak.vis[BellyLeakScript.MAX_HOLES] <= 0.0:
+		var any := false
+		for i in BellyLeakScript.MAX_HOLES:
+			if belly_leak.vis[i] > 0.0:
+				any = true
+		if not any:
+			return
+	belly_leak.step(dt, gp)
+
+
+func _poll_surgical_breach(dt: float) -> void:
+	_leak_surg_t -= dt
+	if _leak_surg_t > 0.0 and dt > 0.0:
+		return
+	_leak_surg_t = BELLY_LEAK_SURG_POLL
+	var surg := _surgery()
+	var open := surg != null and surg.has_method("has_surgical_breach") and bool(surg.call("has_surgical_breach"))
+	if open and (not belly_leak.surgery_open or Time.get_ticks_msec() * 0.001 - _leak_surg_center_t > 1.0):
+		_leak_surg_center_t = Time.get_ticks_msec() * 0.001
+		var ab := Vector3(0.0, -0.02, _profile_at(-0.02).y)
+		if surg.has_method("surgical_breach_world"):
+			var w: Vector3 = surg.call("surgical_breach_world")
+			var l: Vector3 = _frame.affine_inverse() * w
+			if l.is_finite() and Vector2(l.x, l.y).length() < 0.2 and l.z > -0.05:
+				ab = Vector3(l.x, l.y, maxf(l.z, _profile_at(l.y).y - 0.01))
+		belly_leak.surgery_ab = ab
+		belly_leak.surgery_n_ab = _ellipsoid_normal(ab)
+	belly_leak.surgery_open = open
+
+
+## 静止腹壁点 → 当前膨胀（含颤动）后的腹壁点（ab）。
+func _belly_wall_ab(l: Vector3) -> Vector3:
+	return l + belly_skin_offset_ab(l)
+
+
+## 当前膨胀腹壁在静止点 l 处的外法线（ab）：沿切向有限差分，没膨胀时就是静止法线。
+func _belly_wall_normal_ab(l: Vector3, n0: Vector3) -> Vector3:
+	if not belly_active():
+		return n0
+	var t1 := n0.cross(Vector3.UP)
+	if t1.length_squared() < 1e-6:
+		t1 = Vector3.RIGHT
+	t1 = t1.normalized()
+	var t2 := n0.cross(t1).normalized()
+	const WALL_EPS := 0.012
+	var a := _belly_wall_ab(l + t1 * WALL_EPS) - _belly_wall_ab(l - t1 * WALL_EPS)
+	var b := _belly_wall_ab(l + t2 * WALL_EPS) - _belly_wall_ab(l - t2 * WALL_EPS)
+	var n := a.cross(b)
+	if n.length_squared() < 1e-12:
+		return n0
+	n = n.normalized()
+	return -n if n.dot(n0) < 0.0 else n
+
+
+## 每个喷口当前的世界起点 / 方向（测试 / 显示共用）。i = MAX_HOLES 为手术口。
+func belly_leak_emitter(i: int) -> Dictionary:
+	var l := Vector3.ZERO
+	var n0 := Vector3(0, 0, 1)
+	if i == BellyLeakScript.MAX_HOLES:
+		l = belly_leak.surgery_ab
+		n0 = belly_leak.surgery_n_ab
+	elif i >= 0 and i < belly_leak.holes.size():
+		l = belly_leak.holes[i]["ab"]
+		n0 = belly_leak.holes[i]["n_ab"]
+	else:
+		return {}
+	var n := _belly_wall_normal_ab(l, n0)
+	var p := _belly_wall_ab(l) + n * 0.003
+	return {"origin": _frame * p, "dir": (_frame.basis * n).normalized(), "ab": p, "n_ab": n}
+
+
+func _sync_belly_leak_fx() -> void:
+	var bl = belly_leak
+	var need: bool = float(bl.leak_weight) > 0.0
+	if not need:
+		for v in bl.vis:
+			if v > 0.0:
+				need = true
+				break
+	if not need and bl.nodes.is_empty():
+		return
+	bl.ensure_nodes(self)
+	for i in BellyLeakScript.MAX_HOLES + 1:
+		var em: Dictionary = belly_leak_emitter(i) if float(bl.vis[i]) > 0.01 else {}
+		if em.is_empty():
+			bl.place(i, Vector3(INF, INF, INF), Vector3.FORWARD, false)
+		else:
+			bl.place(i, em["origin"], em["dir"], i == BellyLeakScript.MAX_HOLES)

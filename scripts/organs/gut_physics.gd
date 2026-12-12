@@ -44,6 +44,9 @@ var last_step_usec := 0
 var ok := false
 var cavity_fluid_ml := 0.0        # t192u 腹腔游离积液：穿孔 / 破裂泄压漏进腹腔的液体（仍在体内，计入体内总量 / 膨腹）
 var cavity_gas_ml := 0.0          # t192u 腹腔游离积气：同上，气体
+var gut_breached_ever := false    # t200u 本分身消化道出现过穿孔 / 断裂（破腹喷水前提 A，reset 才清）
+var reset_serial := 0             # t200u reset() 计数：OrganRig 据此同步清空腹壁泄漏孔
+var drained_external_ml := 0.0    # t200u 经腹壁弹孔 / 手术破口喷出体外的累计量（ml）
 
 
 func bind(gs) -> bool:
@@ -457,6 +460,8 @@ func _apply_damage_thresholds(id: int) -> void:
 	if r.is_empty():
 		return
 	var hp := float(r["hp"])
+	if hp < RUPTURE_HP:
+		gut_breached_ever = true
 	if hp <= 0.0:
 		if not bool(r["ruptured"]):
 			segments.set_value(id, "ruptured", true)
@@ -489,6 +494,70 @@ func apply_bullet(id: int, amount: float = BULLET_HP) -> void:
 	# 子弹也算一次「加压」标记以外的即时伤；穿破后泄压在下一 step
 
 
+## t200u 破腹喷水前提 A：消化道已出现过穿孔 / 断裂泄漏（或腹腔已有游离积液 / 积气）。
+func has_digestive_leak() -> bool:
+	if not ok:
+		return false
+	if gut_breached_ever or cavity_fluid_ml + cavity_gas_ml > 0.5:
+		return true
+	for r in segments.segs:
+		if bool(r["perforated"]) or bool(r["ruptured"]):
+			gut_breached_ever = true
+			return true
+	return false
+
+
+## t200u 弹道经过肠道且在腹壁留孔（膨腹高压时）：命中段直接穿孔（hp 压到穿孔阈值以下）。
+func force_perforate(id: int) -> void:
+	if not ok or id < 0 or id >= segments.count():
+		return
+	var r: Dictionary = segments.record(id)
+	if bool(r["ruptured"]) or bool(r["perforated"]):
+		gut_breached_ever = true
+		return
+	segments.set_hp(id, minf(float(r["hp"]), RUPTURE_HP - 1.0))
+	_apply_damage_thresholds(id)
+
+
+## t200u 腹壁破口喷出体外：先扣腹腔游离积液 / 积气，不足再按各段内容物占比同步泄出（气球不动）。返回实际排出量。
+func drain_external(ml: float) -> Dictionary:
+	if not ok or ml <= 0.0:
+		return {"gas": 0.0, "fluid": 0.0, "total": 0.0}
+	var dg := 0.0
+	var df := 0.0
+	var cav := cavity_fluid_ml + cavity_gas_ml
+	if cav > 1e-9:
+		var take := minf(ml, cav)
+		var tg := take * (cavity_gas_ml / cav)
+		var tf := take - tg
+		cavity_gas_ml = maxf(cavity_gas_ml - tg, 0.0)
+		cavity_fluid_ml = maxf(cavity_fluid_ml - tf, 0.0)
+		dg += tg
+		df += tf
+	var left := ml - dg - df
+	if left > 1e-9:
+		var sum := 0.0
+		for r in segments.segs:
+			sum += float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0))
+		if sum > 1e-9:
+			var k := minf(left / sum, 1.0)
+			for r2 in segments.segs:
+				var g := float(r2.get("gas_ml", 0.0))
+				var f := float(r2.get("fluid_ml", 0.0))
+				if g + f <= 0.0:
+					continue
+				r2["gas_ml"] = maxf(g - g * k, 0.0)
+				r2["fluid_ml"] = maxf(f - f * k, 0.0)
+				dg += g * k
+				df += f * k
+				_sync_content_label(int(r2["id"]))
+				_recompute_pressure(int(r2["id"]))
+			segments.revision += 1
+			segments.changed.emit(-1)
+	drained_external_ml += dg + df
+	return {"gas": dg, "fluid": df, "total": dg + df}
+
+
 func total_contents() -> Dictionary:
 	var g := 0.0
 	var f := 0.0
@@ -509,6 +578,9 @@ func reset() -> void:
 	_acc = 0.0
 	cavity_fluid_ml = 0.0
 	cavity_gas_ml = 0.0
+	gut_breached_ever = false
+	drained_external_ml = 0.0
+	reset_serial += 1
 	for r in segments.segs:
 		r["gas_ml"] = 0.0
 		r["fluid_ml"] = 0.0

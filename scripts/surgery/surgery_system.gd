@@ -132,6 +132,7 @@ var _pull_off: Vector3 = Vector3.ZERO
 var _pull_r: float = 0.0
 var _pinned_points: PackedInt32Array = PackedInt32Array()
 var bullet_holes: int = 0
+var surgical_breach: bool = false   # t200u 手术切口 / 剥皮瓣 / 取下游离皮瓣造成的腹壁破损（弹孔冲压不算）
 var bullet_wall_tris: int = 0
 var bullet_plugs_removed: int = 0
 var last_dense_loft_tris: int = 0
@@ -734,6 +735,18 @@ func split_skin_drag_offset() -> float:
 	return _split_drag
 
 
+## t200u：手术造成的腹壁破损（切口 / 皮瓣，仍开着）。破腹喷水按手术大口高速泄压。
+func has_surgical_breach() -> bool:
+	return surgical_breach and has_open_wound()
+
+
+## t200u：手术破口中心（世界坐标；创缘采样，调用方自行限频）。
+func surgical_breach_world() -> Vector3:
+	if _outer == null:
+		return Vector3(INF, INF, INF)
+	return _wound_center_world()
+
+
 func has_bullet_hole() -> bool:
 	return bullet_holes > 0 and bullet_wall_tris > 0
 
@@ -1189,6 +1202,7 @@ func restore_body() -> void:
 	_wall_evert = null
 	_baked = false
 	cut_open = false
+	surgical_breach = false
 	loop_ready = false
 	free_flap_ready = false
 	free_flap_faces = 0
@@ -1811,6 +1825,7 @@ func peel_flap() -> bool:
 	flap_peeled = true
 	loop_ready = false
 	cut_open = true
+	surgical_breach = true
 	cavity_exposed = true
 	persist = true
 	_update_cavity_visibility()
@@ -1958,6 +1973,7 @@ func _peel_free_flap() -> bool:
 		return false
 	free_flaps_removed += 1
 	cut_open = true
+	surgical_breach = true
 	cavity_exposed = true
 	persist = true
 	_detect_free_flap()
@@ -2399,6 +2415,7 @@ func _commit_path(path: PackedVector3Array, force_closed: bool = false) -> bool:
 	_rebuild_wall_md()
 	lofted_tris = wall.face_count()
 	cut_open = true
+	surgical_breach = true
 	cavity_exposed = true
 	persist = true
 	_start_eversion()

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.95 = vc138）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.96 = vc139）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -626,6 +626,16 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - `endoscope_content.gdshader` 新 uniform `spray_water` / `spray_air` / `lens_wet`：液面涟漪振幅 + 高频小波、水花泛白 / 泡沫、水中气泡密度与上升速度、镜头边缘水珠。`_update_content_overlay` 在喷射中也显示该全屏层并推 uniform。
 - 调参：喷水外形在 `_build_spray_fx` 里（length_m / r0 / r1 / droop），喷气同处；纯 CPU/GL 软渲染只能看大致外观，真机观感待确认。
 - 测试：`v0540_endoscope_spray_fx_check`（继承 v0539；节点 / 层 / 平滑升降 / 互斥 / 抽取不喷 / 关机复位；非 headless 时读回探头画面）。
+
+### 12.30 膨胀腹壁破腹喷水泄压（t200u，0.4.96）
+
+- 逻辑 / 显示：`scripts/organs/belly_leak.gd`（无 class_name，OrganRig 里 `belly_leak` preload 实例，分身各一份）。`holes`（≤ MAX_HOLES 5，FIFO 替换）存静止腹部局部坐标 ab + 外法线 + `via_gut`；`surgery_open` / `surgery_ab` 手术口。`step(dt, gp)`：活跃弹孔 = via_gut 或 `gp.has_digestive_leak()`；手术活跃 = 开口且 has_digestive_leak；rate = 权重 × HOLE_K 0.30 × 富余^0.75，扣量 ≤ 富余（富余 < 0.01 视为 0）→ `gp.drain_external`。`ammo_leaves_wall_hole(par)`：pistol / smg / rifle / shotgun / sniper 留孔，rubber / beanbag / blunt / foam / bb / stun / taser / fist / melee / water / paint 不留；`par["wall_hole"]` 可显式指定。
+- `GutPhysics`：`gut_breached_ever`（hp < 20 时置位，reset 清）、`has_digestive_leak()`（曾穿孔 / 断裂 或 腹腔游离量 > 0.5 ml 或当前有穿孔段）、`force_perforate(id)`、`drain_external(ml)`（先腹腔再按段占比）、`drained_external_ml`、`reset_serial`（OrganRig 发现变化就清孔）。
+- `OrganRig`：`apply_ballistic_hit` 末尾 `_register_ballistic_leak`（入口孔 + 贯穿出口孔；弹道命中段非空 = via_gut，总量 > 1500 时命中段 force_perforate）；`register_belly_hole(ab, n_ab, via_gut)`、`clear_belly_leaks()`（`reset_interaction` 调）、`belly_leak_state()`、`belly_leak_emitter(i)`（i = 5 为手术口）。`step()`：`_step_gut_physics` 后 `_step_belly_leak`，`_step_belly` 后 `_sync_belly_leak_fx`（冻结分支只同步显示）。喷口 = `_belly_wall_ab(l)`（l + belly_skin_offset_ab，含颤动）+ 法线 × 3 mm，法线由膨胀腹壁切向有限差分求得。手术口每 0.25 s 轮询 `SurgerySystem.has_surgical_breach()`，中心 `surgical_breach_world()` 每秒最多重采一次，离谱时退回肚脐下前腹壁。
+- `SurgerySystem.surgical_breach`：切口提交 / 剥皮瓣 / 取下游离皮瓣置 true，复原清；弹孔冲压只设 cut_open 不设它。
+- 节点：首次需要时 `ensure_nodes` 建 6 个 top_level MeshInstance3D（`BellyLeakSpray_0..4` / `BellyLeakSpray_Surgery`，默认层、custom_aabb 5 m、basis = 单位阵）共用静态 `spray_mesh()`，之后只写 uniform（intensity / strength / dir_w / speed / flight / r0 / r1 / time_phase）与位置。
+- 已知限制：入口 ab 取自静止腹部椭球命中点（`ballistic_query` 不含膨腹），膨胀时靠 belly_skin_offset_ab 推到外壁；总量阈值只算气 + 液（含腹腔），不含内窥镜气球 / 子宫气球体积；喷出的液体不落地成滩；软渲染下只看大致外观，真机观感待确认。
+- 测试：`v0542_belly_puncture_spray_check`（继承 v0535；前提三类、留孔弹药、5 孔上限与流速、1500 残留与腹部回缩、喷口贴壁、手术口高速、复原 / reset 清孔、分身独立、节点 / 网格复用、源码检查）。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
