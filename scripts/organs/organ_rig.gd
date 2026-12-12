@@ -8658,33 +8658,113 @@ func _step_gut_physics(dt: float) -> void:
 
 var _gut_press_tex: Dictionary = {}   # kind -> ImageTexture
 var _gut_press_img: Dictionary = {}   # kind -> Image（CPU 副本，测试读这个；无头 dummy 渲染器读不回贴图像素）
-const GUT_PRESS_TEX_W := 256
+## 0.4.84：1024×2 RGBA8。第 0 行：r 扩张 / g 蠕动减弱 / b 损伤度（1-hp/100，肠壁着色器直接变红 + 裂痕）/ a 断裂缺口；
+## 第 1 行：rgb 穿孔孔洞朝向（肠壁径向，0.5+0.5d）/ a 穿孔强度。organ.gdshader 按 along 采样，天然跟随蒙皮与扯肠。
+const GUT_PRESS_TEX_W := 1024
+const GUT_GAP_HALF := 0.009       # 断裂缺口半宽（沿肠弧长，米）
+const GUT_HOLE_HALF := 0.0075     # 穿孔孔洞沿肠半长（米）
+const GUT_ANTERIOR := Vector3(0.0, 0.3, 0.95)   # 穿孔默认朝向（腹侧，投影到肠壁径向）
 
 
-## 把该 kind 全部有压力的段写进 1D 贴图（along → 扩张 / 蠕动减弱），不限 4 段。
+## 该肠段「along 每米」（贴图坐标换算用）。
+func _gut_apm(r: Dictionary) -> float:
+	return absf(float(r["along1"]) - float(r["along0"])) / maxf(float(r["s1"]) - float(r["s0"]), 1e-4)
+
+
+## 缺口过渡带宽（米）：至少 6 mm，且不小于 1.6 个贴图像素，保证线性过滤后仍有锯齿边。
+func _gut_ramp_m(apm: float) -> float:
+	return maxf(0.006, 1.6 / (float(GUT_PRESS_TEX_W - 1) * maxf(apm, 1e-4)))
+
+
+## 实际切口位置（离接头弧长，米）：着色器在 a+锯齿=0.7 处丢弃片元。
+func _gut_gap_edge_m(apm: float) -> float:
+	return GUT_GAP_HALF + 0.3 * _gut_ramp_m(apm)
+
+
+## 以 centre（along）为中心、半宽 half_m 的梯形，返回 [[x, k], ...]（k=1 核心，向外线性降到 0）。
+func _gut_tex_span(centre: float, apm: float, half_m: float) -> Array:
+	var out: Array = []
+	var ramp := _gut_ramp_m(apm)
+	var span_al := (half_m + ramp) * apm
+	var w1 := float(GUT_PRESS_TEX_W - 1)
+	var i0 := clampi(int(floor((centre - span_al) * w1)), 0, GUT_PRESS_TEX_W - 1)
+	var i1 := clampi(int(ceil((centre + span_al) * w1)), 0, GUT_PRESS_TEX_W - 1)
+	for x in range(i0, i1 + 1):
+		var d_m := absf(float(x) / w1 - centre) / maxf(apm, 1e-6)
+		var k := clampf((half_m + ramp - d_m) / ramp, 0.0, 1.0)
+		if k > 0.0:
+			out.append([x, k])
+	return out
+
+
+## 穿孔朝向：腹侧方向投影到肠壁径向（与路线切线垂直），写进贴图 / 画创缘共用。
+func _gut_perf_dir(tangent: Vector3) -> Vector3:
+	var t := tangent.normalized()
+	var d := GUT_ANTERIOR - t * GUT_ANTERIOR.dot(t)
+	if d.length() < 0.2:
+		d = Vector3.UP - t * Vector3.UP.dot(t)
+	if d.length() < 0.2:
+		d = Vector3.RIGHT - t * Vector3.RIGHT.dot(t)
+	return d.normalized()
+
+
+## 把该 kind 全部肠段的状态写进 1D 贴图：压力扩张 / 蠕动减弱 / 损伤度 / 断裂缺口 / 穿孔孔洞。
 func _push_gut_press_windows() -> void:
 	var gs = gut_segments()
 	if gs == null or not bool(gs.ok):
 		return
 	for kind in ["small_intestine", "colon", "stomach", "esophagus"]:
-		var img := Image.create(GUT_PRESS_TEX_W, 1, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0, 0, 0, 1))
+		var img := Image.create(GUT_PRESS_TEX_W, 2, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 0))
+		img.fill_rect(Rect2i(0, 1, GUT_PRESS_TEX_W, 1), Color(0.5, 0.5, 0.5, 0.0))
 		for r in gs.segs:
 			if str(r["kind"]) != kind:
 				continue
+			var ruptured := bool(r["ruptured"])
 			var p := float(r.get("pressure", 0.0))
-			if p < 2.0 or bool(r["ruptured"]):
+			var dmg := clampf((100.0 - float(r["hp"])) / 100.0, 0.0, 1.0)
+			var swell := 0.0
+			var damp := 0.0
+			if p >= 2.0 and not ruptured:
+				var pn := clampf(p / 100.0, 0.0, 1.0)
+				swell = pn * 0.55
+				damp = clampf(pn * 0.75, 0.0, 0.9)
+			if dmg > 0.003 and not ruptured:
+				swell = maxf(swell, dmg * 0.14)   # 红肿：受伤肠壁略肿
+			if dmg <= 0.003 and swell <= 0.0 and not ruptured and not bool(r["perforated"]):
 				continue
-			var pn := clampf(p / 100.0, 0.0, 1.0)
-			var swell := pn * 0.55
-			var damp := clampf(pn * 0.75, 0.0, 0.9)
 			var lo := clampf(minf(float(r["along0"]), float(r["along1"])), 0.0, 1.0)
 			var hi := clampf(maxf(float(r["along0"]), float(r["along1"])), 0.0, 1.0)
 			var i0 := clampi(int(floor(lo * float(GUT_PRESS_TEX_W - 1))), 0, GUT_PRESS_TEX_W - 1)
 			var i1 := clampi(int(ceil(hi * float(GUT_PRESS_TEX_W - 1))), 0, GUT_PRESS_TEX_W - 1)
 			for x in range(i0, i1 + 1):
 				var prev := img.get_pixel(x, 0)
-				img.set_pixel(x, 0, Color(maxf(prev.r, swell), maxf(prev.g, damp), 0.0, 1.0))
+				img.set_pixel(x, 0, Color(maxf(prev.r, swell), maxf(prev.g, damp), maxf(prev.b, dmg), prev.a))
+			var apm := _gut_apm(r)
+			if ruptured:
+				# 两端接头（有邻段的一侧）各开一个锯齿缺口
+				var id := int(r["id"])
+				var joints: Array = []
+				if id > 0:
+					joints.append(float(r["along0"]))
+				if id < gs.count() - 1:
+					joints.append(float(r["along1"]))
+				for jc in joints:
+					for kx in _gut_tex_span(float(jc), apm, GUT_GAP_HALF):
+						var px := int(kx[0])
+						var pv := img.get_pixel(px, 0)
+						img.set_pixel(px, 0, Color(pv.r, pv.g, pv.b, maxf(pv.a, float(kx[1]))))
+			elif bool(r["perforated"]) and _gut_route != null and bool(_gut_route.ok):
+				var sm: Dictionary = _gut_route.sample(0.5 * (float(r["s0"]) + float(r["s1"])), false)
+				if not sm.is_empty():
+					var dir := _gut_perf_dir(sm.get("tangent", Vector3.FORWARD) as Vector3)
+					var enc := Color(0.5 + 0.5 * dir.x, 0.5 + 0.5 * dir.y, 0.5 + 0.5 * dir.z, 1.0)
+					var mid := 0.5 * (float(r["along0"]) + float(r["along1"]))
+					for kx2 in _gut_tex_span(mid, apm, GUT_HOLE_HALF):
+						var px2 := int(kx2[0])
+						var pv2 := img.get_pixel(px2, 1)
+						if float(kx2[1]) >= pv2.a:
+							img.set_pixel(px2, 1, Color(enc.r, enc.g, enc.b, float(kx2[1])))
 		_gut_press_img[kind] = img
 		var tex: ImageTexture = _gut_press_tex.get(kind, null)
 		if tex == null:
@@ -8721,19 +8801,16 @@ func _gut_peri_amp_scale() -> float:
 	return 1.0
 
 
-## 生命值视觉：独立叠层（不写 tools.damage，避免饱和/挤掉手术伤痕）。
-## hp 100→0：叠层由淡粉到深红 + 裂痕 alpha；<20 穿孔黑孔；0 由 tear 网格表示断裂。
+## 生命值视觉（0.4.84 重做）：变红 / 红肿 / 裂痕 / 穿孔孔洞 / 断裂缺口都由肠壁着色器按 gut_press_tex 的 b / a 通道直接画在肠壁本体上
+## （不再叠半透明外壳）。这里只给「穿孔」补一圈外翻创缘 + 渗血 + 泄压喷气（皮肤绑定的小网格，只在穿孔出现时生成一次）。
 func _refresh_gut_damage_visuals() -> void:
 	var gs = gut_segments()
 	if gs == null or not bool(gs.ok) or _gut_route == null:
 		return
 	var want: Dictionary = {}
 	for r in gs.segs:
-		var hp := float(r["hp"])
-		if hp >= 99.5 and not bool(r["perforated"]) and not bool(r["ruptured"]):
-			continue
-		want[int(r["id"])] = r
-	# 删除多余
+		if bool(r["perforated"]) and not bool(r["ruptured"]):
+			want[int(r["id"])] = r
 	for id in _gut_hp_overlays.keys():
 		if not want.has(int(id)):
 			var old: Dictionary = _gut_hp_overlays[id]
@@ -8741,107 +8818,115 @@ func _refresh_gut_damage_visuals() -> void:
 				(old["node"] as Node).queue_free()
 			_gut_hp_overlays.erase(id)
 	for id2 in want.keys():
+		if _gut_hp_overlays.has(int(id2)) and is_instance_valid((_gut_hp_overlays[id2] as Dictionary).get("node")):
+			continue
 		var rec: Dictionary = want[id2]
-		_update_gut_hp_overlay(int(id2), rec)
+		var sm: Dictionary = _gut_route.sample(0.5 * (float(rec["s0"]) + float(rec["s1"])), false)
+		if sm.is_empty():
+			continue
+		var tn := (sm.get("tangent", Vector3.FORWARD) as Vector3).normalized()
+		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, _gut_perf_dir(tn), float(sm.get("radius", 0.012)), int(id2))
+		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
+		_gut_hp_overlays[int(id2)] = {"node": node}
 	_sync_gut_tears()
 
 
-func _update_gut_hp_overlay(id: int, r: Dictionary) -> void:
-	var hp := float(r["hp"])
-	var hurt := clampf((100.0 - hp) / 100.0, 0.0, 1.0)
-	var perforated := bool(r["perforated"])
-	var ruptured := bool(r["ruptured"])
-	var key := "%d_%.0f_%d_%d" % [id, floor(hurt * 20.0), 1 if perforated else 0, 1 if ruptured else 0]
-	var slot: Dictionary = _gut_hp_overlays.get(id, {})
-	if str(slot.get("hp_key", "")) == key and slot.get("node") and is_instance_valid(slot["node"]):
-		return
-	if slot.get("node") and is_instance_valid(slot["node"]):
-		(slot["node"] as Node).queue_free()
-	var s0 := float(r["s0"])
-	var s1 := float(r["s1"])
-	var node := _make_gut_hp_overlay_mesh(s0, s1, hurt, perforated)
-	if node == null:
-		_gut_hp_overlays.erase(id)
-		return
-	_bind_gut_overlay(node, str(r.get("kind", "colon")))
-	_gut_hp_overlays[id] = {"node": node, "hp_key": key}
+func _gut_jag(i: int, seed_i: int) -> float:
+	return fposmod(sin(float(i) * 12.9898 + float(seed_i) * 78.233) * 43758.5453, 1.0)
 
 
-func _make_gut_hp_overlay_mesh(s0: float, s1: float, hurt: float, perforated: bool) -> MeshInstance3D:
-	if _gut_route == null or not bool(_gut_route.ok):
-		return null
+## 穿孔创缘：椭圆形外翻肿胀的暗红唇缘 + 黑红孔内壁 + 渗血条 + 半透明泄压喷气锥。点都落在肠壁圆柱面上（u 轴向、th 周向角）。
+func _make_gut_perf_rim_mesh(pos: Vector3, tn: Vector3, d: Vector3, radius: float, seed_i: int) -> MeshInstance3D:
+	var e := d.cross(tn).normalized()
+	var R := maxf(radius, 0.007)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var steps := maxi(4, int(ceil((s1 - s0) / 0.012)))
-	var sides := 8
-	var col := Color(0.55, 0.12, 0.12).lerp(Color(0.85, 0.05, 0.05), hurt)
-	col.a = clampf(0.15 + hurt * 0.55, 0.15, 0.75)
-	var pts: Array = []
-	var rads: Array = []
-	var tans: Array = []
-	for i in steps + 1:
-		var s := lerpf(s0, s1, float(i) / float(steps))
-		var sm: Dictionary = _gut_route.sample(s, false)
-		if sm.is_empty():
-			continue
-		pts.append(sm.get("pos", Vector3.ZERO) as Vector3)
-		rads.append(maxf(float(sm.get("radius", 0.01)) * (1.02 + hurt * 0.08), 0.006))
-		tans.append((sm.get("tangent", Vector3.FORWARD) as Vector3).normalized())
-	if pts.size() < 2:
-		return null
-	for i in pts.size() - 1:
-		var p0: Vector3 = pts[i]
-		var p1: Vector3 = pts[i + 1]
-		var t0: Vector3 = tans[i]
-		var t1: Vector3 = tans[i + 1]
-		var r0: float = rads[i]
-		var r1: float = rads[i + 1]
-		var up0 := Vector3.UP if absf(t0.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
-		var up1 := Vector3.UP if absf(t1.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
-		var b0 := t0.cross(up0).normalized()
-		var c0 := t0.cross(b0).normalized()
-		var b1 := t1.cross(up1).normalized()
-		var c1 := t1.cross(b1).normalized()
-		for k in sides:
-			var a0 := TAU * float(k) / float(sides)
-			var a1 := TAU * float(k + 1) / float(sides)
-			# 裂痕：每隔一齿把半径收一点，形成锯齿状暗缝
-			var crack0 := 0.72 if (hurt > 0.35 and k % 2 == 0) else 1.0
-			var crack1 := 0.72 if (hurt > 0.35 and (k + 1) % 2 == 0) else 1.0
-			var q00 := p0 + (b0 * cos(a0) + c0 * sin(a0)) * r0 * crack0
-			var q01 := p0 + (b0 * cos(a1) + c0 * sin(a1)) * r0 * crack1
-			var q10 := p1 + (b1 * cos(a0) + c1 * sin(a0)) * r1 * crack0
-			var q11 := p1 + (b1 * cos(a1) + c1 * sin(a1)) * r1 * crack1
-			var cc := col
-			if hurt > 0.35 and k % 2 == 0:
-				cc = col.darkened(0.35)
-			st.set_color(cc)
-			st.add_vertex(q00); st.add_vertex(q10); st.add_vertex(q01)
-			st.add_vertex(q01); st.add_vertex(q10); st.add_vertex(q11)
-			# 穿孔：若干齿位挖成朝内的黑三角缺口
-			if perforated and k % 3 == 0:
-				var hole := p0.lerp(p1, 0.5)
-				st.set_color(Color(0.05, 0.02, 0.02, 0.9))
-				st.add_vertex(q00)
-				st.add_vertex(q01)
-				st.add_vertex(hole)
+	var n := 16
+	var a_in := GUT_HOLE_HALF * 1.1
+	var th_in := 0.8
+	var c_crater := Color(0.06, 0.005, 0.01, 1.0)
+	var c_in := Color(0.30, 0.02, 0.04, 1.0)
+	var c_lip := Color(0.62, 0.09, 0.10, 1.0)
+	var c_out := Color(0.78, 0.30, 0.28, 1.0)
+	var rin: Array = []
+	var rmid: Array = []
+	var rout: Array = []
+	var rdeep: Array = []
+	for i in n:
+		var ph := TAU * float(i) / float(n)
+		var j := _gut_jag(i, seed_i)
+		var k := 0.85 + 0.3 * j
+		var u := cos(ph)
+		var th := sin(ph)
+		rin.append(pos + tn * (a_in * u * k) + (d * cos(th_in * th * k) + e * sin(th_in * th * k)) * (R * 0.98))
+		rmid.append(pos + tn * (a_in * u * k * 1.25) + (d * cos(th_in * th * k * 1.25) + e * sin(th_in * th * k * 1.25)) * (R * (1.12 + 0.1 * j)))
+		rout.append(pos + tn * (a_in * u * 1.7) + (d * cos(th_in * th * 1.55) + e * sin(th_in * th * 1.55)) * (R * (1.03 + 0.04 * j)))
+		rdeep.append(pos + tn * (a_in * u * k * 0.55) + (d * cos(th_in * th * k * 0.55) + e * sin(th_in * th * k * 0.55)) * (R * 0.72))
+	for i2 in n:
+		var i3 := (i2 + 1) % n
+		# 孔内壁：从创缘向腔内收成黑红凹坑
+		_gut_quad(st, rin[i2], rin[i3], rdeep[i2], rdeep[i3], c_in, c_crater)
+		# 外翻唇缘：创缘 → 肿起的唇（暗红）→ 扩散的瘀红
+		_gut_quad(st, rin[i2], rin[i3], rmid[i2], rmid[i3], c_in, c_lip)
+		_gut_quad(st, rmid[i2], rmid[i3], rout[i2], rout[i3], c_lip, c_out)
+	# 渗血：从孔缘最低处往下淌的一条暗红细条
+	var low: Vector3 = rin[0]
+	for q in rin:
+		if (q as Vector3).y < low.y:
+			low = q
+	var cb := Color(0.35, 0.01, 0.02, 1.0)
+	var ds := Vector3(0, -1, 0)
+	var w := tn * 0.0035
+	_gut_quad(st, low - w, low + w, low - w * 0.4 + ds * 0.028, low + w * 0.4 + ds * 0.028, cb, Color(0.25, 0.0, 0.01, 1.0))
+	# 泄压喷气：孔口向外的半透明淡粉雾锥
+	var ctr := pos + d * (R * 1.1)
+	var tip := ctr + d * 0.03
+	var cone_c := Color(1.0, 0.86, 0.80, 0.22)
+	var cone_t := Color(1.0, 0.86, 0.80, 0.0)
+	for i4 in 8:
+		var a0 := TAU * float(i4) / 8.0
+		var a1 := TAU * float(i4 + 1) / 8.0
+		var p0 := ctr + (tn * cos(a0) + e * sin(a0)) * 0.004
+		var p1 := ctr + (tn * cos(a1) + e * sin(a1)) * 0.004
+		var t0 := tip + (tn * cos(a0) + e * sin(a0)) * 0.014
+		var t1 := tip + (tn * cos(a1) + e * sin(a1)) * 0.014
+		_gut_quad(st, p0, p1, t0, t1, cone_c, cone_t)
+	return _finish_gut_fx_mesh(st, "GutPerforation")
+
+
+func _gut_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, c_ab: Color, c_cd: Color) -> void:
+	st.set_color(c_ab)
+	st.add_vertex(a)
+	st.set_color(c_cd)
+	st.add_vertex(c)
+	st.set_color(c_ab)
+	st.add_vertex(b)
+	st.set_color(c_ab)
+	st.add_vertex(b)
+	st.set_color(c_cd)
+	st.add_vertex(c)
+	st.set_color(c_cd)
+	st.add_vertex(d)
+
+
+func _finish_gut_fx_mesh(st: SurfaceTool, node_name: String) -> MeshInstance3D:
+	st.generate_normals()
 	var mi := MeshInstance3D.new()
-	mi.name = "GutHpOverlay"
+	mi.name = node_name
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.mesh = st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.roughness = 0.9
+	mat.roughness = 0.35
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = mat
-	mi.layers = 1 << 19   # ORGAN_LIGHT_LAYER
+	mi.layers = ORGAN_LIGHT_LAYER   # 脏器层：不进房间灯，透视 / 内窥镜才看得到
 	return mi
 
 
 func _sync_gut_tears() -> void:
-	# 断裂段：在与邻段接头处生成锯齿破损薄片（独立网格，不改 organ.gdshader）
+	# 断裂接头：肠壁着色器已在贴图 a 通道处丢弃出锯齿缺口；这里在缺口两侧各补一圈「断端」网格（独立、皮肤绑定、只在新断裂时生成）
 	var gs = gut_segments()
 	if gs == null or not bool(gs.ok) or _gut_route == null:
 		return
@@ -8858,64 +8943,67 @@ func _sync_gut_tears() -> void:
 			var key := "%d_%d" % [mini(id, nid), maxi(id, nid)]
 			var sa := float(r["s0"]) if side < 0 else float(r["s1"])
 			var sb := float(gs.get_value(nid, "s1" if side < 0 else "s0"))
-			want[key] = 0.5 * (sa + sb)
+			want[key] = {"s": 0.5 * (sa + sb), "edge": _gut_gap_edge_m(_gut_apm(r))}
 	var keep: Array = []
 	for t in _gut_tears:
 		if t is Dictionary and want.has(str(t.get("key", ""))):
 			keep.append(t)
 			want.erase(str(t["key"]))
-		else:
-			if t is Dictionary and t.get("node") and is_instance_valid(t["node"]):
-				(t["node"] as Node).queue_free()
+		elif t is Dictionary:
+			for nd in (t.get("nodes", []) as Array):
+				if nd and is_instance_valid(nd):
+					(nd as Node).queue_free()
 	_gut_tears = keep
 	for key2 in want.keys():
-		var s: float = float(want[key2])
-		var sm: Dictionary = _gut_route.sample(s, false)
-		if sm.is_empty():
-			continue
-		var node := _make_gut_tear_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)))
-		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
-		_gut_tears.append({"key": key2, "node": node})
+		var info: Dictionary = want[key2]
+		var s: float = float(info["s"])
+		var edge: float = float(info["edge"])
+		var nodes: Array = []
+		for away_i in [-1, 1]:
+			var away: int = int(away_i)   # 断端在接头的哪一侧（沿弧长方向）
+			var sm: Dictionary = _gut_route.sample(s + float(away) * edge, false)
+			if sm.is_empty():
+				continue
+			var node := _make_gut_stump_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)), float(away), (hash(key2) & 255) + away)
+			_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
+			nodes.append(node)
+		_gut_tears.append({"key": key2, "nodes": nodes})
 
 
-func _make_gut_tear_mesh(pos: Vector3, tangent: Vector3, radius: float) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.name = "GutTear"
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+## 断端：环形撕裂切面（有厚度，锯齿齿尖朝缺口伸出）+ 向外翻卷的肿胀唇缘 + 内壁暗红血肉。away=+1 表示该断端在接头弧长增大一侧（缺口在它的 -tangent 方向）。
+func _make_gut_stump_mesh(pos: Vector3, tangent: Vector3, radius: float, away: float, seed_i: int) -> MeshInstance3D:
 	var tn := tangent.normalized()
 	if tn.length() < 1e-4:
 		tn = Vector3.FORWARD
 	var up := Vector3.UP if absf(tn.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
 	var b1 := tn.cross(up).normalized()
 	var b2 := tn.cross(b1).normalized()
-	var R := maxf(radius * 1.15, 0.008)
-	var n := 10
-	var col := Color(0.55, 0.08, 0.08)
+	var R := maxf(radius, 0.007)
+	var gap := -tn * away   # 指向缺口
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 20
+	var c_in := Color(0.22, 0.01, 0.03, 1.0)
+	var c_cut := Color(0.66, 0.10, 0.10, 1.0)
+	var c_lip := Color(0.46, 0.04, 0.09, 1.0)
+	var c_lip_o := Color(0.74, 0.24, 0.24, 1.0)
+	var rin: Array = []
+	var rcut: Array = []
+	var rlip: Array = []
 	for i in n:
-		var a0 := TAU * float(i) / float(n)
-		var a1 := TAU * float(i + 1) / float(n)
-		# 锯齿：奇数齿外伸、偶数齿内收
-		var r0 := R * (1.15 if i % 2 == 0 else 0.55)
-		var r1 := R * (1.15 if (i + 1) % 2 == 0 else 0.55)
-		var p0 := pos + b1 * cos(a0) * r0 + b2 * sin(a0) * r0
-		var p1 := pos + b1 * cos(a1) * r1 + b2 * sin(a1) * r1
-		var p2 := pos + tn * (0.004 if i % 2 == 0 else -0.004)
-		st.set_color(col)
-		st.add_vertex(p0)
-		st.add_vertex(p1)
-		st.add_vertex(p2)
-	mi.mesh = st.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.85
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = mat
-	# 脏器层，跟内脏一起被透视 / 内窥镜看到
-	mi.layers = 1 << 19
-	return mi
-
+		var ph := TAU * float(i) / float(n)
+		var dir := b1 * cos(ph) + b2 * sin(ph)
+		var j := _gut_jag(i, seed_i)
+		# 锯齿：隔一齿伸出（2–7 mm），齿间凹进去
+		var tooth := (0.0065 if i % 2 == 0 else 0.0015) * (0.4 + 0.6 * j)
+		rin.append(pos + dir * (R * 0.82) + gap * (tooth * 0.5))
+		rcut.append(pos + dir * (R * (1.0 + 0.06 * j)) + gap * tooth)
+		rlip.append(pos + dir * (R * (1.16 + 0.12 * j)) - gap * (0.002 + 0.004 * j))
+	for i2 in n:
+		var i3 := (i2 + 1) % n
+		_gut_quad(st, rin[i2], rin[i3], rcut[i2], rcut[i3], c_in, c_cut)
+		_gut_quad(st, rcut[i2], rcut[i3], rlip[i2], rlip[i3], c_lip, c_lip_o)
+	return _finish_gut_fx_mesh(st, "GutStump")
 
 
 ## 叠层网格顶点在绑定空间，挂到骨骼并共用肠壁 Skin，角色移动 / 转身 / 蒙皮时跟着肠管走。

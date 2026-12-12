@@ -5,6 +5,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, shadows_disabled;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#include "res://shaders/organ_common_extra.gdshaderinc"
 #include "res://shaders/organ_vertex.gdshaderinc"
 
 uniform float route_alpha = 1.0;

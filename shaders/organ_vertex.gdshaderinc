@@ -118,7 +118,8 @@ uniform vec3 peri_clock = vec3(0.0);
 // 靠路径端点的一边实心隐藏，只在朝向扯出点的内沿淡出，窗口变宽时已藏段不会重新出现。
 uniform vec4 gut_eat[4];
 // 0.4.82 肠段压力沿 along 存在 1D 贴图：r = 径向扩张，g = 蠕动减弱。覆盖该肠管全部有压力的段，不限 4 窗。
-uniform sampler2D gut_press_tex : filter_linear, repeat_disable;
+// 0.4.84：1024×2 RGBA8。第 0 行（y=.25）：r 扩张、g 蠕动减弱、b 损伤度(1-hp/100)、a 断裂缺口；第 1 行（y=.75）：rgb 穿孔方向（肠壁径向，0.5+0.5d）、a 穿孔强度。
+uniform sampler2D gut_press_tex : hint_default_black, filter_linear, repeat_disable;
 float pulse(float along, vec3 clk, float amp) {
 	float n = max(0.2, peri_waves);
 	float p = fract(along * n - clk.x * n);
@@ -321,7 +322,7 @@ vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 	if (is_gut && gut_pull0.w > 0.0) {
 		v = gut_pull_deform(v, c0, axis, rad);
 	}
-	vec2 gp = is_gut ? texture(gut_press_tex, vec2(clamp(c0.x, 0.0, 1.0), 0.5)).rg : vec2(0.0);
+	vec2 gp = is_gut ? texture(gut_press_tex, vec2(clamp(c0.x, 0.0, 1.0), 0.25)).rg : vec2(0.0);
 	if (is_gut && peri_on > 0.0) {
 		float k = pulse(c0.x, peri_clock, peri_amp) * peri_on * (1.0 - clamp(gp.y, 0.0, 0.95));
 		v -= rad * k;

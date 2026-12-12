@@ -4,6 +4,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, unshaded, shadows_disabled, specular_schlick_ggx;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#include "res://shaders/organ_common_extra.gdshaderinc"
 #include "res://shaders/organ_vertex.gdshaderinc"
 
 uniform vec4 cap_color : source_color = vec4(0.81, 0.60, 0.57, 1.0);

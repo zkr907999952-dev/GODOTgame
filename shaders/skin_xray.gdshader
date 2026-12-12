@@ -3,6 +3,7 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#include "res://shaders/organ_common_extra.gdshaderinc"
 #include "res://shaders/skin_common.gdshaderinc"
 #define SAFE_LIGHT_F0 0.0207
 #include "res://shaders/safe_light.gdshaderinc"

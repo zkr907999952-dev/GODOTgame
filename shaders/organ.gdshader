@@ -33,7 +33,7 @@ varying vec3 v_ab;
 varying float v_eat;
 varying float v_phys_hide;
 varying float v_deform;
-varying float v_smooth_n;
+varying vec3 v_rad;    // 0.4.84：CUSTOM0.yzw 肠壁径向，穿孔孔洞按它定朝向
 varying float v_alg;   // t128u：CUSTOM0.x（along），小肠黏膜沿路线毫米坐标用
 // 0.4.51 肠段高亮：gut_hl = (along 下界, 上界, 强度, 0)，按 CUSTOM0.x（体内 along；悬挂肠段也写体内对应 along）判断。
 uniform vec4 gut_hl = vec4(0.0);
@@ -43,7 +43,7 @@ void vertex() {
 	v_alg = CUSTOM0.x;
 	v_eat = 0.0;
 	v_phys_hide = 0.0;
-	v_smooth_n = 0.0;
+	v_rad = CUSTOM0.yzw;
 	v_hl = 0.0;
 	if (is_gut && gut_hl.z > 0.0) {
 		// 体内网格与体外悬挂肠段（GutRope，CUSTOM0.x = 对应的体内 along）同一判断
@@ -110,7 +110,7 @@ void vertex() {
 					dn = -dn;
 				}
 				NORMAL = normalize(transpose(mat3(MODEL_MATRIX)) * ab_dir_to_world(dn));
-				v_smooth_n = 1.0;
+				v_deform = 2.0;
 			}
 		}
 	}
@@ -139,7 +139,7 @@ void fragment() {
 		}
 	}
 	bool nmap_ok = use_tex && nmap_on && v_deform < 0.5;
-	if (v_deform > 0.5 && v_smooth_n > 0.5) {
+	if (v_deform > 1.5) {
 	} else if (v_deform > 0.5) {
 		// 扩张/脱垂后用屏幕空间导数重算法线，避免原 NORMAL/NORMAL_MAP 和变形后的面打架、破面发黑。
 		vec3 ng = cross(dFdx(VERTEX), dFdy(VERTEX));
@@ -190,7 +190,22 @@ void fragment() {
 		hurt = max(hurt, dmg[i].w * exp(-dot(dd, dd) / (0.03 * 0.03)));
 	}
 	hurt = max(hurt, ball_hurt(v_l0) * 0.9);
+	// 0.4.84：肠壁损伤（贴图 b 通道 = 1-hp/100）直接驱动本体变红 → 暗红 → 紫红；a 通道 / 第 1 行 = 断裂缺口 / 穿孔孔洞（discard + 暗红创缘）。
+	float dmg_k = 0.0;
+	float hole = -1.0;
+	float jg = sin(v_l0.x * 520.0 + v_l0.y * 410.0) + sin(v_l0.z * 470.0 - v_l0.x * 330.0);
+	if (is_gut) {
+		vec4 gq = texture(gut_press_tex, vec2(clamp(v_alg, 0.0, 1.0), 0.25));
+		vec4 gh = texture(gut_press_tex, vec2(clamp(v_alg, 0.0, 1.0), 0.75));
+		float sd = dot(v_rad, gh.rgb * 2.0 - 1.0) / max(length(v_rad), 1e-4);
+		dmg_k = gq.b;
+		hole = max(gq.a + jg * 0.12 - 0.7, gh.a * (sd * 2.0 + 2.0) - 2.9 + jg * 0.1);
+	}
+	if (hole > 0.0) {
+		discard;
+	}
 	vec3 hurt_k = vec3(1.0, 1.0 - hurt * 0.88, 1.0 - hurt * 0.9);
+	hurt_k *= mix(vec3(1.0), vec3(1.0, 0.22, 0.2), smoothstep(0.0, 0.45, dmg_k)) * mix(vec3(1.0), vec3(0.5, 0.45, 0.9), smoothstep(0.4, 0.95, dmg_k));
 	c *= hurt_k;
 	if (vessel_amp > 0.001) {
 		// 细微血管：沿腹部坐标的浅红色细纹，只在膀胱等开启 vessel_amp 的器官上出现。
@@ -213,6 +228,10 @@ void fragment() {
 	} else if (!FRONT_FACING) {
 		c *= 0.55;
 	}
+	// 0.4.84：裂痕（随损伤变宽变密）+ 破口 / 穿孔创缘暗红血肉
+	float ck = smoothstep(0.0, 0.1 + dmg_k * 0.2, abs(sin(v_l0.x * 610.0 + v_l0.y * 430.0 + v_l0.z * 370.0 + jg * 1.3)));
+	c = mix(c, vec3(0.05, 0.0, 0.01), (1.0 - ck) * smoothstep(0.2, 0.6, dmg_k) * 0.9);
+	c = mix(c, vec3(0.4, 0.015, 0.025), clamp((hole + 0.35) * 3.0, 0.0, 1.0));
 	if (v_hl > 0.5) {
 		c = mix(c, vec3(1.0, 0.86, 0.22), 0.5 * clamp(gut_hl.z, 0.0, 1.0));
 	}

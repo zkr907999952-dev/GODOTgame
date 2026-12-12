@@ -326,28 +326,92 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 			if img.get_pixel(x, 0).r > 0.05:
 				covered += 1
 	_ok(pressed.size() >= 6 and covered == pressed.size(), "all %d pressurized segments swell (covered %d), not only 4 windows" % [pressed.size(), covered])
-	# 3) 生命值叠层不写 tools.damage
+	# 3) 0.4.84 肠壁损伤：着色器读贴图 b 通道（损伤度）变红 + 裂痕，不写 tools.damage、不再叠半透明外壳
 	var tools = org.get("tools")
 	var dmg0 := 0
 	if tools:
 		dmg0 = (tools.get("damage") as Array).size()
 	gp.reset()
 	gs.set_hp(si, 40.0)
+	org.call("_push_gut_press_windows")
 	org.call("_refresh_gut_damage_visuals")
 	var dmg1 := 0
 	if tools:
 		dmg1 = (tools.get("damage") as Array).size()
 	_ok(dmg1 <= dmg0, "HP visuals do not grow tools.damage (%d → %d)" % [dmg0, dmg1])
 	var overlays: Dictionary = org.get("_gut_hp_overlays")
-	_ok(overlays.has(si) or overlays.size() >= 0, "HP overlay dict exists")
-	# 降血应出现叠层节点
-	_ok(overlays.has(si), "HP overlay created for damaged segment")
+	_ok(not overlays.has(si), "hp 40: no overlay shell any more (damage is painted on the gut wall by the shader)")
+	var imgd: Image = (org.get("_gut_press_img") as Dictionary).get(kind, null)
+	var xs := clampi(int(round(0.5 * (float(gs.get_value(si, "along0")) + float(gs.get_value(si, "along1"))) * float(imgd.get_width() - 1))), 0, imgd.get_width() - 1)
+	_ok(imgd.get_height() == 2 and imgd.get_width() == 1024, "gut_press texture is 1024x2")
+	_ok(absf(imgd.get_pixel(xs, 0).b - 0.60) < 0.02, "hp 40 -> b channel damage 0.60 (%.2f)" % imgd.get_pixel(xs, 0).b)
+	_ok(imgd.get_pixel(xs, 0).r > 0.05, "damaged wall swells slightly (r %.2f)" % imgd.get_pixel(xs, 0).r)
+	gs.set_hp(si, 90.0)
+	org.call("_push_gut_press_windows")
+	imgd = (org.get("_gut_press_img") as Dictionary).get(kind, null)
+	_ok(absf(imgd.get_pixel(xs, 0).b - 0.10) < 0.02, "hp 90 -> light damage 0.10 (visible light flush)")
+	# 3b) hp<20 穿孔：第 1 行孔洞强度 + 朝向；外翻创缘 / 渗血 / 喷气网格
+	gp.reset()
+	gs.set_hp(si, 15.0)
+	gp._apply_damage_thresholds(si)
+	org.call("_push_gut_press_windows")
+	org.call("_refresh_gut_damage_visuals")
+	imgd = (org.get("_gut_press_img") as Dictionary).get(kind, null)
+	_ok(imgd.get_pixel(xs, 1).a > 0.9, "perforation writes hole strength in row 1 (%.2f)" % imgd.get_pixel(xs, 1).a)
+	var dcol := imgd.get_pixel(xs, 1)
+	var dvec := Vector3(dcol.r * 2.0 - 1.0, dcol.g * 2.0 - 1.0, dcol.b * 2.0 - 1.0)
+	_ok(dvec.length() > 0.9 and dvec.length() < 1.1, "perforation direction is a unit radial vector (%.2f)" % dvec.length())
+	_ok(imgd.get_pixel(xs, 0).a < 0.01, "perforation alone does not open a rupture gap")
+	var overlays2: Dictionary = org.get("_gut_hp_overlays")
+	_ok(overlays2.has(si), "perforation rim mesh created")
+	if overlays2.has(si):
+		var node: MeshInstance3D = overlays2[si].get("node")
+		var skel = org.get("_skel")
+		_ok(node != null and skel != null and node.get_parent() == skel, "perforation rim parented to skeleton")
+		_ok(node != null and node.skin != null, "perforation rim has skin so it follows the body")
+		_ok(node != null and node.layers == (1 << 19), "perforation rim stays on ORGAN_LIGHT_LAYER")
+		if node and node.mesh:
+			var arr: Array = node.mesh.surface_get_arrays(0)
+			var bones = arr[Mesh.ARRAY_BONES]
+			_ok(bones != null and bones.size() > 0 and (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() > 200, "perforation rim: skinned, detailed mesh (%d verts)" % (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+	# 3c) hp=0 断裂：接头处贴图 a 通道开缺口；两侧断端网格（厚度 + 锯齿 + 翻卷）绑骨骼
+	gs.set_hp(si, 0.0)
+	gp._apply_damage_thresholds(si)
+	org.call("_push_gut_press_windows")
+	org.call("_refresh_gut_damage_visuals")
+	imgd = (org.get("_gut_press_img") as Dictionary).get(kind, null)
+	var gap_n := 0
+	for xg in imgd.get_width():
+		if imgd.get_pixel(xg, 0).a > 0.9:
+			gap_n += 1
+	_ok(gap_n >= 2, "rupture opens a gap at the joints (a channel, %d texels)" % gap_n)
+	_ok(imgd.get_pixel(xs, 0).b > 0.99, "ruptured segment damage = 1.0")
+	var tears: Array = org.get("_gut_tears")
+	_ok(tears.size() >= 1, "rupture creates tear joints (%d)" % tears.size())
+	var stump_ok := tears.size() >= 1
+	for tr in tears:
+		var nodes: Array = (tr as Dictionary).get("nodes", [])
+		stump_ok = stump_ok and nodes.size() == 2
+		for nd in nodes:
+			var sn := nd as MeshInstance3D
+			stump_ok = stump_ok and sn != null and sn.skin != null and sn.layers == (1 << 19) and sn.mesh != null
+			if sn != null and sn.mesh != null:
+				var va: PackedVector3Array = (sn.mesh.surface_get_arrays(0))[Mesh.ARRAY_VERTEX]
+				var bb := AABB(va[0], Vector3.ZERO)
+				for v3 in va:
+					bb = bb.expand(v3)
+				stump_ok = stump_ok and va.size() >= 200 and bb.size.x + bb.size.y + bb.size.z > 0.03
+	_ok(stump_ok, "each torn joint has two skinned, thick, jagged stump meshes on the organ layer")
 	# 4) 蠕动减弱按段（gut_press.w），不再用全局平均改 peri_amp
 	_ok(is_equal_approx(float(org.call("_gut_peri_amp_scale")), 1.0), "global peri scale stub returns 1 (per-segment via gut_press.w)")
 	var damp_ok := false
 	var damp_n := 0
-	texs = org.get("_gut_press_img")
-	var img2: Image = texs.get(kind, null)
+	gp.reset()
+	for idp0 in pressed:
+		gs.set_value(int(idp0), "gas_ml", 70.0)
+		gp._recompute_pressure(int(idp0))
+	org.call("_push_gut_press_windows")
+	var img2: Image = (org.get("_gut_press_img") as Dictionary).get(kind, null)
 	if img2 != null:
 		for idp3 in pressed:
 			var mid2 := 0.5 * (float(gs.get_value(int(idp3), "along0")) + float(gs.get_value(int(idp3), "along1")))
@@ -356,17 +420,11 @@ func _check_visual_fixes(org: Node, gs, gp) -> void:
 				damp_n += 1
 	damp_ok = damp_n == pressed.size() and pressed.size() >= 6
 	_ok(damp_ok, "gut_press texture g carries peri dampen for all pressurized segments (%d/%d)" % [damp_n, pressed.size()])
-	# 叠层挂在骨骼上并带蒙皮，跟随角色移动
-	var overlays2: Dictionary = org.get("_gut_hp_overlays")
-	if overlays2.has(si):
-		var node: MeshInstance3D = overlays2[si].get("node")
-		var skel = org.get("_skel")
-		_ok(node != null and skel != null and node.get_parent() == skel, "HP overlay parented to skeleton")
-		_ok(node != null and node.skin != null, "HP overlay has skin so it follows the body")
-		if node and node.mesh:
-			var arr: Array = node.mesh.surface_get_arrays(0)
-			var bones = arr[Mesh.ARRAY_BONES]
-			_ok(bones != null and bones.size() > 0, "HP overlay vertices carry bone weights")
+	# 着色器：b 通道变红 + 裂痕、a 通道缺口、第 1 行穿孔（语句数由 v0480 把关）
+	var osh := FileAccess.get_file_as_string("res://shaders/organ.gdshader")
+	_ok(osh.find("dmg_k = gq.b") >= 0 and osh.find("hurt_k *= mix(vec3(1.0), vec3(1.0, 0.22, 0.2)") >= 0, "organ shader tints the gut wall red from the damage channel")
+	_ok(osh.find("(1.0 - ck) * smoothstep(0.2, 0.6, dmg_k)") >= 0, "organ shader draws cracks driven by damage")
+	_ok(osh.find("if (hole > 0.0)") >= 0 and osh.find("gq.a + jg * 0.12") >= 0 and osh.find("0.75)") >= 0, "organ shader discards jagged rupture gap + perforation hole")
 	# 5) 内容物网格是管腔段而非小胶囊
 	_ok(src.find("_make_lumen_content_mesh") < 0 and src.find("PROBE_FX_LAYER") >= 0, "old lumen-tube overlay replaced by probe-camera fullscreen layer")
 	var sh := FileAccess.get_file_as_string("res://shaders/endoscope_content.gdshader")

@@ -113,25 +113,6 @@ uniform vec3 uter_off = vec3(0.0);
 uniform vec4 uter_rot = vec4(0.0, 1.0, 0.0, 0.0); // xyz 轴, w 弧度
 uniform vec4 uter_sq = vec4(0.0, 1.0, 0.0, 0.0);  // xyz 压缩轴, w 压缩量 0..1
 
-vec3 uter_offset(vec3 p) {
-	vec3 q = p - uter_pivot;
-	vec3 sax = uter_sq.xyz;
-	float ca = uter_sq.w;
-	if (ca > 1e-5 && dot(sax, sax) > 0.25) {
-		sax = normalize(sax);
-		q -= sax * dot(q, sax) * ca;
-	}
-	float ang = uter_rot.w;
-	vec3 rax = uter_rot.xyz;
-	if (abs(ang) > 1e-5 && dot(rax, rax) > 0.25) {
-		rax = normalize(rax);
-		float c = cos(ang);
-		float s = sin(ang);
-		q = q * c + cross(rax, q) * s + rax * dot(rax, q) * (1.0 - c);
-	}
-	return (uter_pivot + q + uter_off) - p;
-}
-
 // 刺入前的压陷（网页 squeezeTarget → setTissueDrag 小半径）：xyz = 中心，w = 半径；dent_off = 位移
 uniform vec4 dent = vec4(0.0);
 uniform vec3 dent_off = vec3(0.0);
@@ -609,39 +590,6 @@ vec3 uterus_ball_offset(vec3 p) {
 	return (d / dist) * push * mixv;
 }
 
-// t89u：片段是否落在钢球/杆的撑开体积内（不含宫壁额外厚度）。
-// 宫腔大三角弦会切过球体，看起来像穿模的粉色面；在 organ 着色器里丢掉这些片段。
-bool inside_uter_insert(vec3 p, float slop) {
-	float R = uter_ball.w;
-	float mixv = uter_ball_p.x;
-	if (R <= 1e-6 || mixv <= 0.001) return false;
-	float shaft = max(uter_ball_p.w, 0.0);
-	float capr = uter_ball_p.z;
-	vec3 c = uter_ball.xyz;
-	vec3 ax = uterus_ball_axis;
-	float al = length(ax);
-	vec3 d;
-	float need;
-	if (al > 1e-5 && shaft > 1e-5) {
-		ax /= al;
-		float slen = max(dilate_o.w, 0.0) + R;
-		vec3 a = c;
-		vec3 b = c - ax * slen;
-		vec3 ab = b - a;
-		float tt = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
-		vec3 q = a + ab * tt;
-		d = p - q;
-		float kball = 1.0 - smoothstep(0.0, max(R, 0.010), tt * slen);
-		need = mix(shaft, R, kball);
-	} else {
-		d = p - c;
-		need = R;
-	}
-	if (capr > 1e-5) need = min(need, capr);
-	return length(d) < need - slop;
-}
-
-
 // 弹道通道（最多 4 条）：ball_a.xyz = 入射点(ab-local)，w = 半径；ball_b.xyz = 方向，w = 长度（<=0 关闭）
 uniform vec4 ball_a[4];
 uniform vec4 ball_b[4];
@@ -702,22 +650,6 @@ vec3 jello_offset(vec3 l) {
 	return o;
 }
 
-float ball_wound(vec3 l) {
-	float h = 0.0;
-	for (int i = 0; i < 4; i++) {
-		if (ball_b[i].w <= 0.0) continue;
-		float t;
-		vec3 radial;
-		float dist = ball_dist(l, i, t, radial);
-		float rad = max(ball_a[i].w, 0.0035);
-		h = max(h, 1.0 - smoothstep(rad * 0.4, rad * 1.05, dist));
-		float te = length(l - ball_a[i].xyz);
-		float tx = length(l - (ball_a[i].xyz + ball_b[i].xyz * ball_b[i].w));
-		h = max(h, 1.0 - smoothstep(rad * 0.7, rad * 1.7, min(te, tx)));
-	}
-	return clamp(h, 0.0, 1.0);
-}
-
 vec3 ball_tear(vec3 l) {
 	vec3 o = vec3(0.0);
 	for (int i = 0; i < 4; i++) {
@@ -745,8 +677,6 @@ float ball_hurt(vec3 l) {
 	return h;
 }
 
-
-
 // 0.4.11：子宫脱出时阴道沿通道轴拉伸，宫颈端跟到柔体子宫颈。
 uniform float canal_stretch_on = 0.0;
 uniform vec3 canal_os_rest = vec3(0.0);
@@ -766,7 +696,6 @@ vec3 canal_stretch(vec3 p) {
 	if (rw <= 1e-5) return vec3(0.0);
 	return (canal_os_now - canal_os_rest) * t * rw * canal_stretch_on;
 }
-
 
 // 0.4.12 子宫脱垂：通道被下移的脱出物撑开（t68u 起不再内翻折叠）。只写给阴道网格（prol_o.w = 1）。
 // prol_o.xyz = 外口(ab)，w = 开关；prol_a.xyz = 外口→宫颈单位轴，w = 通道长；
@@ -982,34 +911,6 @@ uniform vec3 uter_str_from = vec3(0.0);
 uniform vec3 uter_str_to = vec3(0.0);
 uniform float uter_str_len = 0.06;
 
-vec3 uterus_straighten_offset(vec3 p) {
-	float a = clamp(uter_str, 0.0, 1.0);
-	if (a < 1e-4) return vec3(0.0);
-	vec3 from = uter_str_from;
-	vec3 to = uter_str_to;
-	float fl = length(from);
-	float tl = length(to);
-	if (fl < 1e-5 || tl < 1e-5) return vec3(0.0);
-	from /= fl;
-	to /= tl;
-	vec3 q = p - uter_str_pivot;
-	float along = dot(q, from);
-	if (along < -0.004) return vec3(0.0);
-	float w = clamp(along / max(uter_str_len, 0.01), 0.0, 1.0);
-	w = w * w * (3.0 - 2.0 * w);
-	float cd = clamp(dot(from, to), -1.0, 1.0);
-	float ang = acos(cd) * a * w;
-	if (abs(ang) < 1e-5) return vec3(0.0);
-	vec3 rax = cross(from, to);
-	float rl = length(rax);
-	if (rl < 1e-6) return vec3(0.0);
-	rax /= rl;
-	float c = cos(ang);
-	float s = sin(ang);
-	vec3 q2 = q * c + cross(rax, q) * s + rax * dot(rax, q) * (1.0 - c);
-	return q2 - q;
-}
-
 // 插入物顶到宫底后，子宫沿通道轴向深处平移，阴道从外口到宫颈按比例拉长。
 // fundus_lift = 平移距离（米）；默认 0，不影响手术 / 脱垂。
 uniform float fundus_lift = 0.0;
@@ -1050,7 +951,6 @@ vec3 fundus_lift_offset(vec3 p) {
 	return ax * fundus_lift * t * rw;
 }
 
-
 // 0.4.33：内脏跟随腹壁鼓包（与皮肤 fist_offset 同一套形变，独立 uniforms，避免和皮肤着色器的 fist_bulge 重名）。
 uniform vec4 belly_follow = vec4(0.0);
 uniform vec2 belly_follow_lean = vec2(0.0);
@@ -1084,48 +984,3 @@ uniform vec4 viscera_u = vec4(0.0);
 uniform vec4 viscera_ax = vec4(0.0, 1.0, 0.0, 0.0);
 uniform vec3 viscera_k = vec3(0.0);
 
-vec3 viscera_uterus_push(vec3 p) {
-	if (viscera_u.w <= 1e-5 || viscera_k.x <= 1e-5) return vec3(0.0);
-	vec3 c = viscera_u.xyz;
-	vec3 ax = viscera_ax.xyz;
-	float al = length(ax);
-	if (al < 1e-5) return vec3(0.0);
-	ax /= al;
-	float halfL = max(viscera_ax.w, 0.01);
-	float R = viscera_u.w;
-	float margin = max(viscera_k.z, 0.004);
-	vec3 v = p - c;
-	float s = clamp(dot(v, ax), -halfL, halfL);
-	vec3 mid = c + ax * s;
-	vec3 rad = p - mid;
-	float len = length(rad);
-	float want = R + margin;
-	// 两端收成半球，构成胶囊。
-	float overhang = max(abs(dot(v, ax)) - halfL, 0.0);
-	if (overhang > 0.0) {
-		want = length(vec2(want, 0.0)); // keep radius; distance already includes axial leftover below
-	}
-	float dist;
-	vec3 nrm;
-	if (abs(dot(v, ax)) <= halfL) {
-		dist = len;
-		nrm = len > 1e-5 ? rad / len : normalize(cross(ax, vec3(0.0, 0.0, 1.0)));
-	} else {
-		vec3 endp = c + ax * sign(dot(v, ax)) * halfL;
-		vec3 er = p - endp;
-		dist = length(er);
-		nrm = dist > 1e-5 ? er / dist : ax * sign(dot(v, ax));
-	}
-	if (dist < want) {
-		// 只沿径向推到胶囊表面。轴向附加会把已经在面上的点再送回囊内。
-		// 0.4.36：囊内始终推满（不穿模）；viscera_k.x 只调囊外的顶开/拉扯带。
-		return nrm * (want - dist);
-	}
-	float soft = want + 0.016;
-	if (dist < soft) {
-		float w = 1.0 - smoothstep(want, soft, dist);
-		w = w * w;
-		return nrm * (soft - dist) * 0.22 * viscera_k.x * w + ax * viscera_k.y * 0.35 * w;
-	}
-	return vec3(0.0);
-}

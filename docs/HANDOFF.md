@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.85 = vc128）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.86 = vc129）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -547,6 +547,15 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - `endoscope_mode.gd`：`_update_content_overlay(snap=false)` 每帧只改 uniform（`liquid_level` 世界 Y、`liquid_amt`、`gas_amt`、`pressure`、`time_phase`），液/气量来自当前肠段 `gas_ml/fluid_ml/capacity`，平滑后无内容物则 `visible=false`；`_level_height_frac` 把截面积占比换算成液面高度占比；退出内窥镜时复位。
 - 液面 = 镜头高度 − 管腔半径 + 2·半径·高度比，是世界平面，与镜头朝向无关。
 - 测试：`v0535_gut_physics_check`（`_check_content_display`）。headless 为 Dummy 渲染器，shader 视觉效果需真机/桌面验证。
+
+### 12.21 肠段损伤 / 穿孔 / 断裂显示（t180u / t181u，0.4.86）
+
+- `gut_press_tex`（每种肠管一张，1024×2 RGBA8，`organ_rig._push_gut_press_windows`）：第 0 行 r 扩张 / g 蠕动减弱 / b 损伤度 / a 断裂缺口；第 1 行 rgb 穿孔朝向（肠壁径向 0.5+0.5d）/ a 穿孔强度。顶点着色器采样 y=0.25，片元采样 y=0.25 与 0.75（`hint_default_black`，未绑贴图时无损伤无孔洞）。
+- `organ.gdshader` 片元：`dmg_k` 驱动两段染色（0–0.45 发红，0.4–0.95 暗红紫）和裂纹（宽度随损伤增大）；`hole = max(缺口, 穿孔)`，`hole>0` discard，`hole>-0.35` 染创缘暗红。孔洞朝向靠新 varying `v_rad`（CUSTOM0.yzw）；为凑 varying ≤ 9，把 `v_smooth_n` 并进 `v_deform`（0 / 1 / 2）。
+- 穿孔朝向由 `_gut_perf_dir`（腹侧投影到肠壁径向）在贴图和创缘网格两边共用。创缘 `GutPerforation`（`_gut_hp_overlays`）、断端 `GutStump`（`_gut_tears`，每接头两个）都是皮肤绑定、`ORGAN_LIGHT_LAYER`、只在状态变化时建一次的网格；断端位置 = 接头 ± `_gut_gap_edge_m`，与着色器切口一致。
+- 预算：organ.gdshader 展开语句 1222（腾出办法：无用函数挪到 `organ_common_extra.gdshaderinc`，其它着色器在 `organ_common` 之后 include 它；organ.gdshader 不要 include）。
+- 测试：`v0535_gut_physics_check`（损伤通道、穿孔行、断裂缺口、断端网格、着色器源码）。headless 不编译着色器，视觉效果需桌面 / 真机看。
+- 本地新 worktree 跑测试前要把主仓库里被 gitignore 的导入资源（`assets/characters/tifa/*_Image_*.png` 等）复制过来再 `godot --import`，否则场景加载失败、测试会卡死。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

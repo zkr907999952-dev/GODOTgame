@@ -4,6 +4,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, depth_test_disabled, cull_disabled, unshaded, shadows_disabled;
 
 #include "res://shaders/organ_common.gdshaderinc"
+#include "res://shaders/organ_common_extra.gdshaderinc"
 
 uniform vec4 fill_color : source_color = vec4(0.48, 0.20, 0.26, 1.0);
 uniform float section_on = 1.0;
