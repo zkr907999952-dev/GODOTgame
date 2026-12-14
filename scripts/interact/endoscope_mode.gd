@@ -2400,8 +2400,10 @@ func _content_targets(sid: int) -> Dictionary:
 	var gs = _organs.call("gut_segments")
 	if gp == null or gs == null or not bool(gs.ok):
 		return out
+	# t210u C：肠壁扩张被邻近肠袢夹紧时，管腔扩张度按同一比例缩小（C 关 = 1，与旧版相同）
+	var ck := float(_organs.call("gut_swell_clamp_ratio", sid)) if _organs.has_method("gut_swell_clamp_ratio") else 1.0
 	return lumen_metrics(float(gs.get_value(sid, "fluid_ml")), float(gs.get_value(sid, "gas_ml")),
-		float(gp.capacity_of(sid)), clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0))
+		float(gp.capacity_of(sid)), clampf(float(gs.get_value(sid, "pressure")) / 100.0, 0.0, 1.0) * ck)
 
 
 ## t191u：肠段内容物 → 内窥镜液面 / 管腔扩张（纯函数，测试直接调）。
@@ -2473,6 +2475,8 @@ func _push_scope_dilate(sid: int) -> void:
 		var k := str((mi as Node).get_meta("organ_kind", ""))
 		if k in ["small_intestine", "colon", "stomach", "esophagus"]:
 			mat.set_shader_parameter("scope_dil", v if k == kind else Vector4.ZERO)
+	if _organs.has_method("mark_gut_clamp_dirty"):
+		_organs.call("mark_gut_clamp_dirty")   # t210u C：探头段额外扩张也要算进净空
 
 
 static func _level_height_frac(area_frac: float) -> float:

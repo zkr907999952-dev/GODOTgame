@@ -353,7 +353,7 @@ func _check_shaders() -> void:
 	var sc := FileAccess.get_file_as_string("res://shaders/skin_common.gdshaderinc")
 	var og := FileAccess.get_file_as_string("res://shaders/organ.gdshader")
 	_ok(bc.find("#ifndef BELLY_COMMON_INC") >= 0 and bc.find("belly_gut_offset") >= 0, "belly_common include guarded + gut offset")
-	_ok(ov.find("belly_common.gdshaderinc") >= 0 and ov.find("belly_gut_offset(l, organ_torso_profile(l.y))") >= 0, "organ_vertex: gut offset in organ_offsets")
+	_ok(ov.find("belly_common.gdshaderinc") >= 0 and ov.find("belly_gut_offset(lb, organ_torso_profile(lb.y))") >= 0, "organ_vertex: gut offset in organ_offsets (t210u: lb = centre or vertex)")
 	_ok(ex.find("vec3 belly_skin_offset(") >= 0 and og.find("organ_common_extra") < 0, "skin function lives in organ_common_extra (not in organ.gdshader)")
 	_ok(sc.find("belly_skin_offset(l, bhx, 0.0)") >= 0 and sc.find("NORMAL = normalize(nm)") >= 0, "skin vertex: belly offset + normal update")
 	_ok(bc.find("SpotLight") < 0 and FileAccess.get_file_as_string("res://shaders/gut_fx.gdshader").find("safe_light") >= 0, "gut_fx uses safe_light, no new light types")

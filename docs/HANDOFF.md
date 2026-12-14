@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.101 = vc144）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.104 = vc147）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -708,3 +708,21 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 邻段扩散进断裂段仍被 `_blocked` 挡住（扩散不会自己流进断裂段）；扩散进穿孔段的量仍留在段内，按原泄压速度漏。内窥镜充气 / 灌肠只注入探头所在段，走上述规则。
 - 喷水 / 挤出：两者都读 `total_contents()`（含腹腔池）和 `has_digestive_leak()`，断裂 / 穿孔本来就满足泄漏前提，所以行为一致。
 - 测试：`v0546_endoscope_shock_drill_check` 末尾 `_check_t208u`。
+
+### 12.38 肠管膨胀散开：A 膨腹按中心线 + C 净空软夹紧（t207u 分析 / t210u，0.4.104）
+
+- **问题**：小肠是一层静态网格，相邻肠袢表面只隔 1.2–1.6 mm（中心距 11–14 mm）。压力扩张沿 CUSTOM0.yzw 把管子撑粗（压力 100 → 半径 ×1.55，探头段 ×1.88），间距不变；膨腹位移原来在顶点上求值，只把管子拉扁（z 最多 ×2.5），不改变「谁穿进谁」。
+- **A（`OrganRig.gut_spread_center`，默认开）**：`organ.gdshader` 在 `organ_pre_vertex_ax` 前取截面中心 `gc = VERTEX - CUSTOM0.yzw`，扯直段（`gut_pull_eval` 的 kg）按 kpc 混回顶点；`organ_offsets(l, lc, nrm)` 新增参数 lc，肠分支 `belly_gut_offset(lb, organ_torso_profile(lb.y))`，`lb = gut_spread.x > 0.5 ? lc : l`。整圈同一位移：圆管保持圆形，肠袢中心间距随腹腔扩张。CPU 镜像本来就在中心线上求值（`GutRoute._apply_belly` → `belly_gut_offset_world`），所以路线 / 内窥镜路径 / 气球 / 扯肠锚点与肠壁更一致，不用改。断面拷贝（`section_cut` / `section_cap`）同式取中心，`cross_section_view._deform_keys` 拷 `gut_spread`。路线细管（`gut_route.gdshader`）传 l（旧行为）。
+- **C（`OrganRig.gut_spread_clamp`，默认开）**：`organ_vertex` 压力扩张 `ks = clamp(gp.x·(1+sdw), 0, 1.2)`，开时 `ks = smooth-min(ks, ka)`（软膝 `GUT_CLAMP_SOFT` 0.04），`ka = gut_clear_tex.r × 1.5`（`hint_default_white` = 不夹紧）。`OrganRig.refresh_gut_clamp()`：
+  - 邻居表 `_gc_build_pairs`（每条路线一次，约 3000 个有向对）：空间网格 2.5 cm，静止中心距 < (Ri+Rj)·1.9、弧长 ≥ 3 cm、静止表面间隙 ≥ 0.6 mm（回盲部等设计相接处跳过），只留对方肠袢上局部最近的节点。节点半径 = 网格 |CUSTOM0.yzw| 在该 along 附近的最大值（`_gc_build_radii`）。
+  - 需求 = `_gut_press_img` 的 r（含红肿）×（1 + scope_dil），与着色器同式；被扯出（`gut_eat`）/ 扯直（`gut_pull` 的 [lo−tail, hi+tail]）的 along 不参与。
+  - 每对：gap = d − Ri − Rj − 0.6 mm（A 开且膨腹时 d 用膨腹后中心，即间距增益）；放得下时允许 = (gap − Rj·kj)/Ri，放不下时按需求比例分 gap。写每种肠管 1024×1 RGBA8 贴图，`_apply_gut_clear` 绑到肠材质（与 gut_press_tex 同路径，GutRope 共用小肠材质）。
+  - 事件驱动：压力窗口 / `set_gut_eaten` / `set_gut_pull` / 探头段变化（`EndoscopeMode._push_scope_dilate` 调 `mark_gut_clamp_dirty`）/ 膨腹比例变化 > 1% 时置脏，`_step_gut_spread`（`_step_belly` 末尾）最多 10 Hz 重算。headless 夹紧时约 4–5 ms，无压力时 < 0.1 ms，不重建网格。
+  - 内窥镜：`_content_targets` 把压力 × `gut_swell_clamp_ratio(sid)`（该段允许 / 需求的最小值，C 关 = 1）再进 `lumen_metrics`，管腔半径 / 液面 / 展平与夹紧后的肠壁一致。
+- **开关 / 回退**：
+  - 设置面板「腹部膨胀（测试）」下面两个开关：「肠管散开（A：膨腹按中心线）」`GutSpreadA`、「膨胀限位（C：碰邻肠即停）」`GutSpreadC`，写 `OrganRig.gut_spread_center` / `gut_spread_clamp`（static，全局所有身体，不存档，重启回到默认开）。要改默认值只改 organ_rig.gd 里这两行。
+  - 关 = 着色器 uniform `gut_spread` 对应分量为 0，走与 0.4.103 完全相同的表达式（`lb = l`、不夹紧），`gut_swell_clamp_ratio` = 1。uniform 默认值本身就是关，没写过 gut_spread 的材质保持旧行为。
+  - 整体回退：附注标签 `pre-gut-spread`（指向 0.4.103 `aa0aae7`）。只看旧版：`git checkout pre-gut-spread`；在主干上撤销：`git revert <0.4.104 提交>` 后推送，再按第 4 节重新打包。
+- **实测**（`v0547`，小肠抽样 3531 顶点，全消化道压力 100，穿入别的肠管 > 0.5 mm 的比例 / 最大深度）：两开关全关 49.0% / 11.4 mm；只开 A：膨腹 0.5 → 15.7%，1.0 → 4.6%；只开 C（不膨腹）0.3% / 6.2 mm；A + C：膨腹 0.5 → 1.0% / 6.0 mm，1.0 → 0.7% / 3.2 mm；静止 0%。
+- **代价 / 已知限制**：organ.gdshader 展开语句 1264 → 1274（上限 1315），varying 仍 9，无新灯。C 开时，膨腹小（总量少）而单段高压的小肠会被明显限住：单段压力 100、邻圈不胀时扩张只剩约 20%（内窥镜管腔同比例变小）；腹部胀起后 A 让出空间，限制自动放宽。中心用静止径向（未随骨骼旋转），大幅弯腰时中心有几 mm 误差；只改了膨腹位移，子宫气球挤肠（`uterus_gut_push`）仍是逐顶点；残留少量 < 6 mm 穿入（局部最近节点近似、结肠袋）；真机效果与耗时未验证。
+- 测试：`v0547_gut_spread_check`（继承 v0535；着色器预算 / 源码、设置开关、A / C / 全关穿模对比、单段夹紧与贴图、内窥镜比例、开关全关 = 旧 uniform、不重建网格）；`v0537` 的源码断言改为 `belly_gut_offset(lb, …)`。

@@ -5805,6 +5805,7 @@ func set_gut_eaten(kind: String, windows: Array) -> void:
 		elif w is Vector2:
 			arr[i] = Vector4(w.x, w.y, 1.0, 0.0)
 	_gut_eat[kind] = arr
+	_gc_dirty = true
 	_apply_gut_eat()
 
 
@@ -5841,6 +5842,7 @@ func set_gut_pull(p: Dictionary) -> void:
 		_gut_pull_state = p.duplicate()
 	else:
 		_gut_pull_state = {}
+	_gc_dirty = true
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null or str(mi.get_meta("organ_kind", "")) != "small_intestine":
@@ -8871,6 +8873,7 @@ func _step_belly(dt: float) -> void:
 	_step_belly_jiggle(dt)
 	_step_uterus_inflate()
 	_push_belly_uniforms()
+	_step_gut_spread(dt)
 	_sync_belly_fx()
 
 
@@ -9719,6 +9722,7 @@ func _push_gut_press_windows() -> void:
 						if float(kx2[1]) >= pv2.a:
 							img.set_pixel(px2, 1, Color(enc.r, enc.g, enc.b, float(kx2[1])))
 		_gut_press_img[kind] = img
+		_gc_dirty = true
 		var tex: ImageTexture = _gut_press_tex.get(kind, null)
 		if tex == null:
 			tex = ImageTexture.create_from_image(img)
@@ -9747,6 +9751,346 @@ func _apply_gut_press() -> void:
 		var kind2 := "small_intestine" if is_small else "colon"
 		if _gut_press_tex.has(kind2):
 			sm.set_shader_parameter("gut_press_tex", _gut_press_tex[kind2])
+
+
+## ---- t210u 肠管膨胀散开（方案 A + C，回退见 HANDOFF §12.38）----
+## A（gut_spread_center）：膨腹位移在肠管截面中心求值（organ.gdshader 用 VERTEX - CUSTOM0.yzw 求中心，传给 organ_offsets 的 lc），
+##    整圈同一位移 → 圆管不被拉扁，肠袢中心间距随腹腔扩张（z 最多约 ×2.5、x 约 ×1.4）。与 GutRoute._apply_belly 的中心线 CPU 镜像一致。
+## C（gut_spread_clamp）：每个路线节点按邻近「非相邻肠袢」（弧长 ≥ 3 cm）的中心距算允许的最大压力扩张 ka，
+##    写 gut_clear_tex（每种肠管 1024×1，r = ka / 1.5，白 = 不夹紧），着色器 smooth-min(扩张, ka)。A 开且膨腹时用膨腹后的中心距（间距增益）。
+##    事件驱动：压力 / 膨腹（变化 > 1%）/ 扯肠 / 被扯出 / 内窥镜所在段变化时置脏，最多 10 Hz 重算；不重建网格。
+## 两个开关都是全局 static（设置面板「肠管散开 A」「膨胀限位 C」，不存档，默认开）；关掉 = 着色器走旧代码路径（与 0.4.103 相同）。
+static var gut_spread_center := true
+static var gut_spread_clamp := true
+const GUT_CLAMP_LEX := 0.03         # 弧长 3 cm 以内算同一段肠管，不互相限制
+const GUT_CLAMP_MARGIN := 0.0006    # 两管表面至少留 0.6 mm
+const GUT_CLAMP_SOFT := 0.04        # 着色器软膝宽度（扩张比例）
+const GUT_CLAMP_ENC := 1.5          # 贴图 1.0 = 允许扩张 1.5（> 着色器上限 1.2 = 不夹紧）
+const GUT_CLAMP_PAIR_K := 0.9       # 邻居表：静止中心距 < (Ri + Rj)·(1 + 0.9) 才可能相碰
+const GUT_CLAMP_CELL := 0.025       # 邻居表空间网格（m）
+const GUT_CLAMP_PERIOD := 0.1       # 最快 10 Hz
+const GUT_CLAMP_COLON_R := 1.15     # 结肠袋外鼓：路线半径 ×1.15
+var _gc_pairs := PackedInt32Array()   # 有向对 [i, j, ...]（j 是 i 附近每条别的肠袢上的最近节点）
+var _gc_route: Object = null
+var _gc_dirty := true
+var _gc_t := 0.0
+var _gc_last_b := -1.0
+var _gc_allow := PackedFloat32Array()   # 每节点允许扩张（≥ GUT_CLAMP_ENC = 不夹紧）
+var _gc_demand := PackedFloat32Array()  # 每节点着色器扩张需求（gut_press r × (1 + scope_dil)）
+var _gc_r := PackedFloat32Array()      # 每节点外半径（网格 |CUSTOM0.yzw| 在该 along 附近的最大值；没有网格时 = 路线半径）
+var _gc_kind_ids: Dictionary = {}       # kind -> 按 along 排序的节点
+var _gc_cen := PackedVector3Array()     # 膨腹后中心（ab）缓存
+var _gc_cen_key := Vector4(-1.0, 0.0, 0.0, 0.0)
+var _gc_tex: Dictionary = {}            # kind -> ImageTexture
+var _gc_img: Dictionary = {}            # kind -> Image（测试读）
+var _gs_pushed := Vector4(-1.0, -1.0, -1.0, -1.0)
+var _gs_mats := -1
+var gut_clamp_last_usec := 0
+var gut_clamp_builds := 0
+
+
+func mark_gut_clamp_dirty() -> void:
+	_gc_dirty = true
+
+
+func _step_gut_spread(dt: float) -> void:
+	var gsv := Vector4(1.0 if gut_spread_center else 0.0, 1.0 if gut_spread_clamp else 0.0, GUT_CLAMP_SOFT, 0.0)
+	if gsv != _gs_pushed or _all_mats.size() != _gs_mats:
+		_gs_pushed = gsv
+		_gs_mats = _all_mats.size()
+		for m in _all_mats:
+			if m != null:
+				m.set_shader_parameter("gut_spread", gsv)
+		_gc_dirty = true
+	if not gut_spread_clamp:
+		return
+	if gut_spread_center and absf(belly_ratio - _gc_last_b) > 0.01:
+		_gc_dirty = true
+	_gc_t += dt
+	if _gc_dirty and (_gc_t >= GUT_CLAMP_PERIOD or dt <= 0.0):
+		refresh_gut_clamp()
+
+
+func _gc_radius(i: int) -> float:
+	if i < _gc_r.size() and _gc_r[i] > 0.0:
+		return _gc_r[i]
+	var r := float(_gut_route.R[i])
+	return r * GUT_CLAMP_COLON_R if str(_gut_route.K[i]) == "colon" else r
+
+
+## 节点外半径：每种肠管网格的顶点按 along 归到最近节点，取 |CUSTOM0.yzw| 最大值（结肠袋 / 胃壁外鼓都算进去）。
+func _gc_build_radii() -> void:
+	var n: int = _gut_route.P.size()
+	_gc_kind_ids = {}
+	for i in n:
+		var k := str(_gut_route.K[i])
+		if not _gc_kind_ids.has(k):
+			_gc_kind_ids[k] = []
+		(_gc_kind_ids[k] as Array).append(i)
+	for k in _gc_kind_ids:
+		(_gc_kind_ids[k] as Array).sort_custom(func(x, y): return float(_gut_route.A[x]) < float(_gut_route.A[y]))
+	_gc_r = PackedFloat32Array()
+	_gc_r.resize(n)
+	_gc_r.fill(0.0)
+	for mi in organ_meshes:
+		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() < 1:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		if not _gc_kind_ids.has(kind):
+			continue
+		var arr: Array = mi.mesh.surface_get_arrays(0)
+		var C = arr[Mesh.ARRAY_CUSTOM0]
+		if not (C is PackedFloat32Array):
+			continue
+		var cf: PackedFloat32Array = C
+		var ids: Array = _gc_kind_ids[kind]
+		var m := ids.size()
+		for vi in range(0, cf.size() / 4):
+			var rl := Vector3(cf[vi * 4 + 1], cf[vi * 4 + 2], cf[vi * 4 + 3]).length()
+			if rl < 0.0008:
+				continue
+			var a := cf[vi * 4]
+			var lo := 0
+			var hi := m - 1
+			while hi - lo > 1:
+				var mid := (lo + hi) >> 1
+				if float(_gut_route.A[ids[mid]]) < a:
+					lo = mid
+				else:
+					hi = mid
+			var ni: int = ids[lo] if absf(float(_gut_route.A[ids[lo]]) - a) <= absf(float(_gut_route.A[ids[hi]]) - a) else ids[hi]
+			if rl > _gc_r[ni]:
+				_gc_r[ni] = rl
+
+
+## 邻居表（每条路线建一次，约几十 ms）：空间网格找静止中心距可能相碰的节点，只保留弧长 ≥ LEX 且是对方肠袢上「局部最近」的节点。
+func _gc_build_pairs() -> void:
+	_gc_pairs = PackedInt32Array()
+	_gc_route = _gut_route
+	if _gut_route == null or not bool(_gut_route.ok):
+		return
+	_gc_build_radii()
+	_gc_cen_key = Vector4(-1.0, 0.0, 0.0, 0.0)
+	var P: PackedVector3Array = _gut_route.P
+	var S: PackedFloat32Array = _gut_route.S
+	var n := P.size()
+	var grid := {}
+	var rmax := 0.0
+	for i in n:
+		rmax = maxf(rmax, _gc_radius(i))
+		var c := Vector3i(floori(P[i].x / GUT_CLAMP_CELL), floori(P[i].y / GUT_CLAMP_CELL), floori(P[i].z / GUT_CLAMP_CELL))
+		if grid.has(c):
+			(grid[c] as Array).append(i)
+		else:
+			grid[c] = [i]
+	for i in n:
+		var ri := _gc_radius(i)
+		var reach := (ri + rmax) * (1.0 + GUT_CLAMP_PAIR_K)
+		var cr := int(ceil(reach / GUT_CLAMP_CELL))
+		var ci := Vector3i(floori(P[i].x / GUT_CLAMP_CELL), floori(P[i].y / GUT_CLAMP_CELL), floori(P[i].z / GUT_CLAMP_CELL))
+		for dx in range(-cr, cr + 1):
+			for dy in range(-cr, cr + 1):
+				for dz in range(-cr, cr + 1):
+					var cell = grid.get(ci + Vector3i(dx, dy, dz))
+					if cell == null:
+						continue
+					for j in (cell as Array):
+						if absf(S[j] - S[i]) < GUT_CLAMP_LEX:
+							continue
+						var d := P[i].distance_to(P[j])
+						var rr := ri + _gc_radius(j)
+						if d >= rr * (1.0 + GUT_CLAMP_PAIR_K) or d - rr < GUT_CLAMP_MARGIN:
+							continue   # 太远，或静止就贴着（回盲部 / 幽门等设计上相接处）
+						# 只留对方肠袢上离 i 最近的那个节点（两侧邻点都不更近）
+						if j > 0 and P[i].distance_to(P[j - 1]) < d:
+							continue
+						if j < n - 1 and P[i].distance_to(P[j + 1]) < d:
+							continue
+						_gc_pairs.append(i)
+						_gc_pairs.append(j)
+	gut_clamp_builds += 1
+
+
+func _gc_excluded(kind: String, a: float) -> bool:
+	if _gut_eat.has(kind):
+		for w in (_gut_eat[kind] as PackedVector4Array):
+			if w.z > 0.0 and a >= w.x - 0.01 and a <= w.y + 0.01:
+				return true
+	if kind == "small_intestine" and not _gut_pull_state.is_empty():
+		var lo := float(_gut_pull_state.get("lo", -1.0))
+		var hi := float(_gut_pull_state.get("hi", 2.0))
+		var tail := float(_gut_pull_state.get("tail", 0.0))
+		var a0 := lo - tail if lo >= 0.0 else -1.0
+		var a1 := hi + tail if hi <= 1.0 else 2.0
+		if a >= a0 and a <= a1:
+			return true
+	return false
+
+
+## 重算 C 的允许扩张并写 gut_clear_tex。force = 测试直接调。
+func refresh_gut_clamp(_force: bool = false) -> void:
+	var t0 := Time.get_ticks_usec()
+	_gc_dirty = false
+	_gc_t = 0.0
+	_gc_last_b = belly_ratio
+	if _gut_route == null or not bool(_gut_route.ok):
+		return
+	if _gc_route != _gut_route:
+		_gc_build_pairs()
+	var n: int = _gut_route.P.size()
+	_gc_allow.resize(n)
+	_gc_allow.fill(GUT_CLAMP_ENC)
+	_gc_demand.resize(n)
+	_gc_demand.fill(0.0)
+	var any := false
+	if gut_spread_clamp:
+		# 需求：与着色器同式 gp.x × (1 + scope_dil)，钳 1.2
+		var sdil := {}
+		for mi in organ_meshes:
+			var mat := mi.material_override as ShaderMaterial if mi else null
+			if mat != null:
+				var sv = mat.get_shader_parameter("scope_dil")
+				if sv is Vector4:
+					sdil[str(mi.get_meta("organ_kind", ""))] = sv
+		var w1 := float(GUT_PRESS_TEX_W - 1)
+		var bytes := {}
+		for kk in _gut_press_img:
+			bytes[kk] = (_gut_press_img[kk] as Image).get_data()
+		for i in n:
+			var kind := str(_gut_route.K[i])
+			var bd = bytes.get(kind, null)
+			if bd == null:
+				continue
+			var a := clampf(float(_gut_route.A[i]), 0.0, 1.0)
+			var k := float((bd as PackedByteArray)[clampi(int(round(a * w1)), 0, GUT_PRESS_TEX_W - 1) * 4]) / 255.0
+			if k <= 0.0 or _gc_excluded(kind, a):
+				continue
+			var sv: Vector4 = sdil.get(kind, Vector4.ZERO)
+			if sv.w > 0.0:
+				var e := maxf(sv.z, 1e-4)
+				k *= 1.0 + sv.w * smoothstep(sv.x - e, sv.x, a) * (1.0 - smoothstep(sv.y, sv.y + e, a))
+			_gc_demand[i] = minf(k, 1.2)
+			any = true
+	if any:
+		var use_b := gut_spread_center and belly_active()
+		var P: PackedVector3Array = _gut_route.P
+		if use_b:
+			# 膨腹后中心：只在膨腹参数变化时重算（压力变化时复用）
+			var key := Vector4(belly_ratio, belly_bias_dy, belly_jig.length(), _belly_gut_share())
+			if key != _gc_cen_key or _gc_cen.size() != n:
+				_gc_cen_key = key
+				_gc_cen.resize(n)
+				for i2 in n:
+					var l: Vector3 = P[i2] - _navel_rest
+					_gc_cen[i2] = l + belly_gut_offset_ab(l)
+		for q in range(0, _gc_pairs.size(), 2):
+			var i := _gc_pairs[q]
+			var j := _gc_pairs[q + 1]
+			var ki := _gc_demand[i]
+			if ki <= 0.0:
+				continue
+			var kj := _gc_demand[j]
+			var d := _gc_cen[i].distance_to(_gc_cen[j]) if use_b else P[i].distance_to(P[j])
+			var ri := _gc_radius(i)
+			var rj := _gc_radius(j)
+			var gap := d - ri - rj - GUT_CLAMP_MARGIN
+			var a2 := 0.0
+			if gap > 0.0:
+				var di := ri * ki
+				var dj := rj * kj
+				a2 = (gap - dj) / ri if di + dj <= gap else ki * gap / (di + dj)
+			_gc_allow[i] = minf(_gc_allow[i], maxf(a2, 0.0))
+	_gc_write_textures()
+	gut_clamp_last_usec = int(Time.get_ticks_usec() - t0)
+
+
+func _gc_write_textures() -> void:
+	var w := GUT_PRESS_TEX_W
+	for kind in ["small_intestine", "colon", "stomach", "esophagus"]:
+		var ids: Array = _gc_kind_ids.get(kind, [])
+		var data := PackedByteArray()
+		data.resize(w * 4)
+		data.fill(255)
+		var clamped := false
+		for i0 in ids:
+			if _gc_allow[i0] < GUT_CLAMP_ENC - 1e-4:
+				clamped = true
+				break
+		if clamped:
+			var p := 0
+			for x in w:
+				var u := float(x) / float(w - 1)
+				while p < ids.size() - 2 and float(_gut_route.A[ids[p + 1]]) < u:
+					p += 1
+				var a0 := float(_gut_route.A[ids[p]])
+				var a1 := float(_gut_route.A[ids[mini(p + 1, ids.size() - 1)]])
+				var t := clampf((u - a0) / maxf(a1 - a0, 1e-6), 0.0, 1.0)
+				var v := lerpf(_gc_allow[ids[p]], _gc_allow[ids[mini(p + 1, ids.size() - 1)]], t)
+				var b := clampi(int(floor(clampf(v / GUT_CLAMP_ENC, 0.0, 1.0) * 255.0)), 0, 255)
+				data[x * 4] = b
+				data[x * 4 + 1] = b
+				data[x * 4 + 2] = b
+		var img := Image.create_from_data(w, 1, false, Image.FORMAT_RGBA8, data)
+		_gc_img[kind] = img
+		var tex: ImageTexture = _gc_tex.get(kind, null)
+		if tex == null:
+			tex = ImageTexture.create_from_image(img)
+			_gc_tex[kind] = tex
+		else:
+			tex.update(img)
+	_apply_gut_clear()
+
+
+func _apply_gut_clear() -> void:
+	var done := {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null:
+			continue
+		var kind := str(mi.get_meta("organ_kind", ""))
+		if _gc_tex.has(kind):
+			mat.set_shader_parameter("gut_clear_tex", _gc_tex[kind])
+		done[mat] = true
+	for m in _organ_mats:
+		var sm := m as ShaderMaterial
+		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
+			continue
+		var texn = sm.get_shader_parameter("albedo_tex")
+		var is_small := texn is Texture2D and str((texn as Texture2D).resource_path).find("small") >= 0
+		var kind2 := "small_intestine" if is_small else "colon"
+		if _gc_tex.has(kind2):
+			sm.set_shader_parameter("gut_clear_tex", _gc_tex[kind2])
+
+
+## 测试 / 调试：节点 i 的 [需求, 允许]（C 关或未算时允许 = GUT_CLAMP_ENC）。
+func gut_clamp_node(i: int) -> Vector2:
+	if i < 0 or i >= _gc_allow.size():
+		return Vector2(0.0, GUT_CLAMP_ENC)
+	return Vector2(_gc_demand[i], _gc_allow[i])
+
+
+func gut_clamp_pair_count() -> int:
+	return _gc_pairs.size() / 2
+
+
+## 肠段 sid 被 C 夹紧后的扩张比例（允许 / 需求，≤ 1；C 关 = 1）。内窥镜管腔半径 / 液面用它与肠壁保持一致。
+func gut_swell_clamp_ratio(sid: int) -> float:
+	if not gut_spread_clamp or _gut_route == null or _gc_allow.size() != _gut_route.P.size():
+		return 1.0
+	var gs = gut_segments()
+	if gs == null or not bool(gs.ok) or sid < 0 or sid >= gs.count():
+		return 1.0
+	var s0 := float(gs.get_value(sid, "s0"))
+	var s1 := float(gs.get_value(sid, "s1"))
+	var best := 1.0
+	for i in _gut_route.P.size():
+		var s := float(_gut_route.S[i])
+		if s < minf(s0, s1) or s > maxf(s0, s1):
+			continue
+		var k := _gc_demand[i]
+		if k > 1e-4:
+			best = minf(best, clampf(_gc_allow[i] / k, 0.0, 1.0))
+	return best
 
 
 ## 已废弃：全局平均 peri（0.4.81 改按段 gut_press.w）。保留空实现以免旧调用报错。
