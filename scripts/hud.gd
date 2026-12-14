@@ -2040,6 +2040,15 @@ var _gut_seg_grid_colon: GridContainer
 var _gut_seg_info: Label
 var _gut_seg_src = null
 var _gut_seg_cells: Dictionary = {}
+## t205u：肠段方块刷新合并 + 复用 StyleBox + 分帧限额。HUD 里任何 theme override / StyleBox 属性变化都会触发一次 THEME_CHANGED 通知，
+## 实测每次 ≈ 4.7 ms（同一个 Button 放在 HUD 外只要 0.02 ms）。原来每次 changed（腹壁喷水 / 注气每帧触发，段内内容物每步都变）
+## 对 76 个方块各新建 3 个 StyleBoxFlat 并 add_theme_stylebox_override（每方块 ≈ 14 ms，整盘重绘 ≈ 2 s / 次，肠段面板打开时每帧都发生）。
+## 现在：信号只记脏位；_process 里每帧最多花 GUT_SEG_BUDGET_US 刷脏方块（余下的下一帧接着刷）；每个方块的 3 个 StyleBox 建一次、
+## 之后在 bulk override 里原地改属性（一次通知）；颜色量化到 1/64、内容没变（签名相同）直接跳过。
+var _gut_seg_sb: Dictionary = {}       # id -> [normal, hover, pressed]
+var _gut_seg_sig: Dictionary = {}      # id -> 上次绘制的签名
+var _gut_seg_dirty: Dictionary = {}    # id -> true；-1 = 全部
+const GUT_SEG_BUDGET_US := 2000
 
 
 func _build_gut_seg_box(v: VBoxContainer) -> void:
@@ -2135,6 +2144,9 @@ func _rebuild_gut_seg_cells() -> void:
 			(g as Node).remove_child(c)
 			c.queue_free()
 	_gut_seg_cells.clear()
+	_gut_seg_sb.clear()
+	_gut_seg_sig.clear()
+	_gut_seg_dirty.clear()
 	if _gut_seg_src != null and _gut_seg_src.changed.is_connected(_on_gut_seg_changed):
 		_gut_seg_src.changed.disconnect(_on_gut_seg_changed)
 	_gut_seg_src = null
@@ -2189,25 +2201,16 @@ func _paint_gut_seg_cell(id: int) -> void:
 		col = col.lerp(Color(0.55, 0.38, 0.18), clampf(fml / 80.0, 0.0, 0.35))
 	elif gml > 0.5:
 		col = col.lerp(Color(0.75, 0.92, 1.0), clampf(gml / 80.0, 0.0, 0.3))
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = col
-	sb.set_corner_radius_all(4)
+	col = Color(snappedf(col.r, 1.0 / 64.0), snappedf(col.g, 1.0 / 64.0), snappedf(col.b, 1.0 / 64.0), col.a)
 	var sel := id == _gut_seg_sel
 	var hurt := bool(r["ruptured"]) or bool(r["perforated"])
-	sb.set_border_width_all(3 if sel else (2 if hurt else 1))
-	sb.border_color = Color(1.0, 0.95, 0.3) if sel else (Color(0.95, 0.95, 1.0) if hurt else Color(0.1, 0.1, 0.12))
-	# 压力环：右边一条按压力比例加亮（用 shadow 近似）
-	if p > 0.05:
-		sb.shadow_color = Color(0.2, 0.7, 1.0, 0.35 + 0.5 * p)
-		sb.shadow_size = int(2.0 + 6.0 * p)
-		sb.shadow_offset = Vector2(0, 0)
-	b.add_theme_stylebox_override("normal", sb)
-	var hv := sb.duplicate() as StyleBoxFlat
-	hv.bg_color = col.lightened(0.18)
-	b.add_theme_stylebox_override("hover", hv)
-	var pr := sb.duplicate() as StyleBoxFlat
-	pr.bg_color = col.darkened(0.15)
-	b.add_theme_stylebox_override("pressed", pr)
+	var bw := 3 if sel else (2 if hurt else 1)
+	var bcol := Color(1.0, 0.95, 0.3) if sel else (Color(0.95, 0.95, 1.0) if hurt else Color(0.1, 0.1, 0.12))
+	var shadow_on := p > 0.05
+	var shadow_col := Color(0.2, 0.7, 1.0, snappedf(0.35 + 0.5 * p, 1.0 / 32.0)) if shadow_on else Color(0, 0, 0, 0.6)
+	var shadow_sz := int(2.0 + 6.0 * p) if shadow_on else 1   # 1 = StyleBoxFlat 默认值（与原来新建 StyleBox 时一致）
+	var bw0 := bw   # hover / pressed 不带「球」粉边（原来它们在加粉边之前复制）
+	var bcol0 := bcol
 	# 方块文字附带简短气/液/压
 	var tag := str(r["name"])
 	var bex: Dictionary = r.get("extra", {})
@@ -2216,21 +2219,59 @@ func _paint_gut_seg_cell(id: int) -> void:
 		tag = "%s\nG%.0f L%.0f P%d" % [r["name"], gml, fml, int(round(float(r.get("pressure", 0.0))))]
 	if has_b:
 		tag += "\n" + ("球·堵" if bool(bex.get("balloon_block", false)) else "球")
-		sb.border_color = Color(1.0, 0.55, 0.85) if not sel else sb.border_color
-		sb.set_border_width_all(3)
-		b.add_theme_stylebox_override("normal", sb)
+		if not sel:
+			bcol = Color(1.0, 0.55, 0.85)
+		bw = 3
+	var tip: String = _gut_seg_src.describe(id)
+	var sig := [col, bw, bcol, bw0, bcol0, shadow_col, shadow_sz, tag, tip]
+	if _gut_seg_sig.get(id, null) == sig:
+		return
+	_gut_seg_sig[id] = sig
+	var sbs: Array = _gut_seg_sb.get(id, [])
+	b.begin_bulk_theme_override()
+	if sbs.is_empty():
+		sbs = [StyleBoxFlat.new(), StyleBoxFlat.new(), StyleBoxFlat.new()]
+		_gut_seg_sb[id] = sbs
+		b.add_theme_stylebox_override("normal", sbs[0])
+		b.add_theme_stylebox_override("hover", sbs[1])
+		b.add_theme_stylebox_override("pressed", sbs[2])
+	for k in 3:
+		var sb: StyleBoxFlat = sbs[k]
+		sb.bg_color = col if k == 0 else (col.lightened(0.18) if k == 1 else col.darkened(0.15))
+		sb.set_corner_radius_all(4)
+		sb.set_border_width_all(bw if k == 0 else bw0)
+		sb.border_color = bcol if k == 0 else bcol0
+		sb.shadow_color = shadow_col
+		sb.shadow_size = shadow_sz
+		sb.shadow_offset = Vector2.ZERO
+	b.end_bulk_theme_override()
 	b.text = tag
-	b.tooltip_text = _gut_seg_src.describe(id)
+	b.tooltip_text = tip
 
 
 func _on_gut_seg_changed(id: int) -> void:
 	if _gut_seg_panel == null or not _gut_seg_panel.visible or _gut_seg_src == null:
 		return
 	if id < 0:
-		for k in _gut_seg_cells.keys():
-			_paint_gut_seg_cell(int(k))
+		_gut_seg_dirty[-1] = true
 	else:
-		_paint_gut_seg_cell(id)
+		_gut_seg_dirty[id] = true
+
+
+func _flush_gut_seg_dirty() -> void:
+	if _gut_seg_panel == null or not _gut_seg_panel.visible or _gut_seg_src == null:
+		_gut_seg_dirty.clear()
+		return
+	if _gut_seg_dirty.has(-1):
+		_gut_seg_dirty.erase(-1)
+		for k in _gut_seg_cells.keys():
+			_gut_seg_dirty[int(k)] = true
+	var t0 := Time.get_ticks_usec()
+	for k2 in _gut_seg_dirty.keys():
+		_gut_seg_dirty.erase(k2)
+		_paint_gut_seg_cell(int(k2))
+		if Time.get_ticks_usec() - t0 > GUT_SEG_BUDGET_US:
+			break
 
 
 func _on_gut_seg_pressed(id: int) -> void:
@@ -3276,6 +3317,8 @@ func _draw_reticle() -> void:
 
 func _process(_delta: float) -> void:
 	_tick_lift_debug()
+	if not _gut_seg_dirty.is_empty():
+		_flush_gut_seg_dirty()
 	if _ub_box and _ub_box.visible:
 		_refresh_ub_box()
 	if _surgery_hint_t > 0.0:

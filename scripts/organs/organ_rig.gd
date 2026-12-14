@@ -7490,6 +7490,8 @@ func step(delta: float) -> void:
 		last_step_usec = 0
 		return
 	var dt := minf(delta, 0.05)
+	if _warm_stage < 3:
+		_prewarm_skin_step()
 	_tick_dilate_recoil(dt)
 	_tick_anus(dt)
 	sync_cervix_canal()
@@ -7540,6 +7542,29 @@ func step(delta: float) -> void:
 	if viscera_only:
 		_sync_viscera_only()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+
+
+## t205u 首枪预热：皮肤网格的顶点 / 权重 / 索引缓存（surface_get_arrays 整网读取）和 16 个弹孔贴图节点 + 材质 + 贴图，
+## 原来都在第一次中弹那一帧才建（实测首次 skin_locate 72 ms vs 之后 13 ms）。就绪后每帧只做一步，分 3 帧摊平，节点保持隐藏。
+var _warm_stage := 0
+
+
+func _prewarm_skin_step() -> void:
+	var st := _warm_stage
+	_warm_stage += 1
+	if st < 2:
+		if st < skin_meshes.size():
+			var mi := skin_meshes[st]
+			if mi != null and is_instance_valid(mi) and mi.mesh != null:
+				_skin_source(mi)
+				_skin_tris(mi)
+	else:
+		var layers := 1
+		for smi in skin_meshes:
+			if smi != null and is_instance_valid(smi):
+				layers = smi.layers
+				break
+		skin_marks.ensure_nodes(_skel if _skel else self, layers)
 
 
 ## 网页 figure.tsx 每帧肚脐段：自动抽插（thrust）/ 搅动（stir）
@@ -10431,11 +10456,23 @@ func _skin_tris(mi: MeshInstance3D) -> PackedInt32Array:
 
 
 ## 皮肤网格当前蒙皮 + 膨腹后的世界顶点（与画面一致）。
+## t205u：膨腹位移的结果按「蒙皮版本 + 膨腹参数 + 颤动 + 躯干参考系」缓存（同一状态下一次开枪的入口 / 出口、多个皮肤网格、
+## 重复查询只做一次整网 GDScript 位移循环，约 14 ms → 0）。任一输入变化键就不同，所以不会读到旧位置。
+var _skin_vis_cache: Dictionary = {}   # mesh instance id -> {"key": Array, "pts": PackedVector3Array}
+
+
 func _skin_posed_visible(mi: MeshInstance3D) -> PackedVector3Array:
 	var p := _posed_organ_world(mi)
-	if p.is_empty():
+	if p.is_empty() or not belly_active():
 		return p
-	return belly_skin_displace_world(p) if belly_active() else p
+	var key := [_skin_last_sig, _belly_params, belly_jig, _frame]
+	var mid := mi.get_instance_id()
+	var ent: Dictionary = _skin_vis_cache.get(mid, {})
+	if not ent.is_empty() and ent["key"] == key:
+		return ent["pts"]
+	var out := belly_skin_displace_world(p)
+	_skin_vis_cache[mid] = {"key": key, "pts": out}
+	return out
 
 
 static func _t204_tri_hit(o: Vector3, d: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
@@ -10515,10 +10552,27 @@ func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.
 			var i2 := idx[t + 2]
 			if i0 >= P.size() or i1 >= P.size() or i2 >= P.size():
 				continue
-			var h := _t204_tri_hit(ray_o, ray_d, P[i0], P[i1], P[i2])
-			if h.x < best_t and h.x > 0.0:
-				best_t = h.x
-				best = {"mi": mi, "i0": i0, "i1": i1, "i2": i2, "bary": Vector3(1.0 - h.y - h.z, h.y, h.z)}
+			# t205u：Möller–Trumbore 内联（与 _t204_tri_hit 逐项一致）——每次开枪要扫两张皮肤网格共约 5.7 万个三角形，省掉逐三角形的函数调用 / 返回值分配
+			var ta: Vector3 = P[i0]
+			var e1: Vector3 = P[i1] - ta
+			var e2: Vector3 = P[i2] - ta
+			var pv: Vector3 = ray_d.cross(e2)
+			var det := e1.dot(pv)
+			if absf(det) < 1e-12:
+				continue
+			var inv := 1.0 / det
+			var tv: Vector3 = ray_o - ta
+			var hu := tv.dot(pv) * inv
+			if hu < -1e-5 or hu > 1.00001:
+				continue
+			var qv: Vector3 = tv.cross(e1)
+			var hv := ray_d.dot(qv) * inv
+			if hv < -1e-5 or hu + hv > 1.00001:
+				continue
+			var ht := e2.dot(qv) * inv
+			if ht < best_t and ht > 0.0:
+				best_t = ht
+				best = {"mi": mi, "i0": i0, "i1": i1, "i2": i2, "bary": Vector3(1.0 - hu - hv, hu, hv)}
 	if best.is_empty():
 		var bd := max_d * max_d
 		for smi2 in skin_meshes:
@@ -10547,19 +10601,72 @@ func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.
 	return _skin_mark_surface(best, ray_d)
 
 
+## t205u 性能：贴图只依赖自己绑定的一个三角形，所以只蒙皮 + 膨腹位移这 3 个顶点（公式与整网版 _posed_organ_world_step /
+## belly_skin_displace_world 逐项一致），不再每帧、每个贴图对整张皮肤网格（数万顶点）做两次 GDScript 蒙皮 + 位移循环。
+## 返回 3 个当前可见世界顶点（含宫体顶升实例变换与膨腹位移）；索引越界 / 网格无效返回空。
+func _skin_tri_visible(mi: MeshInstance3D, i0: int, i1: int, i2: int) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if mi == null or mi.mesh == null:
+		return out
+	var src := _skin_source(mi)
+	var P: PackedVector3Array = src["P"]
+	if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= P.size() or i1 >= P.size() or i2 >= P.size():
+		return out
+	var ids := [i0, i1, i2]
+	out.resize(3)
+	if not bool(src["ok"]):
+		var xf0: Transform3D = mi.global_transform
+		for k in 3:
+			out[k] = xf0 * P[int(ids[k])]
+	else:
+		var skin: Skin = mi.skin
+		var bind_bone: PackedInt32Array = src["bind_bone"]
+		var bones = src["bones"]
+		var wts = src["wts"]
+		var skel_xf := _skel.global_transform
+		var nb := _skel.get_bone_count()
+		var xcache := {}
+		for k in 3:
+			var i: int = ids[k]
+			var acc := Vector3.ZERO
+			var wsum := 0.0
+			for j in 4:
+				var w: float = wts[i * 4 + j]
+				if w <= 1e-8:
+					continue
+				var bind_i: int = bones[i * 4 + j]
+				if bind_i >= 0 and bind_i < bind_bone.size():
+					var bxf: Transform3D
+					if xcache.has(bind_i):
+						bxf = xcache[bind_i]
+					else:
+						var bone_i := bind_bone[bind_i]
+						bxf = (skel_xf * _skel.get_bone_global_pose(bone_i) * skin.get_bind_pose(bind_i)) if (bone_i >= 0 and bone_i < nb) else skel_xf
+						xcache[bind_i] = bxf
+					acc += w * (bxf * P[i])
+					wsum += w
+			out[k] = acc / wsum if wsum > 1e-8 else _frame * (P[i] - _navel_rest)
+		if mi.get_parent() == _skel:
+			var extra := mi.global_transform * skel_xf.affine_inverse()
+			if extra.origin.length_squared() > 1e-16 or not extra.basis.is_equal_approx(Basis.IDENTITY):
+				for k2 in 3:
+					out[k2] = extra * out[k2]
+	return belly_skin_displace_world(out) if belly_active() else out
+
+
 func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
 	var mi: MeshInstance3D = m["mi"]
 	if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 		return {}
-	var P := _skin_posed_visible(mi)
 	var i0 := int(m["i0"])
 	var i1 := int(m["i1"])
 	var i2 := int(m["i2"])
-	if i0 >= P.size() or i1 >= P.size() or i2 >= P.size():
+	var T := _skin_tri_visible(mi, i0, i1, i2)
+	if T.size() != 3:
 		return {}
 	var by: Vector3 = m["bary"]
-	var p := P[i0] * by.x + P[i1] * by.y + P[i2] * by.z
-	var n := (P[i1] - P[i0]).cross(P[i2] - P[i0])
+	var p := T[0] * by.x + T[1] * by.y + T[2] * by.z
+	var n := (T[1] - T[0]).cross(T[2] - T[0])
 	if n.length_squared() < 1e-14:
 		n = -dir if dir.length_squared() > 1e-10 else Vector3.FORWARD
 	n = n.normalized()
@@ -10568,6 +10675,7 @@ func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
 		n = -n
 	m["p"] = p
 	m["n"] = n
+	m["tri"] = T
 	return m
 
 
@@ -10652,9 +10760,8 @@ func _update_skin_bullet_marks() -> void:
 			node.visible = false
 			continue
 		# 法线：用三角形面法线，朝外由皮肤外侧决定——取与「从体内中心指向该点」同向的一侧
-		var mi: MeshInstance3D = md["mi"]
-		var P := _skin_posed_visible(mi)
-		var fn := (P[int(md["i1"])] - P[int(md["i0"])]).cross(P[int(md["i2"])] - P[int(md["i0"])]).normalized()
+		var T: PackedVector3Array = md["tri"]   # 本帧 _skin_mark_surface 已算好的 3 个可见顶点，不再整网蒙皮第二遍
+		var fn := (T[1] - T[0]).cross(T[2] - T[0]).normalized()
 		# 外侧：入射孔 = 逆着弹道，出口孔 = 顺着弹道（四肢 / 头比躯干中心更可靠）
 		var fd: Vector3 = md.get("fd", Vector3.ZERO)
 		var outward := -fd if fd.length_squared() > 1e-10 else p - _frame.origin

@@ -46,6 +46,7 @@ func _run() -> void:
 	await _check_residual(org, corg)
 	_check_surgery(org)
 	_check_reset(org)
+	_check_perf(org)
 	_check_sources()
 	(org.call("gut_physics")).reset()
 	org.call("clear_belly_leaks")
@@ -354,6 +355,31 @@ func _check_reset(org: Node) -> void:
 	org.call("_sync_belly_leak_fx")
 	s = _st(org)
 	_ok(int(s["holes"]) == 0 and int(s["visible"]) == 0, "reset_interaction (复原) clears holes")
+
+
+## t205u 性能回归：喷水期间（皮肤弹孔贴图 + 破腹喷水 + 肠压窗口）每帧的 CPU 开销。
+## 修复前每个贴图每帧对整张皮肤网格蒙皮 + 膨腹位移两遍（3 个贴图 ≈ 72 ms/帧）；现在只算贴图绑定的 3 个顶点（< 0.2 ms）。阈值留足余量。
+func _check_perf(org: Node) -> void:
+	_fresh(org, 4000.0)
+	_perforate_one(org)
+	_gut_shot(org, PISTOL)
+	for k in 3:
+		_wall_shot(org, PISTOL, k)
+	var marks := int(org.call("skin_bullet_mark_count"))
+	_ok(marks >= 2, "skin bullet marks present for perf check (%d)" % marks)
+	var gp = org.call("gut_physics")
+	var t0 := Time.get_ticks_usec()
+	var n := 30
+	for i in n:
+		gp.step(1.0 / 60.0)
+		org.call("_step_gut_physics", 1.0 / 60.0)
+		org.call("_step_belly_leak", 1.0 / 60.0)
+		org.call("_sync_belly_leak_fx")
+		org.call("_update_skin_bullet_marks")
+	var avg := float(Time.get_ticks_usec() - t0) / 1000.0 / float(n)
+	_ok(avg < 12.0, "leak + marks per-frame cost %.2f ms/frame < 12 ms (was ~75 ms before t205u)" % avg)
+	_ok(int(_st(org)["active"]) >= 1, "leak still active during perf run")
+	_fresh(org, 0.0)
 
 
 func _check_sources() -> void:

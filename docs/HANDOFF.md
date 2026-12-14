@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.100 = vc143）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.101 = vc144）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -660,6 +660,16 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - 导管：`uterus_balloon_tool.tube_points()` 以气球尾端 `tip + back * radius` 为起点；尾端在阴道口外侧（或脱垂未 caught）时整根在体外向后延伸；进入后经阴道口穿出下垂；巨胀时仍从宫颈锚点出发。
 - 防穿腹壁：`organ_rig._fit_uterus_in_belly` 在 `_uterus_ellipsoid` 末尾调用，`_ub_violation` 用 `posed_surfaces_world` 蒙皮后的皮肤 + `belly_skin_offset_ab` 建前 / 侧包络（本格优先，邻格取最小），`UB_SKIN_MARGIN = 0.016`。皮肤网格是骨骼蒙皮的，采样必须用蒙皮后坐标。
 - 测试：`v0538` 射线法检查 1000–5000 ml 子宫外壁到膨胀腹壁 ≥ 12 mm。
+
+### 12.35 腹部中弹喷水卡顿优化（t205u，0.4.101）
+
+- **剖析**：`tools/profile_belly_leak.gd`（`timeout 280 godot --headless --fixed-fps 60 --path . -s res://tools/profile_belly_leak.gd`）。腹部膨胀 4000 ml + 3 处弹孔时，持续喷水每帧 OrganRig.step 约 98 ms（真实帧均值 102 ms），其中 `_update_skin_bullet_marks` 占 72 ms；其余（`gp.step` / `_push_gut_press_windows` / `_step_belly_leak` / 腹部着色器 uniform / 喷水节点同步）合计只有约 3 ms，喷水着色器 / 节点本身不是 CPU 瓶颈（无头无法测 GPU 填充）。
+- **根因 1（持续卡顿）**：0.4.99 的皮肤弹孔贴图每帧、每个贴图调用 `_skin_posed_visible(mi)` 两次（`_skin_mark_surface` 一次、算法线一次）。它对整张皮肤网格（15.8k + 14.5k 顶点）做 GDScript 蒙皮拷贝 + `belly_skin_displace_world` 整网位移循环，只为取贴图绑定的那 1 个三角形。腹部膨胀时位移循环约 13 ms/网格，所以 3 个贴图 ≈ 72 ms/帧，贴图越多越卡（最多 16 个）。**修复**：新增 `OrganRig._skin_tri_visible(mi, i0, i1, i2)`，只蒙皮 + 位移 3 个顶点（公式、宫体顶升实例变换、权重为 0 的回退与整网版逐项一致，v0545 断言两者误差 < 1e-4 m）；`_skin_mark_surface` 把 3 点结果存进 `m["tri"]`，`_update_skin_bullet_marks` 直接复用，不再算第二遍。每帧 72 ms → 0.1 ms。
+- **根因 2（开枪那一帧顿一下）**：`skin_locate` 每次（入口 + 出口各一次）对两张皮肤网格整网蒙皮 + 位移 + 逐三角形 Möller–Trumbore（约 5.7 万个三角形）≈ 55–60 ms / 枪，首枪还要现读 `surface_get_arrays` 并创建 16 个贴图节点（首次 72 ms）。**修复**：`_skin_posed_visible` 的膨腹位移结果按「蒙皮版本 + 膨腹参数 + 颤动 + 躯干参考系」缓存（`_skin_vis_cache`，同状态下入口 / 出口 / 多网格只算一次）；Möller–Trumbore 内联进循环；皮肤网格顶点 / 权重 / 索引缓存 + 弹孔贴图节点 / 材质在就绪后分 3 帧预热（`_prewarm_skin_step`，节点保持隐藏）。每枪 ≈ 55 ms → ≈ 26–33 ms，首枪 72 ms → ≈ 40–46 ms（剩余主要是姿态变化后必须重算的整网蒙皮 + 位移 + 射线扫描）。**没有**用 ref 距离裁剪射线三角形：测试和部分调用方传的 origin 离皮肤很远（v0545 胸口用例）。
+- **根因 3（打开「肠段状态」面板时）**：`drain_external` 每帧 `segments.changed.emit(-1)`、各段压力 `set_value` 每帧 `changed(id)`，`hud._paint_gut_seg_cell` 每次对 76 个方块各新建 3 个 `StyleBoxFlat` 并 `add_theme_stylebox_override`。实测 HUD 里任何 theme override / StyleBox 属性变化都会触发一次 THEME_CHANGED 通知，≈ 4.7 ms（同一个 Button 放在 HUD 外只要 0.02 ms），所以一个方块 ≈ 14 ms，整盘 ≈ 2 s / 次，面板打开 + 喷水时几乎卡死。**修复**：`changed` 只记脏位；`_process` 里每帧最多花 `GUT_SEG_BUDGET_US`（2 ms，至少刷一个）刷脏方块，余下的下一帧接着刷；每个方块 3 个 StyleBox 只建一次，之后在 `begin/end_bulk_theme_override` 里原地改属性（一次通知）；颜色量化到 1/64、阴影 alpha 量化到 1/32，签名（颜色 / 边框 / 阴影 / 文字 / tooltip）不变就跳过。面板打开 + 喷水的真实帧从无法完成降到均值约 19 ms（面板关闭约 10 ms）；一次通知 4.7 ms 是 HUD 主题的固有开销，要彻底消除需要改成不走 theme 的绘制（例如 ColorRect 底 + self_modulate），没做。
+- **没改**：喷水泄压规则、流速公式、肠挤出（`belly_hernia`）、喷水着色器 / 节点（6 个复用射流，只改 uniform）、`organ.gdshader`（v0480 语句数不变）。
+- **测试**：`v0542` 新增 `_check_perf`（3 个贴图 + 喷水每帧 CPU < 12 ms，修复前 ≈ 75 ms）；`v0545` 新增 3 顶点蒙皮与整网版一致性断言。回归 `v0543`、`v0480`、`ballistics_check`、`v0535`、`v0537`、`v0544` 通过。
+- **未做 / 后续机会**：无头环境测不了 GPU，喷水半透明射流的片元开销（6 条 × 8×24 的管、5 次 vnoise、alpha 混合）只做了静态分析，没有实机帧时间；开枪那帧仍有约 26–33 ms（可改为顶点→三角形邻接表 + 射线附近顶点预筛，或放到 WorkerThreadPool）；`_push_gut_press_windows` 每帧约 0.45 ms（4 张 Image 重建，可只在压力窗口变化超过阈值时更新）；`drain_external` 每帧对各段 `_recompute_pressure` 会触发 `changed`。
 
 ### 12.6 已知限制 / 下一步
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。

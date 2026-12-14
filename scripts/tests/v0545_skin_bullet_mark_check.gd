@@ -165,6 +165,16 @@ func _check_belly(o: Node) -> void:
 		var g := _skin_gap(o, p1[0])
 		_ok(moved > 0.01, "mark follows inflated belly (moved %.3f m)" % moved)
 		_ok(g < 0.012, "inflated: mark still on skin (gap %.4f m)" % g)
+	# t205u：每帧只蒙皮 + 位移贴图绑定的 3 个顶点（原来整网两遍）——结果必须与整网版一致
+	var mk: Array = (o.get("skin_marks") as RefCounted).get("marks")
+	if mk.size() > 0:
+		var md: Dictionary = mk[0]
+		var full: PackedVector3Array = o.call("_skin_posed_visible", md["mi"])
+		var tri: PackedVector3Array = o.call("_skin_tri_visible", md["mi"], int(md["i0"]), int(md["i1"]), int(md["i2"]))
+		var err := 999.0
+		if tri.size() == 3:
+			err = maxf((tri[0] - full[int(md["i0"])]).length(), maxf((tri[1] - full[int(md["i1"])]).length(), (tri[2] - full[int(md["i2"])]).length()))
+		_ok(err < 1e-4, "3-vertex skinning + belly displacement equals full-mesh result (err %.6f m)" % err)
 	o.call("set_belly_source", "uterus", 0.0)
 	o.call("belly_snap")
 	await _frames(3)
