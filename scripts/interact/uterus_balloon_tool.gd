@@ -283,18 +283,30 @@ func balloon_center_world() -> Vector3:
 
 
 # ------------------------------------------------------------------ 导管
-## 导管路径（世界坐标）：气球 → 宫颈 / 宫口 → 阴道口（或体外宫口）→ 体外先沿出口方向再自然垂下。
+## 导管路径（世界坐标）。t198u：导管头端始终接在气球尾端（接口），并严格跟随放入过程：
+##   气球尾端还在体外（未进入阴道 / 未塞进脱垂宫口）→ 整根导管在体外，从尾端沿插入反方向向后、向下自然延伸；
+##   尾端进入后 → 从尾端沿气球走过的通道回到阴道口（或外露宫口），再向外穿出、自然垂下；
+##   巨胀后（子宫椭球重映射）→ 气球尾端即宫颈锚点，照旧从宫颈经阴道穿出。
 func tube_points() -> PackedVector3Array:
 	var xf := _frame_xf()
 	var pts := PackedVector3Array()
 	var down := -xf.basis.y if absf(xf.basis.y.y) > 0.5 else Vector3.DOWN
 	down = Vector3.DOWN.lerp(down, 0.2).normalized()
+	var opening := _opening_world()
+	var axis_in := _inward_axis_world()
+	var tip := tip_world()
+	var back := -axis_in
+	if _root and is_instance_valid(_root):
+		var bz: Vector3 = (_root as Node3D).global_transform.basis.z
+		if bz.length_squared() > 1e-8:
+			back = -bz.normalized()
 	var start: Vector3
 	var exit_p: Vector3
 	var out_dir: Vector3
+	var inside := false
 	if caught:
 		var pc := _prolapse()
-		var os_w: Vector3 = pc.call("cervix_world") if pc else tip_world()
+		var os_w: Vector3 = pc.call("cervix_world") if pc else tip
 		var model = pc.call("soft_organ") if pc else null
 		if model and model.has_method("os_center_ab"):
 			var o2: Vector3 = model.call("os_center_ab")
@@ -303,28 +315,36 @@ func tube_points() -> PackedVector3Array:
 				if organs.has_method("uterus_inflate_offset_ab"):
 					oab += organs.call("uterus_inflate_offset_ab", oab, 0.0)
 				os_w = xf * oab
-		var intro: Vector3 = pc.call("introitus_world") if pc else _opening_world()
+		var intro: Vector3 = pc.call("introitus_world") if pc else opening
 		out_dir = (os_w - intro).normalized() if os_w.distance_to(intro) > 1e-4 else down
 		start = os_w - out_dir * minf(radius(), 0.02)
 		exit_p = os_w
 		pts.append(start)
 		pts.append(exit_p)
 	else:
-		var opening := _opening_world()
-		var axis_in := _inward_axis_world()
-		var tip := tip_world()
-		var p: Dictionary = organs.call("uterus_inflate_params") if organs.has_method("uterus_inflate_params") else {}
-		start = tip - axis_in * radius() * 0.9
-		if not p.is_empty() and float(p["w"]) > 0.3:
+		var p: Dictionary = organs.call("uterus_inflate_params") if organs and organs.has_method("uterus_inflate_params") else {}
+		var giant := not p.is_empty() and float(p["w"]) > 0.3
+		start = tip + back * radius()
+		if giant:
 			start = (xf * (p["anchor"] as Vector3)) + axis_in * 0.012
-		if depth < 0.0:
-			start = tip - axis_in * radius()
+		var s_tail := (start - opening).dot(axis_in)
+		inside = giant or s_tail > 0.0
+		var pc0 := _prolapse()
+		if pc0 and pc0.has_method("is_active") and bool(pc0.call("is_active")):
+			inside = false   # 脱垂：塞进外露宫口之前（未 caught）导管全部在体外
 		exit_p = opening
 		out_dir = -axis_in
 		pts.append(start)
-		if depth > 0.0:
-			pts.append(start.lerp(opening, 0.5))
-		pts.append(opening)
+		if inside:
+			if s_tail > 0.02:
+				pts.append(start.lerp(opening, 0.5))
+			pts.append(opening)
+		else:
+			# 体外：整根导管留在体外，从尾端向后（略向下）延伸
+			var ext := (back * 0.8 + down * 0.35).normalized()
+			for i in range(1, 5):
+				pts.append(start + ext * (0.04 * float(i)) + down * (0.012 * float(i) * float(i)))
+			return _resample(pts, TUBE_SEGS + 1)
 	# 体外：沿出口方向 4 cm，再垂下 15 cm（二次贝塞尔）
 	var p1 := exit_p + out_dir * 0.045
 	var p2 := p1 + down * 0.15 + out_dir * 0.03

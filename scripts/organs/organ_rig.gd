@@ -3439,7 +3439,7 @@ func debug_aperture_first_hits() -> Dictionary:
 			var best_kind := ""
 			var best_p := orig
 			for tri in tris:
-				var tt := _ray_tri(orig, dir, tri[0], tri[1], tri[2])
+				var tt := _sbm_ray_tri(orig, dir, tri[0], tri[1], tri[2])
 				if tt < 0.0 or tt >= best_t:
 					continue
 				var hp: Vector3 = orig + dir * tt
@@ -3484,7 +3484,7 @@ func _speculum_lumen_sdf_ab(p: Vector3, Envelope, o: Vector3, ax: Vector3, up: V
 	return Envelope.stadium_sdf(v.dot(side), v.dot(up), rx, ry, cr)
 
 
-func _ray_tri(orig: Vector3, dir: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
+func _sbm_ray_tri(orig: Vector3, dir: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
 	var e1 := b - a
 	var e2 := c - a
 	var pvec := dir.cross(e2)
@@ -7078,6 +7078,11 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 		# 打在身上但不在腹部：仍给一次弱冲击（若有世界命中点）
 		if origin != Vector3.ZERO:
 			strike_at(origin, clampf(float(par.get("impulse", 0.3)) * 0.45, 0.12, 0.4), 0.16)
+			# t204u：胸 / 背 / 四肢等非腹部皮肤命中没有网格弹孔，补皮肤弹孔贴图（origin = 命中点沿弹道后退 5 cm）
+			if origin.is_finite() and dir.length_squared() > 1e-8 and BellyLeakScript.ammo_leaves_wall_hole(par):
+				var dd := dir.normalized()
+				var esize := clampf(0.046 + float(par.get("energy", 0.5)) * 0.028, 0.048, 0.075)
+				add_skin_bullet_mark(origin, dd, origin + dd * 0.05, esize)
 		last_ballistic = info
 		return info
 	var energy := float(par.get("energy", 0.5))
@@ -7089,6 +7094,8 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 	var rad := clampf(0.0045 + energy * 0.007, 0.005, 0.014)
 	var wsize := clampf(0.012 + energy * 0.018, 0.014, 0.032)
 	var n_in: Vector3 = info.get("normal_in", -d_ab)
+	var d_w := dir.normalized() if dir.length_squared() > 1e-8 else Vector3.FORWARD
+	var msize := clampf(0.052 + energy * 0.03, 0.055, 0.085)   # t204u 皮肤弹孔贴图边长
 	# 腹部优先打真实网格柱状弹孔（去掉圆心皮瓣）；打不成的位置仍用旧贴花。
 	var punched := {"entry": false, "exit": false}
 	var host := get_parent()
@@ -7099,10 +7106,14 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 			if r is Dictionary:
 				punched = r
 	if not bool(punched.get("entry", false)):
-		tools.add_wound(entry_ab, n_in, wsize, wsize * 1.15, d_ab)
+		# t204u：没冲出真实网格弹孔 → 贴皮肤弹孔贴图（原来是刺刀伤口样式的贴花）
+
+		var ew: Vector3 = info["entry"]
+		add_skin_bullet_mark(ew - d_w * 0.3, d_w, ew, msize)
 	if bool(info.get("overpen", false)) and not bool(punched.get("exit", false)):
 		var n_out: Vector3 = info.get("normal_out", d_ab)
-		tools.add_wound(exit_ab, n_out, wsize * 1.15, wsize * 1.3, d_ab)
+		var xw: Vector3 = info["exit"]
+		add_skin_bullet_mark(xw + d_w * 0.3, -d_w, xw, msize * 1.15, true)
 	_ball_ch.append({"a": entry_ab, "d": d_ab, "len": thick, "rad": rad})
 	while _ball_ch.size() > BALL_MAX:
 		_ball_ch.pop_front()
@@ -7190,6 +7201,7 @@ func reset_interaction() -> void:
 	tools.fist_reset()
 	tools.release_entry()
 	tools.clear_marks()
+	clear_skin_bullet_marks()
 	_ball_ch.clear()
 	last_ballistic = {}
 	clear_cinematic_jello()
@@ -7487,6 +7499,7 @@ func step(delta: float) -> void:
 		_push_uniforms()
 		_update_fx()
 		_update_props()
+		_update_skin_bullet_marks()
 		_update_frame()
 		_step_belly(dt)
 		_sync_belly_leak_fx()
@@ -7522,6 +7535,7 @@ func step(delta: float) -> void:
 	_push_uniforms()
 	_update_fx()
 	_update_props()
+	_update_skin_bullet_marks()
 	_tick_gut_route()
 	if viscera_only:
 		_sync_viscera_only()
@@ -9289,7 +9303,152 @@ func _uterus_ellipsoid() -> Dictionary:
 	var ymin := minf(c1.y - E.y, ymax - 0.03)
 	c1.y = (ymin + ymax) * 0.5
 	E.y = (ymax - ymin) * 0.5
+	# t199u：上面的约束只看椭球中心高度的前腹壁；2000 ml 左右上前壁 / 侧前壁会顶出膨胀腹壁。
+	# 用真实子宫顶点走同一重映射（含外壁厚），对照膨胀后皮肤的前 / 侧包络，整体后移并收小前半轴 / 侧半轴，留 UB_SKIN_MARGIN。
+	var fit := _fit_uterus_in_belly(c0, c1, E, A, w)
+	c1 = fit[0]
+	E = fit[1]
 	return {"c0": c0, "c1": c1, "E": E, "anchor": A, "w": w, "gut": w, "fade": 0.012, "prolapse": false, "rv": rv, "in": 1.0}
+
+
+const UB_SKIN_MARGIN := 0.016
+const UB_FIT_CELL := 0.012
+var _ub_skin_cache: Dictionary = {}      # 变形后皮肤采样（ab），按膨腹状态缓存
+var _ub_skin_key := ""
+var _ub_uter_cache: PackedVector3Array = PackedVector3Array()   # 休息子宫外表面采样（ab）
+var _ub_fit_cache := {}
+
+
+func _ub_skin_samples() -> Dictionary:
+	var key := "%.4f|%.4f|%.4f|%d" % [belly_ratio, belly_bias_dy, belly_jig.length(), skin_meshes.size()]
+	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
+		return _ub_skin_cache
+	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
+	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+	var inv := _frame.affine_inverse()
+	for mi in skin_meshes:
+		if mi == null or mi.mesh == null:
+			continue
+		var P := PackedVector3Array()
+		for surf in posed_surfaces_world(mi):
+			var sv: PackedVector3Array = (surf as Dictionary)["verts"]
+			var si: PackedInt32Array = (surf as Dictionary)["idx"]
+			for t in range(0, si.size() - 2, 3):
+				var a := sv[si[t]]
+				var b := sv[si[t + 1]]
+				var c := sv[si[t + 2]]
+				P.append(a)
+				P.append(b)
+				P.append(c)
+				P.append((a + b) * 0.5)
+				P.append((b + c) * 0.5)
+				P.append((c + a) * 0.5)
+				P.append((a + b + c) / 3.0)
+		for i in P.size():
+			var l: Vector3 = inv * P[i]
+			if l.y < -0.2 or l.y > 0.17:
+				continue
+			l += belly_skin_offset_ab(l)
+			var pr := _profile_at(l.y)
+			if absf(l.x) > pr.x + 0.035:
+				continue   # 手臂
+			var ky := int(floor(l.y / UB_FIT_CELL))
+			if l.z > pr.z + 0.5 * (pr.y - pr.z):
+				var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
+				front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
+			if absf(l.x) > 0.5 * pr.x:
+				var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
+				side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
+	_ub_skin_cache = {"front": front, "side": side}
+	_ub_skin_key = key
+	return _ub_skin_cache
+
+
+func _ub_uterus_samples() -> PackedVector3Array:
+	if not _ub_uter_cache.is_empty():
+		return _ub_uter_cache
+	var inv := _frame.affine_inverse()
+	for mi in viscera_meshes("uterus"):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null:
+			continue
+		for surf2 in posed_surfaces_world(m):
+			for q in ((surf2 as Dictionary)["verts"] as PackedVector3Array):
+				_ub_uter_cache.append(inv * q)
+	if _ub_uter_cache.is_empty():
+		_ub_uter_cache.append(Vector3(INF, INF, INF))
+	return _ub_uter_cache
+
+
+func _ub_offset(p: Vector3, c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float, thick: float) -> Vector3:
+	var n := (p - c0 + Vector3(0, 1e-6, 0)).normalized()
+	var t := c1 + n * (E + Vector3(thick, thick, thick))
+	var pin := smoothstep(0.55, 0.97, n.dot((A - c0 + Vector3(0, 1e-6, 0)).normalized()))
+	t = t.lerp(A + (t - A) * 0.18, pin * pin)
+	return (t - p) * w * smoothstep(0.003, 0.012, p.distance_to(A))
+
+
+## 返回 [超出前壁量, 超出侧壁量]（相对留 UB_SKIN_MARGIN 的内表面，>0 = 太靠外）。
+func _ub_violation(c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float) -> Vector2:
+	var env := _ub_skin_samples()
+	var front: Dictionary = env["front"]
+	var side: Dictionary = env["side"]
+	var vf := -1e9
+	var vs := -1e9
+	var pts := _ub_uterus_samples()
+	for i in range(0, pts.size(), 2):
+		var q := pts[i]
+		if not q.is_finite():
+			continue
+		var m := q + _ub_offset(q, c0, c1, E, A, w, UB_WALL)
+		if m.y < -0.15 or m.y > 0.16:
+			continue
+		var ky := int(floor(m.y / UB_FIT_CELL))
+		if m.z > -0.01:
+			var kx := int(floor(m.x / UB_FIT_CELL))
+			# 本格有前壁采样就用本格；否则用邻格里最靠后的前壁 z（保守，不把旁边更凸的皮肤当成本处腹壁）。
+			var fz := -1e9
+			var own = front.get(Vector2i(kx, ky))
+			if own != null:
+				fz = float(own)
+			else:
+				var fm := 1e9
+				for dx in range(-1, 2):
+					for dy in range(-1, 2):
+						var fv = front.get(Vector2i(kx + dx, ky + dy))
+						if fv != null:
+							fm = minf(fm, float(fv))
+				if fm < 1e8:
+					fz = fm
+			if fz > -1e8:
+				vf = maxf(vf, m.z - (fz - UB_SKIN_MARGIN))
+		var kz := int(floor(m.z / UB_FIT_CELL))
+		var sx := -1e9
+		for dz in range(-1, 2):
+			for dy2 in range(-1, 2):
+				sx = maxf(sx, float(side.get(Vector2i(kz + dz, ky + dy2), -1e9)))
+		if sx > -1e8 and m.z > -0.04:
+			vs = maxf(vs, absf(m.x) - (sx - UB_SKIN_MARGIN))
+	return Vector2(vf, vs)
+
+
+func _fit_uterus_in_belly(c0: Vector3, c1: Vector3, E: Vector3, A: Vector3, w: float) -> Array:
+	if w < 0.05:
+		return [c1, E]
+	var v := _ub_violation(c0, c1, E, A, w)
+	for it in 14:
+		if v.x <= 0.0 and v.y <= 0.0:
+			break
+		if v.x > 0.0:
+			# 一半整体后移，一半收前半轴（前壁回收，后壁基本不动）
+			var dz := v.x / maxf(w, 0.2)
+			var back := minf(dz * 0.5, 0.03)
+			c1.z -= back
+			E.z = maxf(E.z - (dz - back), 0.02)
+		if v.y > 0.0:
+			E.x = maxf(E.x - v.y / maxf(w, 0.2), 0.02)
+		v = _ub_violation(c0, c1, E, A, w)
+	return [c1, E]
 
 
 ## CPU 复刻 belly_common.uterus_inflate_offset（ab）。
@@ -10225,3 +10384,300 @@ func _hernia_fire(surg: Node, br: Array) -> bool:
 			return false
 		b = nb
 	return bool(surg.call("hernia_extrude", b, belly_hernia.rng.randf()))
+
+
+## ======================= t204u 非网格穿孔皮肤弹孔贴图 =======================
+const SkinBulletMarksScript := preload("res://scripts/organs/skin_bullet_marks.gd")
+var skin_marks = SkinBulletMarksScript.new()
+var _skin_tri_cache: Dictionary = {}   # mesh instance id -> {"idx": PackedInt32Array, "mesh": Mesh}
+
+
+func skin_bullet_mark_count() -> int:
+	var n := 0
+	for m in skin_marks.marks:
+		if not bool((m as Dictionary).get("hidden", false)):
+			n += 1
+	return n
+
+
+func clear_skin_bullet_marks() -> void:
+	skin_marks.clear()
+
+
+func _skin_tris(mi: MeshInstance3D) -> PackedInt32Array:
+	var mesh := mi.mesh
+	var id := mi.get_instance_id()
+	var ent: Dictionary = _skin_tri_cache.get(id, {})
+	if not ent.is_empty() and ent["mesh"] == mesh:
+		return ent["idx"]
+	var idx := PackedInt32Array()
+	for s in mesh.get_surface_count():
+		var arr: Array = mesh.surface_get_arrays(s)
+		if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+			continue
+		var base := 0
+		for s2 in s:
+			base += (mesh.surface_get_arrays(s2)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var ia = arr[Mesh.ARRAY_INDEX]
+		if ia != null and (ia as PackedInt32Array).size() >= 3:
+			for k in (ia as PackedInt32Array).size():
+				idx.append(base + (ia as PackedInt32Array)[k])
+		else:
+			for k in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+				idx.append(base + k)
+		break   # 皮肤网格只有一个表面；多表面时只用第 0 面（与 _skin_source 一致）
+	_skin_tri_cache[id] = {"mesh": mesh, "idx": idx}
+	return idx
+
+
+## 皮肤网格当前蒙皮 + 膨腹后的世界顶点（与画面一致）。
+func _skin_posed_visible(mi: MeshInstance3D) -> PackedVector3Array:
+	var p := _posed_organ_world(mi)
+	if p.is_empty():
+		return p
+	return belly_skin_displace_world(p) if belly_active() else p
+
+
+static func _t204_tri_hit(o: Vector3, d: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+	# Möller–Trumbore；返回 (t, u, v)，未命中 t = INF
+	var e1 := b - a
+	var e2 := c - a
+	var pv := d.cross(e2)
+	var det := e1.dot(pv)
+	if absf(det) < 1e-12:
+		return Vector3(INF, 0, 0)
+	var inv := 1.0 / det
+	var tv := o - a
+	var u := tv.dot(pv) * inv
+	if u < -1e-5 or u > 1.00001:
+		return Vector3(INF, 0, 0)
+	var qv := tv.cross(e1)
+	var v := d.dot(qv) * inv
+	if v < -1e-5 or u + v > 1.00001:
+		return Vector3(INF, 0, 0)
+	return Vector3(e2.dot(qv) * inv, u, v)
+
+
+static func _t204_closest_bary(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+	var ab := b - a
+	var ac := c - a
+	var ap := p - a
+	var d1 := ab.dot(ap)
+	var d2 := ac.dot(ap)
+	if d1 <= 0.0 and d2 <= 0.0:
+		return Vector3(1, 0, 0)
+	var bp := p - b
+	var d3 := ab.dot(bp)
+	var d4 := ac.dot(bp)
+	if d3 >= 0.0 and d4 <= d3:
+		return Vector3(0, 1, 0)
+	var cp := p - c
+	var d5 := ab.dot(cp)
+	var d6 := ac.dot(cp)
+	if d6 >= 0.0 and d5 <= d6:
+		return Vector3(0, 0, 1)
+	var vc := d1 * d4 - d3 * d2
+	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+		var t := d1 / (d1 - d3)
+		return Vector3(1 - t, t, 0)
+	var vb := d5 * d2 - d1 * d6
+	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+		var t2 := d2 / (d2 - d6)
+		return Vector3(1 - t2, 0, t2)
+	var va := d3 * d6 - d5 * d4
+	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+		var t3 := (d4 - d3) / ((d4 - d3) + (d5 - d6))
+		return Vector3(0, 1 - t3, t3)
+	var den := 1.0 / (va + vb + vc)
+	var vv := vb * den
+	var ww := vc * den
+	return Vector3(1 - vv - ww, vv, ww)
+
+
+## 在可见皮肤上定位：先沿射线找最近交点，找不到再取离 ref 最近的皮肤点（≤ max_d）。
+## 返回 {"mi", "i0", "i1", "i2", "bary", "p", "n"}（p / n 为当前可见世界位置与外法线）。
+func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.12, use_ray: bool = true) -> Dictionary:
+	var best: Dictionary = {}
+	var best_t := INF
+	var posed_cache: Dictionary = {}
+	for smi in skin_meshes:
+		var mi := smi as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		var P := _skin_posed_visible(mi)
+		var idx := _skin_tris(mi)
+		posed_cache[mi.get_instance_id()] = P
+		if not use_ray or ray_d.length_squared() < 1e-10:
+			continue
+		for t in range(0, idx.size() - 2, 3):
+			var i0 := idx[t]
+			var i1 := idx[t + 1]
+			var i2 := idx[t + 2]
+			if i0 >= P.size() or i1 >= P.size() or i2 >= P.size():
+				continue
+			var h := _t204_tri_hit(ray_o, ray_d, P[i0], P[i1], P[i2])
+			if h.x < best_t and h.x > 0.0:
+				best_t = h.x
+				best = {"mi": mi, "i0": i0, "i1": i1, "i2": i2, "bary": Vector3(1.0 - h.y - h.z, h.y, h.z)}
+	if best.is_empty():
+		var bd := max_d * max_d
+		for smi2 in skin_meshes:
+			var mi2 := smi2 as MeshInstance3D
+			if mi2 == null or not posed_cache.has(mi2.get_instance_id()):
+				continue
+			var P2: PackedVector3Array = posed_cache[mi2.get_instance_id()]
+			var idx2 := _skin_tris(mi2)
+			for t2 in range(0, idx2.size() - 2, 3):
+				var j0 := idx2[t2]
+				var j1 := idx2[t2 + 1]
+				var j2 := idx2[t2 + 2]
+				if j0 >= P2.size() or j1 >= P2.size() or j2 >= P2.size():
+					continue
+				# 粗筛：三角形任一顶点离 ref 太远就跳过
+				if P2[j0].distance_squared_to(ref) > (max_d + 0.05) * (max_d + 0.05):
+					continue
+				var by := _t204_closest_bary(ref, P2[j0], P2[j1], P2[j2])
+				var q := P2[j0] * by.x + P2[j1] * by.y + P2[j2] * by.z
+				var dd := q.distance_squared_to(ref)
+				if dd < bd:
+					bd = dd
+					best = {"mi": mi2, "i0": j0, "i1": j1, "i2": j2, "bary": by}
+	if best.is_empty():
+		return {}
+	return _skin_mark_surface(best, ray_d)
+
+
+func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
+	var mi: MeshInstance3D = m["mi"]
+	if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+		return {}
+	var P := _skin_posed_visible(mi)
+	var i0 := int(m["i0"])
+	var i1 := int(m["i1"])
+	var i2 := int(m["i2"])
+	if i0 >= P.size() or i1 >= P.size() or i2 >= P.size():
+		return {}
+	var by: Vector3 = m["bary"]
+	var p := P[i0] * by.x + P[i1] * by.y + P[i2] * by.z
+	var n := (P[i1] - P[i0]).cross(P[i2] - P[i0])
+	if n.length_squared() < 1e-14:
+		n = -dir if dir.length_squared() > 1e-10 else Vector3.FORWARD
+	n = n.normalized()
+	# 外法线：背向弹道方向（入射面朝向射手）
+	if dir.length_squared() > 1e-10 and n.dot(dir) > 0.0:
+		n = -n
+	m["p"] = p
+	m["n"] = n
+	return m
+
+
+## 登记一处皮肤弹孔贴图。ray_o / ray_d 世界射线，ref 参考点。exit_side = 出口（贴图略大）。
+func add_skin_bullet_mark(ray_o: Vector3, ray_d: Vector3, ref: Vector3, size: float, exit_side: bool = false, use_ray: bool = true) -> bool:
+	var loc := skin_locate(ray_o, ray_d, ref, 0.12, use_ray)
+	if loc.is_empty():
+		return false
+	var n: Vector3 = loc["n"]
+	if exit_side:
+		n = -n
+	skin_marks.add({"mi": loc["mi"], "i0": loc["i0"], "i1": loc["i1"], "i2": loc["i2"], "bary": loc["bary"],
+		"size": size, "exit": exit_side, "hidden": false, "twist": randf() * TAU,
+		"fd": (-ray_d if exit_side else ray_d).normalized() if ray_d.length_squared() > 1e-10 else Vector3.ZERO,
+		"mesh": (loc["mi"] as MeshInstance3D).mesh, "last_p": loc["p"]})
+	_update_skin_bullet_marks()
+	return true
+
+
+func _real_breach_centers() -> Array:
+	var out: Array = []
+	var surg := _surgery()
+	if surg != null and surg.has_method("hernia_breaches"):
+		for b in surg.call("hernia_breaches"):
+			if (b as Dictionary).has("c_world"):
+				out.append((b as Dictionary)["c_world"])
+	return out
+
+
+## 每帧摆放贴图：三角形当前蒙皮 + 膨腹位置；皮肤不可见（内脏模式）时隐藏；后来被冲出真孔 / 切开的位置隐藏。
+func _update_skin_bullet_marks() -> void:
+	if skin_marks.marks.is_empty():
+		for n0 in skin_marks.nodes:
+			if is_instance_valid(n0) and (n0 as MeshInstance3D).visible:
+				(n0 as MeshInstance3D).visible = false
+		return
+	var layers := 1
+	var skin_shown := true
+	for smi in skin_meshes:
+		if smi != null and is_instance_valid(smi):
+			layers = (smi as MeshInstance3D).layers
+			skin_shown = (smi as MeshInstance3D).is_visible_in_tree() and layers != VISCERA_BODY_LAYER
+			break
+	var parent: Node = _skel if _skel else self
+	skin_marks.ensure_nodes(parent, layers)
+	var breaches := _real_breach_centers()
+	var k := 0
+	for m in skin_marks.marks:
+		var md: Dictionary = m
+		var node: MeshInstance3D = skin_marks.nodes[k]
+		k += 1
+		var smi_m := md.get("mi") as MeshInstance3D
+		if smi_m != null and is_instance_valid(smi_m) and smi_m.mesh != md.get("mesh"):
+			# 手术切开 / 冲孔换了皮肤网格（顶点重新编号）：按上一帧位置在新网格上重新绑定
+			var lp: Vector3 = md.get("last_p", Vector3.ZERO)
+			var re := skin_locate(Vector3.ZERO, Vector3.ZERO, lp, 0.08, false)
+			md["mesh"] = smi_m.mesh
+			if re.is_empty():
+				md["hidden"] = true
+				node.visible = false
+				continue
+			md["mi"] = re["mi"]
+			md["i0"] = re["i0"]
+			md["i1"] = re["i1"]
+			md["i2"] = re["i2"]
+			md["bary"] = re["bary"]
+			md["mesh"] = (re["mi"] as MeshInstance3D).mesh
+		var s := _skin_mark_surface(md, Vector3.ZERO)
+		if not s.is_empty():
+			md["last_p"] = s["p"]
+		if s.is_empty() or not skin_shown:
+			node.visible = false
+			continue
+		var p: Vector3 = s["p"]
+		var hide := false
+		for c in breaches:
+			if (c as Vector3).distance_to(p) < 0.025:
+				hide = true
+				break
+		md["hidden"] = hide
+		if hide:
+			node.visible = false
+			continue
+		# 法线：用三角形面法线，朝外由皮肤外侧决定——取与「从体内中心指向该点」同向的一侧
+		var mi: MeshInstance3D = md["mi"]
+		var P := _skin_posed_visible(mi)
+		var fn := (P[int(md["i1"])] - P[int(md["i0"])]).cross(P[int(md["i2"])] - P[int(md["i0"])]).normalized()
+		# 外侧：入射孔 = 逆着弹道，出口孔 = 顺着弹道（四肢 / 头比躯干中心更可靠）
+		var fd: Vector3 = md.get("fd", Vector3.ZERO)
+		var outward := -fd if fd.length_squared() > 1e-10 else p - _frame.origin
+		if fn.dot(outward) < 0.0:
+			fn = -fn
+		var up := Vector3.UP
+		if absf(fn.dot(up)) > 0.95:
+			up = Vector3.RIGHT
+		var tx := up.cross(fn).normalized().rotated(fn, float(md.get("twist", 0.0)))
+		var ty := fn.cross(tx).normalized()
+		var sz := float(md["size"])
+		node.global_transform = Transform3D(Basis(tx * sz, ty * sz, fn), p + fn * SkinBulletMarksScript.LIFT)
+		if node.layers != layers:
+			node.layers = layers
+		node.visible = true
+	for j in range(k, skin_marks.nodes.size()):
+		(skin_marks.nodes[j] as MeshInstance3D).visible = false
+
+
+## 当前各贴图的世界位置（测试用）。
+func skin_bullet_mark_positions() -> Array:
+	var out: Array = []
+	for i in skin_marks.marks.size():
+		if i < skin_marks.nodes.size() and (skin_marks.nodes[i] as MeshInstance3D).visible:
+			out.append((skin_marks.nodes[i] as MeshInstance3D).global_position)
+	return out

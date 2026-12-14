@@ -31,6 +31,9 @@ func _run() -> void:
 	_check_region_bias(org)
 	_check_jiggle(org)
 	await _check_balloon(org, corg)
+	await _check_tube_follow(org)
+	await _check_section_clip(org)
+	await _check_wall_clearance(org)
 	await _check_prolapse(org)
 	_check_shaders2()
 	OrganRigScript.belly_test_ratio = 0.0
@@ -332,6 +335,252 @@ func _check_balloon(org: Node, corg: Node) -> void:
 	org.call("belly_snap")
 	_ok((org.call("uterus_inflate_params") as Dictionary).is_empty() and float(_v4(umat, "uinf_a").w) == 0.0 and float(org.get("belly_ratio")) == 0.0, "deflate → uterus and belly back to rest")
 	ctl.call("debug_set_depth", -0.06)
+	await _phys(2)
+
+
+
+## t198u：导管跟随放入。气球在体外时整根导管在体外、头端接尾端；逐步推入时只有已进入的深度才有导管在体内。
+func _check_tube_follow(org: Node) -> void:
+	var vm: Node = player.call("get_vagina_mode")
+	var ctl: Node = vm.call("tool_controller")
+	if ctl == null or ctl.get_script() != BalloonToolScript:
+		vm.call("set_tool", "uterus_balloon")
+		await _frames(4)
+		ctl = vm.call("tool_controller")
+	if ctl == null:
+		_ok(false, "balloon tool for tube follow")
+		return
+	var opening: Vector3 = ctl.call("_opening_world")
+	var axis: Vector3 = ctl.call("_inward_axis_world")
+	var cerv := float(ctl.call("_cervix_depth"))
+	for d in [-0.08, -0.03]:
+		ctl.call("debug_set_depth", d)
+		await _phys(3)
+		var tp: PackedVector3Array = ctl.call("debug_tube_points")
+		var tail: Vector3 = ctl.call("tip_world") - ((ctl.get("_root") as Node3D).global_transform.basis.z.normalized()) * float(ctl.call("radius"))
+		var max_in := -1e9
+		for q in tp:
+			max_in = maxf(max_in, (q - opening).dot(axis))
+		_ok(tp.size() == 19 and tp[0].distance_to(tail) < 0.002, "outside (depth %.2f): tube starts at the balloon tail (%.1f mm)" % [d, tp[0].distance_to(tail) * 1000.0])
+		_ok(max_in < -0.001, "outside (depth %.2f): whole tube stays outside the introitus (deepest %.1f mm)" % [d, max_in * 1000.0])
+	var prev_in := -1.0
+	var mono := true
+	for f in [0.25, 0.5, 0.8]:
+		ctl.call("debug_set_depth", cerv * f)
+		await _phys(3)
+		var tp2: PackedVector3Array = ctl.call("debug_tube_points")
+		var tail2: Vector3 = ctl.call("tip_world") - ((ctl.get("_root") as Node3D).global_transform.basis.z.normalized()) * float(ctl.call("radius"))
+		var s_tail := (tail2 - opening).dot(axis)
+		var deepest := -1e9
+		var near_open := 1e9
+		for q in tp2:
+			deepest = maxf(deepest, (q - opening).dot(axis))
+			near_open = minf(near_open, q.distance_to(opening))
+		var ok_start := tp2[0].distance_to(tail2) < 0.003
+		if s_tail > 0.0:
+			_ok(ok_start and deepest <= s_tail + 0.003 and near_open < 0.012 and (tp2[tp2.size() - 1] - opening).dot(axis) < -0.02, "in vagina (%.0f%% of canal): tube follows from tail (%.0f mm in) back out of the introitus" % [f * 100.0, s_tail * 1000.0])
+			if deepest < prev_in - 0.002:
+				mono = false
+			prev_in = deepest
+		else:
+			_ok(deepest < 0.001, "tail still outside: tube outside")
+	_ok(mono, "tube inside length grows with insertion depth")
+	ctl.call("debug_set_depth", cerv + 0.02)
+	await _phys(3)
+	var tp3: PackedVector3Array = ctl.call("debug_tube_points")
+	var near3 := 1e9
+	for q in tp3:
+		near3 = minf(near3, q.distance_to(opening))
+	_ok((tp3[0] - opening).dot(axis) > cerv - 0.01 and near3 < 0.012 and (tp3[tp3.size() - 1] - opening).dot(axis) < -0.02, "in uterus: tube runs from the balloon through cervix / vagina out of the introitus")
+	ctl.call("debug_set_depth", -0.06)
+	await _phys(2)
+
+
+## t198u：断面图切开子宫气球与导管。
+func _check_section_clip(org: Node) -> void:
+	var vm: Node = player.call("get_vagina_mode")
+	var ctl: Node = vm.call("tool_controller")
+	if ctl == null:
+		_ok(false, "balloon tool for section test")
+		return
+	var cerv := float(ctl.call("_cervix_depth"))
+	ctl.call("debug_set_depth", cerv + 0.02)
+	await _phys(3)
+	var sv: Node = vm.call("cross_section") if vm.has_method("cross_section") else null
+	if sv == null:
+		sv = vm.find_child("CrossSectionView", true, false)
+	_ok(sv != null, "cross section view found")
+	if sv == null:
+		return
+	sv.call("set_visible_on", true)
+	await _frames(6)
+	var copies: Array = sv.get("_copies")
+	var nb := 0
+	var nt := 0
+	var on_ok := true
+	var infl := 0
+	for rec in copies:
+		var k := str((rec as Dictionary).get("kind", ""))
+		if not k.begins_with("uterus_balloon"):
+			continue
+		if k == "uterus_balloon":
+			nb += 1
+		else:
+			nt += 1
+		var cap := (rec as Dictionary)["cap"] as ShaderMaterial
+		var on = cap.get_shader_parameter("section_on")
+		if on == null or float(on) < 0.5:
+			on_ok = false
+		var bi = cap.get_shader_parameter("balloon_inflate")
+		if k == "uterus_balloon" and bi != null and float(bi) > 0.5:
+			infl += 1
+	print("v0538 section: balloon copies %d, tube copies %d, copies total %d" % [nb, nt, copies.size()])
+	_ok(nb >= 1, "section has uterus balloon copies (%d)" % nb)
+	_ok(nt >= 18, "section has tube segment copies (%d)" % nt)
+	_ok(on_ok, "balloon / tube section copies have section clipping on")
+	_ok(infl == nb, "balloon section copies use the inflate remap")
+	sv.call("set_visible_on", false)
+	await _frames(2)
+	ctl.call("debug_set_depth", -0.06)
+	await _phys(2)
+
+
+
+
+## t199u：1000–5000 ml 子宫外壁不得穿出（膨胀后的）腹壁皮肤，且留出安全余量。
+## 皮肤采样点变换到 ab 并加上膨腹位移；对每个子宫外壁点，在同一高度附近取皮肤点，
+## 以前 / 侧方向上皮肤的最外位置为界。
+func _check_wall_clearance(org: Node) -> void:
+	var vm: Node = player.call("get_vagina_mode")
+	var ctl: Node = vm.call("tool_controller")
+	if ctl == null or ctl.get_script() != BalloonToolScript:
+		vm.call("set_tool", "uterus_balloon")
+		await _frames(4)
+		ctl = vm.call("tool_controller")
+	if ctl == null:
+		_ok(false, "balloon tool for wall clearance")
+		return
+	ctl.call("debug_set_depth", float(ctl.call("_cervix_depth")) + 0.02)
+	await _phys(3)
+	var inv: Transform3D = (org.call("abdomen_frame") as Transform3D).affine_inverse()
+	var upts := PackedVector3Array()
+	for um in org.call("viscera_meshes", "uterus"):
+		for surf in org.call("posed_surfaces_world", um):
+			for q in ((surf as Dictionary)["verts"] as PackedVector3Array):
+				upts.append(inv * q)
+	for ml: float in [1000.0, 2000.0, 3000.0, 4000.0, 5000.0]:
+		ctl.call("set_balloon_ml", ml)
+		for i in 10:
+			org.call("_step_belly", 1.0)
+		ctl.call("_push_balloon")
+		var cloud := PackedVector3Array()
+		var tris := []
+		for mi in org.get("skin_meshes"):
+			var m := mi as MeshInstance3D
+			if m == null or m.mesh == null:
+				continue
+			for surf in org.call("posed_surfaces_world", m):
+				var P: PackedVector3Array = (surf as Dictionary)["verts"]
+				var order: PackedInt32Array = (surf as Dictionary)["idx"]
+				var D := PackedVector3Array()
+				D.resize(P.size())
+				for vi in P.size():
+					var l0: Vector3 = inv * P[vi]
+					D[vi] = l0 + (org.call("belly_skin_offset_ab", l0) as Vector3)
+				var N := 4
+				for t in range(0, order.size() - 2, 3):
+					var a := D[order[t]]
+					var b := D[order[t + 1]]
+					var c := D[order[t + 2]]
+					var ctr := (a + b + c) / 3.0
+					if ctr.y < -0.22 or ctr.y > 0.2 or absf(ctr.x) > 0.22:
+						continue
+					tris.append([a, b, c])
+					for su in N + 1:
+						for sv in N + 1 - su:
+							cloud.append(a + (b - a) * (float(su) / float(N)) + (c - a) * (float(sv) / float(N)))
+		var worst := -1e9
+		var wp := Vector3.ZERO
+		var checked := 0
+		for q2 in upts:
+			var u: Vector3 = q2 + (org.call("uterus_inflate_offset_ab", q2, 0.006) as Vector3)
+			if u.y < -0.15 or u.y > 0.16 or u.z < -0.01:
+				continue
+			# 前壁：同高度、相近 x 的皮肤最大 z
+			var fz := -1e9
+			var sx := -1e9
+			for s in cloud:
+				if absf(s.y - u.y) > 0.012:
+					continue
+				if absf(s.x - u.x) < 0.012 and s.z > fz:
+					fz = s.z
+				if absf(s.z - u.z) < 0.012 and signf(s.x) == signf(u.x) and absf(s.x) > sx and absf(s.x) < 0.19:
+					sx = absf(s.x)
+			var pen := -1e9
+			if fz > -1e8:
+				pen = u.z - fz
+			if sx > -1e8 and absf(u.x) > 0.05:
+				pen = maxf(pen, absf(u.x) - sx)
+			if pen <= -1e8:
+				continue
+			checked += 1
+			if pen > worst:
+				worst = pen
+				wp = u
+		# 射线法：从躯干轴心 (0, y, zc) 朝子宫点方向发射，取最远的皮肤交点
+		var rworst := -1e9
+		var rp := Vector3.ZERO
+		for q3 in upts:
+			var u3: Vector3 = q3 + (org.call("uterus_inflate_offset_ab", q3, 0.006) as Vector3)
+			if u3.y < -0.2 or u3.y > 0.17:
+				continue
+			var prf: Vector3 = org.call("_profile_at", u3.y)
+			var zc := 0.5 * (prf.y + prf.z)
+			var dv := Vector2(u3.x, u3.z - zc)
+			var dl := dv.length()
+			if dl < 0.01:
+				continue
+			var best := -1.0
+			for tr in tris:
+				var ta: Vector3 = tr[0]
+				var tb: Vector3 = tr[1]
+				var tc: Vector3 = tr[2]
+				if u3.y < minf(ta.y, minf(tb.y, tc.y)) or u3.y > maxf(ta.y, maxf(tb.y, tc.y)):
+					continue
+				# 2D 射线（x,z）与三角形在该 y 平面的交线段
+				var seg := []
+				var vs := [ta, tb, tc]
+				for e in 3:
+					var p0: Vector3 = vs[e]
+					var p1: Vector3 = vs[(e + 1) % 3]
+					if (p0.y - u3.y) * (p1.y - u3.y) > 0.0 or absf(p1.y - p0.y) < 1e-9:
+						continue
+					var tt := (u3.y - p0.y) / (p1.y - p0.y)
+					var ip := p0.lerp(p1, tt)
+					seg.append(Vector2(ip.x, ip.z - zc))
+				if seg.size() < 2:
+					continue
+				var dir := dv / dl
+				for sg in seg:
+					var sv2: Vector2 = sg
+					var along := sv2.dot(dir)
+					var perp := absf(sv2.x * dir.y - sv2.y * dir.x)
+					if along > 0.0 and perp < 0.004:
+						best = maxf(best, along)
+			if best < 0.0:
+				continue
+			var pen2 := dl - best
+			if pen2 > rworst:
+				rworst = pen2
+				rp = u3
+		print("v0538 ray ml %.0f worst %.1f mm at %s tris %d" % [ml, rworst * 1000.0, rp, tris.size()])
+		var p: Dictionary = org.call("uterus_inflate_params")
+		print("v0538 wall ml %.0f worst clearance %.1f mm (negative = inside) at %s checked %d E %s" % [ml, worst * 1000.0, wp, checked, p.get("E", Vector3.ZERO)])
+		_ok(rworst < -0.012, "%.0f ml: ray check — uterus outer wall ≥ 12 mm inside the inflated belly skin (worst %.1f mm)" % [ml, rworst * 1000.0])
+		_ok(checked > 50 and worst < -0.004, "%.0f ml: uterus outer wall stays inside the belly skin (worst %.1f mm, checked %d)" % [ml, worst * 1000.0, checked])
+	ctl.call("set_balloon_ml", 0.0)
+	ctl.call("debug_set_depth", -0.06)
+	org.call("belly_snap")
 	await _phys(2)
 
 

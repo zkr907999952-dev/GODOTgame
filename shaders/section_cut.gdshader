@@ -26,6 +26,12 @@ uniform vec3 limb_b[8];
 uniform float limb_r[8];
 uniform int limb_count = 0;
 
+
+// t198u：断面里的子宫气球拷贝（balloon_inflate = 1）巨胀时走与主视图气球相同的椭球重映射
+// （belly_common.uterus_inflate_offset，厚度为负 = 贴在宫腔内侧）。
+uniform float balloon_inflate = 0.0;
+uniform float balloon_thick = -0.004;
+
 varying vec3 v_world;
 varying vec3 v_ab;
 
@@ -54,6 +60,9 @@ void vertex() {
 		off += belly_follow_offset(l + off);
 		off += viscera_uterus_push(l + off);
 		off += rod_offset(l + off);
+	}
+	if (balloon_inflate > 0.5 && uinf_a.w > 0.0) {
+		off += uterus_inflate_offset(l + off, balloon_thick);
 	}
 	vec3 off_w = ab_dir_to_world(off);
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
