@@ -232,3 +232,90 @@ func _check_shock_drill(org: Node, gp) -> void:
 	await _frames(2)
 	_ok(not vbox.visible, "voltage slider hidden after exit")
 	gp.reset()
+	await _check_t208u(org, gp, gs, em)
+
+
+## t208u：电击最多伤到断裂前；断裂 / 穿孔段内充气 / 灌肠增加腹腔总量。
+func _check_t208u(org: Node, gp, gs, em: Node) -> void:
+	# --- 电击不断裂 ---
+	gp.reset()
+	var sid := 10
+	var s_mid := 0.5 * (float(gs.get_value(sid, "s0")) + float(gs.get_value(sid, "s1")))
+	for i in 12:
+		gp.apply_shock(sid, s_mid, 300.0)
+	var min_hp := 100.0
+	var any_perf := false
+	var any_rupt := false
+	for r in gs.segs:
+		min_hp = minf(min_hp, float(r["hp"]))
+		any_perf = any_perf or bool(r["perforated"])
+		any_rupt = any_rupt or bool(r["ruptured"])
+	print("v0546: 12x 300V shock min hp=%.2f perf=%s rupt=%s" % [min_hp, str(any_perf), str(any_rupt)])
+	_ok(not any_rupt and min_hp >= GPS.SHOCK_HP_FLOOR - 1e-6 and min_hp > 0.0, "repeated max-voltage shocks never rupture (min hp %.2f)" % min_hp)
+	_ok(any_perf, "shock can still perforate (hp < 20)")
+	gs.set_hp(sid + 3, 0.4)
+	gp.apply_shock(sid + 3, 0.5 * (float(gs.get_value(sid + 3, "s0")) + float(gs.get_value(sid + 3, "s1"))), 300.0)
+	_ok(float(gs.get_value(sid + 3, "hp")) <= 0.4 + 1e-6 and not bool(gs.get_value(sid + 3, "ruptured")), "segment already below floor is not healed and not ruptured")
+	# --- 断裂段充气 / 灌肠 → 腹腔 ---
+	gp.reset()
+	gs.set_hp(sid, 0.0)
+	gp.apply_bullet(sid, 0.0)
+	_ok(bool(gs.get_value(sid, "ruptured")), "segment %d ruptured" % sid)
+	var c0: Dictionary = gp.total_contents()
+	var b0 := float(org.call("belly_contents")["total"])
+	var rg: Dictionary = gp.inject(sid, 40.0, 0.0)
+	var rf: Dictionary = gp.inject(sid, 0.0, 35.0)
+	var c1: Dictionary = gp.total_contents()
+	_ok(absf(float(rg["gas"]) - 40.0) < 1e-4 and absf(float(rf["fluid"]) - 35.0) < 1e-4, "ruptured segment accepts inflow")
+	_ok(absf(float(c1["cavity_gas"]) - float(c0["cavity_gas"]) - 40.0) < 1e-3 and absf(float(c1["cavity_fluid"]) - float(c0["cavity_fluid"]) - 35.0) < 1e-3, "ruptured: all inflow goes to cavity free pools")
+	_ok(float(gs.get_value(sid, "gas_ml")) + float(gs.get_value(sid, "fluid_ml")) < 0.01, "ruptured: nothing kept in segment")
+	_ok(absf(float(org.call("belly_contents")["total"]) - b0 - 75.0) < 1e-3, "ruptured: belly total rises by inflow")
+	# --- 穿孔段 ---
+	gp.reset()
+	gp.force_perforate(sid)
+	_ok(bool(gs.get_value(sid, "perforated")) and not bool(gs.get_value(sid, "ruptured")), "segment perforated")
+	c0 = gp.total_contents()
+	var rp: Dictionary = gp.inject(sid, 20.0, 0.0)
+	c1 = gp.total_contents()
+	var cav_add := float(c1["cavity_gas"]) - float(c0["cavity_gas"])
+	print("v0546: perforated inject 20 ml → cavity +%.2f, kept %.2f" % [cav_add, float(gs.get_value(sid, "gas_ml"))])
+	_ok(cav_add >= 20.0 * GPS.PERF_LEAK_BASE - 1e-3 and cav_add <= 20.0 * (GPS.PERF_LEAK_BASE + GPS.PERF_LEAK_K) + 1e-3, "perforated: fraction of inflow leaks to cavity immediately")
+	_ok(absf(float(gs.get_value(sid, "gas_ml")) + cav_add - 20.0) < 1e-3 and absf(float(c1["total"]) - float(c0["total"]) - 20.0) < 1e-3, "perforated: kept + leaked = inflow, total conserved")
+	_ok(absf(float(rp["cavity_gas"]) - cav_add) < 1e-6, "inject reports cavity share")
+	# 压力越高漏得越多
+	gp.reset()
+	gp.force_perforate(sid)
+	var lo_share := float(gp.inject(sid, 5.0, 0.0)["cavity_gas"]) / 5.0
+	gs.set_value(sid, "gas_ml", float(gp.capacity_of(sid)) * 0.9)
+	gp._recompute_pressure(sid)
+	var hi_share := float(gp.inject(sid, 5.0, 0.0)["cavity_gas"]) / 5.0
+	_ok(hi_share > lo_share, "perforated leak share grows with pressure (%.2f → %.2f)" % [lo_share, hi_share])
+	# --- 内窥镜实机：断裂段里按住充气 / 灌肠 ---
+	gp.reset()
+	if not bool(em.call("is_active")):
+		_ok(bool(em.call("enter", "anus")), "re-enter anus endoscope")
+		await _frames(6)
+	var tsid := _fresh(gp, em)
+	_ok(tsid >= 0, "probe tip in gut (%d)" % tsid)
+	if tsid >= 0:
+		gs.set_hp(tsid, 0.0)
+		gp.apply_bullet(tsid, 0.0)
+		b0 = float(org.call("belly_contents")["total"])
+		em.call("set_tool", EMS.TOOL_INFLATE)
+		em.call("set_tool_trigger", true)
+		for k in 20:
+			em.call("_tick_tool", 0.05)
+		em.call("set_tool_trigger", false)
+		var b1 := float(org.call("belly_contents")["total"])
+		em.call("set_tool", EMS.TOOL_ENEMA)
+		em.call("set_tool_trigger", true)
+		for k2 in 20:
+			em.call("_tick_tool", 0.05)
+		em.call("set_tool_trigger", false)
+		var b2 := float(org.call("belly_contents")["total"])
+		var tc: Dictionary = gp.total_contents()
+		print("v0546: endoscope in ruptured seg belly total %.1f → %.1f (gas) → %.1f (fluid); cavity g=%.1f f=%.1f" % [b0, b1, b2, float(tc["cavity_gas"]), float(tc["cavity_fluid"])])
+		_ok(b1 > b0 + 30.0 and b2 > b1 + 25.0 and float(tc["cavity_gas"]) > 30.0 and float(tc["cavity_fluid"]) > 25.0, "endoscope inflate / enema inside ruptured segment raise belly total via cavity")
+	if bool(em.call("is_active")):
+		em.call("_shutdown")
+	gp.reset()

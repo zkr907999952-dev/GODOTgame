@@ -34,6 +34,9 @@ const SPASM_TAU := 0.9          # 痉挛强度指数衰减时间常数（秒）
 const SHOCK_BOOST_TAU := 6.0    # 电击后蠕动增强衰减时间常数（秒）
 const DRILL_TIME := 3.0         # 持续钻 3 秒钻透
 const DRILL_DPS := 22.0         # 钻孔中每秒伤害（钻透前 hp 不低于穿孔阈值）
+const SHOCK_HP_FLOOR := 1.0     # t208u 电击不会弄断肠子：电击后 hp 最低 1（> 0，断裂前）；hp < 20 仍照常穿孔
+const PERF_LEAK_BASE := 0.30    # t208u 穿孔段内充气 / 灌肠：直接漏进腹腔的比例下限
+const PERF_LEAK_K := 0.50       # t208u 再按该段压力 / 100 增加（压力越高、孔越容易漏）
 const GATE_FWD := 0.60          # 口腔→肛门
 const GATE_REV := 0.80          # 肛门→口腔
 ## 关口：落在「右侧段」route_seg 上（越过该段起点才算过关）。与 endoscope_path GATE_DEFS 对齐并补贲门/肛门。
@@ -174,7 +177,16 @@ func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = tru
 		return {"gas": 0.0, "fluid": 0.0}
 	var r: Dictionary = segments.record(id)
 	if bool(r["ruptured"]):
-		return {"gas": 0.0, "fluid": 0.0}
+		# t208u：断裂段管腔直通腹腔——注入的气 / 液全部漏进腹腔游离池（段内不留）
+		var cg := maxf(gas_ml, 0.0)
+		var cf := maxf(fluid_ml, 0.0)
+		if cg + cf > 0.0:
+			cavity_gas_ml += cg
+			cavity_fluid_ml += cf
+			gut_breached_ever = true
+			segments.revision += 1
+			segments.changed.emit(id)
+		return {"gas": cg, "fluid": cf, "cavity_gas": cg, "cavity_fluid": cf}
 	var g0 := float(r.get("gas_ml", 0.0))
 	var f0 := float(r.get("fluid_ml", 0.0))
 	var room: float
@@ -201,7 +213,21 @@ func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = tru
 		inj["gas"] = float(inj.get("gas", 0.0)) + dg
 		inj["fluid"] = float(inj.get("fluid", 0.0)) + df
 		_injecting[id] = inj
-	return {"gas": dg, "fluid": df}
+	var cav_g := 0.0
+	var cav_f := 0.0
+	if bool(r["perforated"]) and dg + df > 1e-9:
+		# t208u：穿孔段内注入——比例 PERF_LEAK_BASE + PERF_LEAK_K·压力/100 立即漏进腹腔，段内剩下的再按原泄压速度慢慢漏
+		var lf := clampf(PERF_LEAK_BASE + PERF_LEAK_K * float(r.get("pressure", 0.0)) / P_MAX, PERF_LEAK_BASE, PERF_LEAK_BASE + PERF_LEAK_K)
+		cav_g = minf(dg * lf, float(r["gas_ml"]))
+		cav_f = minf(df * lf, float(r["fluid_ml"]))
+		r["gas_ml"] = float(r["gas_ml"]) - cav_g
+		r["fluid_ml"] = float(r["fluid_ml"]) - cav_f
+		cavity_gas_ml += cav_g
+		cavity_fluid_ml += cav_f
+		gut_breached_ever = true
+		_sync_content_label(id)
+		_recompute_pressure(id)
+	return {"gas": dg, "fluid": df, "cavity_gas": cav_g, "cavity_fluid": cav_f}
 
 
 ## t183u：从指定段吸出内容物（与 inject 相反）。prefer = "gas" / "fluid"：先抽该介质，余量再抽另一种。返回实际吸出量。
@@ -678,7 +704,9 @@ func apply_shock(id: int, s: float, volts: float) -> Dictionary:
 		r["spasm"] = maxf(float(r.get("spasm", 0.0)), sp * k)
 		r["shock_boost"] = maxf(float(r.get("shock_boost", 0.0)), bo * k)
 		if not bool(r["ruptured"]):
-			segments.set_hp(sid, float(r["hp"]) - dmg * k)
+			# t208u：电击最多伤到断裂前（hp ≥ SHOCK_HP_FLOOR），已低于下限的不再往下扣
+			var hp0 := float(r["hp"])
+			segments.set_hp(sid, maxf(hp0 - dmg * k, minf(hp0, SHOCK_HP_FLOOR)))
 			_apply_damage_thresholds(sid)
 		var pa := peri_factors(float(r["pressure"]), float(r["hp"]), float(r["shock_boost"]))
 		r["peri_amp"] = pa.x

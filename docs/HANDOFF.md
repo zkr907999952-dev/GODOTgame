@@ -700,3 +700,11 @@ organ_vertex.gdshaderinc 的 pulse() 返回 shape * (0.22 + amp * 0.62)（原 0.
 - UI（`endoscope_ui.gd`）：`voltage_box` / `voltage_slider`（HSlider 10–300 步进 5，`set_voltage`）只在电击模式显示，位于触发键上方，`_hide_tool_extras` 退出时隐藏；钻孔按住时触发键显示百分比。
 - 已知限制：瞄准点是圆管近似，不做真实射线求交（肠袢弯折、气球、撑开不精确）；孔朝向用躯干帧近似换算到静止网格；电击液体量只看中心段；痉挛窗口每种肠管一个（同时电两处时合并成一个区间）；断面图拷贝不显示痉挛；体外肠袢碰撞半径不含痉挛；真机观感未验证。
 - 测试：`v0546_endoscope_shock_drill_check`（继承 v0540）。
+
+### 12.37 电击不断裂 + 断裂 / 穿孔段充气灌肠计入腹腔（t208u，0.4.103）
+
+- 电击：`GutPhysics.apply_shock` 对范围内每段 `hp = max(hp − dmg·k, min(hp, SHOCK_HP_FLOOR))`，`SHOCK_HP_FLOOR = 1.0`；之后仍调 `_apply_damage_thresholds`（hp < 20 穿孔，hp ≤ 0 才断裂，电击到不了）。子弹 / 超压 / 钻孔不受影响。
+- 注入：`GutPhysics.inject` 返回值新增 `cavity_gas` / `cavity_fluid`（本次直接进腹腔的量）。断裂段（`ruptured`）：全部请求量加到 `cavity_gas_ml` / `cavity_fluid_ml`，段内不留，置 `gut_breached_ever`，revision+1。穿孔段：注入并按容量钳制后，比例 `clampf(PERF_LEAK_BASE 0.30 + PERF_LEAK_K 0.50 × pressure/100, 0.30, 0.80)` 从刚注入的气 / 液中转入腹腔，然后重算压力。吸出（`extract`）不变。
+- 邻段扩散进断裂段仍被 `_blocked` 挡住（扩散不会自己流进断裂段）；扩散进穿孔段的量仍留在段内，按原泄压速度漏。内窥镜充气 / 灌肠只注入探头所在段，走上述规则。
+- 喷水 / 挤出：两者都读 `total_contents()`（含腹腔池）和 `has_digestive_leak()`，断裂 / 穿孔本来就满足泄漏前提，所以行为一致。
+- 测试：`v0546_endoscope_shock_drill_check` 末尾 `_check_t208u`。
