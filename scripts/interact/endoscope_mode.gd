@@ -149,7 +149,27 @@ const TOOL_DRILL := "drill"
 const TOOL_BALLOON := "balloon"
 const TOOLS := [TOOL_INFLATE, TOOL_ENEMA, TOOL_SHOCK, TOOL_DRILL, TOOL_BALLOON]
 const TOOL_LABEL := {"inflate": "充气", "enema": "灌肠", "shock": "电击", "drill": "钻孔", "balloon": "气球"}
-const TOOL_READY := {"inflate": true, "enema": true, "shock": false, "drill": false, "balloon": true}
+const TOOL_READY := {"inflate": true, "enema": true, "shock": true, "drill": true, "balloon": true}
+## t206u 电击 / 钻孔（伤害 / 范围 / 痉挛公式在 GutPhysics，见 HANDOFF §12.36）
+const ToolFxShader := preload("res://shaders/endoscope_tool_fx.gdshader")
+const SHOCK_INTERVAL := 0.6      # 按住电击键时每 0.6 秒放一次电（按下立即放第一次）
+const ZAP_FALL := 3.0            # 放电特效强度每秒衰减
+const AIM_RANGE := 0.06          # 指向肠壁的最远距离（米，几乎顺着管腔看时）
+const LASER_FROM := Vector3(0.0, -0.0036, -0.003)   # 探头相机局部：钳道口（激光出口）
+var shock_voltage := GutPhysics.SHOCK_V_DEFAULT
+var _shock_cd := 0.0
+var last_shock_result := {}
+var zap := 0.0                   # 放电特效强度 0..1
+var drill_t := 0.0               # 当前目标段已连续钻孔秒数
+var drill_sid := -1
+var drill_done := false
+var _zap_mi: MeshInstance3D
+var _zap_mat: ShaderMaterial
+var _laser_mi: MeshInstance3D
+var _laser_mat: ShaderMaterial
+var _hot_mi: MeshInstance3D
+var _hot_mat: ShaderMaterial
+var _lamp_boosted := false
 ## 0.4.85 气球：触发 = 放置 / 取出；放大(+) / 缩小(-)：触屏按钮 balloon_hold，桌面 = / + / ] 放大，- / [ 缩小（按住）。
 var balloon_hold := 0
 var balloon_sel := -1            # 当前控制的气球所在肠段（尖端所在段有球时优先控制它）
@@ -466,6 +486,7 @@ func _shutdown() -> void:
 	_content_press = 0.0
 	_content_ex = 0.0
 	_reset_spray()
+	_reset_tool_fx()
 	_push_scope_dilate(-1)
 	if _cam != null:
 		_cam.fov = PROBE_FOV
@@ -625,6 +646,8 @@ func hold_speed() -> float:
 func set_tool(id: String) -> bool:
 	if not TOOLS.has(id):
 		return false
+	if id != tool_id:
+		_reset_drill()
 	tool_id = id
 	if not bool(TOOL_READY.get(id, false)):
 		tool_flash = "开发中"
@@ -647,11 +670,18 @@ func set_tool_trigger(on: bool) -> void:
 		if on:
 			balloon_toggle()
 		return
+	var was := tool_trigger
 	tool_trigger = on
 	if on and not bool(TOOL_READY.get(tool_id, false)):
 		tool_flash = "开发中"
 		tool_flash_t = 1.2
 		tool_trigger = false
+		return
+	if not on:
+		_reset_drill()
+	elif not was and tool_id == TOOL_SHOCK and active:
+		fire_shock()
+		_shock_cd = SHOCK_INTERVAL
 
 
 func set_suction(on: bool) -> void:
@@ -785,6 +815,239 @@ func _tick_tool(delta: float) -> void:
 			gp.inject_gas(sid, float(gp.INJECT_GAS) * delta)
 		TOOL_ENEMA:
 			gp.inject_fluid(sid, float(gp.INJECT_FLUID) * delta)
+		TOOL_SHOCK:
+			_shock_cd -= delta
+			if _shock_cd <= 0.0:
+				fire_shock()
+				_shock_cd = SHOCK_INTERVAL
+		TOOL_DRILL:
+			_tick_drill(delta)
+
+
+# ------------------------------------------------------------------ t206u 电击 / 钻孔
+func set_shock_voltage(v: float) -> void:
+	shock_voltage = clampf(v, GutPhysics.SHOCK_V_MIN, GutPhysics.SHOCK_V_MAX)
+
+
+## 探头视线打到的肠壁：{"sid", "s"(路线弧长), "pos"(世界), "radial"(腔中心 → 壁，世界单位向量), "dist"}；不在肠道内 → sid = -1。
+## 管腔近似成圆管：半径 = 路线半径 × 压力撑开；视线与切线夹角 θ → 距离 = 半径 / sinθ（钳到 3 mm..AIM_RANGE）。
+func wall_aim() -> Dictionary:
+	var out := {"sid": -1, "s": -1.0, "pos": Vector3.ZERO, "radial": Vector3.UP, "dist": 0.0}
+	if not active or path == null or tip_segment_id() < 0:
+		return out
+	var gs = _organs.call("gut_segments")
+	var d := view_dir()
+	var t := tip_tangent()
+	var c := clampf(d.dot(t), -1.0, 1.0)
+	var sn := sqrt(maxf(1.0 - c * c, 0.0))
+	var R := LUMEN_R0
+	var ra0: float = path.route_arc_at(depth)
+	var rr = _organs.call("gut_route") if _organs.has_method("gut_route") else null
+	if rr != null and ra0 >= 0.0:
+		var sm: Dictionary = rr.sample(ra0, false)
+		R = maxf(float(sm.get("radius", LUMEN_R0)), 0.004)
+	R *= _pressure_swell_k()
+	var dist := AIM_RANGE if sn * AIM_RANGE <= R else R / maxf(sn, 1e-4)
+	dist = clampf(dist, 0.003, AIM_RANGE)
+	var origin := _cam.global_position if _cam != null else tip_world()
+	var lo: float = path.entry_s
+	var hi: float = path.exit_s if path.has_exit() else path_length()
+	var ps := clampf(depth + dist * c, lo, hi)
+	var ra: float = path.route_arc_at(ps)
+	if ra < 0.0:
+		ra = ra0
+	var radial := d - t * c
+	if radial.length() < 1e-3:
+		radial = _view_basis().y
+	out["sid"] = int(gs.id_at_arc(ra))
+	out["s"] = ra
+	out["pos"] = origin + d * dist
+	out["radial"] = radial.normalized()
+	out["dist"] = dist
+	return out
+
+
+## 放一次电：指向的肠段为中心，范围 / 伤害 / 痉挛按电压与该段液体量（GutPhysics.apply_shock）。
+func fire_shock() -> Dictionary:
+	var gp = _gp()
+	var aim := wall_aim()
+	if gp == null or int(aim["sid"]) < 0:
+		tool_flash = "不在消化道内"
+		tool_flash_t = 1.0
+		return {}
+	last_shock_result = gp.apply_shock(int(aim["sid"]), float(aim["s"]), shock_voltage)
+	zap = 1.0
+	shake_t = SHAKE_TIME * clampf(0.4 + shock_voltage / 300.0, 0.4, 1.0)
+	tool_flash = "电击 %d V" % int(round(shock_voltage))
+	tool_flash_t = 0.6
+	return last_shock_result
+
+
+func _reset_drill() -> void:
+	drill_t = 0.0
+	drill_sid = -1
+	drill_done = false
+
+
+func drill_progress() -> float:
+	return clampf(drill_t / GutPhysics.DRILL_TIME, 0.0, 1.0)
+
+
+## 按住钻孔：同一肠段连续累计；换段 / 松开清零。钻透前每秒 DRILL_DPS 伤害（hp 不低于穿孔阈值），满 3 秒 drill_through 穿孔。
+func _tick_drill(delta: float) -> void:
+	var gp = _gp()
+	var aim := wall_aim()
+	var sid := int(aim["sid"])
+	if gp == null or sid < 0:
+		return
+	if sid != drill_sid:
+		drill_sid = sid
+		drill_t = 0.0
+		drill_done = false
+	var gs = _organs.call("gut_segments")
+	if bool(gs.get_value(sid, "perforated")) or bool(gs.get_value(sid, "ruptured")):
+		if not drill_done:
+			tool_flash = "该段已穿孔"
+			tool_flash_t = 1.0
+		drill_done = true
+		drill_t = GutPhysics.DRILL_TIME
+		return
+	drill_t += delta
+	if drill_t + 1e-6 >= GutPhysics.DRILL_TIME:
+		drill_t = GutPhysics.DRILL_TIME
+		var ang := 0.0
+		if _organs.has_method("gut_wall_angle"):
+			ang = float(_organs.call("gut_wall_angle", float(aim["s"]), aim["radial"]))
+		gp.drill_through(sid, float(aim["s"]), ang)
+		drill_done = true
+		shake_t = SHAKE_TIME
+		tool_flash = "已钻透"
+		tool_flash_t = 1.2
+	else:
+		gp.drill_damage(sid, delta)
+
+
+func laser_on() -> bool:
+	return active and tool_trigger and tool_id == TOOL_DRILL and not suction
+
+
+func _build_tool_fx() -> void:
+	## 三个固定网格节点挂在探头相机下（PROBE_FX_LAYER，主相机看不到），默认隐藏；之后只改 uniform / 变换。
+	var specs := [["ShockZap", 0.0], ["DrillLaser", 1.0], ["DrillHotSpot", 2.0]]
+	for sp in specs:
+		var mi := MeshInstance3D.new()
+		mi.name = str(sp[0])
+		if float(sp[1]) == 0.0:
+			var q := QuadMesh.new()
+			q.size = Vector2(0.0140, 0.0105)
+			mi.mesh = q
+			mi.position = Vector3(0.0, 0.0, -0.004)
+		elif float(sp[1]) == 1.0:
+			var cy := CylinderMesh.new()
+			cy.top_radius = 1.0
+			cy.bottom_radius = 1.0
+			cy.height = 1.0
+			cy.radial_segments = 6
+			cy.rings = 1
+			cy.cap_top = false
+			cy.cap_bottom = false
+			mi.mesh = cy
+		else:
+			var q2 := QuadMesh.new()
+			q2.size = Vector2(1.0, 1.0)
+			mi.mesh = q2
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 16384.0
+		mi.ignore_occlusion_culling = true
+		mi.layers = PROBE_FX_LAYER
+		mi.visible = false
+		var mat := ShaderMaterial.new()
+		mat.shader = ToolFxShader
+		mat.render_priority = 70
+		mat.set_shader_parameter("mode", float(sp[1]))
+		mi.material_override = mat
+		_cam.add_child(mi)
+		match int(sp[1]):
+			0:
+				_zap_mi = mi
+				_zap_mat = mat
+			1:
+				_laser_mi = mi
+				_laser_mat = mat
+			_:
+				_hot_mi = mi
+				_hot_mat = mat
+
+
+func _update_tool_fx(delta: float) -> void:
+	if _zap_mi == null:
+		return
+	if delta > 0.0:
+		zap = move_toward(zap, 0.0, ZAP_FALL * delta)
+	var ph := fmod(float(Time.get_ticks_msec()) * 0.001, 600.0)
+	_zap_mi.visible = active and zap > 0.003
+	if _zap_mi.visible:
+		_zap_mat.set_shader_parameter("intensity", zap)
+		_zap_mat.set_shader_parameter("time_phase", ph)
+	var lon := laser_on()
+	var aim := wall_aim() if lon else {}
+	lon = lon and int(aim.get("sid", -1)) >= 0
+	_laser_mi.visible = lon
+	_hot_mi.visible = lon
+	if lon:
+		var inv := _cam.global_transform.affine_inverse()
+		var hit: Vector3 = inv * (aim["pos"] as Vector3)
+		var dv := hit - LASER_FROM
+		var L := maxf(dv.length(), 1e-4)
+		var y := dv / L
+		var x := y.cross(Vector3.FORWARD if absf(y.z) < 0.9 else Vector3.RIGHT).normalized()
+		var z := x.cross(y).normalized()
+		var rb := 0.00035
+		_laser_mi.transform = Transform3D(Basis(x * rb, y * L, z * rb), LASER_FROM + dv * 0.5)
+		var pk := drill_progress()
+		var hs := 0.0035 + 0.0045 * pk
+		_hot_mi.transform = Transform3D(Basis().scaled(Vector3(hs, hs, hs)), hit - y * 0.0006)
+		var li := 0.75 + 0.25 * sin(ph * 37.0)
+		_laser_mat.set_shader_parameter("intensity", li)
+		_laser_mat.set_shader_parameter("time_phase", ph)
+		_hot_mat.set_shader_parameter("intensity", clampf(0.55 + 0.45 * pk, 0.0, 1.0))
+		_hot_mat.set_shader_parameter("time_phase", ph)
+	# 放电时探头灯闪亮偏蓝（不新增灯光）
+	var lt := probe_light()
+	if lt != null:
+		if zap > 0.003:
+			lt.light_energy = SPOT_ENERGY * (1.0 + 2.5 * zap * (0.6 + 0.4 * sin(ph * 90.0)))
+			lt.light_color = Color(1.0, 0.97, 0.92).lerp(Color(0.6, 0.8, 1.0), zap)
+			_lamp_boosted = true
+		elif _lamp_boosted:
+			lt.light_energy = SPOT_ENERGY
+			lt.light_color = Color(1.0, 0.97, 0.92)
+			_lamp_boosted = false
+
+
+func _reset_tool_fx() -> void:
+	zap = 0.0
+	_shock_cd = 0.0
+	_reset_drill()
+	for mi in [_zap_mi, _laser_mi, _hot_mi]:
+		if mi != null:
+			(mi as MeshInstance3D).visible = false
+	var lt := probe_light()
+	if lt != null and _lamp_boosted:
+		lt.light_energy = SPOT_ENERGY
+		lt.light_color = Color(1.0, 0.97, 0.92)
+	_lamp_boosted = false
+
+
+## 测试 / 调试：电击 / 钻孔特效节点状态。
+func tool_fx_state() -> Dictionary:
+	return {
+		"zap": zap, "zap_visible": _zap_mi != null and _zap_mi.visible,
+		"laser_visible": _laser_mi != null and _laser_mi.visible,
+		"hot_visible": _hot_mi != null and _hot_mi.visible,
+		"zap_node": _zap_mi, "laser_node": _laser_mi, "hot_node": _hot_mi,
+		"drill_t": drill_t, "drill_sid": drill_sid, "drill_done": drill_done,
+	}
 
 
 func hold(dir: int) -> void:
@@ -1047,6 +1310,7 @@ func _update(delta: float) -> void:
 	_push_t = maxf(_push_t - delta, 0.0)
 	_tick_tool(delta)
 	_update_spray(delta)
+	_update_tool_fx(delta)
 	_update_content_overlay()
 	L = path_length()
 	depth = clampf(depth, 0.0, L)
@@ -1941,6 +2205,7 @@ func _ensure_rig() -> void:
 	_cam.current = true
 	_cam.add_child(_content_mi)
 	_build_spray_fx()
+	_build_tool_fx()
 	# t147u / t148u：显示器不再挂在插入管上 → 载具菜单里的「内窥镜显示器」（scripts/props/endoscope_monitor.gd，无线）
 	_rig.visible = false
 

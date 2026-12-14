@@ -52,6 +52,10 @@ var btn_balloon_minus: Button
 ## t183u：充气 / 灌肠模式的「抽出」（按住，触发键上方）+ 体内总灌入量（气 / 液 / 合计 / 5000 ml）
 var btn_suction: Button
 var volume_label: Label
+## t206u：电击模式的电压拉条（触发键上方）+ 数值标签
+var voltage_box: PanelContainer
+var voltage_slider: HSlider
+var voltage_label: Label
 var tool_hint: Label
 ## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
 var fullscreen := false
@@ -328,6 +332,37 @@ func setup(p_hud: Node, root: Control) -> void:
 	tool_hint.add_theme_color_override("font_outline_color", Color(0.1, 0.05, 0.0))
 	tool_hint.add_theme_constant_override("outline_size", 4)
 	root.add_child(tool_hint)
+	voltage_box = PanelContainer.new()
+	voltage_box.name = "EndoscopeVoltageBox"
+	voltage_box.visible = false
+	var vsb := StyleBoxFlat.new()
+	vsb.bg_color = Color(0.03, 0.06, 0.12, 0.72)
+	vsb.set_corner_radius_all(8)
+	vsb.content_margin_left = 10
+	vsb.content_margin_right = 10
+	vsb.content_margin_top = 4
+	vsb.content_margin_bottom = 4
+	voltage_box.add_theme_stylebox_override("panel", vsb)
+	var vcol := VBoxContainer.new()
+	vcol.add_theme_constant_override("separation", 2)
+	voltage_box.add_child(vcol)
+	voltage_label = Label.new()
+	voltage_label.name = "EndoscopeVoltageLabel"
+	voltage_label.add_theme_font_size_override("font_size", 16)
+	voltage_label.add_theme_color_override("font_color", Color(0.7, 0.88, 1.0))
+	voltage_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vcol.add_child(voltage_label)
+	voltage_slider = HSlider.new()
+	voltage_slider.name = "EndoscopeVoltageSlider"
+	voltage_slider.min_value = GutPhysics.SHOCK_V_MIN
+	voltage_slider.max_value = GutPhysics.SHOCK_V_MAX
+	voltage_slider.step = 5.0
+	voltage_slider.value = GutPhysics.SHOCK_V_DEFAULT
+	voltage_slider.custom_minimum_size = Vector2(160, 36)
+	voltage_slider.focus_mode = Control.FOCUS_NONE
+	voltage_slider.value_changed.connect(func(x: float): set_voltage(x))
+	vcol.add_child(voltage_slider)
+	root.add_child(voltage_box)
 	btn_exit_full = hud.call("_make_chrome_button", "退出全屏")
 	btn_exit_full.name = "EndoscopeExitFullscreen"
 	btn_exit_full.visible = false
@@ -497,6 +532,24 @@ func _suction(on: bool) -> void:
 		em.call("set_suction", on)
 
 
+## t206u：电压拉条 → EndoscopeMode.set_shock_voltage。
+func set_voltage(x: float) -> void:
+	var em := endoscope()
+	if em and em.has_method("set_shock_voltage"):
+		em.call("set_shock_voltage", x)
+	if voltage_slider and absf(voltage_slider.value - x) > 0.01:
+		voltage_slider.set_value_no_signal(x)
+	_refresh_voltage_label()
+
+
+func _refresh_voltage_label() -> void:
+	var em := endoscope()
+	if voltage_label == null:
+		return
+	var v := float(em.get("shock_voltage")) if em else voltage_slider.value
+	voltage_label.text = "电压 %d V · 伤害 %.0f · 范围 ±%.0f cm（干）" % [int(round(v)), GutPhysics.shock_damage(v), GutPhysics.shock_range_m(v, 0.0) * 100.0]
+
+
 func _trigger(on: bool) -> void:
 	var em := endoscope()
 	if em and em.has_method("set_tool_trigger"):
@@ -515,6 +568,16 @@ func _refresh_tool_buttons() -> void:
 		var ready := em != null and em.has_method("tool_ready") and bool(em.call("tool_ready"))
 		var lab := str(EndoscopeModeScript.TOOL_LABEL.get(cur, cur))
 		btn_tool_trigger.text = lab if ready else "%s（开发中）" % lab
+		if cur == "drill" and em != null and bool(em.get("tool_trigger")):
+			btn_tool_trigger.text = "钻孔 %d%%" % int(round(float(em.call("drill_progress")) * 100.0))
+		if voltage_box:
+			var show_v := is_active() and cur == "shock" and em != null
+			voltage_box.visible = show_v
+			if show_v:
+				var vv := float(em.get("shock_voltage"))
+				if absf(voltage_slider.value - vv) > 0.01:
+					voltage_slider.set_value_no_signal(vv)
+				_refresh_voltage_label()
 		var is_b := cur == "balloon" and em != null
 		if is_b:
 			var gp = em.call("_gp")
@@ -538,6 +601,8 @@ func _refresh_tool_buttons() -> void:
 func _hide_tool_extras() -> void:
 	if btn_suction:
 		btn_suction.visible = false
+	if voltage_box:
+		voltage_box.visible = false
 	if btn_balloon_plus:
 		btn_balloon_plus.visible = false
 	if btn_balloon_minus:
@@ -811,13 +876,22 @@ func _layout_tools(v: Vector2, safe: Vector4, show_hold: bool) -> void:
 		btn_suction.custom_minimum_size = ss
 		btn_suction.size = ss
 		btn_suction.position = Vector2(btn_tool_trigger.position.x, btn_tool_trigger.position.y - ss.y - 8.0)
+	if voltage_box:
+		var vbw := clampf(v.x * 0.3, 200.0, 320.0)
+		voltage_slider.custom_minimum_size = Vector2(vbw - 20.0, clampf(v.y * 0.06, 32.0, 48.0))
+		var vbs := voltage_box.get_combined_minimum_size()
+		voltage_box.size = vbs
+		voltage_box.position = Vector2(clampf(btn_tool_trigger.position.x + trg.x - vbs.x, area.position.x, area.end.x - vbs.x), btn_tool_trigger.position.y - vbs.y - 8.0)
 	if volume_label:
 		var vw := 360.0
 		volume_label.size = Vector2(vw, 24)
 		volume_label.position = Vector2(clampf(btn_tool_trigger.position.x + trg.x - vw, area.position.x, area.end.x - vw), maxf(area.position.y, tool_box.position.y - 30.0))
 	if tool_hint and tool_hint.visible:
 		tool_hint.size = Vector2(180, 28)
-		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, btn_tool_trigger.position.y - 32.0)
+		var hint_y := btn_tool_trigger.position.y - 32.0
+		if voltage_box and voltage_box.visible:
+			hint_y = voltage_box.position.y - 32.0
+		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, hint_y)
 
 
 

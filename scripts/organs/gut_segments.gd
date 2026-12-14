@@ -259,6 +259,8 @@ func reset(id: int = -1) -> void:
 		r["fluid_ml"] = 0.0
 		r["peri_speed"] = 1.0
 		r["peri_amp"] = 1.0
+		r["spasm"] = 0.0
+		r["shock_boost"] = 0.0
 		r["extra"] = {}
 	revision += 1
 	changed.emit(id)

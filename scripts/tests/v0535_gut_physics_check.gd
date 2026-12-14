@@ -272,18 +272,18 @@ func _check_endoscope_inject(org: Node, gs, gp) -> void:
 	var f1 := float(gs.get_value(sid, "fluid_ml"))
 	_ok(f1 > f0 + 1.0, "enema injects fluid into tip segment (%.1f → %.1f)" % [f0, f1])
 	await _check_content_display(em, gs, gp, sid)
-	# 预留无效果
+	# t206u：电击 / 钻孔已实装（详细断言在 v0546）；电击不改内容物
 	var g2 := float(gs.get_value(sid, "gas_ml"))
 	var f2 := float(gs.get_value(sid, "fluid_ml"))
 	em.call("set_tool", EndoscopeModeScript.TOOL_SHOCK)
+	em.call("set_shock_voltage", 10.0)
 	em.call("set_tool_trigger", true)
-	em.call("_tick_tool", 0.2)
 	em.call("set_tool_trigger", false)
-	_ok(is_equal_approx(float(gs.get_value(sid, "gas_ml")), g2) and is_equal_approx(float(gs.get_value(sid, "fluid_ml")), f2), "shock reserved: no content change")
-	_ok(str(em.get("tool_flash")) == "开发中" or float(em.get("tool_flash_t")) >= 0.0, "reserved tool shows 开发中 flash")
+	_ok(is_equal_approx(float(gs.get_value(sid, "gas_ml")), g2) and is_equal_approx(float(gs.get_value(sid, "fluid_ml")), f2), "shock: no content change")
 	em.call("set_tool", EndoscopeModeScript.TOOL_DRILL)
 	em.call("set_tool_trigger", true)
-	_ok(not bool(em.get("tool_trigger")), "drill trigger forced off (not ready)")
+	_ok(bool(em.get("tool_trigger")), "drill trigger stays on (ready)")
+	em.call("set_tool_trigger", false)
 	if bool(em.call("is_active")):
 		em.call("exit")
 

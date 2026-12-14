@@ -121,6 +121,8 @@ uniform vec4 gut_eat[4];
 // 0.4.82 肠段压力沿 along 存在 1D 贴图：r = 径向扩张，g = 蠕动减弱。覆盖该肠管全部有压力的段，不限 4 窗。
 // 0.4.84：1024×2 RGBA8。第 0 行（y=.25）：r 扩张、g 蠕动减弱、b 损伤度(1-hp/100)、a 断裂缺口；第 1 行（y=.75）：rgb 穿孔方向（肠壁径向，0.5+0.5d）、a 穿孔强度。
 uniform sampler2D gut_press_tex : hint_default_black, filter_linear, repeat_disable;
+// t206u 内窥镜电击痉挛（OrganRig._push_gut_spasm，只在痉挛期间每帧写）：x/y = 受影响段 along 区间，z = 强度 0..1（0 = 关），w = 抽搐相位。
+uniform vec4 gut_spasm = vec4(0.0);
 float pulse(float along, vec3 clk, float amp) {
 	float n = max(0.2, peri_waves);
 	float p = fract(along * n - clk.x * n);
@@ -325,10 +327,16 @@ vec3 organ_pre_vertex_ax(vec3 v, vec4 c0, vec3 axis, out float eat) {
 	if (is_gut && gut_pull0.w > 0.0) {
 		v = gut_pull_deform(v, c0, axis, rad);
 	}
-	vec2 gp = is_gut ? texture(gut_press_tex, vec2(clamp(c0.x, 0.0, 1.0), 0.25)).rg : vec2(0.0);
+	vec3 gp = is_gut ? texture(gut_press_tex, vec2(clamp(c0.x, 0.0, 1.0), 0.25)).rgb : vec3(0.0);
 	if (is_gut && peri_on > 0.0) {
-		float k = pulse(c0.x, peri_clock, peri_amp) * peri_on * (1.0 - clamp(gp.y, 0.0, 0.95));
-		v -= rad * k;
+		// t206u：损伤度 gp.z（1 - hp/100）越大蠕动越强：幅度 ×(1 + 0.9·dmg)，并叠一道 2 倍速的收缩波
+		float k = (pulse(c0.x, peri_clock, peri_amp) * (1.0 + 0.9 * gp.z) + gp.z * 0.3 * lobe(fract((c0.x - peri_clock.x * 2.0) * peri_waves * 1.3), 0.3)) * peri_on * (1.0 - clamp(gp.y, 0.0, 0.95));
+		v -= rad * min(k, 0.9);
+	}
+	if (is_gut && gut_spasm.z > 0.0) {
+		// t206u 电击痉挛：受影响段内高频抽搐收缩，从区间中心向两端渐弱
+		float sw = clamp(1.0 - abs(c0.x - (gut_spasm.x + gut_spasm.y) * 0.5) / ((gut_spasm.y - gut_spasm.x) * 0.5 + 0.004), 0.0, 1.0);
+		v -= rad * gut_spasm.z * sw * (0.2 + 0.16 * sin(gut_spasm.w + c0.x * 157.0));
 	}
 	if (is_gut && gp.x > 0.0) {
 		// 压力扩张：沿径向（CUSTOM0.yzw）往外推，透视/体外可见；t191u：内窥镜所在段额外撑开（腔内看得出管腔变宽）

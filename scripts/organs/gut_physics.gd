@@ -26,6 +26,14 @@ const SUCTION_RATE := 60.0      # t183u 内窥镜「抽出」：固定吸取速�
 const BALLOON_BLOCK := 0.50     # 0.4.85 气球自身压力 ≥ 50% 最大压力 → 堵住该段（气体 / 液体不进不出）
 const BALLOON_MAX_OVER := 1.30  # 气球体积上限 = 段容量 × 1.3（超 1.0 即满压掉血）
 const BALLOON_INIT := 0.08      # 放置时初始体积占段容量比例
+## t206u 内窥镜电击 / 钻孔（公式见 HANDOFF §12.35）
+const SHOCK_V_MIN := 10.0       # 电压滑条下限（V）
+const SHOCK_V_MAX := 300.0      # 上限
+const SHOCK_V_DEFAULT := 60.0
+const SPASM_TAU := 0.9          # 痉挛强度指数衰减时间常数（秒）
+const SHOCK_BOOST_TAU := 6.0    # 电击后蠕动增强衰减时间常数（秒）
+const DRILL_TIME := 3.0         # 持续钻 3 秒钻透
+const DRILL_DPS := 22.0         # 钻孔中每秒伤害（钻透前 hp 不低于穿孔阈值）
 const GATE_FWD := 0.60          # 口腔→肛门
 const GATE_REV := 0.80          # 肛门→口腔
 ## 关口：落在「右侧段」route_seg 上（越过该段起点才算过关）。与 endoscope_path GATE_DEFS 对齐并补贲门/肛门。
@@ -47,6 +55,8 @@ var cavity_gas_ml := 0.0          # t192u 腹腔游离积气：同上，气体
 var gut_breached_ever := false    # t200u 本分身消化道出现过穿孔 / 断裂（破腹喷水前提 A，reset 才清）
 var reset_serial := 0             # t200u reset() 计数：OrganRig 据此同步清空腹壁泄漏孔
 var drained_external_ml := 0.0    # t200u 经腹壁弹孔 / 手术破口喷出体外的累计量（ml）
+var shock_count := 0              # t206u 电击次数（测试 / 调试）
+var last_shock := {}              # t206u 最近一次电击：{"s": 路线弧长, "range": 米, "v": 电压, "ids": 受影响段}
 
 
 func bind(gs) -> bool:
@@ -71,6 +81,10 @@ func _ensure_fields() -> void:
 			r["peri_speed"] = 1.0
 		if not r.has("peri_amp"):
 			r["peri_amp"] = 1.0
+		if not r.has("spasm"):
+			r["spasm"] = 0.0
+		if not r.has("shock_boost"):
+			r["shock_boost"] = 0.0
 		_sync_content_label(int(r["id"]))
 
 
@@ -442,12 +456,18 @@ func _substep(h: float) -> void:
 		r2["fluid_ml"] = maxf(float(r2.get("fluid_ml", 0.0)) + d_fluid[id2], 0.0)
 		_sync_content_label(id2)
 		_recompute_pressure(id2)
-	# 4) 蠕动参数：压力越大幅度越弱
+	# 4) 蠕动参数：压力越大幅度越弱；t206u 生命值越低越强、电击后增强（指数衰减），痉挛强度衰减
+	var k_sp := exp(-h / SPASM_TAU)
+	var k_bo := exp(-h / SHOCK_BOOST_TAU)
 	for id4 in n:
 		var r4: Dictionary = segments.segs[id4]
-		var p := float(r4["pressure"]) / P_MAX
-		r4["peri_amp"] = clampf(1.0 - 0.75 * p, 0.15, 1.0)
-		r4["peri_speed"] = clampf(1.0 + 0.25 * p, 0.5, 1.4)
+		var sp := float(r4.get("spasm", 0.0)) * k_sp
+		r4["spasm"] = sp if sp > 0.005 else 0.0
+		var bo := float(r4.get("shock_boost", 0.0)) * k_bo
+		r4["shock_boost"] = bo if bo > 0.005 else 0.0
+		var pa := peri_factors(float(r4["pressure"]), float(r4["hp"]), float(r4["shock_boost"]))
+		r4["peri_amp"] = pa.x
+		r4["peri_speed"] = pa.y
 	_injecting.clear()
 	for bid in balloons.keys():
 		_sync_balloon_extra(int(bid))
@@ -586,6 +606,131 @@ func reset() -> void:
 		r["fluid_ml"] = 0.0
 		r["peri_speed"] = 1.0
 		r["peri_amp"] = 1.0
+		r["spasm"] = 0.0
+		r["shock_boost"] = 0.0
+	shock_count = 0
+	last_shock = {}
 	segments.reset()
 	_ensure_fields()
 	_recompute_all_pressure()
+
+
+## ---- t206u 内窥镜电击 / 钻孔 ----
+
+## 蠕动系数（纯函数）：x = 幅度倍率，y = 速度倍率。
+##   p = 压力 / 100，hpf = 1 − hp / 100（伤得越重越大），boost = 电击增强（0..1.6，指数衰减）
+##   幅度 = (1 − 0.75p) × (1 + 0.9·hpf) × (1 + 1.0·boost)，钳 0.15..4
+##   速度 = (1 + 0.25p) × (1 + 0.6·hpf) × (1 + 1.2·boost)，钳 0.5..4
+static func peri_factors(pressure: float, hp: float, boost: float) -> Vector2:
+	var p := clampf(pressure / P_MAX, 0.0, 1.0)
+	var hpf := clampf(1.0 - hp / HP_MAX, 0.0, 1.0)
+	var b := maxf(boost, 0.0)
+	var amp := clampf((1.0 - 0.75 * p) * (1.0 + 0.9 * hpf) * (1.0 + 1.0 * b), 0.15, 4.0)
+	var spd := clampf((1.0 + 0.25 * p) * (1.0 + 0.6 * hpf) * (1.0 + 1.2 * b), 0.5, 4.0)
+	return Vector2(amp, spd)
+
+
+## 电击中心段伤害（hp）：14 × (V/100)^1.5 —— 60 V ≈ 6.5，100 V = 14，220 V ≈ 46，300 V ≈ 73。
+static func shock_damage(volts: float) -> float:
+	var v := clampf(volts, SHOCK_V_MIN, SHOCK_V_MAX)
+	return 14.0 * pow(v / 100.0, 1.5)
+
+
+## 电击影响半径（米，沿肠道弧长，向两侧）：(0.04 + 0.08·V/300) × (1 + 1.5·clamp(液体ml/100, 0, 2))。
+## 干燥 60 V ≈ 5.6 cm；液体 100 ml → ×2.5，≥ 200 ml → ×4（水导电，范围变大）。
+static func shock_range_m(volts: float, fluid_ml: float) -> float:
+	var v := clampf(volts, SHOCK_V_MIN, SHOCK_V_MAX)
+	return (0.04 + 0.08 * v / SHOCK_V_MAX) * (1.0 + 1.5 * clampf(maxf(fluid_ml, 0.0) / 100.0, 0.0, 2.0))
+
+
+## 痉挛强度（中心段，0..1）：0.2 + V/250。
+static func spasm_strength(volts: float) -> float:
+	return clampf(0.2 + clampf(volts, SHOCK_V_MIN, SHOCK_V_MAX) / 250.0, 0.2, 1.0)
+
+
+## 蠕动增强（中心段）：0.4 + 1.2·V/300（0.44..1.6）。
+static func shock_boost_amount(volts: float) -> float:
+	return 0.4 + 1.2 * clampf(volts, SHOCK_V_MIN, SHOCK_V_MAX) / SHOCK_V_MAX
+
+
+## 在路线弧长 s（落在 id 段内）放一次电：半径内各段按 1 − 距离/半径 衰减承受伤害 / 痉挛 / 蠕动增强。
+## 液体量取中心段 fluid_ml。返回 {"ids": [...], "range": 米, "damage": 中心伤害}。
+func apply_shock(id: int, s: float, volts: float) -> Dictionary:
+	if not ok or id < 0 or id >= segments.count():
+		return {}
+	var rc: Dictionary = segments.record(id)
+	var rng := shock_range_m(volts, float(rc.get("fluid_ml", 0.0)))
+	var dmg := shock_damage(volts)
+	var sp := spasm_strength(volts)
+	var bo := shock_boost_amount(volts)
+	var hit: Array = []
+	for r in segments.segs:
+		var s0 := float(r["s0"])
+		var s1 := float(r["s1"])
+		var d := 0.0 if (s >= s0 and s <= s1) else minf(absf(s - s0), absf(s - s1))
+		if int(r["id"]) == id:
+			d = 0.0
+		if d >= rng:
+			continue
+		var k := 1.0 - d / rng
+		var sid := int(r["id"])
+		hit.append(sid)
+		r["spasm"] = maxf(float(r.get("spasm", 0.0)), sp * k)
+		r["shock_boost"] = maxf(float(r.get("shock_boost", 0.0)), bo * k)
+		if not bool(r["ruptured"]):
+			segments.set_hp(sid, float(r["hp"]) - dmg * k)
+			_apply_damage_thresholds(sid)
+		var pa := peri_factors(float(r["pressure"]), float(r["hp"]), float(r["shock_boost"]))
+		r["peri_amp"] = pa.x
+		r["peri_speed"] = pa.y
+	shock_count += 1
+	last_shock = {"s": s, "range": rng, "v": volts, "ids": hit, "id": id}
+	segments.revision += 1
+	segments.changed.emit(-1)
+	return {"ids": hit, "range": rng, "damage": dmg}
+
+
+## 全身最强的电击蠕动增强（OrganRig 用来加快全局蠕动时钟 / 幅度）。
+func max_shock_boost() -> float:
+	var m := 0.0
+	if not ok:
+		return m
+	for r in segments.segs:
+		m = maxf(m, float(r.get("shock_boost", 0.0)))
+	return m
+
+
+func any_spasm() -> bool:
+	if not ok:
+		return false
+	for r in segments.segs:
+		if float(r.get("spasm", 0.0)) > 0.0:
+			return true
+	return false
+
+
+## 钻孔一步：累计 dt 的伤害；钻透前 hp 不低于穿孔阈值（不会提前穿孔）。progress ≥ 1 时调用方 drill_through。
+func drill_damage(id: int, dt: float) -> void:
+	if not ok or id < 0 or id >= segments.count() or dt <= 0.0:
+		return
+	var r: Dictionary = segments.record(id)
+	if bool(r["ruptured"]) or bool(r["perforated"]):
+		return
+	var floor_hp := RUPTURE_HP + 0.5
+	var hp := float(r["hp"])
+	if hp > floor_hp:
+		segments.set_hp(id, maxf(hp - DRILL_DPS * dt, floor_hp))
+
+
+## 钻透：记下孔的位置（路线弧长 s、绕肠管切线的角度 ang，0 = 默认腹侧）后走既有穿孔路径（force_perforate）。
+func drill_through(id: int, s: float, ang: float = 0.0) -> void:
+	if not ok or id < 0 or id >= segments.count():
+		return
+	var r: Dictionary = segments.record(id)
+	if bool(r["ruptured"]) or bool(r["perforated"]):
+		return
+	var ex: Dictionary = r["extra"]
+	ex["perf_s"] = clampf(s, float(r["s0"]), float(r["s1"]))
+	ex["perf_ang"] = ang
+	ex["drilled"] = true
+	force_perforate(id)

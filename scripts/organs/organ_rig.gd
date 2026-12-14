@@ -7521,8 +7521,10 @@ func step(delta: float) -> void:
 		_waves = alive
 	_gut_exc += (0.0 - _gut_exc) * (1.0 - exp(-0.42 * dt))
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
-	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt
+	# t206u：电击后全局蠕动时钟加快（×(1 + 1.2·最强电击增强)，指数衰减回 1）
+	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt * (1.0 + 1.2 * _shock_peri_boost())
 	_step_gut_physics(dt)
+	_push_gut_spasm(dt)
 	_step_belly_leak(dt)
 	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
 	_step_belly(dt)
@@ -8016,7 +8018,7 @@ func _push_uniforms() -> void:
 	for i in 12:
 		dm.append(tools.damage[i] if i < tools.damage.size() else Vector4.ZERO)
 	for m in _organ_mats:
-		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38), 0.0, 1.0))
+		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38) * (1.0 + _shock_peri_boost()), 0.0, 1.0))
 		m.set_shader_parameter("peri_on", 1.0 if peristalsis_on else 0.0)
 		m.set_shader_parameter("peri_waves", peri_waves)
 		m.set_shader_parameter("peri_clock", _peri_clock)
@@ -9563,6 +9565,99 @@ func _gut_perf_dir(tangent: Vector3) -> Vector3:
 	return d.normalized()
 
 
+## t206u：穿孔位置（路线弧长）。内窥镜钻透的孔记在 extra.perf_s，否则 = 段中点。
+func gut_perf_s(r: Dictionary) -> float:
+	var ex = r.get("extra", {})
+	if ex is Dictionary and (ex as Dictionary).has("perf_s"):
+		return float(ex["perf_s"])
+	return 0.5 * (float(r["s0"]) + float(r["s1"]))
+
+
+## t206u：穿孔朝向：默认腹侧（_gut_perf_dir），钻孔时绕切线转 extra.perf_ang（对准探头指着的那面肠壁）。
+func gut_perf_dir_of(r: Dictionary, tangent: Vector3) -> Vector3:
+	var d := _gut_perf_dir(tangent)
+	var ex = r.get("extra", {})
+	if ex is Dictionary and (ex as Dictionary).has("perf_ang"):
+		var a := float(ex["perf_ang"])
+		if absf(a) > 1e-5:
+			d = d.rotated(tangent.normalized(), a).normalized()
+	return d
+
+
+## t206u：世界方向 world_dir（肠腔中心 → 肠壁）→ 相对默认腹侧穿孔方向绕切线的角度（钻孔记孔位用）。
+## 近似：腹侧参考 GUT_ANTERIOR 经躯干帧 _frame 转到世界，投影到蒙皮后切线的法平面里量角。
+func gut_wall_angle(s: float, world_dir: Vector3) -> float:
+	if _gut_route == null or not bool(_gut_route.ok):
+		return 0.0
+	var sm: Dictionary = _gut_route.sample(s, true)
+	if sm.is_empty():
+		return 0.0
+	var t := (sm.get("tangent", Vector3.FORWARD) as Vector3).normalized()
+	var ref: Vector3 = _frame.basis * GUT_ANTERIOR
+	ref = ref - t * ref.dot(t)
+	var d := world_dir - t * world_dir.dot(t)
+	if ref.length() < 1e-4 or d.length() < 1e-4:
+		return 0.0
+	return ref.normalized().signed_angle_to(d.normalized(), t)
+
+
+## ---- t206u 电击痉挛：gut_spasm uniform（每种肠管一个窗口），只在有痉挛时每帧写，结束时写一次 0 ----
+const SPASM_PHASE_RATE := 42.0    # 抽搐相位速度（rad/s，≈ 6.7 Hz）
+var _spasm_phase := 0.0
+var _spasm_pushed := false
+var _spasm_win: Dictionary = {}   # kind -> Vector4（测试读）
+
+
+func _shock_peri_boost() -> float:
+	if _gut_physics == null or not bool(_gut_physics.ok):
+		return 0.0
+	return float(_gut_physics.max_shock_boost())
+
+
+func gut_spasm_state() -> Dictionary:
+	return _spasm_win.duplicate()
+
+
+func _push_gut_spasm(dt: float) -> void:
+	var gp = _gut_physics
+	var on: bool = gp != null and bool(gp.ok) and bool(gp.any_spasm())
+	if not on and not _spasm_pushed:
+		return
+	_spasm_phase = fmod(_spasm_phase + dt * SPASM_PHASE_RATE, TAU * 100.0)
+	var win: Dictionary = {}
+	if on:
+		for r in gp.segments.segs:
+			var sp := float(r.get("spasm", 0.0))
+			if sp <= 0.02:
+				continue
+			var kind := str(r["kind"])
+			var lo := minf(float(r["along0"]), float(r["along1"]))
+			var hi := maxf(float(r["along0"]), float(r["along1"]))
+			var w: Vector4 = win.get(kind, Vector4(lo, hi, 0.0, _spasm_phase))
+			w.x = minf(w.x, lo)
+			w.y = maxf(w.y, hi)
+			w.z = maxf(w.z, sp)
+			win[kind] = w
+	_spasm_win = win
+	_spasm_pushed = not win.is_empty()
+	var done := {}
+	for mi in organ_meshes:
+		var mat := mi.material_override as ShaderMaterial if mi else null
+		if mat == null or done.has(mat):
+			continue
+		var kind2 := str(mi.get_meta("organ_kind", ""))
+		if kind2 in ["small_intestine", "colon", "stomach", "esophagus"]:
+			mat.set_shader_parameter("gut_spasm", win.get(kind2, Vector4.ZERO))
+			done[mat] = true
+	for m in _organ_mats:
+		var sm := m as ShaderMaterial
+		if sm == null or done.has(sm) or not bool(sm.get_shader_parameter("is_gut")):
+			continue
+		var texn = sm.get_shader_parameter("albedo_tex")
+		var is_small := texn is Texture2D and str((texn as Texture2D).resource_path).find("small") >= 0
+		sm.set_shader_parameter("gut_spasm", win.get("small_intestine" if is_small else "colon", Vector4.ZERO))
+
+
 ## 把该 kind 全部肠段的状态写进 1D 贴图：压力扩张 / 蠕动减弱 / 损伤度 / 断裂缺口 / 穿孔孔洞。
 func _push_gut_press_windows() -> void:
 	var gs = gut_segments()
@@ -9610,11 +9705,14 @@ func _push_gut_press_windows() -> void:
 						var pv := img.get_pixel(px, 0)
 						img.set_pixel(px, 0, Color(pv.r, pv.g, pv.b, maxf(pv.a, float(kx[1]))))
 			elif bool(r["perforated"]) and _gut_route != null and bool(_gut_route.ok):
-				var sm: Dictionary = _gut_route.sample(0.5 * (float(r["s0"]) + float(r["s1"])), false)
+				var ps := gut_perf_s(r)
+				var sm: Dictionary = _gut_route.sample(ps, false)
 				if not sm.is_empty():
-					var dir := _gut_perf_dir(sm.get("tangent", Vector3.FORWARD) as Vector3)
+					var dir := gut_perf_dir_of(r, sm.get("tangent", Vector3.FORWARD) as Vector3)
 					var enc := Color(0.5 + 0.5 * dir.x, 0.5 + 0.5 * dir.y, 0.5 + 0.5 * dir.z, 1.0)
 					var mid := 0.5 * (float(r["along0"]) + float(r["along1"]))
+					if str(sm.get("kind", "")) == kind:
+						mid = float(sm.get("along", mid))
 					for kx2 in _gut_tex_span(mid, apm, GUT_HOLE_HALF):
 						var px2 := int(kx2[0])
 						var pv2 := img.get_pixel(px2, 1)
@@ -9676,13 +9774,14 @@ func _refresh_gut_damage_visuals() -> void:
 		if _gut_hp_overlays.has(int(id2)) and is_instance_valid((_gut_hp_overlays[id2] as Dictionary).get("node")):
 			continue
 		var rec: Dictionary = want[id2]
-		var sm: Dictionary = _gut_route.sample(0.5 * (float(rec["s0"]) + float(rec["s1"])), false)
+		var ps2 := gut_perf_s(rec)
+		var sm: Dictionary = _gut_route.sample(ps2, false)
 		if sm.is_empty():
 			continue
 		var tn := (sm.get("tangent", Vector3.FORWARD) as Vector3).normalized()
-		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, _gut_perf_dir(tn), float(sm.get("radius", 0.012)), int(id2))
+		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, gut_perf_dir_of(rec, tn), float(sm.get("radius", 0.012)), int(id2))
 		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
-		node.set_meta("belly_s", 0.5 * (float(rec["s0"]) + float(rec["s1"])))
+		node.set_meta("belly_s", ps2)
 		_gut_hp_overlays[int(id2)] = {"node": node}
 	_sync_gut_tears()
 
