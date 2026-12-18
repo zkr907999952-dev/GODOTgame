@@ -338,6 +338,8 @@ func _soft_to_godot_pose(bone_name: String, soft_q: Quaternion) -> Quaternion:
 
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
+	if face_expression:
+		face_expression.restore_feet()
 	if frozen:
 		if secondary and secondary.has_method("update"):
 			secondary.set("corpse_mode", true)

@@ -1,5 +1,5 @@
 extends SceneTree
-## 0.4.112 / t254u：表情预设、张嘴边界、手部姿态，以及眨眼/注视回归。
+## 0.4.113：表情预设、张嘴边界、手部姿态，以及眨眼/注视回归。
 var main: Node
 var player: Node
 var fails := 0
@@ -55,102 +55,106 @@ func _run() -> void:
 	hud.get("_expr_curve").value = -0.65
 	_ok(is_equal_approx(fe.hand_values("R").y, 0.72) and fe.hand_values("L").y == 0, "HUD right spread isolated")
 	_ok(is_equal_approx(fe._curve, -0.65), "HUD curve")
-	for control in selector.get_parent().get_children():
-		if control is Button and control.text == "重置表情和双手":
+	for control in selector.get_parent().get_parent().get_parent().get_children():
+		if control is Button and control.text == "重置表情和手脚":
 			control.pressed.emit()
 	_ok(selector.selected == 0 and fe._curve == 0 and fe.pose_for_side("both") == "relax", "HUD reset")
 
-	# GLB untouched
-	var f := FileAccess.open("res://assets/characters/tifa/Tifa_Web_Skinned.glb", FileAccess.READ)
-	_ok(f != null, "glb readable")
-	if f:
-		var ctx := HashingContext.new()
-		ctx.start(HashingContext.HASH_SHA256)
-		while f.get_position() < f.get_length():
-			ctx.update(f.get_buffer(mini(1024 * 1024, f.get_length() - f.get_position())))
-		f.close()
-		var dig := ctx.finish()
-		var hex := ""
-		for b in dig:
-			hex += "%02x" % b
-		_ok(hex == "65e0a8ec0ccb0d86de735c183f36bde2840b63595def0327130502b20138c839", "glb sha256 unchanged")
-
-	# Expression apply moves face bones within bounds
-	var sk: Skeleton3D = fe.get("skeleton")
-	_ok(sk != null, "expression skeleton")
-	rig = sk
 	face = fe
+	rig = fe.skeleton
 	fe.micro_enabled = false
-	fe.set_expression("smile")
-	_settle()
-	var l := _delta("L_Ucor")
-	var r := _delta("R_Ucor")
-	_ok(l.x > 0.001 and r.x < -0.001 and minf(l.y,r.y) > 0.002 and absf(l.x+r.x)+absf(l.y-r.y)<0.0002, "symmetric smile up/out")
-	fe.set_expression("frown")
-	fe.update(0.016)
-	_ok(_delta("L_Ucor").y > 0.002, "crossfade retains previous smile")
-	_settle()
-	for side in ["L","R"]:
-		var brow := _delta(side+"_Brow_A")
-		_ok(brow.y < -0.002 and brow.x * (1 if side=="L" else -1) < -0.001, side+" inner brow down/in")
+	sec.debug_blink = 0
+	sec.update(0.016)
+	var head := rig.get_parent().find_child("*Head_0", true, false) as MeshInstance3D
+	var mouth := rig.get_parent().find_child("*Mouth_0", true, false) as MeshInstance3D
+	var skin := rig.get_parent().find_child("*Skin_0", true, false) as MeshInstance3D
+	var hair: MeshInstance3D
+	for mesh in rig.get_parent().find_children("*","MeshInstance3D",true,false):
+		if mesh != head and mesh.find_blend_shape_by_name("eyeBlinkLeft") >= 0:
+			hair = mesh
+	if not head or not mouth or not skin or not hair:
+		_ok(false, "missing rig meshes")
+		print("v0554_check: fails=", fails)
+		quit(1)
+		return
+	var speech := ["jawOpen", "mouthClose", "mouthFunnel", "mouthPucker"]
+	for vowel in ["aa", "ee", "ih", "oh", "oo", "fv", "mbp"]:
+		speech.append("viseme_" + vowel)
+	var eyes := ["browInnerUp", "cheekPuff"]
+	var feet := []
+	for side in ["Left", "Right"]:
+		for action in ["Smile", "Frown", "Press", "Stretch", "UpperUp", "LowerDown"]:
+			speech.append("mouth" + action + side)
+		for action in ["eyeBlink", "eyeSquint", "eyeWide", "eyeLookDown", "eyeLookUp",
+				"browDown", "browOuterUp", "cheekSquint"]:
+			eyes.append(action + side)
+		for action in ["footToeCurl", "footToeSpread", "footToeUp", "footArch"]:
+			feet.append(action + side)
+	var strands := eyes.filter(func(key): return not key.begins_with("cheek"))
+	for pair in [[head, eyes + speech], [mouth, speech], [skin, feet], [hair, strands]]:
+		for key in pair[1]:
+			_ok(pair[0].find_blend_shape_by_name(key) >= 0, str(pair[0].name) + key)
+	_geometry(head, hair)
+	for pair in [["smile","mouthSmileLeft"],["frown","browDownLeft"],["pain","eyeSquintLeft"],
+			["pant","mouthFunnel"],["surprise","eyeWideLeft"]]:
+		fe.set_expression(pair[0])
+		_settle()
+		_ok(_weight(head,pair[1]) > 0.2, pair[0])
+	_ok(_weight(hair,"browInnerUp") > 0.8 and is_equal_approx(_weight(head,"browInnerUp"),_weight(hair,"browInnerUp")), "brow coupling")
+	sec.blink_now()
+	sec.update(0.03)
+	_ok(absf(sec.close_l-sec.close_r)>0.01, "blink stagger")
+	sec.update(0.036)
+	fe.update(0.036)
+	_ok(_weight(hair,"eyeBlinkLeft")>0.99 and is_equal_approx(_weight(hair,"eyeBlinkLeft"),_weight(head,"eyeBlinkLeft")) and _weight(head,"eyeWideLeft")<0.01, "closed lids and lashes")
+	sec.debug_blink = 0.2
+	sec.eye_open_r = 0.25
+	sec.update(0.016)
 	fe.clear_expression()
-	fe.set_lip_curve(-2)
 	_settle()
-	var corner := _delta("L_Ucor")
-	_ok(corner.is_finite() and corner.y < -0.002 and corner.length()<0.005, "bounded lip curve")
+	sec.gaze_eye_pitch = -0.15
+	sec.gaze_eye_blend = 1
+	fe.set_blend_shape("eyeBlinkLeft",0.4)
+	_ok(is_equal_approx(_weight(head,"eyeBlinkLeft"),0.4) and is_equal_approx(_weight(head,"eyeBlinkRight"),0.75), "blink max")
+	_ok(_weight(hair,"eyeLookUpLeft")>0.4, "gaze tracking")
 	fe.clear_expression()
-	fe.set_mouth_open(2)
-	_settle()
-	var chin := _delta("C_Chin")
-	_ok(chin.y < -0.01 and chin.z < -0.001 and chin.length()<0.018 and chin.is_finite(), "chin down/back")
-	_ok(_delta("C_Ulip").y - _delta("C_Dlip").y > 0.014, "lip separation")
 	fe.set_mouth_open(0.25)
-	_settle()
 	fe.set_external_mouth(1)
-	_ok(_delta("C_Chin").y < -0.012, "external opening immediate")
-	player.get_endoscope()._update_mouth(0)
+	_ok(_weight(head,"jawOpen")==1 and _weight(mouth,"jawOpen")==1, "external opening immediate")
+	fe.set_external_mouth(0)
 	_settle()
-	_ok(absf(fe.mouth_open_amount()-0.25)<0.002, "inactive scope releases to slider")
-	fe.clear_expression()
-	fe.set_expression("surprise")
-	_settle()
-	_ok(_delta("L_Brow_A").y > 0.003 and _delta("C_Chin").y < -0.008 and _delta("L_Ucor").x < -0.001, "surprise brow lift and rounding")
-	fe.set_expression("pain")
-	_settle()
-	_ok(_delta("L_Brow_A").y > 0.001, "pain inner lift")
-	fe.set_expression("blink")
-	_ok(sec.blink_t == 0, "blink trigger")
-	for i in 5:
-		sec.update(0.016)
-	var lid := sk.find_bone("L_Ulid_C")
-	var closed := sk.get_bone_pose_position(lid)
-	fe.update(0.016)
-	_ok(sec.blink_amt > 0.95 and closed.distance_to(sk.get_bone_pose_position(lid))<0.0003, "blink overrides squeeze")
-	sec.set_gaze_target(player.get_camera().global_position)
-	sec.update(0.05)
-	var eye := sk.find_bone("L_Eye")
-	var gaze := sk.get_bone_pose_rotation(eye)
-	fe.update(0.05)
-	_ok(sec.gaze_want and gaze.is_equal_approx(sk.get_bone_pose_rotation(eye)), "gaze preserved")
-	sec.clear_gaze()
-	fe.set_expression("pant")
-	sec.breath_in = 0
-	_settle()
-	var low: float = fe.mouth_open_amount()
-	sec.breath_in = 1
-	_settle()
-	_ok(fe.mouth_open_amount()>low+0.2, "breath cadence")
-	fe.micro_enabled = true
-	fe.set_expression("idle_micro")
-	fe._rng.seed = 74
-	fe._next = 0
-	_settle()
-	var initial := _delta("L_Brow_B")
-	var peak := 0.0
-	for i in 100:
-		fe.update(0.05)
-		peak = maxf(peak,initial.distance_to(_delta("L_Brow_B")))
-	_ok(peak>0.00005 and peak<0.002 and fe.mouth_open_amount()<0.01, "idle variation and mouth release")
+	_ok(absf(fe.get_blend_shape("jawOpen")-0.25)<0.002, "scope release")
+	for id in fe.list_visemes():
+		fe.set_viseme(id)
+		_ok(_weight(head,"viseme_"+id)==1 and _weight(mouth,"viseme_"+id)==1 and _weight(head,"jawOpen")==0, id)
+	fe.set_viseme("p",0.5)
+	_ok(fe.get_blend_shape("viseme_mbp")==0.5, "alias")
+	fe.clear_visemes()
+	_ok(fe.get_blend_shape("viseme_mbp")==0, "clear speech")
+	var ankle := rig.find_bone("L_Foot_a")
+	var toe := rig.find_bone("R_Toe_a")
+	var base := rig.get_bone_pose_rotation(ankle)
+	var toe_base := rig.get_bone_pose_rotation(toe)
+	for id in fe.list_foot_poses():
+		hud.get("_foot_buttons")[id].pressed.emit()
+		_settle()
+		_ok(fe.debug_state().foot == id and rig.get_bone_pose_rotation(ankle).is_finite(), id)
+		if id in ["point","flex","invert","evert"]:
+			_ok(not base.is_equal_approx(rig.get_bone_pose_rotation(ankle)), "ankle motion")
+		var key: String = {"curl":"ToeCurl","spread":"ToeSpread","flex":"ToeUp","point":"Arch"}.get(id,"")
+		if key != "":
+			_ok(_weight(skin,"foot"+key+"Left")==1, key)
+		fe.clear_foot_pose()
+		_ok(base.is_equal_approx(rig.get_bone_pose_rotation(ankle)) and toe_base.is_equal_approx(rig.get_bone_pose_rotation(toe)), "restore clip")
+	_ok(fe.list_hand_poses().size()>=9 and fe.list_foot_poses().size()>=7,"pose count")
+	for id in fe.list_hand_poses():
+		hud.get("_hand_buttons")[id].pressed.emit()
+		_settle()
+		_ok(fe.pose_for_side("both")==id and _tip("L_Index").is_finite(), id)
+		if id == "ok":
+			for side in ["L_", "R_"]:
+				var gap := _tip(side+"Index").distance_to(_tip(side+"Thumb"))
+				_ok(gap>0.006 and gap<0.016, side+" OK pads mm "+str(gap*1000))
 	for side in ["L_", "R_"]:
 		_check_hand(side)
 	fe.set_hand_pose("open")
@@ -185,8 +189,39 @@ func _pose(name: String, anchor: String) -> Transform3D:
 	return rig.get_bone_global_rest(a) * rig.get_bone_global_pose(a).affine_inverse() * rig.get_bone_global_pose(rig.find_bone(name))
 
 
-func _delta(name: String) -> Vector3:
-	return _pose(name,"C_Head_a").origin - rig.get_bone_global_rest(rig.find_bone(name)).origin
+func _weight(mesh: MeshInstance3D, key: String) -> float:
+	return mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(key))
+
+
+func _geometry(head: MeshInstance3D, hair: MeshInstance3D) -> void:
+	var points: PackedVector3Array = head.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var jaw: PackedVector3Array = head.mesh.surface_get_blend_shape_arrays(0)[head.find_blend_shape_by_name("jawOpen")][Mesh.ARRAY_VERTEX]
+	var peak := 0.0
+	var chin := 0.0
+	var count := 0
+	for i in points.size():
+		var p := points[i]
+		var delta := jaw[i] - p if head.mesh.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_NORMALIZED else jaw[i]
+		if p.y > 1.50 and p.y < 1.52 and p.z > 0.08 and absf(p.x)<0.05:
+			count += 1
+			peak = maxf(peak, delta.length())
+		if p.y < 1.46 and p.z > 0.11:
+			chin = maxf(chin, -delta.y)
+	_ok(count>10 and peak<0.0001 and chin>0.005, "midface peak %f chin %f" % [peak,chin])
+	points = hair.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var shapes := hair.mesh.surface_get_blend_shape_arrays(0)
+	for side in ["Left","Right"]:
+		var blink: PackedVector3Array = shapes[hair.find_blend_shape_by_name("eyeBlink"+side)][Mesh.ARRAY_VERTEX]
+		# Phase 1 Eye_0 sphere fit, closest point on each moving lash segment.
+		var center := Vector3(0.028185 if side=="Left" else -0.028185,1.5419715,0.09873785)
+		var gap := INF
+		for i in points.size():
+			var d := blink[i] - points[i] if hair.mesh.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_NORMALIZED else blink[i]
+			if d.length_squared() < 1e-12:
+				continue
+			var r := points[i] - center
+			gap = minf(gap,(r+d*clampf(-r.dot(d)/d.length_squared(),0,1)).length()-0.01706063)
+		_ok(is_finite(gap) and gap>=0.000219, side+" lash gap mm "+str(gap*1000))
 
 
 # No end marker. Estimate the pad 17 mm along the last phalanx.

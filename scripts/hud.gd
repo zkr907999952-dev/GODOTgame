@@ -2081,62 +2081,42 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	box.add_child(title)
-	_expr_buttons.clear()
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	box.add_child(grid)
-	var presets := [
-		["neutral", "平静"], ["idle_micro", "待机微表情"], ["smile", "微笑"], ["frown", "皱眉"],
-		["pain", "疼痛"], ["pant", "喘息"], ["surprise", "惊讶"], ["blink", "眨眼"],
-	]
-	for item in presets:
-		var b := Button.new()
-		b.text = str(item[1])
-		b.custom_minimum_size = Vector2(100, 40)
-		b.add_theme_font_size_override("font_size", 13)
-		_style_button(b, false)
-		var pid: String = str(item[0])
-		b.pressed.connect(_on_expr_preset.bind(pid))
-		grid.add_child(b)
-		_expr_buttons[pid] = b
-
-	_expr_mouth = _expr_slider(box, "张嘴", _on_expr_mouth)
-	_expr_curve = _expr_slider(box, "撇嘴 ↔ 笑", _on_curve, -1)
+	var tabs := TabContainer.new()
+	tabs.use_hidden_tabs_for_min_size = false
+	tabs.get_tab_bar().add_theme_font_size_override("font_size", 17)
+	tabs.get_tab_bar().custom_minimum_size.y = 44
+	box.add_child(tabs)
+	var pages: Array[VBoxContainer] = []
+	for label in ["表情", "手部", "脚部"]:
+		var page := VBoxContainer.new()
+		page.name = label
+		tabs.add_child(page)
+		pages.append(page)
+	_expr_grid(pages[0], FaceExpression.PRESET_LABELS, _expr_buttons, _on_expr_preset)
+	_expr_mouth = _expr_slider(pages[0], "张嘴", _on_expr_mouth)
+	_expr_curve = _expr_slider(pages[0], "撇嘴 ↔ 笑", _on_curve, -1)
 	_expr_side = OptionButton.new()
 	for label in ["双手", "左手", "右手"]:
 		_expr_side.add_item(label)
 	_expr_side.custom_minimum_size.y = 40
 	_expr_side.item_selected.connect(func(_i): _sync_hand_controls())
-	box.add_child(_expr_side)
-	_hand_buttons.clear()
-	var hgrid := GridContainer.new()
-	hgrid.columns = 2
-	hgrid.add_theme_constant_override("h_separation", 8)
-	hgrid.add_theme_constant_override("v_separation", 8)
-	box.add_child(hgrid)
-	for item in [["relax", "自然"], ["half", "半握"], ["fist", "握拳"], ["open", "张开"]]:
-		var hb := Button.new()
-		hb.text = str(item[1])
-		hb.custom_minimum_size = Vector2(100, 40)
-		hb.add_theme_font_size_override("font_size", 13)
-		_style_button(hb, false)
-		var hid: String = str(item[0])
-		hb.pressed.connect(_on_hand_pose.bind(hid))
-		hgrid.add_child(hb)
-		_hand_buttons[hid] = hb
-
-	_expr_curl = _expr_slider(box, "握紧", _on_hand_detail)
+	pages[1].add_child(_expr_side)
+	_expr_grid(pages[1], FaceExpression.HAND_LABELS, _hand_buttons, _on_hand_pose)
+	_expr_grid(pages[2], FaceExpression.FOOT_LABELS, _foot_buttons, _on_foot_pose)
+	pages[2].visibility_changed.connect(func():
+		if not pages[2].is_visible_in_tree():
+			_on_foot_pose("relax"))
+	_expr_curl = _expr_slider(pages[1], "握紧", _on_hand_detail)
 	_expr_curl.set_value_no_signal(0.13)
-	_expr_spread = _expr_slider(box, "张指", _on_hand_detail)
+	_expr_spread = _expr_slider(pages[1], "张指", _on_hand_detail)
 	var reset := Button.new()
-	reset.text = "重置表情和双手"
+	reset.text = "重置表情和手脚"
 	reset.custom_minimum_size.y = 40
 	reset.pressed.connect(func():
 		_expr_side.select(0)
 		_on_expr_preset("neutral")
-		_on_hand_pose("relax"))
+		_on_hand_pose("relax")
+		_on_foot_pose("relax"))
 	box.add_child(reset)
 	_expr_status = Label.new()
 	_expr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2145,6 +2125,35 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	_expr_status.add_theme_color_override("font_color", Color(0.8, 0.86, 0.92))
 	_expr_status.text = "当前：平静"
 	box.add_child(_expr_status)
+
+
+var _foot_buttons := {}
+
+
+func _expr_grid(page: VBoxContainer, labels: Dictionary, buttons: Dictionary, callback: Callable) -> void:
+	buttons.clear()
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 6)
+	page.add_child(grid)
+	for id in labels:
+		var button := Button.new()
+		button.text = labels[id]
+		button.custom_minimum_size = Vector2(100, 44)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 14)
+		_style_button(button, false)
+		button.pressed.connect(callback.bind(id))
+		grid.add_child(button)
+		buttons[id] = button
+
+
+func _on_foot_pose(id: String) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_foot_pose(id)
+		_refresh_expr_status()
 
 
 func _expr_slider(box: VBoxContainer, title: String, callback: Callable, minimum := 0.0) -> HSlider:
@@ -2234,6 +2243,8 @@ func _refresh_expr_status() -> void:
 	var label := str(fe.call("preset_label", str(st.get("preset", "neutral")))) if fe.has_method("preset_label") else str(st.get("preset", ""))
 	var hand: String = fe.pose_for_side(_selected_hand())
 	_expr_status.text = "%s · 张嘴 %.0f%% · %s" % [label, _expr_mouth.value * 100, fe.hand_label(hand)]
+	for k in _foot_buttons:
+		_style_button(_foot_buttons[k], k == st.get("foot", "relax"))
 	for k in _expr_buttons.keys():
 		_style_button(_expr_buttons[k], str(k) == str(st.get("preset", "neutral")))
 	for k in _hand_buttons.keys():

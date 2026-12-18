@@ -2063,6 +2063,9 @@ func _sync_fp_shadow_proxies() -> void:
 			src.get_parent().add_child(px)
 			px.skeleton = px.get_path_to(src.get_node(src.skeleton)) if src.skeleton != NodePath() else NodePath()
 			_fp_shadow_proxies.append(px)
+			var face := get_face_expression()
+			if face:
+				face.bind_mesh(px)
 	for px in _fp_shadow_proxies:
 		if is_instance_valid(px):
 			px.visible = first_person

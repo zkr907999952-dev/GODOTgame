@@ -779,3 +779,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **口部**。调用 player.get_face_expression() 后用 set_mouth_open(0..1) 和 set_lip_curve(-1..1)。下巴最大下移 13 mm、后移约 3 mm，下唇内外层、下牙和舌根舌尖分幅随动，上牙固定。无独立下颌骨，采用二次后移近似短弧。表情、滑条和内窥镜取最大开度，内窥镜退出也经 set_external_mouth 释放。未开放独立伸舌，需先验证穿模范围。
 - **双手**。腕骨 Z 轴不代表掌面，旧版将父空间轴右乘到局部 rest，还缺少实际张指。以腕至中指、尾指至食指推算两侧掌法线，指骨局部 +Y 指向远端。弯曲轴转入各关节自身空间后，左右中指约为 (-0.76, 0, ±0.65)，拇指对掌约为 (0.55, 0, ±0.84)，正号对应左手。缓存 30 关节的轴和静止四元数。set_hand_controls(curl, spread, side) 两个量均为 0..1，side 用 both、L、R。张指作用在指根，握紧时减弱。hand_locked 锁双手，肚脐点按使用 right_locked。每帧仅写骨骼姿态。
 - **无头测试**。扩展原 v0554_check，fails=0。覆盖 GLB 哈希、真实 HUD 信号、表情方向与过渡、眨眼和注视、呼吸、内窥镜释放及双手锁定。末节无指尖标记，沿局部 +Y 延伸 17 mm 估计指腹，验证十指内收及相邻四指张开间距。与 0.4.111（64f6ffb）串行逐项对照，touch_navel_check 两版均 fails=11（触控、视角和肚脐拖动），v0472_endoscope_check 两版均 fails=1（窗口在左上，旧断言要求右上）。待真机确认唇齿与指间接触、表情观感及滑条触控。
+
+### 11.47 形态键表情与手脚姿势（0.4.113，vc156）
+
+- **资产**。Phase 1 用 Blender 4.5 和 `tools/rig_upgrade_tifa.py` 生成形态键并平滑踝、趾权重，基础输入用升级前的 GLB。键名可用 `tools/verify_tifa_rig.gd` 初检。Head_0 有 18 个眉眼面颊键和 23 个口部键，Mouth_0 共享口部键，头发网格的 15 个眉眼键带动睫毛和眉毛，Skin_0 有 8 个足部键。旧版 GLB 哈希与下巴位移表不再适用。
+- **驱动顺序**。SoftLoco → SoftSecondary → FaceExpression。SoftSecondary 默认用 40–60 ms 闭合、22 ms 停留、120–180 ms 睁开，双眼错开 4–9 ms，随机间隔、浅眨和偶发双眨。各眼取自动眨眼、手动闭眼和形态键输入的最大值。眼睑骨只向前微托，眉骨小幅辅助。眼球俯仰带动 eyeLookUp/Down，挤眼、睁大和抬颊共用剩余开度。初始化缓存各网格的同名键，后建的第一人称投影副本通过 bind_mesh 加入。仅写变化的权重，无逐帧网格重建。
+- **口型**。从 player.get_face_expression() 取得控制器。set_mouth_open、set_external_mouth 和表情开度取最大值，set_lip_curve 控制嘴角。jawOpen 同步头部和口腔，不再平移 C_Chin。set_blend_shape(name, value) 设置手动层，get_blend_shape(name) 读取合成值。list_visemes() 返回 aa、ee、ih、oh、oo、fv、mbp。set_viseme(id, amount) 切换单个口型，也接受 a/e/i/o/u、f/v、m/b/p，clear_visemes() 释放。音素已含下颌弧，基础 jawOpen 按剩余权重混合。
+- **互动 → 表情测试**。分表情、手部、脚部三页。九种手势复用掌法线缓存，逐指设置弯曲和张开，保留双手或单手滑条及 hand_locked、right_locked。list_foot_poses、foot_label、set_foot_pose(id, strength)、clear_foot_pose 控制七种双脚姿势。踝趾旋转叠加在当帧剪辑上，下次采样前撤回。强度为零、离开脚部页或重置均释放。
+- **无头验收**。v0554_check 测得 jawOpen 面中部采样最大位移约 0 mm，下巴下移 16.28 mm。按 Eye_0 拟合球测得左右睫毛眨眼轨迹最小间距均约 0.22 mm。OK 手势按指末节延伸 17 mm 估算，两侧指腹间距均约 10.26 mm。上述几何抽样不覆盖最终渲染，眼睑、唇齿和手指接触、走动中切换脚姿及手机触控待真机确认。
