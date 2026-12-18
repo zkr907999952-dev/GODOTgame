@@ -9,6 +9,7 @@ const PRESET_LABELS := {
 	"smile": "微笑",
 	"frown": "皱眉",
 	"pain": "疼痛",
+	"panic": "惊慌",
 	"pant": "喘息",
 	"surprise": "惊讶",
 	"blink": "眨眼",
@@ -26,7 +27,7 @@ const HAND_LABELS := {
 # 拇指至小指，分别为弯曲和指根张开比例。
 const GESTURES := {
 	"peace": [[0.88,0,0,1,1], [0,1.35,-2,0,0]],
-	"ok": [[0.76,0.60,0.18,0.12,0.08], [0,0,1,0.85,0.9]],
+	"ok": [[0.76,0.58,0.18,0.12,0.08], [0,0,1,0.85,0.9]],
 	"like": [[0,1,1,1,1], [1.3,0,0,0,0]],
 	"point": [[0.65,0,1,1,1], [0,0,0,0,0]],
 	"orchid": [[0.54,0.14,0.46,0.31,0.08], [0,0.47,0,0.6,1]],
@@ -35,12 +36,41 @@ const FOOT_LABELS := {"relax":"自然", "point":"踮脚", "flex":"勾脚", "curl
 	"spread":"脚趾张开", "invert":"内翻", "evert":"外翻"}
 const VISEMES := ["aa","ee","ih","oh","oo","fv","mbp"]
 const EXPRESSIONS := {
-	"smile":{"cheekSquint":0.65, "eyeSquint":0.24, "browOuterUp":0.15},
+	"smile":{"mouthUpperUp":0.10, "cheekSquint":0.65, "eyeSquint":0.24, "browOuterUp":0.15},
 	"frown":{"browDown":0.88, "eyeSquint":0.28, "mouthPress":0.32},
-	"pain":{"browInnerUp":0.86, "browDown":0.55, "eyeSquint":0.8, "cheekSquint":0.53},
+	"panic":{"browInnerUp":0.78, "eyeWide":0.66, "mouthUpperUp":0.22, "mouthFunnel":0.16},
+	"pain":{"mouthUpperUp":0.18, "browInnerUp":0.86, "browDown":0.55, "eyeSquint":0.8, "cheekSquint":0.53},
 	"pant":{"browInnerUp":0.26, "eyeSquint":0.22, "mouthFunnel":0.27},
-	"surprise":{"browInnerUp":0.9, "browOuterUp":0.86, "eyeWide":0.8, "mouthFunnel":0.32},
+	"surprise":{"mouthUpperUp":0.12, "browInnerUp":0.9, "browOuterUp":0.86, "eyeWide":0.8, "mouthFunnel":0.32},
 }
+
+const SENTENCE := "我是蒂法·洛克哈特，请多指教"
+# 毫秒、字序、字音、形态键、峰值。相邻峰之间交叉淡化，逗号和句末回到自然。
+const SPEECH := [
+	[0,0,"","","",0.0],
+	[85,1,"我","wǒ","oo",0.78], [220,1,"我","wǒ","oh",0.90],
+	[330,2,"是","shì","ih",0.63], [435,2,"是","shì","ee",0.47],
+	[545,3,"蒂","dì","ih",0.54], [655,3,"蒂","dì","ee",0.84],
+	[755,4,"法","fǎ","fv",0.90], [915,4,"法","fǎ","aa",0.81],
+	[1090,5,"洛","luò","oo",0.79], [1220,5,"洛","luò","oh",0.86],
+	[1330,6,"克","kè","ih",0.43], [1435,6,"克","kè","aa",0.48],
+	[1610,7,"哈","hā","aa",0.88],
+	[1750,8,"特","tè","ih",0.62], [1855,8,"特","tè","ee",0.42],
+	[1970,8,"，","停顿","",0.0], [2140,8,"，","停顿","",0.0],
+	[2250,9,"请","qǐng","ee",0.82], [2410,9,"请","qǐng","ih",0.62],
+	[2540,10,"多","duō","oo",0.80], [2680,10,"多","duō","oh",0.88],
+	[2800,11,"指","zhǐ","ih",0.67],
+	[2940,12,"教","jiào","ee",0.77], [3070,12,"教","jiào","aa",0.84],
+	[3230,12,"教","jiào","oo",0.69], [3390,12,"","","",0.0],
+]
+
+var speech_loop := false
+var speech_ms := -1.0
+var speech_label := "自然"
+var _speech_gain := 1.0
+var _speech_frame := 0
+var _speech_weights := {}
+var _upper_lip := 0.0
 
 var skeleton: Skeleton3D = null
 var secondary: RefCounted = null ## SoftSecondary（可选，用于 blink_now / breath_boost）
@@ -60,6 +90,9 @@ var right_locked := false
 const HANDS := {"relax": Vector2(0.13, 0), "half": Vector2(0.5, 0), "fist": Vector2(1, 0), "open": Vector2(0, 1)}
 var _targets := {"L": HANDS.relax, "R": HANDS.relax}
 var _hand_ids := {"L":"relax","R":"relax"}
+# OK 需要指腹相对，单独混入捏合轴。
+var _pinch := {"L":0.0, "R":0.0}
+var _pinch_target := {"L":0.0, "R":0.0}
 var _fingers := {"L":[], "R":[]}
 var _joints := []
 var _brows := []
@@ -170,6 +203,8 @@ func clear_expression() -> void:
 	_mouth_user = 0
 	_curve = 0
 	_manual.clear()
+	_upper_lip = 0
+	clear_visemes()
 
 
 func set_mouth_open(amount: float) -> void:
@@ -207,6 +242,7 @@ func set_hand_pose(id: String, strength := 1.0, side := "both") -> void:
 		if side != "both" and side != key:
 			continue
 		_hand_ids[key] = id
+		_pinch_target[key] = clampf(strength,0,1) if id == "ok" else 0.0
 		var total := Vector2.ZERO
 		for i in 5:
 			var v: Vector2 = HANDS.get(id, Vector2.ZERO)
@@ -223,6 +259,7 @@ func set_hand_controls(curl: float, spread: float, side := "both") -> void:
 	for key in _targets:
 		if side == "both" or side == key:
 			_hand_ids[key] = "custom"
+			_pinch_target[key] = 0.0
 			_targets[key] = Vector2(clampf(curl, 0, 1), clampf(spread, 0, 1))
 			for finger in _fingers[key]:
 				finger.target = _targets[key]
@@ -243,6 +280,8 @@ func update(delta: float) -> void:
 		return
 	var d := clampf(delta, 0, 0.1)
 	_time += d
+	if speech_ms >= 0:
+		_advance_speech(delta * 1000)
 	_next -= d
 	if _next <= 0:
 		_next = _rng.randf_range(0.65, 2.5)
@@ -263,22 +302,28 @@ func update(delta: float) -> void:
 	var opening := pant * (0.28 + breath * 0.31) + pain * (0.13 + breath * 0.08)
 	if _preset_id == "surprise":
 		opening = 0.74 * _strength
+	elif _preset_id == "panic":
+		opening = (0.38 + breath * 0.17) * _strength
 	elif _preset_id == "smile":
 		opening = 0.045 * _strength
 	var want := maxf(_mouth_user, maxf(opening, _mouth_external))
 	_mouth_applied = lerpf(_mouth_applied, want, 1 - exp(-8 * d))
 	var curve := _curve
 	match _preset_id:
-		"smile": curve += _strength
+		"smile": curve += 0.88 * _strength
 		"frown": curve -= 0.46 * _strength
 		"pain": curve -= 0.35 * _strength
 	var targets: Dictionary = EXPRESSIONS.get(_preset_id, {}).duplicate()
 	for key in targets:
 		targets[key] *= _strength
-	targets.mouthSmile = maxf(0, curve + life * _micro * 0.12)
-	targets.mouthFrown = maxf(0, -curve)
+	targets.mouthSmile = clampf(curve + life * _micro * 0.12, 0, 1)
+	targets.mouthFrown = clampf(-curve, 0, 1)
 	targets.cheekPuff = cadence * 0.12
 	targets.browInnerUp = targets.get("browInnerUp", 0.0) + life * absf(_micro) * 0.16
+	if secondary and not secondary.corpse_mode and secondary.debug_blink < 0:
+		var blink: float = secondary.blink_amt
+		targets.browInnerUp += 0.045 * blink
+		targets.cheekSquint = targets.get("cheekSquint", 0.0) + 0.08 * blink
 	for key in targets:
 		if not _weights.has(key):
 			_weights[key] = 0.0
@@ -291,14 +336,25 @@ func update(delta: float) -> void:
 	for side in _fingers:
 		if hand_locked or (side == "R" and right_locked):
 			continue
+		_pinch[side] = lerpf(_pinch[side], _pinch_target[side], 1 - exp(-10 * d))
 		for finger in _fingers[side]:
 			finger.value = finger.value.lerp(finger.target, 1 - exp(-10 * d))
 	for j in _joints:
 		if hand_locked or (j.side == "R" and right_locked):
 			continue
 		var v: Vector2 = _fingers[j.side][j.digit].value
+		# 拳与捏合的指腹落点在食指两侧。切换时先松开食指和中指，绕过指节。
+		var pinch: float = _pinch[j.side]
+		if j.digit <= 2:
+			var release := 2.2 * pinch * (1 - pinch)
+			if j.digit == 0:
+				release *= 1 - smoothstep(0.35,0.8,pinch)
+			v.x *= 1 - release
 		var spread := v.y * (1 - v.x)
-		var q: Quaternion = j.rest * Quaternion(j.fan, spread * j.angle) * Quaternion(j.axis, v.x * j.curl)
+		var bend := Quaternion(j.axis, v.x * j.curl)
+		if j.digit == 0:
+			bend = bend.slerp(Quaternion(j.pinch_axis, v.x * j.pinch), smoothstep(0.18,0.82,pinch))
+		var q: Quaternion = j.rest * Quaternion(j.fan, spread * j.angle) * bend
 		skeleton.set_bone_pose_rotation(j.idx, q.normalized())
 
 
@@ -325,10 +381,59 @@ func list_visemes() -> PackedStringArray:
 	return PackedStringArray(VISEMES)
 
 
-func clear_visemes() -> void:
+func set_upper_lip(amount: float) -> void:
+	_upper_lip = clampf(amount, 0, 1)
+	_apply_face()
+
+
+func set_speech_gain(amount: float) -> void:
+	_speech_gain = clampf(amount, 0, 1)
+	_apply_face()
+
+
+func _reset_speech() -> void:
+	speech_ms = -1
+	_speech_frame = 0
+	speech_label = "自然"
+	_speech_weights.clear()
 	for id in VISEMES:
 		_manual.erase("viseme_" + id)
+
+
+func clear_visemes() -> void:
+	_reset_speech()
 	_apply_face()
+
+
+func play_sentence() -> void:
+	_reset_speech()
+	speech_ms = 0
+	_advance_speech(0)
+	_apply_face()
+
+
+func _advance_speech(ms: float) -> void:
+	speech_ms += ms
+	if speech_ms >= SPEECH[-1][0]:
+		if not speech_loop:
+			_reset_speech()
+			return
+		speech_ms = fmod(speech_ms, SPEECH[-1][0])
+		_speech_frame = 0
+	while speech_ms >= SPEECH[_speech_frame+1][0]:
+		_speech_frame += 1
+	var a: Array = SPEECH[_speech_frame]
+	var b: Array = SPEECH[_speech_frame+1]
+	var u := smoothstep(a[0], b[0], speech_ms)
+	_speech_weights.clear()
+	for pair in [[a,1-u],[b,u]]:
+		var key: String = pair[0][4]
+		if key != "":
+			_speech_weights[key] = _speech_weights.get(key,0.0) + pair[0][5] * pair[1]
+	var active := a if a[5]*(1-u) >= b[5]*u else b
+	if active[2] == "":
+		active = b if a[1] == 0 else a
+	speech_label = "%d/12  %s %s · %s" % [active[1],active[2],active[3],active[4] if active[4] else "自然"]
 
 
 func set_viseme(id: String, amount := 1.0) -> void:
@@ -336,9 +441,10 @@ func set_viseme(id: String, amount := 1.0) -> void:
 	id = {"a":"aa","e":"ee","i":"ih","o":"oh","u":"oo","f":"fv","v":"fv",
 		"m":"mbp","b":"mbp","p":"mbp"}.get(id, id)
 	if id in VISEMES:
-		for other in VISEMES:
-			_manual.erase("viseme_" + other)
-		set_blend_shape("viseme_" + id, amount)
+		_reset_speech()
+		speech_label = id
+		_speech_weights[id] = clampf(amount,0,1)
+		_apply_face()
 
 
 func _apply_face() -> void:
@@ -346,8 +452,18 @@ func _apply_face() -> void:
 	# 每个音素已含下颌弧，按剩余权重混入基础开口。
 	var speech := 0.0
 	for id in VISEMES:
-		speech += values.get("viseme_" + id, 0.0)
-	values.jawOpen = maxf(_mouth_applied, values.get("jawOpen", 0.0)) * maxf(0, 1 - speech)
+		var key: String = "viseme_" + id
+		values[key] = values.get(key, _speech_weights.get(id,0.0) * _speech_gain)
+		speech += values[key]
+	# 内窥镜开口优先，多音素合计不超过剩余权重。
+	var scale := (1 - _mouth_external) / maxf(1, speech)
+	for id in VISEMES:
+		values["viseme_" + id] *= scale
+	speech *= scale
+	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
+	values.jawOpen = maxf(_mouth_external, base_jaw * (1 - speech))
+	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
+	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)
 	var pitch: float = secondary.gaze_eye_pitch * secondary.gaze_eye_blend if secondary and not secondary.body_look_on else 0.0
 	for side in ["Left","Right"]:
 		var close := float(values.get("eyeBlink" + side, 0.0))
@@ -356,7 +472,13 @@ func _apply_face() -> void:
 		values["eyeBlink" + side] = close
 		for key in _weights:
 			var channel: String = key if _bindings.has(key) else key + side
-			values[channel] = maxf(values.get(channel, 0.0), _weights[key])
+			var weight: float = _weights[key]
+			if key.begins_with("mouth"):
+				weight *= (1 - speech) * lip_room
+			values[channel] = maxf(values.get(channel, 0.0), weight)
+		# 圆唇与抬唇已有音素分量，满强度只保留少量上唇微调空间。
+		var upper: String = "mouthUpperUp" + side
+		values[upper] = maxf(values.get(upper,0.0), _upper_lip * (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw)))
 		# 同侧眼睑形态在剩余开度内做凸组合，避免注视、挤眼和抬颊重复推挤。
 		var lid_keys := ["eyeLookDown","eyeLookUp","eyeSquint","eyeWide","cheekSquint"]
 		var total := 0.0
@@ -464,8 +586,16 @@ func _build_hand(side: String) -> void:
 			var axis := (basis.inverse() * direction.cross(target)).normalized()
 			var fan := (basis.inverse() * direction.cross(across)).normalized()
 			var curl: float = [1.22,1.51,1.04][j] * (0.95 + i * 0.018)
+			var pinch_axis := axis
 			if i == 0:
-				curl = [0.67,0.47,0.34][j]
+				# 握拳时掌指关节外展，远节再收向食指。右手镜像局部 Z。
+				axis = [Vector3(-0.374607,0,0.927184), Vector3(0.374607,0,0.927184),
+					Vector3(0.866025,0,0.5)][j]
+				if side == "R":
+					axis.z = -axis.z
+				axis = axis.normalized()
+				curl = deg_to_rad([17,47,33][j])
 			_joints.append({"digit":i, "side": side, "idx": idx, "axis": axis, "fan": fan,
 				"rest": skeleton.get_bone_rest(idx).basis.get_rotation_quaternion(),
+				"pinch_axis":pinch_axis, "pinch":[0.67,0.47,0.34][j],
 				"curl": curl, "angle": [0.23,0.14,0.04,-0.07,-0.19][i] if j == 0 else 0.0})

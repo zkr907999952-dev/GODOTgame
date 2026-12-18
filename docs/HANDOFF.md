@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.104 = vc147）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.114 = vc157）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -787,3 +787,12 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **口型**。从 player.get_face_expression() 取得控制器。set_mouth_open、set_external_mouth 和表情开度取最大值，set_lip_curve 控制嘴角。jawOpen 同步头部和口腔，不再平移 C_Chin。set_blend_shape(name, value) 设置手动层，get_blend_shape(name) 读取合成值。list_visemes() 返回 aa、ee、ih、oh、oo、fv、mbp。set_viseme(id, amount) 切换单个口型，也接受 a/e/i/o/u、f/v、m/b/p，clear_visemes() 释放。音素已含下颌弧，基础 jawOpen 按剩余权重混合。
 - **互动 → 表情测试**。分表情、手部、脚部三页。九种手势复用掌法线缓存，逐指设置弯曲和张开，保留双手或单手滑条及 hand_locked、right_locked。list_foot_poses、foot_label、set_foot_pose(id, strength)、clear_foot_pose 控制七种双脚姿势。踝趾旋转叠加在当帧剪辑上，下次采样前撤回。强度为零、离开脚部页或重置均释放。
 - **无头验收**。v0554_check 测得 jawOpen 面中部采样最大位移约 0 mm，下巴下移 16.28 mm。按 Eye_0 拟合球测得左右睫毛眨眼轨迹最小间距均约 0.22 mm。OK 手势按指末节延伸 17 mm 估算，两侧指腹间距均约 10.26 mm。上述几何抽样不覆盖最终渲染，眼睑、唇齿和手指接触、走动中切换脚姿及手机触控待真机确认。
+
+### 11.48 上唇、例句口型、握拳与视线（0.4.114，vc157）
+
+- **资产与运行时**。沿用 Phase 1 的 GLB 和生成脚本。上唇两侧及口腔内衬同步，音素已经带下颌弧。FaceExpression 对音素归一化，给外部张嘴保留优先权，表情嘴部按剩余比例参与。基础开度超过 0.74 后渐弱嘴角、压唇与圆唇，抬唇滑条随开度和音素强度衰减，避免满张嘴叠加撇嘴时过度拉伸。新增 panic（惊慌）。
+- **互动 → 表情测试**。表情 / 口型 / 手部 / 脚部。口型页有七个音素、自然、口型强度、上唇微调、播放例句 / 停止和循环。手选音素会中断例句，切走或关闭面板释放预览。入口为 set_viseme、set_speech_gain、set_upper_lip、play_sentence、clear_visemes。只做无声演示，进度和字音取自同一条 SPEECH 时间线，按毫秒平滑插值，循环保留跨帧余量。
+- **例句**。「我是蒂法·洛克哈特，请多指教」共 3390 ms。我 wǒ oo→oh，是 shì ih→ee，蒂 dì ih→ee，法 fǎ fv→aa，洛 luò oo→oh，克 kè ih→aa，哈 hā aa，特 tè ih→ee，1970–2140 ms 回到自然，请 qǐng ee→ih，多 duō oo→oh，指 zhǐ ih，教 jiào ee→aa→oo。
+- **手势**。握拳保留四指弯曲，拇指三节在局部 rest 上分别转 17°、47°、33°，两手镜像 Z。OK 单独混入捏合轴，食指弯曲量 0.58。切换时先松开手指，避免直穿食指。手部顶点在 PurpleDress_0。验证器从运行时局部姿态与逆绑定矩阵重算蒙皮，按主权重分组，比较拇指自由两节与食指、中指、掌面的三角形，排除与掌面相连的拇指根部。
+- **眨眼与注视**。SoftSecondary 默认完整眨眼闭合 65–85 ms、停留 22 ms、睁开 130–180 ms，叠加左右时差、偶发浅颤或双眨。快速转向超过 0.38 rad 有概率触发眨眼，冷却 0.85 s。观察模式按头颈实际已转角求眼球剩余角度，头颈各自临界阻尼跟随，带侧倾、呼吸微动、微扫视和短暂移视。clear_gaze_intent 同步清理跟随速度，保留第一人称、检查床和专用动作优先级。
+- **无头几何验收**。tools/verify_tifa_rig.gd 检查 155 组口部姿态、151476 个采样，交叉 0，最小间距 0.071550 mm，40 个内衬接点最大误差 0.000000 mm。九种手势握拳净距左 2.171304 mm、右 2.349410 mm，OK 左 0.985028 mm、右 0.981872 mm。自然到握拳、握拳与 OK 双向过渡各采样 18 帧，最小净距左 0.376120 mm、右 0.447591 mm。v0554_check 覆盖真实 HUD 信号、例句、眨眼与注视，v0555_check 对比 30/60/120 fps 的循环权重与六节拇指局部旋转。真机触控、唇齿与指腹观感、跟随节奏待 PM 确认。

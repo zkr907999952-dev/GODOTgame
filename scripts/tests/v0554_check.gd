@@ -1,5 +1,5 @@
 extends SceneTree
-## 0.4.113：表情预设、张嘴边界、手部姿态，以及眨眼/注视回归。
+## 0.4.114：表情预设、张嘴边界、手部姿态，以及眨眼/注视回归。
 var main: Node
 var player: Node
 var fails := 0
@@ -42,7 +42,7 @@ func _run() -> void:
 		return
 
 	var presets: PackedStringArray = fe.call("list_presets")
-	for need in ["neutral", "idle_micro", "smile", "frown", "pain", "pant", "surprise", "blink"]:
+	for need in ["neutral", "idle_micro", "smile", "frown", "pain", "panic", "pant", "surprise", "blink"]:
 		_ok(need in presets, "preset " + need)
 	_ok(str(fe.call("preset_label", "smile")) == "微笑", "chinese label smile")
 
@@ -96,15 +96,21 @@ func _run() -> void:
 			_ok(pair[0].find_blend_shape_by_name(key) >= 0, str(pair[0].name) + key)
 	_geometry(head, hair)
 	for pair in [["smile","mouthSmileLeft"],["frown","browDownLeft"],["pain","eyeSquintLeft"],
-			["pant","mouthFunnel"],["surprise","eyeWideLeft"]]:
+			["panic","mouthUpperUpLeft"],["pant","mouthFunnel"],["surprise","eyeWideLeft"]]:
 		fe.set_expression(pair[0])
 		_settle()
 		_ok(_weight(head,pair[1]) > 0.2, pair[0])
+		var upper := _weight(head,"mouthUpperUpLeft")
+		_ok(upper < 0.25 and (upper > 0.08 if pair[0] in ["smile","pain","panic","surprise"] else upper < 0.01)
+			and is_equal_approx(upper,_weight(mouth,"mouthUpperUpLeft")), pair[0]+" upper lip")
 	_ok(_weight(hair,"browInnerUp") > 0.8 and is_equal_approx(_weight(head,"browInnerUp"),_weight(hair,"browInnerUp")), "brow coupling")
 	sec.blink_now()
 	sec.update(0.03)
 	_ok(absf(sec.close_l-sec.close_r)>0.01, "blink stagger")
-	sec.update(0.036)
+	var opening: float = sec.blink_dur - sec._closing - 0.022
+	_ok(sec._closing >= 0.065 and sec._closing <= 0.085 and opening >= 0.13 and opening <= 0.18, "blink timing")
+	sec.update(0.03)
+	sec.update(sec._closing - 0.06 + 0.012)
 	fe.update(0.036)
 	_ok(_weight(hair,"eyeBlinkLeft")>0.99 and is_equal_approx(_weight(hair,"eyeBlinkLeft"),_weight(head,"eyeBlinkLeft")) and _weight(head,"eyeWideLeft")<0.01, "closed lids and lashes")
 	sec.debug_blink = 0.2
@@ -131,6 +137,8 @@ func _run() -> void:
 	_ok(fe.get_blend_shape("viseme_mbp")==0.5, "alias")
 	fe.clear_visemes()
 	_ok(fe.get_blend_shape("viseme_mbp")==0, "clear speech")
+	await _speech_page(hud,head,mouth)
+	_presence(sec)
 	var ankle := rig.find_bone("L_Foot_a")
 	var toe := rig.find_bone("R_Toe_a")
 	var base := rig.get_bone_pose_rotation(ankle)
@@ -253,3 +261,153 @@ func _check_hand(side: String) -> void:
 		var a: String = digits[i]
 		var b: String = digits[i+1]
 		_ok(_tip(side+a).z-_tip(side+b).z > start[a].z-start[b].z+0.002,side+a+" spreads")
+
+
+func _speech_page(hud: Node, head: MeshInstance3D, mouth: MeshInstance3D) -> void:
+	var status: Label = hud.get("_speech_status")
+	var tabs := status.get_parent().get_parent() as TabContainer
+	var buttons: Dictionary = hud.get("_viseme_buttons")
+	var play: Button = hud.get("_speech_play")
+	var repeat: CheckButton = hud.get("_speech_loop")
+	var titles := []
+	for i in tabs.get_tab_count():
+		titles.append(tabs.get_tab_title(i))
+	_ok(titles == ["表情","口型","手部","脚部"],"tab order")
+	hud._toggle_panel(hud.PanelId.INTERACT)
+	tabs.current_tab = 1
+	await _frames(3)
+	var panel: Control = hud.get("_panel_interact")
+	_ok(status.is_visible_in_tree() and buttons.size()==8 and tabs.size.x <= panel.size.x
+		and buttons[""].size.y >= 44 and not play.get_global_rect().intersects(repeat.get_global_rect()), "compact speech page")
+	face.clear_expression()
+	_settle()
+	hud.get("_speech_gain").value = 0.65
+	for id in face.list_visemes():
+		buttons[id].pressed.emit()
+		_ok(is_equal_approx(_weight(head,"viseme_"+id),0.65) and status.text == id, "preview "+id)
+	hud.get("_upper_lip").value = 0.8
+	_ok(_weight(head,"mouthUpperUpRight") > 0 and _weight(head,"mouthUpperUpRight") < 0.8, "speech lift limited")
+	buttons[""].pressed.emit()
+	hud.get("_upper_lip").value = 0.8
+	_ok(is_equal_approx(_weight(head,"mouthUpperUpLeft"),0.8) and is_equal_approx(_weight(mouth,"mouthUpperUpRight"),0.8), "manual upper lip")
+	buttons[""].pressed.emit()
+	_ok(_weight(head,"mouthUpperUpLeft")<0.001 and _weight(head,"viseme_mbp")==0,"natural reset")
+	play.pressed.emit()
+	var labels := []
+	var previous := {}
+	var peak_step := 0.0
+	var pause := 0
+	var mixed := 0
+	var bounded := true
+	for tick in 340:
+		face.update(0.01)
+		hud._refresh_speech()
+		if labels.is_empty() or labels[-1] != status.text:
+			labels.append(status.text)
+		var total := 0.0
+		var active := 0
+		for id in face.list_visemes():
+			var key: String = "viseme_"+id
+			var w := _weight(head,key)
+			total += w
+			active += int(w > 0.01)
+			peak_step = maxf(peak_step,absf(w-previous.get(id,0.0)))
+			previous[id] = w
+			bounded = bounded and is_equal_approx(w,_weight(mouth,key))
+		bounded = bounded and total + _weight(head,"jawOpen") <= 1.0001
+		if active > 1:
+			mixed += 1
+		if "停顿" in status.text and total == 0:
+			pause += 1
+	var expected := []
+	for line in ["1 我 wǒ oo oh","2 是 shì ih ee","3 蒂 dì ih ee","4 法 fǎ fv aa","5 洛 luò oo oh",
+			"6 克 kè ih aa","7 哈 hā aa","8 特 tè ih ee","8 ， 停顿 自然","9 请 qǐng ee ih",
+			"10 多 duō oo oh","11 指 zhǐ ih","12 教 jiào ee aa oo"]:
+		var parts: PackedStringArray = line.split(" ")
+		for i in range(3,parts.size()):
+			expected.append("%s/12  %s %s · %s" % [parts[0],parts[1],parts[2],parts[i]])
+	expected.append("自然")
+	_ok(labels == expected and FaceExpression.SENTENCE == "我是蒂法·洛克哈特，请多指教","all syllables / pinyin / visemes "+str(labels))
+	_ok(bounded and peak_step < 0.16 and mixed > 100 and pause >= 17,"10 ms peak=%.6f mixed=%d pause=%d" % [peak_step,mixed,pause])
+	_ok(face.speech_ms < 0 and play.text == "播放例句" and _weight(head,"viseme_oo")==0,"sentence ends cleanly")
+	repeat.button_pressed = true
+	play.pressed.emit()
+	for i in 35:
+		face.update(0.1)
+	_ok(face.speech_ms > 0 and "我" in face.speech_label and _weight(head,"viseme_oo")>0.5,"loop")
+	play.pressed.emit()
+	_ok(face.speech_ms < 0 and status.text == "自然" and _weight(head,"viseme_oo")==0,"stop")
+	play.pressed.emit()
+	buttons["aa"].pressed.emit()
+	_ok(face.speech_ms < 0 and _weight(head,"viseme_aa")==1,"preview interrupts demo")
+	face.set_external_mouth(1)
+	_ok(_weight(head,"jawOpen")==1 and _weight(head,"viseme_aa")==0,"scope overrides preview")
+	face.set_external_mouth(0)
+	repeat.button_pressed = false
+	tabs.current_tab = 0
+	_ok(_weight(head,"viseme_aa")==0, "tab releases speech")
+	hud._close_all_panels()
+
+
+func _presence(sec: RefCounted) -> void:
+	sec._rng.seed = 114
+	sec.clear_body_look()
+	sec.clear_gaze()
+	sec.debug_blink = -1
+	sec.blink_enabled = true
+	sec.eye_open_r = 1
+	sec.blink_now()
+	var intervals := {}
+	var doubles := 0
+	var flutters := 0
+	for i in 80:
+		while sec.blink_t >= 0:
+			sec._update_blink(0.01)
+		if sec.next_blink < 0.25:
+			doubles += 1
+		else:
+			intervals[roundi(sec.next_blink*100)] = true
+		sec.next_blink = 0
+		sec._update_blink(0.01)
+		if sec._depth < 0.4:
+			flutters += 1
+	_ok(intervals.size()>30 and doubles>0 and flutters>0,"blink intervals=%d doubles=%d flutters=%d" % [intervals.size(),doubles,flutters])
+	sec.blink_t = -1
+	sec._double = false
+	sec.next_blink = 30
+	var spine: Transform3D = sec._bone_world_xform("C_Spine_c")
+	var basis := spine.basis.orthonormalized()
+	var origin: Vector3 = sec._bone_world_xform("C_Neck_a").origin + basis.y*0.12
+	sec.set_gaze_target(origin + basis.z)
+	for i in 90:
+		sec._update_gaze(1.0/60)
+	var shifted := false
+	for i in 12:
+		sec._blink_cooldown = 0
+		sec.set_gaze_target(origin + basis * Vector3(0.75 if i%2==0 else -0.75,0.12,1))
+		sec._update_gaze(0.02)
+		if i == 0:
+			_ok(sec.gaze_eye_yaw > 0.25 and absf(sec.gaze_head_yaw)+absf(sec.gaze_neck_yaw)<0.04,"eyes lead head")
+			var previous := 0.0
+			var smooth := true
+			for j in 45:
+				sec._update_gaze(0.02)
+				smooth = smooth and sec.gaze_neck_yaw >= previous and sec.gaze_neck_yaw-previous < 0.05
+				previous = sec.gaze_neck_yaw
+			_ok(smooth and previous > 0.38 and sec.gaze_head_yaw > 0.11 and sec.gaze_head_pitch < -0.005,"damped head and neck")
+		if sec.blink_t >= 0:
+			shifted = true
+			break
+	_ok(shifted, "large gaze shift induces blink")
+	var micros := {}
+	var drift := false
+	var returned := false
+	for i in 480:
+		sec._update_gaze(1.0/60)
+		micros[sec._fixation] = true
+		if sec._aversion.length() > 0.05:
+			drift = true
+		elif drift:
+			returned = true
+	_ok(micros.size()>8 and returned,"fixation microsaccades and aversion return")
+	sec.clear_gaze()

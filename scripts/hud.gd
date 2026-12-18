@@ -83,6 +83,12 @@ var _btn_precision_reset: Button
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
 ## 0.4.111 表情测试（互动面板）
+var _viseme_buttons := {}
+var _speech_gain: HSlider
+var _upper_lip: HSlider
+var _speech_play: Button
+var _speech_loop: CheckButton
+var _speech_status: Label
 var _expr_status: Label
 var _expr_mouth: HSlider
 var _expr_curve: HSlider
@@ -2083,11 +2089,11 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	box.add_child(title)
 	var tabs := TabContainer.new()
 	tabs.use_hidden_tabs_for_min_size = false
-	tabs.get_tab_bar().add_theme_font_size_override("font_size", 17)
+	tabs.get_tab_bar().add_theme_font_size_override("font_size", 15)
 	tabs.get_tab_bar().custom_minimum_size.y = 44
 	box.add_child(tabs)
 	var pages: Array[VBoxContainer] = []
-	for label in ["表情", "手部", "脚部"]:
+	for label in ["表情", "口型", "手部", "脚部"]:
 		var page := VBoxContainer.new()
 		page.name = label
 		tabs.add_child(page)
@@ -2095,20 +2101,21 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	_expr_grid(pages[0], FaceExpression.PRESET_LABELS, _expr_buttons, _on_expr_preset)
 	_expr_mouth = _expr_slider(pages[0], "张嘴", _on_expr_mouth)
 	_expr_curve = _expr_slider(pages[0], "撇嘴 ↔ 笑", _on_curve, -1)
+	_build_speech_page(pages[1])
 	_expr_side = OptionButton.new()
 	for label in ["双手", "左手", "右手"]:
 		_expr_side.add_item(label)
 	_expr_side.custom_minimum_size.y = 40
 	_expr_side.item_selected.connect(func(_i): _sync_hand_controls())
-	pages[1].add_child(_expr_side)
-	_expr_grid(pages[1], FaceExpression.HAND_LABELS, _hand_buttons, _on_hand_pose)
-	_expr_grid(pages[2], FaceExpression.FOOT_LABELS, _foot_buttons, _on_foot_pose)
-	pages[2].visibility_changed.connect(func():
-		if not pages[2].is_visible_in_tree():
+	pages[2].add_child(_expr_side)
+	_expr_grid(pages[2], FaceExpression.HAND_LABELS, _hand_buttons, _on_hand_pose)
+	_expr_grid(pages[3], FaceExpression.FOOT_LABELS, _foot_buttons, _on_foot_pose)
+	pages[3].visibility_changed.connect(func():
+		if not pages[3].is_visible_in_tree():
 			_on_foot_pose("relax"))
-	_expr_curl = _expr_slider(pages[1], "握紧", _on_hand_detail)
+	_expr_curl = _expr_slider(pages[2], "握紧", _on_hand_detail)
 	_expr_curl.set_value_no_signal(0.13)
-	_expr_spread = _expr_slider(pages[1], "张指", _on_hand_detail)
+	_expr_spread = _expr_slider(pages[2], "张指", _on_hand_detail)
 	var reset := Button.new()
 	reset.text = "重置表情和手脚"
 	reset.custom_minimum_size.y = 40
@@ -2130,17 +2137,101 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 var _foot_buttons := {}
 
 
-func _expr_grid(page: VBoxContainer, labels: Dictionary, buttons: Dictionary, callback: Callable) -> void:
+func _build_speech_page(page: VBoxContainer) -> void:
+	var labels := {}
+	for id in FaceExpression.VISEMES:
+		labels[id] = id
+	labels[""] = "自然"
+	_expr_grid(page, labels, _viseme_buttons, _on_viseme, 4)
+	_speech_gain = _expr_slider(page, "口型强度", func(value):
+		var fe = _face_expr()
+		if fe:
+			fe.set_speech_gain(value))
+	_speech_gain.set_value_no_signal(1)
+	_upper_lip = _expr_slider(page, "上唇微调", func(value):
+		var fe = _face_expr()
+		if fe:
+			fe.set_upper_lip(value))
+	var sentence := Label.new()
+	sentence.text = FaceExpression.SENTENCE
+	sentence.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sentence.add_theme_font_size_override("font_size",14)
+	page.add_child(sentence)
+	_speech_status = Label.new()
+	_speech_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_speech_status.add_theme_font_size_override("font_size",15)
+	_speech_status.add_theme_color_override("font_color", Color(0.62,0.84,1))
+	page.add_child(_speech_status)
+	var row := HBoxContainer.new()
+	page.add_child(row)
+	_speech_play = Button.new()
+	_speech_play.text = "播放例句"
+	_speech_play.custom_minimum_size.y = 44
+	_speech_play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_speech_play,false)
+	_speech_play.pressed.connect(func():
+		var fe = _face_expr()
+		if fe:
+			if fe.speech_ms >= 0:
+				fe.clear_visemes()
+			else:
+				fe.play_sentence()
+			_refresh_speech())
+	row.add_child(_speech_play)
+	_speech_loop = CheckButton.new()
+	_speech_loop.text = "循环"
+	_speech_loop.toggled.connect(func(on):
+		var fe = _face_expr()
+		if fe:
+			fe.speech_loop = on)
+	row.add_child(_speech_loop)
+	page.visibility_changed.connect(func():
+		if page.is_visible_in_tree():
+			_refresh_speech()
+		elif is_inside_tree():
+			_on_viseme(""))
+
+
+func _on_viseme(id: String) -> void:
+	var fe = _face_expr()
+	if not fe:
+		return
+	if id == "":
+		_speech_gain.set_value_no_signal(1)
+		_upper_lip.set_value_no_signal(0)
+		fe.set_speech_gain(1)
+		fe.set_upper_lip(0)
+		fe.clear_visemes()
+	else:
+		fe.set_viseme(id)
+	_refresh_speech()
+
+
+func _refresh_speech() -> void:
+	var fe = _face_expr()
+	if not fe:
+		return
+	if _speech_status.text == fe.speech_label:
+		return
+	var playing: bool = fe.speech_ms >= 0
+	_speech_status.text = fe.speech_label
+	_speech_play.text = "停止" if playing else "播放例句"
+	_style_button(_speech_play,playing)
+	for id in _viseme_buttons:
+		_style_button(_viseme_buttons[id], not playing and fe.speech_label == _viseme_buttons[id].text)
+
+
+func _expr_grid(page: VBoxContainer, labels: Dictionary, buttons: Dictionary, callback: Callable, columns := 2) -> void:
 	buttons.clear()
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 4 if columns == 4 else 8)
 	grid.add_theme_constant_override("v_separation", 6)
 	page.add_child(grid)
 	for id in labels:
 		var button := Button.new()
 		button.text = labels[id]
-		button.custom_minimum_size = Vector2(100, 44)
+		button.custom_minimum_size = Vector2(46 if columns == 4 else 100, 44)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.add_theme_font_size_override("font_size", 14)
 		_style_button(button, false)
@@ -2209,6 +2300,8 @@ func _on_expr_preset(pid: String) -> void:
 		return
 	if pid == "neutral":
 		fe.call("clear_expression")
+		_speech_loop.button_pressed = false
+		_on_viseme("")
 		if _expr_mouth:
 			_expr_mouth.set_value_no_signal(0.0)
 		_expr_curve.set_value_no_signal(0)
@@ -3543,6 +3636,8 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _speech_status and _speech_status.is_visible_in_tree():
+		_refresh_speech()
 	_tick_debug_status(_delta)
 	_tick_lift_debug()
 	_layout_status_hint()

@@ -159,13 +159,18 @@ def speech(m, oral):
         high = (ul>=dl)&(ul>.12)
         jaw = ramp(y,1492,1457)*ramp(z,12,82)
         jaw = np.where(low, np.maximum(jaw,ramp(a,24,10)),jaw)
-        # Diffuse the hinge falloff over topology to avoid pulling the corners apart.
+        # Weld UV splits for the hinge solve only. Otherwise the two copies of
+        # an inner rim vertex get different neighbourhoods and open a crack.
+        _, weld = np.unique(m.p, axis=0, return_inverse=True)
+        weld = weld.ravel()
         edges = np.vstack([m.tri[:,[0,1]],m.tri[:,[1,2]],m.tri[:,[2,0]]])
-        src,dst = np.concatenate([edges,edges[:,::-1]]).T
+        edges_with_reverse = np.concatenate([edges,edges[:,::-1]])
+        src = weld[edges_with_reverse[:,0]]
+        degree = np.maximum(1,np.bincount(src))
         free = (a>11)&(y>1458)&(y<1493)&(z>42)&~high
         for _ in range(8):
-            mean = np.bincount(src,jaw[dst])/np.maximum(1,np.bincount(src))
-            jaw[free] = .45*jaw[free]+.55*mean[free]
+            mean = np.bincount(src,jaw[edges_with_reverse[:,1]])/degree
+            jaw[free] = .45*jaw[free]+.55*mean[weld[free]]
             jaw[high] = 0
         jaw[high | (y>=1493)] = 0
         m.bind(low & (a<15), C_Dlip=ramp(z,114,123), C_Dlipin=ramp(z,123,114))
@@ -181,39 +186,75 @@ def speech(m, oral):
         chin = (y<1472)&(z>70)&(a<36)&~low
         mix = ramp(y,1472,1454)*ramp(a,36,18)
         m.bind(chin, C_Chin=mix, C_Head_a=1-mix)
-    # Condyle axis across the head. Use the same angle on both dental arches' matching lips.
+        # The closed sculpt actually intersects inside the vermilion. Separate
+        # the two surfaces in depth bands following the curved dental arch.
+        # Use the original bone labels, never height, to tell the sheets apart.
+        depth = z + .020*a*a
+        margin = ramp(depth,113.8,118)*ramp(depth,131,125)*ramp(abs(y-1483),6,1)
+        sheet = np.sign(ul-dl)*ramp(a,19.95,17.8)
+        y += .66*sheet*margin
+        # Spread opening across the width of the fold and towards the gums.
+        band = ramp(a,34,20)*ramp(z,88,100)*ramp(abs(y-1483),17,3)
+        shared = ramp(y,1508,1458)
+        fold = ramp(a,19.5,5)
+        target = shared*(1-fold) + low*fold
+        target += (1-target)*.48*ramp(y,1491,1472)*ramp(z,118,106)
+        jaw += band*(target-jaw)
+
     def hinge(f):
         return arc(m.p,1500,18,.17*f*jaw)
     m.keys['jawOpen'] = hinge(1)
     if oral:
         assert not hinge(1)[upper].any()
-        print('lower teeth/tongue mean mm', hinge(1)[lower].mean(0), hinge(1)[tongue].mean(0))
-        lining = (i>=1452).astype(float)
-        lip = lining*ramp(z,82,111)
-        low,high = jaw,1-jaw
+        # Only the jaw moves rigid parts. Stitch the lining after generating
+        # all facial keys, including the duplicate positions at the gum line.
+        lip = up = down = np.zeros_like(x)
     else:
-        for label,mask in [('nose',m.influence('Nose')>.3), ('upper lip',high),
-                           ('mid cheek',(a>25)&(a<51)&(y>1495)&(y<1520)&(z>75))]:
-            print(label,mask.sum(),np.linalg.norm(hinge(1)[mask],axis=1).max())
-        print('chin mm',hinge(1)[np.argmin(np.linalg.norm(m.p-[0,1452,117],axis=1))])
-        lip = ramp(z,115.6-.014*a*a,123-.014*a*a)*ramp(a,33,15)*ramp(abs(y-1482),19,7)
-    central = lip*ramp(a,27,6)
-    seal = vec(0,(low*1.5-high*.9)*central,central*.4)
-    round_lips = vec(-.19*x*lip,(high*1.4-low*2)*lip,4*central)
-    purse = vec(-.24*x*lip,(1482-y)*.16*lip,6*central)
-    m.keys.update(mouthClose=seal, mouthFunnel=round_lips, mouthPucker=purse)
+        # Broad support through the inner fold, cheeks and philtrum. Side
+        # masks sum to one, so bilateral poses have no notch at x=0.
+        lip = ramp(depth,103,118)*ramp(a,38,20)*ramp(abs(y-1483),18,4)
+        lip *= 1 - .45*ramp(abs(y-1483),2,7)*ramp(depth,119,111)
+        up = lip*high*ramp(a,19.4,15)*ramp(y,1498,1487)
+        down = lip*low*ramp(a,19.4,15)
+    centre = ramp(a,23,6)
+    bow = .74 + .26*np.exp(-((a-5)/3.6)**2)
+    lift = up*bow
+    roll = lift*ramp(z+.020*a*a,113,126)
+    # Closure compresses the outer cushions, with limited travel at contact.
+    squeeze = (down-up)*(.10+.62*ramp(abs(y-1483),1,5))
+    seal = vec(0,squeeze,.35*lip*centre)
+    funnel = vec(-.14*x*lip,1.25*lift-1.55*down,3.3*lip*centre+.5*roll)
+    purse = vec(-.18*x*lip,.11*(1483-y)*lip+.36*lift,4.5*lip*centre+.6*roll)
+    m.keys.update(mouthClose=seal, mouthFunnel=funnel, mouthPucker=purse)
     for sign,side,_ in SIDES:
-        edge = ramp(sign*x,-2,15)*lip
-        half = ramp(sign*x,-4,6)*lip
-        for name,d in dict(Smile=vec(sign*3*edge,4*edge,-edge), Frown=vec(sign*edge,-3*edge),
-                           Press=vec(0,(low*1.3-high)*half,-.65*half), Stretch=vec(sign*4*edge),
-                           UpperUp=vec(0,3*high*half), LowerDown=vec(0,-3*low*half)).items():
+        half = ramp(sign*x,-9,9)
+        edge = ramp(sign*x,-1,20)*lip
+        smile = vec(sign*2.15*edge, 2.85*edge+.66*half*lift, -.64*edge+.18*half*roll)
+        for name,d in dict(Smile=smile, Frown=vec(sign*.85*edge,-2.4*edge),
+                           Press=vec(0,.8*squeeze*half,-.55*half*lip*ramp(z+.020*a*a,116,123)),
+                           Stretch=vec(sign*2.7*edge,.28*half*lift,-.3*edge),
+                           UpperUp=vec(0,2.85*lift*half,.74*roll*half),
+                           LowerDown=vec(0,-2.8*down*half)).items():
             m.keys['mouth'+name+side]=d
     stretch = m.keys['mouthStretchLeft']+m.keys['mouthStretchRight']
-    for name,f,d in [('aa',.91,.25*round_lips),('ee',.18,stretch),('ih',.32,.47*stretch),
-                     ('oh',.62,round_lips),('oo',.17,purse),('fv',.08,vec(0,2*low*lip,-1.4*low*lip)),
-                     ('mbp',0,1.2*seal)]:
+    for name,f,d in [('aa',.91,.25*funnel+vec(0,.45*lift,.15*roll)),
+                     ('ee',.18,stretch+vec(0,.55*lift,.2*roll)),
+                     ('ih',.32,.47*stretch+vec(0,.35*lift,.12*roll)),
+                     ('oh',.62,funnel),('oo',.17,purse),
+                     ('fv',.08,vec(0,1.05*down+.48*lift,.32*roll-.8*down)),
+                     ('mbp',0,seal+vec(0,0,-.35*roll))]:
         m.keys['viseme_'+name]=hinge(f)+d
+
+
+def stitch_lining(head, mouth):
+    # 40 vertices on the head boundary, 38 on the dental arches. The six
+    # cheek vertices between them retain the interpolated hinge.
+    for surface, count in [(head,40), (mouth,38)]:
+        other = surface.p if surface is head else mouth.p[:1452]
+        i,j = np.where(np.linalg.norm(mouth.p[1452:,None]-other,axis=2)<.001)
+        assert len(np.unique(i)) == count
+        for name,d in mouth.keys.items():
+            d[1452+i] = surface.keys[name][j]
 
 
 def eyes(m, eye):
@@ -285,7 +326,11 @@ def eyes(m, eye):
             assert clearance[upper|lower].min()>=0
         print('rim/brow dy',d[rim,1].min(),d[arch>.75,1].mean())
     m.keys['browInnerUp']=vec(0,3.7*ramp(a,34,12)*brow)
-    puff=ramp(abs(y-1497),30,9)*ramp(a,18,35)*ramp(a,61,45)*ramp(z,60,95)
+    # Cheek keys are head-only. Keep them off the oral lining attachments.
+    lining = ramp(a,31,24.5)*ramp(z,117,108)*ramp(abs(y-1484),15,8)
+    for side in ('Left','Right'):
+        m.keys['cheekSquint'+side] *= (1-lining[:,None])
+    puff=(1-lining)*ramp(abs(y-1497),30,9)*ramp(a,18,35)*ramp(a,61,45)*ramp(z,60,95)
     m.keys['cheekPuff']=vec(np.sign(x)*4*puff,0,3*puff)
     return spheres
 
@@ -422,18 +467,38 @@ def verify_filaments(path,hair,head,groups,spheres):
             assert dy.mean()>.3 and dy.max()>2
 
 
-def check_teeth(head, mouth):
+def check_mouth(head, mouth):
     from mathutils.bvhtree import BVHTree
     rigid = mouth.tri[mouth.tri.max(1)<1452]
-    for name,delta in mouth.keys.items():
-        counts = []
-        for t in ([0,.25,.5,.75,1] if name=='jawOpen' else [1]):
-            skin = BVHTree.FromPolygons(head.p+t*head.keys[name], head.tri, all_triangles=True)
-            teeth = BVHTree.FromPolygons(mouth.p+t*delta, rigid, all_triangles=True)
-            counts.append(len(skin.overlap(teeth)))
-        if any(counts) or name=='jawOpen':
-            print('dental/tongue intersections',name,counts)
-        assert not any(counts), name
+    x,y,z = head.p.T
+    region = (abs(x)<25)&(z>95)&(abs(y-1483)<13)
+    lips = head.tri[region[head.tri].all(1)]
+    _, weld = np.unique(head.p,axis=0,return_inverse=True)
+    corners = [set(row) for row in weld.ravel()[lips]]
+    poses = {k:{k:1} for k in mouth.keys}
+    smile = dict(mouthSmileLeft=1,mouthSmileRight=1)
+    poses.update(rest={}, smile=dict(smile,jawOpen=.045),
+                 open_smile=dict(smile,jawOpen=1),
+                 frown=dict(mouthFrownLeft=.46,mouthFrownRight=.46,
+                            mouthPressLeft=.32,mouthPressRight=.32),
+                 surprise=dict(jawOpen=.74,mouthFunnel=.32))
+    for name in mouth.keys:
+        if name.startswith('viseme_'):
+            poses['smile+'+name] = {**smile,name:1}
+    samples = 0
+    for name,weights in poses.items():
+        for t in (.25,.5,.75,1):
+            def pose(m):
+                return m.p + sum(t*w*m.keys[k] for k,w in weights.items())
+            p = pose(head)
+            skin = BVHTree.FromPolygons(p,head.tri,all_triangles=True)
+            teeth = BVHTree.FromPolygons(pose(mouth),rigid,all_triangles=True)
+            assert not skin.overlap(teeth), ('teeth/tongue',name,t)
+            tree = BVHTree.FromPolygons(p,lips,all_triangles=True)
+            hits = [(i,j) for i,j in tree.overlap(tree) if corners[i].isdisjoint(corners[j])]
+            assert not hits, ('lip self-intersection',name,t,hits[:3])
+            samples += 1
+    print('lip/dental intersections 0, samples',samples)
 
 
 def main():
@@ -452,9 +517,13 @@ def main():
     groups = strand_anchors(hair,head)
     spheres = eyes(head,eye)
     filaments(hair,head,original,groups,spheres)
+    before_lips = head.p.copy()
     speech(head,False)
+    changed = (head.p != before_lips).any(1)
+    lip_ring = np.unique(head.tri[changed[head.tri].any(1)])
     speech(mouth,True)
-    check_teeth(head,mouth)
+    stitch_lining(head,mouth)
+    check_mouth(head,mouth)
     feet(skin)
     # Whole-island translations preserve normals. Write sparse POSITION
     # directly to avoid Blender splitting the original hair vertices.
@@ -480,6 +549,11 @@ def main():
         ids=exported.array(prim['attributes']['_VID']).ravel().astype(int)
         order=np.argsort(ids)
         assert np.array_equal(ids[order],np.arange(len(m.p)))
+        if m is head:
+            # Reuse the new basis normals only on faces touched by the lip correction.
+            normals = src.array(m.prim['attributes']['NORMAL'])
+            normals[lip_ring] = exported.array(prim['attributes']['NORMAL'])[order[lip_ring]]
+            del normals  # Release the buffer view before appending sparse morphs.
         assert mesh['extras']['targetNames']==list(m.keys)
         m.mesh['extras']=mesh['extras']
         m.mesh['weights']=[0.0]*len(m.keys)
