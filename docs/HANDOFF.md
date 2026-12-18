@@ -745,3 +745,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - BellyJiggle 原有 240 Hz 子步和椭球幅值限制。世界系弹簧转入腹部局部系时，急转会让位移在相邻帧跨越椭球两侧。旧版 40 ms 合成急转实测单帧约 27 mm。阻尼比从 0.32 提到 0.65，局部输出指数平滑，每秒最多移动 0.12 m，随收腹重新约束到当前椭球。OrganRig 单独传入晃动的真实帧间隔（内部最多 100 ms），其他模拟保留 50 ms 上限。手动插值的 Body 使用当前骨架变换。沿用原皮肤半宽、腹部 uniform 和网格。
 - 第一人称松开冲刺时身体后移量从 18 cm 回落到 2 cm，眼点和跑姿分别过渡。原水平前距与头骨球距不能保证低头时颈部在画面外。PlayerController._clear_fp_neck_frustum 用颈骨至头骨线段和 75 mm 半径近似颈部，在物理、输入和渲染更新后按实际视锥求水平前推量，不写回平滑眼点。保持原头发图层、皮肤裁剪球和 near。
 - v0551_check 覆盖 15–120 FPS 急起、急转、急停、CPU 皮肤位移、材质同步和第一人称视锥。无头几何检查不能验证 GPU 像素覆盖。Android Mobile 待真机确认，重点检查最大膨腹时 25–30 FPS 连续转向、第一人称低头跑停和转头，以及切换观察、手术和内窥镜。
+
+### 11.43 内窥镜跟随与观察模式膨腹惯性（t250u，0.4.109，vc152）
+
+- PlayerController 在物理步移动并应用骨骼姿态，渲染帧以优先级 -10 手动插值 Body。OrganRig 在 0 更新腹部，EndoscopeMode 在 5 更新探头，最后统一提交脏器参数。顺序本身正确。旧 GutRoute 仍无条件读取物理插值缓存，且 GutRoute / EndoscopePath 只按帧号缓存世界点，同帧早读会保留旧姿态。
+- OrganRig 与 GutRoute 共用 interp_xf，关闭物理插值时直接取 global_transform。腹部形变完成后使路线缓存失效，内镜更新前重新采样路径。入口、管线、探头、SubViewport 相机共用此姿态，保留相机后退与关口净空、原有管线 custom_aabb 和静态网格。未改着色器。
+- PlayerController 已将环绕角速度同时传给乳摇和腹部。原腹部平衡点偏移经过增益及平滑后较弱。BellyJiggle 随膨腹程度增强环绕输入并扩大横向和竖向平衡点范围，保持 240 Hz 子步、0.65 阻尼、椭球限幅和 0.12 m/s 输出限速。
+- 串行无头 v0552_check、v0551_check、v0549_endoscope_ui_hud_check、v0500_endoscope_follow_camera_check、v0478_endoscope_clearance_check、v028_check 均 fails=0。v028 改用项目与导出版本一致性及版本码下限，解除旧 0.2.10 / vc12 断言。v0552 在满膨腹、持镜冲刺转向时提前读取缓存，帧末核对 16050 个体内管线采样、入口、探头、镜头及 CPU 腹壁前缘估算，最大同步误差低于 0.1 mm。环绕横向峰值约 10 mm。
+- PM 在沙箱外补跑 OpenGL fix_check。无头几何验证不覆盖 GPU 像素、深度闪烁或显示器刷新效果，Android Mobile 跑动急转与观察环绕待真机确认。

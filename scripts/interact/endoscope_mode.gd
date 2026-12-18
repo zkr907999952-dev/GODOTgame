@@ -1254,6 +1254,8 @@ func _process(delta: float) -> void:
 	if not _session_ok():
 		_shutdown()
 		return
+	# 同帧输入 / HUD 可能先于 Player(-10) 和 OrganRig(0) 采样；入口、管线、探头和相机统一重取。
+	path.invalidate_pose()
 	_update(delta)
 	_update_feed()
 
@@ -2115,7 +2117,7 @@ func _ensure_rig() -> void:
 	_rig = Node3D.new()
 	_rig.name = "EndoscopeRig"
 	_rig.top_level = true
-	_rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u：每帧 _process 里按插值后的路线摆放，不再被二次插值（滞后 / 抖）
+	_rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u：每帧 _process 里按本帧蒙皮路线摆放，不再被二次插值（滞后 / 抖）
 	add_child(_rig)
 	# 插入管
 	_tube = MeshInstance3D.new()

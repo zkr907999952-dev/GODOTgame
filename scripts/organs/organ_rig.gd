@@ -7871,16 +7871,7 @@ func fist_deform_debug() -> Dictionary:
 
 
 func _skel_world_xf() -> Transform3D:
-	# 真机上 get_global_transform_interpolated() 偶发停在旧位置或接近单位矩阵，
-	# 透视窗口就会钉在世界某个固定点、不跟人物走。离当前变换过远时改用即时变换。
-	var live := _skel.global_transform
-	# Player 已在渲染帧摆好 Body，关闭引擎插值时直接使用蒙皮所在变换。
-	if not _skel.is_physics_interpolated_and_enabled():
-		return live
-	var itp := _skel.get_global_transform_interpolated()
-	if itp.origin.distance_squared_to(live.origin) > 0.25:
-		return live
-	return itp
+	return GutRouteScript.interp_xf(_skel)
 
 
 func _spine_world_from_ragdoll() -> Variant:
@@ -8927,6 +8918,9 @@ func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	_push_belly_uniforms()
 	_step_uterus_inflate()
 	_step_gut_spread(dt)
+	# 输入和消化道物理可能在本帧姿态定稿前查询过世界路线。
+	if _gut_route != null:
+		_gut_route.invalidate_pose()
 	_sync_belly_fx()
 
 

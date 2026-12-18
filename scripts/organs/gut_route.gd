@@ -4,7 +4,7 @@ extends RefCounted
 ## 顺序（0.4.56 起从口腔开始）：口腔 → 咽 → 食管（颈 / 胸 / 腹段）→ 贲门 → 胃底 → 胃体 → 胃窦 → 幽门 → 十二指肠（球部 / 降部 / 水平部 / 升部）→ 空肠 → 回肠 → 回盲部 → 升结肠 → 横结肠 → 降结肠 → 乙状结肠 → 直肠 → 肛管。
 ## 每个节点带 along / 骨骼权重 / 所属肠段 mesh，与肠壁顶点同一套参数：
 ##  - 显示：细管 ArrayMesh 一次建好，用 gut_route.gdshader 走肠壁同一条顶点位移链 → 每帧跟着变形（不重建网格）。
-##  - CPU：sample(s) 按弧长取 位置 / 切线 / 段名（蒙皮跟随，posed() 每帧最多算一次）。
+##  - CPU：sample(s) 按弧长取 位置 / 切线 / 段名（蒙皮跟随，同一姿态复用蒙皮结果）。
 class_name GutRoute
 
 const ROUTE_PATH := "res://assets/organs/gut_route.json"
@@ -176,7 +176,11 @@ func hanging_count() -> int:
 	return hanging.size()
 
 
-## 当前帧世界坐标（蒙皮），每帧最多算一次。
+func invalidate_pose() -> void:
+	_posed_frame = -1
+
+
+## 当前姿态的世界坐标（蒙皮）。
 func posed_points() -> PackedVector3Array:
 	var f := Engine.get_process_frames()
 	if f == _posed_frame and _posed.size() == P.size():
@@ -229,13 +233,11 @@ func _skin_points() -> PackedVector3Array:
 	return out
 
 
-## t117u 内窥镜：只对给定节点下标做蒙皮（世界坐标），算法同 _skin_points()。内窥镜路径只需要大肠的一个子集，
-## 不必每帧蒙皮整条 1000+ 节点的路线。
-
-## t158u：和 organ_rig._skel_world_xf() 同一套——脏器按物理插值后的骨架变换渲染，路线蒙皮也要用它（否则角色移动时内窥镜比肠子超前约 1 个物理步）；
-## 真机上插值值偶发停在旧位置，离即时变换过远（> 0.5 m）时回退即时值。
+## 与 OrganRig 共用渲染姿态。Player 在 _process 手动插值 Body 后，不能再取物理插值缓存。
 static func interp_xf(n: Node3D) -> Transform3D:
 	var live := n.global_transform
+	if not n.is_physics_interpolated_and_enabled():
+		return live
 	var itp := n.get_global_transform_interpolated()
 	return live if itp.origin.distance_squared_to(live.origin) > 0.25 else itp
 

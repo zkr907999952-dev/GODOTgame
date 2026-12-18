@@ -142,7 +142,11 @@ func has_exit() -> bool:
 	return exit_s > 0.0
 
 
-## 当前帧世界坐标（每帧最多算一次）。
+## 丢弃同帧姿态更新前的世界点。
+func invalidate_pose() -> void:
+	_posed_frame = -1
+
+
 func posed() -> PackedVector3Array:
 	var f := Engine.get_process_frames()
 	if f == _posed_frame and _posed.size() == S.size():

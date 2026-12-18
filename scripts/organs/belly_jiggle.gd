@@ -81,16 +81,17 @@ func impulse(v_ab: Vector3) -> void:
 		_pending_ab += v_ab   # 在下一次 step 里转世界系加入
 
 
-func _update_view_offset(dt: float) -> void:
+func _update_view_offset(dt: float, k: float) -> void:
 	var follow := 1.0 - exp(-7.0 * dt)
 	_yaw_f += (_yaw_vel - _yaw_f) * follow
 	_pitch_f += (_pitch_vel - _pitch_f) * follow
-	var j := view_spin_gain
+	# 大肚子加大环绕的切向驱动，补偿输出增益和低通；静止、移动惯性及最终限幅不变。
+	var j := view_spin_gain * (1.0 + smoothstep(0.3, 1.0, k))
 	var tx := -(_yaw_f * 0.007 + _yaw_vel * 0.0015) * j
 	var ty := -(_pitch_f * 0.004 + _pitch_vel * 0.001) * j - absf(tx) * 0.2
 	var tz := absf(_yaw_f) * 0.002 * j
 	# 软限幅（tanh），不会硬顶
-	_view_off_ab = Vector3(0.016 * tanh(tx / 0.016), 0.012 * tanh(ty / 0.012), 0.008 * tanh(tz / 0.008))
+	_view_off_ab = Vector3(0.024 * tanh(tx / 0.024), 0.020 * tanh(ty / 0.020), 0.008 * tanh(tz / 0.008))
 
 
 func debug_view_offset() -> Vector3:
@@ -142,7 +143,7 @@ func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -
 	# 传送 / 换场景 / 异常数值 → 复位，不产生冲击
 	if _a_prev.distance_to(anchor) > TELEPORT or not is_finite(p.x + p.y + p.z + v.x + v.y + v.z):
 		_reset_to(anchor)
-	_update_view_offset(dt)
+	_update_view_offset(dt, k)
 	_acc += dt
 	var steps := int(floor(_acc / SUBSTEP))
 	if steps > MAX_SUBSTEPS:
