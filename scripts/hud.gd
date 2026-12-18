@@ -85,6 +85,10 @@ var _panel_interact: PanelContainer
 ## 0.4.111 表情测试（互动面板）
 var _expr_status: Label
 var _expr_mouth: HSlider
+var _expr_curve: HSlider
+var _expr_curl: HSlider
+var _expr_spread: HSlider
+var _expr_side: OptionButton
 var _expr_buttons: Dictionary = {}  # id -> Button
 var _hand_buttons: Dictionary = {}  # id -> Button
 var _panel_camera: PanelContainer
@@ -2077,14 +2081,6 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	box.add_child(title)
-	var hint := Label.new()
-	hint.text = "预设驱动面部骨骼（无形态键）。张嘴滑条与表情叠加；手部姿态在专用动作（如肚脐）占用时自动让路。"
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(210, 0)
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.7, 0.74, 0.8))
-	box.add_child(hint)
-
 	_expr_buttons.clear()
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -2098,7 +2094,7 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	for item in presets:
 		var b := Button.new()
 		b.text = str(item[1])
-		b.custom_minimum_size = Vector2(100, 30)
+		b.custom_minimum_size = Vector2(100, 40)
 		b.add_theme_font_size_override("font_size", 13)
 		_style_button(b, false)
 		var pid: String = str(item[0])
@@ -2106,27 +2102,14 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 		grid.add_child(b)
 		_expr_buttons[pid] = b
 
-	var mouth_row := HBoxContainer.new()
-	mouth_row.add_theme_constant_override("separation", 8)
-	box.add_child(mouth_row)
-	var ml := Label.new()
-	ml.text = "张嘴"
-	ml.custom_minimum_size = Vector2(36, 0)
-	ml.add_theme_font_size_override("font_size", 12)
-	mouth_row.add_child(ml)
-	_expr_mouth = HSlider.new()
-	_expr_mouth.min_value = 0.0
-	_expr_mouth.max_value = 1.0
-	_expr_mouth.step = 0.01
-	_expr_mouth.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_expr_mouth.value_changed.connect(_on_expr_mouth)
-	mouth_row.add_child(_expr_mouth)
-
-	var hand_l := Label.new()
-	hand_l.text = "手部"
-	hand_l.add_theme_font_size_override("font_size", 12)
-	hand_l.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
-	box.add_child(hand_l)
+	_expr_mouth = _expr_slider(box, "张嘴", _on_expr_mouth)
+	_expr_curve = _expr_slider(box, "撇嘴 ↔ 笑", _on_curve, -1)
+	_expr_side = OptionButton.new()
+	for label in ["双手", "左手", "右手"]:
+		_expr_side.add_item(label)
+	_expr_side.custom_minimum_size.y = 40
+	_expr_side.item_selected.connect(func(_i): _sync_hand_controls())
+	box.add_child(_expr_side)
 	_hand_buttons.clear()
 	var hgrid := GridContainer.new()
 	hgrid.columns = 2
@@ -2136,7 +2119,7 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	for item in [["relax", "自然"], ["half", "半握"], ["fist", "握拳"], ["open", "张开"]]:
 		var hb := Button.new()
 		hb.text = str(item[1])
-		hb.custom_minimum_size = Vector2(100, 28)
+		hb.custom_minimum_size = Vector2(100, 40)
 		hb.add_theme_font_size_override("font_size", 13)
 		_style_button(hb, false)
 		var hid: String = str(item[0])
@@ -2144,6 +2127,17 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 		hgrid.add_child(hb)
 		_hand_buttons[hid] = hb
 
+	_expr_curl = _expr_slider(box, "握紧", _on_hand_detail)
+	_expr_curl.set_value_no_signal(0.13)
+	_expr_spread = _expr_slider(box, "张指", _on_hand_detail)
+	var reset := Button.new()
+	reset.text = "重置表情和双手"
+	reset.custom_minimum_size.y = 40
+	reset.pressed.connect(func():
+		_expr_side.select(0)
+		_on_expr_preset("neutral")
+		_on_hand_pose("relax"))
+	box.add_child(reset)
 	_expr_status = Label.new()
 	_expr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_expr_status.custom_minimum_size = Vector2(210, 0)
@@ -2151,6 +2145,51 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	_expr_status.add_theme_color_override("font_color", Color(0.8, 0.86, 0.92))
 	_expr_status.text = "当前：平静"
 	box.add_child(_expr_status)
+
+
+func _expr_slider(box: VBoxContainer, title: String, callback: Callable, minimum := 0.0) -> HSlider:
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 74
+	label.add_theme_font_size_override("font_size", 13)
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = 1
+	slider.step = 0.01
+	slider.custom_minimum_size.y = 40
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(callback)
+	row.add_child(slider)
+	return slider
+
+
+func _on_curve(value: float) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_lip_curve(value)
+
+
+func _selected_hand() -> String:
+	return ["both", "L", "R"][_expr_side.selected]
+
+
+func _sync_hand_controls() -> void:
+	var fe = _face_expr()
+	if fe:
+		var values: Vector2 = fe.hand_values(_selected_hand())
+		_expr_curl.set_value_no_signal(values.x)
+		_expr_spread.set_value_no_signal(values.y)
+		_refresh_expr_status()
+
+
+func _on_hand_detail(_value: float) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_hand_controls(_expr_curl.value, _expr_spread.value, _selected_hand())
+		_refresh_expr_status()
 
 
 func _on_expr_preset(pid: String) -> void:
@@ -2163,7 +2202,7 @@ func _on_expr_preset(pid: String) -> void:
 		fe.call("clear_expression")
 		if _expr_mouth:
 			_expr_mouth.set_value_no_signal(0.0)
-		fe.call("set_mouth_open", 0.0)
+		_expr_curve.set_value_no_signal(0)
 	else:
 		fe.call("set_expression", pid, 1.0)
 	_refresh_expr_status()
@@ -2180,8 +2219,8 @@ func _on_hand_pose(hid: String) -> void:
 	var fe = _face_expr()
 	if fe == null:
 		return
-	fe.call("set_hand_pose", hid, 1.0)
-	_refresh_expr_status()
+	fe.set_hand_pose(hid, 1.0, _selected_hand())
+	_sync_hand_controls()
 
 
 func _refresh_expr_status() -> void:
@@ -2193,12 +2232,12 @@ func _refresh_expr_status() -> void:
 		return
 	var st: Dictionary = fe.call("debug_state") if fe.has_method("debug_state") else {}
 	var label := str(fe.call("preset_label", str(st.get("preset", "neutral")))) if fe.has_method("preset_label") else str(st.get("preset", ""))
-	var hand := str(fe.call("hand_label", str(st.get("hand", "relax")))) if fe.has_method("hand_label") else str(st.get("hand", ""))
-	_expr_status.text = "当前：%s · 张嘴 %.0f%% · 手部 %s" % [label, float(st.get("mouth", 0.0)) * 100.0, hand]
+	var hand: String = fe.pose_for_side(_selected_hand())
+	_expr_status.text = "%s · 张嘴 %.0f%% · %s" % [label, _expr_mouth.value * 100, fe.hand_label(hand)]
 	for k in _expr_buttons.keys():
 		_style_button(_expr_buttons[k], str(k) == str(st.get("preset", "neutral")))
 	for k in _hand_buttons.keys():
-		_style_button(_hand_buttons[k], str(k) == str(st.get("hand", "relax")))
+		_style_button(_hand_buttons[k], str(k) == hand)
 
 
 ## 0.4.48 肠段状态：小肠 / 大肠各一个方块矩阵（按小肠入口 → 肛管顺序），方块带名称，颜色 = 生命值（绿 100 → 黄 → 橙 → 红 0）。

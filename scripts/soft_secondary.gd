@@ -54,6 +54,8 @@ var pitch_f: float = 0.0
 var _yaw_vel: float = 0.0
 var _pitch_vel: float = 0.0
 
+var lid_base := {} # 当前帧眨眼后的局部位置，供表情层无累积叠加
+var idle_eye_yaw := 0.0
 var lid_names: PackedStringArray = []
 var lid_w: Dictionary = {}
 var lid_kind: Dictionary = {}
@@ -330,6 +332,9 @@ func update(delta: float, sprint: bool = false) -> void:
 	_update_breath(d)
 	_apply_breath()
 	_update_gaze(d)
+	if not corpse_mode and not body_look_on and not gaze_want and gaze_eye_blend <= 0.01:
+		_nudge_look_bone(eye_l, 0.0, idle_eye_yaw)
+		_nudge_look_bone(eye_r, 0.0, idle_eye_yaw)
 	# FP body-look takes priority over display gaze.
 	if body_look_on:
 		_apply_body_look()
@@ -691,6 +696,7 @@ func _apply_blink() -> void:
 			var i: int = bone_i[nm]
 			skeleton.set_bone_pose_rotation(i, rest_local_q[nm])
 			skeleton.set_bone_pose_position(i, rest_origin[nm])
+			lid_base[i] = rest_origin[nm]
 		return
 	for nm2 in lid_names:
 		var i2: int = bone_i[nm2]
@@ -713,6 +719,7 @@ func _apply_blink() -> void:
 		if parent != "" and rest_world_q.has(parent):
 			local_pos = rest_origin[nm2] + (rest_world_q[parent] as Quaternion).inverse() * soft_off
 		skeleton.set_bone_pose_position(i2, local_pos)
+		lid_base[i2] = local_pos
 
 
 func _soft_pose(name: String) -> Array:

@@ -499,7 +499,7 @@ func _shutdown() -> void:
 	view_control = false
 	var o := _organs if is_instance_valid(_organs) else null
 	mouth_open = 0.0
-	_apply_mouth(0.0)
+	_update_mouth(0.0)
 	_reset_fx()
 	if o:
 		if o.has_method("clear_anus_insert"):

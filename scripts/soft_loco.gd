@@ -509,7 +509,8 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		secondary.update(delta, sprint)
 	# FaceExpression after SoftSecondary; navel pose owns the right hand while active.
 	if face_expression != null and face_expression.has_method("update"):
-		face_expression.set("hand_locked", navel_t >= 0.0)
+		face_expression.set("hand_locked", false)
+		face_expression.set("right_locked", navel_t >= 0.0)
 		face_expression.update(delta)
 
 
