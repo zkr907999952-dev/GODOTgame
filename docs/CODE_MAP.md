@@ -4,14 +4,14 @@
 
 格式：`文件 (行数, 函数数) — 职责`；下一行是关键函数 `名称:行号`（按全库引用次数挑选，最多 8 个）。
 
-- **scripts/organs/organ_rig.gd** (11375 行, 503 函数) — 体内脏器 + 腹壁透视 + 软组织互动（移植自网页 rouchangmoniqi3 figure.tsx）。
-  - setup:283, prolapse:4170, vagina_canal:4417, viscera_meshes:5276, set_xray_enabled:6579, abdomen_frame:7435, step:7525, belly_snap:8931
+- **scripts/organs/organ_rig.gd** (11378 行, 503 函数) — 体内脏器 + 腹壁透视 + 软组织互动（移植自网页 rouchangmoniqi3 figure.tsx）。
+  - setup:283, prolapse:4170, vagina_canal:4417, viscera_meshes:5276, set_xray_enabled:6579, abdomen_frame:7435, step:7525, belly_snap:8934
 - **scripts/surgery/surgery_system.gd** (10265 行, 532 函数) — 手术模式：检查床上进入 / 退出，直线/环状预览切口、层状腹壁、可剥离皮瓣。
   - setup:192, is_active:218, toggle:1073, enter_surgery:1083, restore_body:1150, set_tool:1268, debug_forceps_end:6526, cervix_world:7175
 - **scripts/hud.gd** (6090 行, 277 函数) — 中文 HUD：设置 / 互动 / 摄像机 面板（对齐网页 overlay 结构，精简版）。
   - setup:248, sync:2930, close_panels:2935, reticle_mode:3319, set_touch_ui:3629, debug_force_mobile:3656, is_map_open:3920, is_wheel_open:3954
-- **scripts/player_controller.gd** (3487 行, 214 函数) — player_controller
-  - get_weapons:323, get_surgery:337, get_vagina_mode:341, get_organs:379, is_dead:395, restore_body:603, get_camera:752, set_play_mode:1791
+- **scripts/player_controller.gd** (3517 行, 215 函数) — player_controller
+  - get_weapons:323, get_surgery:337, get_vagina_mode:341, get_organs:379, is_dead:395, restore_body:603, get_camera:752, set_play_mode:1792
 - **scripts/interact/endoscope_mode.gd** (2901 行, 152 函数) — t117u 内窥镜模式（第一版：功能优先，模型是占位几何）。挂在受控角色上（player_controller 创建，get_endoscope
   - is_active:290, organs:308, enter:407, exit:468, wheel:608, set_tool:647, hold:1054, tip_world:1150
 - **scripts/ui/endoscope_ui.gd** (1070 行, 37 函数) — t117u 内窥镜 HUD：「内窥镜」入口按钮（紧挨「阴道互动」右侧）、插入位置选择框、探头画面小窗（右上，叠加位置文字）、

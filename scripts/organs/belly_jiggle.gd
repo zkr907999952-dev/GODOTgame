@@ -19,7 +19,8 @@ const MAX_SUBSTEPS := 24
 ## 腹壁质点在肚脐前方的距离（m）。
 const LEVER := 0.16
 const FREQ := 2.2
-const DAMPING := 0.32
+const DAMPING := 0.65
+const OUTPUT_SPEED := 0.12  # m/s，腹部局部坐标
 ## 位移输出增益 / 椭球限幅（ab：x 侧、y 上下、z 前后，m，乘 k）。
 const GAIN := 0.55
 const LIM := Vector3(0.013, 0.016, 0.014)
@@ -107,11 +108,11 @@ func _reset_to(a: Vector3) -> void:
 ## frame：腹部坐标系世界变换（原点肚脐）；k：当前膨胀度 0..1；返回 ab 位移（m）。
 func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -> Vector3:
 	var o := frame.origin
-	if k <= 1e-4 or delta <= 0.0 or not is_finite(o.x + o.y + o.z):
-		if k <= 1e-4:
-			reset()
-		disp_ab = Vector3.ZERO
+	if not is_finite(k) or k <= 1e-4:
+		reset()
 		return Vector3.ZERO
+	if not is_finite(delta) or delta <= 0.0 or not frame.is_finite() or absf(frame.basis.determinant()) < 1e-8:
+		return disp_ab
 	var b := frame.basis.orthonormalized()
 	var anchor := o + b.z * LEVER
 	if not _inited:
@@ -179,5 +180,9 @@ func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -
 		d_ab *= (0.75 + 0.25 * tanh((nl - 0.75) / 0.25)) / nl
 	if d_ab.length() < 2e-5 and (v - _asv).length() < 1e-4:
 		d_ab = Vector3.ZERO
-	disp_ab = d_ab
-	return d_ab
+	# 世界系质点在急转时会瞬间投影到身体另一侧。先在 ab 系平滑，再限制每秒行程。
+	# 上帧输出也投到当前椭球内，收腹时两端的凸组合仍满足幅值约束。
+	var start := disp_ab / maxf(1.0, (disp_ab / lim).length())
+	var target := start.lerp(d_ab, 1.0 - exp(-24.0 * dt))
+	disp_ab = start.move_toward(target, OUTPUT_SPEED * dt)
+	return disp_ab

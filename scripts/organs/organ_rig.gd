@@ -7541,7 +7541,7 @@ func step(delta: float) -> void:
 		_update_props()
 		_update_skin_bullet_marks()
 		_update_frame()
-		_step_belly(dt)
+		_step_belly(dt, delta)
 		_sync_belly_leak_fx()
 		_tick_gut_route()
 		_sync_gut_balloons()
@@ -7565,7 +7565,7 @@ func step(delta: float) -> void:
 	_push_gut_spasm(dt)
 	_step_belly_leak(dt)
 	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
-	_step_belly(dt)
+	_step_belly(dt, delta)
 	_sync_belly_leak_fx()
 	_step_belly_hernia(dt)
 	_sync_gut_balloons()
@@ -7874,6 +7874,9 @@ func _skel_world_xf() -> Transform3D:
 	# 真机上 get_global_transform_interpolated() 偶发停在旧位置或接近单位矩阵，
 	# 透视窗口就会钉在世界某个固定点、不跟人物走。离当前变换过远时改用即时变换。
 	var live := _skel.global_transform
+	# Player 已在渲染帧摆好 Body，关闭引擎插值时直接使用蒙皮所在变换。
+	if not _skel.is_physics_interpolated_and_enabled():
+		return live
 	var itp := _skel.get_global_transform_interpolated()
 	if itp.origin.distance_squared_to(live.origin) > 0.25:
 		return live
@@ -8903,7 +8906,7 @@ func belly_contents_text() -> String:
 	return t
 
 
-func _step_belly(dt: float) -> void:
+func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	var c := belly_contents()
 	belly_sources["gut"] = float(c["gas"]) + float(c["fluid"]) + float(c["balloon"])
 	belly_target = maxf(clampf(belly_test_ratio, 0.0, 1.0), belly_physical_ratio())
@@ -8919,7 +8922,7 @@ func _step_belly(dt: float) -> void:
 		belly_ratio += (belly_target - belly_ratio) * (1.0 - exp(-BELLY_EASE * dt))
 		if absf(belly_target - belly_ratio) < 1e-4:
 			belly_ratio = belly_target
-	_step_belly_jiggle(dt)
+	_step_belly_jiggle(motion_dt if motion_dt > 0.0 else dt)
 	_ub_env_age = _ub_env_age + dt if dt > 0.0 else 1e9
 	_push_belly_uniforms()
 	_step_uterus_inflate()
