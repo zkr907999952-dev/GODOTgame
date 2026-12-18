@@ -38,7 +38,10 @@ func _run() -> void:
 		_ok(src.contains('#include "res://shaders/skin_common.gdshaderinc"')
 			and src.contains("xray_hole(v_ab)") and not src.contains("void vertex("),
 			"skin passes share displacement and aperture")
-	_ok(skin_c.contains("off += bo;") and skin_c.contains("VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;")
+	var vertex := skin_c.get_slice("void vertex() {", 1).get_slice("\n}", 0)
+	_ok(not vertex.is_empty() and not vertex.contains("texture(") and not vertex.contains("torso_profile(")
+		and vertex.contains("skin_half_width(l.y)"), "no profile lookup or texture in skin vertex")
+	_ok(vertex.contains("off += bo;") and vertex.contains("VERTEX += inv_basis * off_w;")
 		and not skin_c.contains("IN_SHADOW_PASS"), "unconditional belly displacement across passes")
 	_ok(skin_src.contains("!FRONT_FACING && xray > 0.001")
 		and skin_src.contains("belly_b.w * smoothstep(") and skin_src.contains("belly_b.x)")
@@ -162,6 +165,7 @@ func _run() -> void:
 		print("mxray: SKIP dark scene pixel checks (headless)")
 	else:
 		for enabled in [true, false]:
+			smat.next_pass = fade if enabled else null
 			for mat: ShaderMaterial in [smat, fade]:
 				mat.set_shader_parameter("xray", 0.85 if enabled else 0.0)
 			await RenderingServer.frame_post_draw

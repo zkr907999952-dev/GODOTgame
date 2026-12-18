@@ -32,7 +32,7 @@ const ORGAN_LIGHT_LAYER := 1 << 19
 const STRIKE_LIFE := 3.6
 const InsertTools := preload("res://scripts/organs/insert_tools.gd")
 const PropMeshes := preload("res://scripts/organs/prop_meshes.gd")
-const SKIN_CULL_MARGIN := 0.3   # t223u：躯干皮肤剔除余量（膨腹前推）
+const SKIN_CULL_MARGIN := VulvaSystem.SKIN_CULL_MARGIN
 const SKIN_DECAL_LAYER := 1 << 14  # 伤口贴花只投到躯干皮肤（Decal.cull_mask）
 const CHAR_LIGHT_LAYER := 1 << 17  # 只照角色的补光层（= lighting_rig.CHAR_LIGHT_LAYER，CameraFill）
 ## 网页 findCrotch / findAnus 在本模型上的结果（骨架静止空间）
@@ -85,6 +85,9 @@ var _skel: Skeleton3D
 var _spine_i: int = -1
 var _navel_rest: Vector3 = Vector3(0.0, 1.06, 0.114)
 var _prof_tex: ImageTexture
+var _skin_widths: Dictionary = {}
+var _skin_fades: Dictionary[ShaderMaterial, ShaderMaterial] = {}
+var _sphere_dirty := false
 var _skin_mats: Array[ShaderMaterial] = []
 var last_step_usec: int = 0
 var _organ_mats: Array[ShaderMaterial] = []
@@ -3771,6 +3774,8 @@ func _ensure_flush_node() -> void:
 
 
 func flush_uniforms() -> void:
+	if _sphere_dirty:
+		_sync_xray_windows()
 	if _dilate_dirty or _link_dirty:
 		_link_dirty = false
 		_update_vagina_cervix_link_now()
@@ -6599,7 +6604,7 @@ func effective_xray() -> float:
 
 
 ## 手术断面 / 涂鸦等后加的 ShaderMaterial，跟上腹部柔体位移的同一套 uniform。
-func register_deform_material(mat: ShaderMaterial, as_skin: bool = false) -> void:
+func register_deform_material(mat: ShaderMaterial, as_skin: bool = false, source: ShaderMaterial = null) -> void:
 	if mat == null:
 		return
 	if mat in _all_mats:
@@ -6609,7 +6614,33 @@ func register_deform_material(mat: ShaderMaterial, as_skin: bool = false) -> voi
 	_all_mats.append(mat)
 	if as_skin:
 		_skin_mats.append(mat)
+		# 手术腹网可在透视关闭时复制，此时 source.next_pass 为空。
+		if source and _skin_fades.has(source):
+			_skin_fades[mat] = _skin_fades[source]
 	_push_uniforms()
+
+
+func unregister_surgical_skin(mat: ShaderMaterial) -> void:
+	_skin_fades.erase(mat)
+	_skin_mats.erase(mat)
+	_all_mats.erase(mat)
+
+
+func _sync_xray_windows() -> void:
+	_sphere_dirty = false
+	var xr := effective_xray()
+	var radius := xray_sphere_radius_ab()
+	# fade 是同一网格的第二遍绘制。解绑后连透明队列和深度测试都不会进入。
+	var show_fade := xr > 0.001 or radius > 0.001
+	for base in _skin_fades:
+		var target: ShaderMaterial = _skin_fades[base] if show_fade else null
+		if base.next_pass != target:
+			base.next_pass = target
+	for m in _all_mats:
+		m.set_shader_parameter("xray", xr)
+		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
+		m.set_shader_parameter("xray_sphere_r", radius)
+		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 
 
 ## 第一人称近裁球（世界坐标 + 半径，0 = 关闭）：皮肤 shader 只对隐藏头部图层的相机（第一人称主相机）丢弃。
@@ -6628,6 +6659,7 @@ func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.
 	_sphere_needs_xray = needs_xray
 	_xray_sphere_r = radius
 	_xray_sphere_k = clampf(amount, 0.0, 1.0)
+	_sphere_dirty = true
 
 
 func xray_sphere_amount() -> float:
@@ -6657,6 +6689,7 @@ func clear_xray_sphere() -> void:
 	_xray_sphere_ab = Vector3.ZERO
 	_xray_sphere_r = 0.0
 	_xray_sphere_k = 1.0
+	_sphere_dirty = true
 
 
 func has_xray_sphere() -> bool:
@@ -7897,6 +7930,7 @@ func _push_uniforms() -> void:
 			sp.append(Vector4(0, 0, 0, -1))
 			spar.append(Vector4(0, 0, 0, 0))
 	var xr := effective_xray()
+	_sync_xray_windows()
 	var g := _gut_exc
 	var ba: Array = []
 	var bb: Array = []
@@ -7972,10 +8006,6 @@ func _push_uniforms() -> void:
 	var fb := tools.fist_bulge_params()
 	var fpar := Vector4(tools.fist_bulge, tools.fist_spread, tools.fist_rise, tools.fist_lever)
 	for m in _skin_mats:
-		m.set_shader_parameter("xray", xr)
-		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", xray_sphere_radius_ab())
-		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 		m.set_shader_parameter("hole_center", _hole_c)
 		m.set_shader_parameter("hole_radius", _hole_r)
 		m.set_shader_parameter("fist_bulge", fb[0])
@@ -7988,14 +8018,6 @@ func _push_uniforms() -> void:
 	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	if not fist_on:
 		_push_uterus_belly_to_skin()
-	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
-	for m in _all_mats:
-		if m in _skin_mats:
-			continue
-		m.set_shader_parameter("xray", xr)
-		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", xray_sphere_radius_ab())
-		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 	for m in _organ_mats:
 		# 0.4.38：拳交也去掉体腔约束（隐形墙压平）。
 		m.set_shader_parameter("organ_contain", 0)
@@ -8101,7 +8123,7 @@ func _is_torso_skin(mi: MeshInstance3D) -> bool:
 	var low := mi.name.to_lower()
 	if "hair" in low or "_007_" in mi.name or "_eye" in low or "mouth" in low or "head" in low or "charm" in low:
 		return false
-	return "dress" in low or "skin" in low
+	return "dress" in low or "skin" in low or low == "body"
 
 
 ## 0.4.69（t115u）：Mobile 渲染器 FP16 光照 NaN（上游 godot#124969）→ 光源在表面背后时屏幕上出现纯黑小方块，随相机旋转移动。
@@ -8132,7 +8154,28 @@ func harden_mobile_materials(force: bool = false) -> int:
 	return done.size()
 
 
+## 和 skin_deform.gdshaderinc 对应。当前原表恰好 20 点等距，换模型时仍按实际高度范围重采样。
+func _build_skin_widths() -> void:
+	var ys: Array = meta.get("profile", {}).get("y", [])
+	if ys.size() < 2:
+		return
+	var y0 := float(ys.front()) - _navel_rest.y
+	var dy := maxf((float(ys.back()) - float(ys.front())) / 19.0, 1e-5)
+	_skin_widths["skin_grid"] = Vector2(y0, 1.0 / dy)
+	for i in 5:
+		var hx := Vector4.ZERO
+		for j in 4:
+			hx[j] = _profile_at(y0 + (i * 4 + j) * dy).x
+		_skin_widths["skin_hx%d" % i] = hx
+
+
+func bind_skin_widths(mat: ShaderMaterial) -> void:
+	for key in _skin_widths:
+		mat.set_shader_parameter(key, _skin_widths[key])
+
+
 func _install_skin_xray() -> void:
+	_build_skin_widths()
 	var xr: Dictionary = meta.get("xray", {})
 	for n in _skel.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
@@ -8150,9 +8193,10 @@ func _install_skin_xray() -> void:
 			m.set_shader_parameter("xray_xmax", float(xr.get("x_max", 0.12)))
 			m.set_shader_parameter("xray_zfront", float(xr.get("z_front", -0.01)))
 			_set_profile_params(m)
+			bind_skin_widths(m)
 			_skin_mats.append(m)
 			_all_mats.append(m)
-		base.next_pass = fade
+		_skin_fades[base] = fade
 		mi.set_surface_override_material(0, base)
 		mi.layers |= SKIN_DECAL_LAYER
 		# t172u：躯干皮肤离开第 1 层，只留补光层（CameraFill 仍照）+ 贴花层；房间吸顶灯 / 台灯的 cull_mask

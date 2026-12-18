@@ -2,24 +2,34 @@
 // 其它着色器（section_* / skin_xray）在 #include organ_common 之后再 #include 本文件。organ.gdshader 不要 include 它。
 #include "res://shaders/belly_common.gdshaderinc"
 
+// 只逆线性部分。保留非均匀缩放和镜像，退化骨架不施加位移。
+mat3 skin_basis_inverse(mat3 basis) {
+	highp vec3 a = cross(basis[1], basis[2]);
+	highp vec3 b = cross(basis[2], basis[0]);
+	highp vec3 c = cross(basis[0], basis[1]);
+	highp float det = dot(basis[0], a);
+	if (!(abs(det) > 1e-10)) return mat3(vec3(0.0), vec3(0.0), vec3(0.0));
+	return transpose(mat3(a, b, c)) * (1.0 / det);
+}
+
 // t183u（0.4.88）：皮肤膨腹。hx = 该高度躯干半宽（之外是手臂，不推）；depth = 顶点在体表内侧多深（手术壁按同一体表位移跟着走）。
 const float BELLY_W = 0.022;
 vec3 belly_skin_offset(vec3 l, float hx, float depth) {
 	if (belly_b.w <= 0.0) return vec3(0.0);
-	float f = belly_f(l.y);
-	vec2 d = vec2(l.x, l.z - belly_a.x);
-	float tp = length(d);
+	highp float f = belly_f(l.y);
+	highp vec2 d = vec2(l.x, l.z - belly_a.x);
+	highp float tp = length(d);
 	if (f <= 0.0 || tp < 1e-5) return vec3(0.0);
-	vec2 u = d / tp;
-	vec2 ax = max(vec2(belly_b.x, u.y > 0.0 ? belly_b.y : belly_b.z) * f, vec2(1e-4));
+	highp vec2 u = d / max(tp, 1e-5);
+	highp vec2 ax = max(vec2(belly_b.x, u.y > 0.0 ? belly_b.y : belly_b.z) * f, vec2(1e-4));
 	highp vec2 q = u / ax;
-	float tb = inversesqrt(max(dot(q, q), 1e-8));
-	float ts = tp + depth;
-	float h = clamp(0.5 + 0.5 * (ts - tb) / BELLY_W, 0.0, 1.0);
-	float nt = mix(tb, ts, h) + BELLY_W * h * (1.0 - h);
-	float m = belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
+	highp float tb = inversesqrt(max(dot(q, q), 1e-8));
+	highp float ts = tp + depth;
+	highp float h = clamp(0.5 + 0.5 * (ts - tb) / BELLY_W, 0.0, 1.0);
+	highp float nt = mix(tb, ts, h) + BELLY_W * h * (1.0 - h);
+	highp float m = belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
 	// t188u：下半球再略向下垂（孕妇腹底向下兜起），按外推量和圆润度
-	float sag = 0.3 * belly_g.z * (1.0 - smoothstep(belly_a.y - 0.08, belly_a.y, l.y));
+	highp float sag = 0.3 * belly_g.z * (1.0 - smoothstep(belly_a.y - 0.08, belly_a.y, l.y));
 	return vec3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clamp((nt - ts) / 0.06, 0.0, 1.0) * m);
 }
 

@@ -18,13 +18,14 @@ uniform float xray_xmax = 0.12;
 uniform float xray_zfront = -0.01;
 uniform vec3 cavity_color : source_color = vec3(0.32, 0.09, 0.07);
 // 击腹/拖拽 对皮肤的影响系数（网页 skeleton.impulse / setTissueDrag 软笼）
-uniform float skin_strike_k = 0.55;
-uniform float skin_drag_k = 1.0;
+uniform highp float skin_strike_k = 0.55;
+uniform highp float skin_drag_k = 1.0;
 // 手术拿取：局部拉扯已切开的皮肤（默认关闭，不影响日常互动）。
 #include "res://shaders/surgery_pull.gdshaderinc"
+#include "res://shaders/skin_deform.gdshaderinc"
 
-varying vec3 v_ab;
-varying vec3 v_wp;
+varying highp vec3 v_ab;
+varying highp vec3 v_wp;
 // 0.4.0：切口边缘皮肤上的红色渐变（只在手术腹网的独立材质上开启；顶点色 G 通道 = 1 − 伤缘权重）。
 uniform float wound_tint_on = 0.0;
 uniform vec3 wound_tint_color : source_color = vec3(0.55, 0.05, 0.04);
@@ -116,33 +117,33 @@ float xray_hole(vec3 l) {
 }
 
 float belly_mask(vec3 l) {
-	float mx = 1.0 - smoothstep(0.12, 0.22, abs(l.x));
-	float my = smoothstep(-0.34, -0.22, l.y) * (1.0 - smoothstep(0.2, 0.3, l.y));
-	float mz = smoothstep(-0.08, 0.0, l.z);
+	highp float mx = 1.0 - smoothstep(0.12, 0.22, abs(l.x));
+	highp float my = smoothstep(-0.34, -0.22, l.y) * (1.0 - smoothstep(0.2, 0.3, l.y));
+	highp float mz = smoothstep(-0.08, 0.0, l.z);
 	return mx * my * mz;
 }
 
 // 拳交鼓包（网页 soft-skeleton fistDepth 段）：x,y = 拳心(ab-local)，z = 顶出量(wallOver)，w = 开关
-uniform vec4 fist_bulge = vec4(0.0);
-uniform vec2 fist_lean = vec2(0.0);
+uniform highp vec4 fist_bulge = vec4(0.0);
+uniform highp vec2 fist_lean = vec2(0.0);
 // x = 鼓包强度，y = 范围，z = 抬升，w = 杠杆
-uniform vec4 fist_par = vec4(1.4, 1.0, 0.7, 1.0);
+uniform highp vec4 fist_par = vec4(1.4, 1.0, 0.7, 1.0);
 
 float smoother(float d, float r) {
-	float t = d / max(r, 1e-4);
+	highp float t = d / max(r, 1e-4);
 	if (t >= 1.0) return 0.0;
-	float u = 1.0 - t;
+	highp float u = 1.0 - t;
 	return u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
 }
 
 vec3 fist_offset(vec3 l) {
 	if (fist_bulge.w <= 0.0 || fist_bulge.z <= 0.0) return vec3(0.0);
-	float over = fist_bulge.z;
+	highp float over = fist_bulge.z;
 	// 网页 front = clamp((z_rest + 0.01) / 0.11)，z_rest = ab-local z + 肚脐 z(≈0.114)
-	float front = clamp((l.z + 0.124) / 0.11, 0.0, 1.0);
-	float b = smoother(length(l.xy - fist_bulge.xy), 0.16 * max(0.2, fist_par.y)) * front;
-	float rise = fist_par.z;
-	vec3 o = vec3(0.0);
+	highp float front = clamp((l.z + 0.124) / 0.11, 0.0, 1.0);
+	highp float b = smoother(length(l.xy - fist_bulge.xy), 0.16 * max(0.2, fist_par.y)) * front;
+	highp float rise = fist_par.z;
+	highp vec3 o = vec3(0.0);
 	o.z += over * 0.9 * fist_par.x * rise * b;
 	o.y += over * 0.26 * fist_par.x * rise * b;
 	o.x += fist_lean.x * 0.07 * over * b * 6.0 * fist_par.w * rise;
@@ -152,58 +153,58 @@ vec3 fist_offset(vec3 l) {
 
 // t117u 内窥镜：探头尖端在体表投影处的小圆鼓包（ab 坐标）。scope_skin.xyz = 离尖端最近的体表点，w = 鼓起高度（0 = 关）；
 // scope_skin_n.xyz = 该处向外法线，w = 鼓包半径。OrganRig.set_scope_state 按尖端到体表的距离淡入淡出。
-uniform vec4 scope_skin = vec4(0.0);
-uniform vec4 scope_skin_n = vec4(0.0, 0.0, 1.0, 0.03);
+uniform highp vec4 scope_skin = vec4(0.0);
+uniform highp vec4 scope_skin_n = vec4(0.0, 0.0, 1.0, 0.03);
 
 vec3 scope_skin_offset(vec3 l) {
 	if (scope_skin.w <= 1e-6) return vec3(0.0);
-	vec3 d = l - scope_skin.xyz;
+	highp vec3 d = l - scope_skin.xyz;
 	// 只鼓同一侧的皮肤（法线方向上离开太远的另一面不动）
-	float dn = dot(d, scope_skin_n.xyz);
+	highp float dn = dot(d, scope_skin_n.xyz);
 	if (abs(dn) > scope_skin_n.w) return vec3(0.0);
-	float b = smoother(length(d), scope_skin_n.w);
+	highp float b = smoother(length(d), scope_skin_n.w);
 	return scope_skin_n.xyz * (scope_skin.w * b);
 }
 
 // 肚脐形变（网页 navel-morph.ts applyNavelMorph）：杏仁形开口向内凹陷成管，开口外 0.32 圈渐隐。
 // navel_m = (hx, hy, D, cap)，navel_s = (squeeze, planeZ)，均为 ab-local（原点 = 肚脐）
-uniform float navel_on = 0.0;
-uniform vec4 navel_m = vec4(0.0);
-uniform vec2 navel_s = vec2(0.0, 0.006);
+uniform highp float navel_on = 0.0;
+uniform highp vec4 navel_m = vec4(0.0);
+uniform highp vec2 navel_s = vec2(0.0, 0.006);
 // 0.4.06：插肚脐时脐周柔和潮红
-uniform float navel_blush = 0.0;
-uniform vec3 navel_blush_color : source_color = vec3(0.78, 0.16, 0.18);
+uniform highp float navel_blush = 0.0;
+uniform highp vec3 navel_blush_color : source_color = vec3(0.78, 0.16, 0.18);
 
 float navel_blush_w(vec3 l) {
 	if (navel_blush <= 0.001) return 0.0;
-	float r = length(vec2(l.x, l.y));
-	float k = 1.0 - smoothstep(0.016, 0.068, r);
+	highp float r = length(vec2(l.x, l.y));
+	highp float k = 1.0 - smoothstep(0.016, 0.068, r);
 	k *= smoothstep(-0.025, 0.008, l.z);
 	return clamp(navel_blush * k, 0.0, 1.0);
 }
 
 float almond_u(float dx, float dy, float hx, float hy) {
-	float ny = dy / max(1e-6, hy);
-	float point = ny >= 0.0 ? 0.58 : 0.34;
-	float pinch = max(0.16, 1.0 - point * ny * ny);
+	highp float ny = dy / max(1e-6, hy);
+	highp float point = ny >= 0.0 ? 0.58 : 0.34;
+	highp float pinch = max(0.16, 1.0 - point * ny * ny);
 	return length(vec2(dx / max(1e-6, hx * pinch), ny));
 }
 
 vec3 navel_offset(vec3 l) {
 	if (navel_on <= 0.0) return vec3(0.0);
-	float D = navel_m.z;
-	float sq = navel_s.x;
-	float pz = navel_s.y;
+	highp float D = navel_m.z;
+	highp float sq = navel_s.x;
+	highp float pz = navel_s.y;
 	if (D < 0.008 * 0.092 && sq < 0.008) return vec3(0.0);
 	if (l.z < pz - 0.05 || length(l.xy) > 0.052) return vec3(0.0);
-	float u = almond_u(l.x, l.y, navel_m.x, navel_m.y);
+	highp float u = almond_u(l.x, l.y, navel_m.x, navel_m.y);
 	if (u > 1.32) return vec3(0.0);
-	float cap = navel_m.w;
-	float target_u;
-	float along;
+	highp float cap = navel_m.w;
+	highp float target_u;
+	highp float along;
 	if (u <= 1.0) {
 		if (u < 0.2) {
-			float th = (u / 0.2) * PI * 0.5;
+			highp float th = (u / 0.2) * PI * 0.5;
 			target_u = sin(th);
 			along = D - cap * (1.0 - cos(th));
 		} else {
@@ -211,15 +212,15 @@ vec3 navel_offset(vec3 l) {
 			along = (D - cap) * (1.0 - (u - 0.2) / 0.8);
 		}
 	} else {
-		float f = 1.0 - (u - 1.0) / 0.32;
-		float s = f * f * (3.0 - 2.0 * f);
+		highp float f = 1.0 - (u - 1.0) / 0.32;
+		highp float s = f * f * (3.0 - 2.0 * f);
 		return vec3(0.0, 0.0, (pz - l.z) * s * 0.16);
 	}
 	if (u < 1e-4) return vec3(-l.x, -l.y, pz - D - l.z);
-	float k = target_u / u;
-	vec2 t = l.xy * k;
+	highp float k = target_u / max(u, 1e-4);
+	highp vec2 t = l.xy * k;
 	if (sq > 0.001 && u > 0.12 && u < 1.18) {
-		float pin = sq * 0.58 * sin(PI * min(1.0, u / 1.05));
+		highp float pin = sq * 0.58 * sin(PI * min(1.0, u / 1.05));
 		t *= (1.0 - pin);
 	}
 	return vec3(t - l.xy, pz - along - l.z);
@@ -228,45 +229,32 @@ vec3 navel_offset(vec3 l) {
 void vertex() {
 	highp vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	highp vec3 l = to_ab(wp);
-	float m = belly_mask(l);
-	vec3 pull = surgery_pull_offset(l);
-	vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;
+	highp float m = belly_mask(l);
+	highp vec3 pull = surgery_pull_offset(l);
+	highp vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;
 	off += anus_dilate_offset(l + off, 0.0);
 	off += scope_skin_offset(l);
-	// t183u：球形膨腹（belly_common）。法线按形变梯度重算：切平面两邻点走同一位移，取位移后的叉积。
+	highp mat3 model_basis = mat3(MODEL_MATRIX);
+	highp mat3 inv_basis = skin_basis_inverse(model_basis);
 	if (belly_b.w > 0.0) {
-		float bhx = torso_profile(l.y).x;
-		vec3 bo = belly_skin_offset(l, bhx, 0.0);
+		highp float bhx = skin_half_width(l.y);
+		highp vec3 bo = belly_skin_offset(l, bhx, 0.0);
+		off += bo;
 		if (dot(bo, bo) > 1e-10) {
-			vec3 n_w = normalize(mat3(MODEL_MATRIX) * NORMAL);
-			vec3 nab = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
-			vec3 rf = abs(nab.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-			vec3 t1 = normalize(cross(nab, rf));
-			vec3 t2 = cross(nab, t1);
-			vec3 pa = t1 * 0.004 + belly_skin_offset(l + t1 * 0.004, bhx, 0.0) - bo;
-			vec3 pb = t2 * 0.004 + belly_skin_offset(l + t2 * 0.004, bhx, 0.0) - bo;
-			vec3 nn = cross(pa, pb);
-			if (dot(nn, nn) > 1e-14) {
-				vec3 nm = inverse(mat3(MODEL_MATRIX)) * ab_dir_to_world(normalize(nn));
-				if (dot(nm, nm) > 1e-12) {
-					NORMAL = normalize(nm);
-					vec3 tg = TANGENT - NORMAL * dot(NORMAL, TANGENT);
-					if (dot(tg, tg) > 1e-12) {
-						float bsg = dot(BINORMAL, cross(NORMAL, TANGENT)) < 0.0 ? -1.0 : 1.0;
-						TANGENT = normalize(tg);
-						BINORMAL = cross(NORMAL, TANGENT) * bsg;
-					}
-				}
+			NORMAL = skin_belly_normal(l, bhx, bo, NORMAL, model_basis, inv_basis);
+			highp vec3 tg = TANGENT - NORMAL * dot(NORMAL, TANGENT);
+			highp float tg2 = dot(tg, tg);
+			if (tg2 > 1e-12) {
+				highp float bsg = dot(BINORMAL, cross(NORMAL, TANGENT)) < 0.0 ? -1.0 : 1.0;
+				TANGENT = tg * inversesqrt(tg2);
+				BINORMAL = cross(NORMAL, TANGENT) * bsg;
 			}
-			off += bo;
 		}
 	}
 	l += off;
-	vec3 off_w = ab_dir_to_world(off);
+	highp vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;
-	// 只对位移做 3×3 逆，避免 inverse(MODEL_MATRIX) 作用在带大平移的点上：
-	// 移动端精度会让透视躯干相对四肢/肚脐偏移。
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
+	VERTEX += inv_basis * off_w;
 	v_ab = l;
 	v_wp = wp;
 	v_wound = wound_tint_on > 0.5 ? clamp(1.0 - COLOR.g, 0.0, 1.0) : 0.0;

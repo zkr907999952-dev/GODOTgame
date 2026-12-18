@@ -104,7 +104,7 @@ func _check_shader_sources() -> void:
 	var inc := FileAccess.get_file_as_string("res://shaders/incision_surface.gdshaderinc")
 	var tr := FileAccess.get_file_as_string("res://shaders/incision_trail.gdshader")
 	var pv := FileAccess.get_file_as_string("res://shaders/incision_preview.gdshader")
-	_ok(inc.find("belly_skin_offset(l, bhx, 0.0)") >= 0 and inc.find("belly_skin_offset(l + t1 * 0.004") >= 0, "shared include uses belly_skin_offset + deformed-normal lift (same as the skin)")
+	_ok(inc.find("belly_skin_offset(l, bhx, 0.0)") >= 0 and inc.contains("skin_belly_normal(") and not inc.contains("texture("), "shared include uses belly_skin_offset + deformed-normal lift (same as the skin)")
 	_ok(tr.find("incision_surface_vertex(") >= 0 and tr.find("VERTEX += NORMAL * surface_lift") < 0, "incision trail shader uses the shared belly-aware vertex")
 	_ok(pv.find("incision_surface_vertex(") >= 0 and pv.find("unshaded") >= 0, "preview dash / handles shader uses the shared belly-aware vertex")
 	var og := FileAccess.get_file_as_string("res://shaders/organ.gdshader")
@@ -204,8 +204,12 @@ func _check_materials() -> void:
 		var b = (m as ShaderMaterial).get_shader_parameter("belly_b")
 		var bb: Vector4 = b if b is Vector4 else Vector4.ZERO
 		_ok(bb.w > 0.99 and bb.is_equal_approx(skin_b), "%s belly_b == skin belly_b (%s)" % [(m as ShaderMaterial).shader.resource_path.get_file(), str(bb)])
-	var pp = (tm as ShaderMaterial).get_shader_parameter("prof_n")
-	_ok(int(pp if pp != null else 0) > 0, "torso profile texture bound on the trail material")
+		var grid = m.get_shader_parameter("skin_grid")
+		_ok(grid is Vector2 and grid.y > 0.0 and m.get_shader_parameter("skin_hx4") is Vector4,
+			"preview has skin width samples")
+	for key in ["_surgical_mi", "_cavity_mi", "_wall_mi", "_preview", "_dash", "_handles"]:
+		var mi := s.get(key) as MeshInstance3D
+		_ok(mi != null and mi.extra_cull_margin >= 0.6, key + " covers inflated belly")
 	_set_belly(0.0)
 	await _frames(3)
 	var b2 = (dm as ShaderMaterial).get_shader_parameter("belly_b")

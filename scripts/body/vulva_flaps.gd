@@ -13,6 +13,8 @@ extends RefCounted
 ##   spread() / side_vertices(side) / hinge(side) -> [point, axis] / gap_width() / canal_opening()
 ##   flaps_mi：可直接拿去做别的工具（例如以后的拨开工具）。
 
+# 保留骨骼动态 AABB。完整 / 挖空躯干共用实例，皮瓣和前庭继承同一余量。
+const SKIN_CULL_MARGIN := 0.6
 const REGION_HALF_X := 0.017
 const REGION_DY := 0.010
 const Z0 := 0.030
@@ -234,6 +236,7 @@ func build(dress: MeshInstance3D, vulva_point: Vector3, canal_opening: Vector3, 
 	var ovr: Array = []
 	for sidx2 in dress.get_surface_override_material_count():
 		ovr.append(dress.get_surface_override_material(sidx2))
+	dress.extra_cull_margin = maxf(dress.extra_cull_margin, SKIN_CULL_MARGIN)
 	dress.mesh = body
 	_body_am = body
 	_dress_mi = dress
@@ -570,6 +573,7 @@ func punch_other_skin(dress: MeshInstance3D) -> int:
 	var ovr: Array = []
 	for sidx2 in dress.get_surface_override_material_count():
 		ovr.append(dress.get_surface_override_material(sidx2))
+	dress.extra_cull_margin = maxf(dress.extra_cull_margin, SKIN_CULL_MARGIN)
 	dress.mesh = body
 	for sidx3 in ovr.size():
 		dress.set_surface_override_material(sidx3, ovr[sidx3])

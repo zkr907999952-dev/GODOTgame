@@ -1169,6 +1169,8 @@ func restore_body() -> void:
 		flap_node.queue_free()
 	flap_node = null
 	flap_kind = ""
+	if _surgical_mi and _organs and _organs.has_method("unregister_surgical_skin"):
+		_organs.call("unregister_surgical_skin", _surgical_mi.material_override)
 	for n in [_grab_anchor, _flap_catch, _surgical_mi, _cavity_mi, _wall_mi]:
 		if n != null and is_instance_valid(n):
 			(n as Node).queue_free()
@@ -2995,11 +2997,12 @@ func _bake_if_needed() -> bool:
 	_surgical_mi = _make_skinned_mi("SurgicalAbdomen", _outer.to_array_mesh(), true)
 	# 0.4.0：手术腹网用独立的皮肤材质副本，开启切口边缘红色渐变（顶点色）；身体其余皮肤不受影响。
 	if _surgical_mi.material_override is ShaderMaterial:
-		var wm := (_surgical_mi.material_override as ShaderMaterial).duplicate() as ShaderMaterial
+		var source := _surgical_mi.material_override as ShaderMaterial
+		var wm := source.duplicate() as ShaderMaterial
 		wm.set_shader_parameter("wound_tint_on", 1.0)
 		_surgical_mi.material_override = wm
 		if _organs and _organs.has_method("register_deform_material"):
-			_organs.call("register_deform_material", wm, true)
+			_organs.call("register_deform_material", wm, true, source)
 	_surgical_mi.mesh = _navel_patch_mesh(_with_wound_color(_surgical_mi.mesh as ArrayMesh, _outer))
 	_cavity_mi = _make_skinned_mi("SurgicalCavity", _cavity_display_mesh(), false)
 	_cavity_mi.material_override = _cavity_material()
@@ -3008,11 +3011,9 @@ func _bake_if_needed() -> bool:
 	if _preview:
 		_parent_trail(_preview)
 	if _trail_mat:
-		_register_deform_mat(_trail_mat)
-	_register_deform_mat(_dash_mat)
-	_register_deform_mat(_handles_mat)
-	_profile_params_ok = false
-	_ensure_profile_params()
+		_register_deform_mat(_trail_mat, true)
+	_register_deform_mat(_dash_mat, true)
+	_register_deform_mat(_handles_mat, true)
 	_baked = true
 	_posed_dirty = true
 	_update_cavity_visibility()
@@ -3301,6 +3302,7 @@ func _organ_front_z() -> float:
 func _make_skinned_mi(nm: String, mesh: Mesh, use_skin_mat: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = nm
+	mi.extra_cull_margin = VulvaSystem.SKIN_CULL_MARGIN
 	mi.mesh = mesh
 	if _skin:
 		mi.skin = _skin
@@ -3383,10 +3385,12 @@ func _make_shell_material(col: Color) -> ShaderMaterial:
 	return m
 
 
-func _register_deform_mat(mat: ShaderMaterial) -> void:
+func _register_deform_mat(mat: ShaderMaterial, on_skin := false) -> void:
 	if mat == null or _organs == null:
 		return
 	if _organs.has_method("register_deform_material"):
+		if on_skin and _organs.has_method("bind_skin_widths"):
+			_organs.call("bind_skin_widths", mat)
 		_organs.call("register_deform_material", mat, false)
 
 
@@ -3515,7 +3519,7 @@ func _make_trail() -> void:
 		mat.set_shader_parameter("trail_color_bright", Vector3(TRAIL_COLOR_BRIGHT.r, TRAIL_COLOR_BRIGHT.g, TRAIL_COLOR_BRIGHT.b))
 		mat.set_shader_parameter("trail_alpha", TRAIL_ALPHA)
 		_trail_mat = mat
-		_register_deform_mat(mat)
+		_register_deform_mat(mat, true)
 	else:
 		var fb := StandardMaterial3D.new()
 		fb.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
@@ -3540,7 +3544,6 @@ func _update_preview() -> void:
 func _update_trail() -> void:
 	if _preview == null:
 		return
-	_ensure_profile_params()
 	if _trail_bind.size() < 2 or _skel == null:
 		_preview.visible = false
 		return
@@ -3985,6 +3988,7 @@ func _spawn_flap_rigid(mesh: ArrayMesh, origin: Vector3, parent: Node) -> bool:
 	body.collision_mask = 1 | (1 << (CATCH_LAYER - 1))
 	var mi := MeshInstance3D.new()
 	mi.name = "FlapMesh"
+	mi.extra_cull_margin = VulvaSystem.SKIN_CULL_MARGIN
 	mi.mesh = mesh
 	# 0.3.8：外表面用正常皮肤材质，只有截面（内面 + 周圈壁）是红色。
 	# 两种材质都不注册腹部形变：皮瓣已是独立刚体，不能再被腹部拖拽 / 拿取的 shader 位移扭曲。
@@ -4273,6 +4277,7 @@ func _process(dt: float) -> void:
 func _parent_trail(mi: MeshInstance3D) -> void:
 	if mi == null:
 		return
+	mi.extra_cull_margin = maxf(mi.extra_cull_margin, VulvaSystem.SKIN_CULL_MARGIN)
 	var want: Node = _skel if _skel else self
 	if mi.get_parent() == want:
 		return
@@ -9605,7 +9610,6 @@ func _apply_preview_drag(bind_p: Vector3) -> void:
 func _update_cut_preview() -> void:
 	if _dash == null:
 		_make_dash()
-	_ensure_profile_params()
 	var path := _preview_path_bind()
 	path_points = path
 	if path.size() < 2:
@@ -9643,7 +9647,6 @@ func _handles_key() -> String:
 ## t202u：预览虚线 / 手柄用 incision_preview.gdshader（顶点与皮肤同一套含球形膨腹的贴皮变形），并登记到本目标的 OrganRig 取 belly_* uniform。
 var _dash_mat: ShaderMaterial = null
 var _handles_mat: ShaderMaterial = null
-var _profile_params_ok: bool = false
 var belly_preview_syncs: int = 0
 
 
@@ -9656,24 +9659,8 @@ func _make_preview_shader_mat(col: Color, lift: float, prio: int) -> ShaderMater
 	m.render_priority = prio
 	m.set_shader_parameter("albedo_color", col)
 	m.set_shader_parameter("surface_lift", lift)
-	_register_deform_mat(m)
+	_register_deform_mat(m, true)
 	return m
-
-
-## 躯干截面轮廓纹理（与皮肤 / 断面同一份）：贴皮着色器用它算每个高度的躯干半宽，膨腹不推手臂。organ 就绪后才有，成功一次即可。
-func _ensure_profile_params() -> void:
-	if _profile_params_ok or _organs == null or not _organs.has_method("section_profile_params"):
-		return
-	var pr: Dictionary = _organs.call("section_profile_params")
-	if pr.is_empty():
-		return
-	for m in [_trail_mat, _dash_mat, _handles_mat]:
-		if m == null:
-			continue
-		for k in pr:
-			if pr[k] != null:
-				(m as ShaderMaterial).set_shader_parameter(k, pr[k])
-	_profile_params_ok = true
 
 
 func _make_dash() -> void:

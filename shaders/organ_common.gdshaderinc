@@ -1,23 +1,23 @@
 // 腹部透视 / 脏器互动 公共代码（移植自网页 figure.tsx injectXray + belly-strike.ts + peristalsis.ts）
 // 所有互动坐标都在「腹部局部坐标系」(ab-local)：原点 = 姿态后的肚脐，轴 = C_Spine_a 骨骼的 右/上/前。
 
-uniform vec3 ab_navel = vec3(0.0, 1.06, 0.11);
-uniform vec3 ab_right = vec3(1.0, 0.0, 0.0);
-uniform vec3 ab_up = vec3(0.0, 1.0, 0.0);
-uniform vec3 ab_fwd = vec3(0.0, 0.0, 1.0);
+uniform highp vec3 ab_navel = vec3(0.0, 1.06, 0.11);
+uniform highp vec3 ab_right = vec3(1.0, 0.0, 0.0);
+uniform highp vec3 ab_up = vec3(0.0, 1.0, 0.0);
+uniform highp vec3 ab_fwd = vec3(0.0, 0.0, 1.0);
 
 // 击腹冲击波（最多 4 个）：xyz = ab-local 原点，w = 已过时间(s)，w<0 为空
-uniform vec4 strike_pos[4];
+uniform highp vec4 strike_pos[4];
 // x = force, y = range, z = rebound
-uniform vec4 strike_par[4];
+uniform highp vec4 strike_par[4];
 
 // 拖拽：抓取点 / 当前位移（ab-local），半径
-uniform vec3 drag_grab = vec3(0.0);
-uniform vec3 drag_off = vec3(0.0);
-uniform float drag_radius = 0.16;
+uniform highp vec3 drag_grab = vec3(0.0);
+uniform highp vec3 drag_off = vec3(0.0);
+uniform highp float drag_radius = 0.16;
 
 vec3 to_ab(vec3 w) {
-	vec3 d = w - ab_navel;
+	highp vec3 d = w - ab_navel;
 	return vec3(dot(d, ab_right), dot(d, ab_up), dot(d, ab_fwd));
 }
 
@@ -27,31 +27,31 @@ vec3 ab_dir_to_world(vec3 o) {
 
 // 网页 BellyStrike.apply：环形波 + 中心凹陷
 vec3 strike_offset(vec3 p) {
-	vec3 q = p;
+	highp vec3 q = p;
 	for (int i = 0; i < 4; i++) {
-		vec4 w = strike_pos[i];
+		highp vec4 w = strike_pos[i];
 		if (w.w < 0.0) continue;
-		float force = strike_par[i].x;
-		float range = strike_par[i].y;
-		float rebound = strike_par[i].z;
-		float t = w.w;
-		float rec = 1.05 + (1.0 - clamp(rebound, 0.0, 1.0)) * 2.4;
-		float decay = 0.28 + rebound * 0.85;
-		float dx = q.x - w.x;
-		float dy = q.y - w.y;
-		float r = sqrt(dx * dx + dy * dy);
-		float span = 0.055 + range * 0.13;
-		float ring_r = t * (0.18 + range * 0.15);
-		float width = 0.03 + range * 0.024;
-		float life = max(0.0, 1.0 - t / rec);
-		float fade = life * life * (3.0 - 2.0 * life);
-		float rr = (r - ring_r) / width;
-		float ring = exp(-rr * rr);
-		float hole = exp(-(r * r) / (span * span * 0.55)) * exp(-t * decay);
-		float amp = force * fade;
-		float inv = r < 1e-4 ? 0.0 : 1.0 / r;
-		float push = amp * (0.03 * ring + 0.026 * hole);
-		float crush = amp * (0.062 * hole + 0.018 * ring);
+		highp float force = strike_par[i].x;
+		highp float range = max(strike_par[i].y, 0.0);
+		highp float rebound = clamp(strike_par[i].z, 0.0, 1.0);
+		highp float t = w.w;
+		highp float rec = 1.05 + (1.0 - rebound) * 2.4;
+		highp float decay = 0.28 + rebound * 0.85;
+		highp float dx = q.x - w.x;
+		highp float dy = q.y - w.y;
+		highp float r = sqrt(max(dx * dx + dy * dy, 0.0));
+		highp float span = 0.055 + range * 0.13;
+		highp float ring_r = t * (0.18 + range * 0.15);
+		highp float width = 0.03 + range * 0.024;
+		highp float life = max(0.0, 1.0 - t / rec);
+		highp float fade = life * life * (3.0 - 2.0 * life);
+		highp float rr = (r - ring_r) / width;
+		highp float ring = exp(-rr * rr);
+		highp float hole = exp(-(r * r) / (span * span * 0.55)) * exp(-t * decay);
+		highp float amp = force * fade;
+		highp float inv = r < 1e-4 ? 0.0 : 1.0 / max(r, 1e-4);
+		highp float push = amp * (0.03 * ring + 0.026 * hole);
+		highp float crush = amp * (0.062 * hole + 0.018 * ring);
 		q.x += dx * inv * push;
 		q.y += dy * inv * push * 0.7;
 		q.z -= crush;
@@ -61,9 +61,9 @@ vec3 strike_offset(vec3 p) {
 
 // 网页 setTissueDrag（软笼拖拽）近似：以抓取点为中心的高斯衰减位移
 vec3 drag_offset(vec3 p) {
-	vec3 d = p - drag_grab;
-	float s = drag_radius * 0.5;
-	float w = exp(-dot(d, d) / (2.0 * s * s));
+	highp vec3 d = p - drag_grab;
+	highp float s = max(drag_radius * 0.5, 1e-5);
+	highp float w = exp(-dot(d, d) / (2.0 * s * s));
 	return drag_off * w;
 }
 
@@ -114,13 +114,13 @@ uniform vec4 uter_rot = vec4(0.0, 1.0, 0.0, 0.0); // xyz 轴, w 弧度
 uniform vec4 uter_sq = vec4(0.0, 1.0, 0.0, 0.0);  // xyz 压缩轴, w 压缩量 0..1
 
 // 刺入前的压陷（网页 squeezeTarget → setTissueDrag 小半径）：xyz = 中心，w = 半径；dent_off = 位移
-uniform vec4 dent = vec4(0.0);
-uniform vec3 dent_off = vec3(0.0);
+uniform highp vec4 dent = vec4(0.0);
+uniform highp vec3 dent_off = vec3(0.0);
 
 vec3 dent_offset(vec3 p) {
 	if (dent.w <= 0.0) return vec3(0.0);
-	vec3 d = p - dent.xyz;
-	return dent_off * exp(-dot(d, d) / (dent.w * dent.w));
+	highp vec3 d = p - dent.xyz;
+	return dent_off * exp(-dot(d, d) / max(dent.w * dent.w, 1e-10));
 }
 
 // 阴道扩张器：上下两瓣共享同一个圆角矩形（stadium）扩张体积，
@@ -394,8 +394,8 @@ float dilate_target_radius(float along) {
 float smooth_push(float r, float n, float w) {
 	if (r >= n + w) return 0.0;
 	if (r <= n - w) return n - r;
-	float t = n + w - r;
-	return t * t / (4.0 * w);
+	highp float t = n + w - r;
+	return t * t / max(4.0 * w, 1e-6);
 }
 
 // 0.4.17（t5u）：手术取出的柔体子宫被钢球 / 杆穿着时的撑开（模型空间，只写给 SoftOrgan 材质）。
@@ -470,16 +470,16 @@ vec3 dilate_offset(vec3 p) {
 // 0.4.46：肛门 / 直肠扩张（与阴道 dilate 同一套 smooth_push 径向下限）。ab-local。
 // anus_o.xyz = 肛门口，w = 球心沿轴深度；anus_d.xyz = 朝直肠单位轴，w = 球半径
 // anus_p.x = mix，y = 杆半径（< 0：杆在体内一侧），z = 弹性张开半径（CPU 弹簧：先跟球张开，球走后带一点回弹慢慢收回），w = 管长
-uniform vec4 anus_o = vec4(0.0);
-uniform vec4 anus_d = vec4(0.0);
-uniform vec4 anus_p = vec4(0.0);
+uniform highp vec4 anus_o = vec4(0.0);
+uniform highp vec4 anus_d = vec4(0.0);
+uniform highp vec4 anus_p = vec4(0.0);
 
 float anus_target_radius(float s) {
-	float R = anus_d.w;
-	float ball_s = anus_o.w;
-	float t = 0.0;
+	highp float R = anus_d.w;
+	highp float ball_s = anus_o.w;
+	highp float t = 0.0;
 	if (anus_p.x > 0.001 && R > 1e-6) {
-		float ds = s - ball_s;
+		highp float ds = s - ball_s;
 		if (abs(ds) <= R) t = sqrt(max(R * R - ds * ds, 0.0));
 		// t121u：anus_p.y < 0 = 杆在球的体内一侧（从口腔插入的内窥镜由肛门穿出：管从直肠里出来）
 		if (anus_p.y >= 0.0) {
@@ -490,29 +490,29 @@ float anus_target_radius(float s) {
 		t *= anus_p.x;
 	}
 	// 弹性张开：肛门口最大，沿直肠向里衰减
-	float op = anus_p.z * exp(-max(s, 0.0) / 0.02);
+	highp float op = anus_p.z * exp(-max(s, 0.0) / 0.02);
 	return max(t, op);
 }
 
 vec3 anus_dilate_offset(vec3 p, float wall) {
 	if (anus_p.x <= 0.001 && anus_p.z <= 1e-5) return vec3(0.0);
-	vec3 ax = anus_d.xyz;
-	float al = length(ax);
+	highp vec3 ax = anus_d.xyz;
+	highp float al = length(ax);
 	if (al < 1e-5) return vec3(0.0);
-	ax /= al;
-	vec3 v = p - anus_o.xyz;
-	float s = dot(v, ax);
-	float smax = max(anus_o.w + anus_d.w, 0.0) + 0.03;
+	ax /= max(al, 1e-5);
+	highp vec3 v = p - anus_o.xyz;
+	highp float s = dot(v, ax);
+	highp float smax = max(anus_o.w + anus_d.w, 0.0) + 0.03;
 	if (s < -0.03 || s > smax + 0.03) return vec3(0.0);
-	float along_w = smoothstep(-0.022, -0.004, s) * (1.0 - smoothstep(smax - 0.01, smax + 0.03, s));
+	highp float along_w = smoothstep(-0.022, -0.004, s) * (1.0 - smoothstep(smax - 0.01, smax + 0.03, s));
 	if (along_w < 0.01) return vec3(0.0);
-	vec3 radial = v - ax * s;
-	float pr = length(radial);
+	highp vec3 radial = v - ax * s;
+	highp float pr = length(radial);
 	if (pr > 0.06) return vec3(0.0);
-	vec3 rdir = pr < 1e-6 ? normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0))) : radial / pr;
-	float target = anus_target_radius(s);
+	highp vec3 rdir = pr < 1e-6 ? normalize(cross(ax, abs(ax.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0))) : radial / max(pr, 1e-6);
+	highp float target = anus_target_radius(s);
 	if (target <= 1e-6) return vec3(0.0);
-	float push = smooth_push(pr, target + wall, 0.010);
+	highp float push = smooth_push(pr, target + wall, 0.010);
 	return rdir * push * along_w;
 }
 

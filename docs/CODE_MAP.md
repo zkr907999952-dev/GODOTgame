@@ -4,10 +4,10 @@
 
 格式：`文件 (行数, 函数数) — 职责`；下一行是关键函数 `名称:行号`（按全库引用次数挑选，最多 8 个）。
 
-- **scripts/organs/organ_rig.gd** (11331 行, 499 函数) — 体内脏器 + 腹壁透视 + 软组织互动（移植自网页 rouchangmoniqi3 figure.tsx）。
-  - setup:280, prolapse:4165, vagina_canal:4412, viscera_meshes:5271, set_xray_enabled:6574, abdomen_frame:7402, step:7492, belly_snap:8887
-- **scripts/surgery/surgery_system.gd** (10278 行, 533 函数) — 手术模式：检查床上进入 / 退出，直线/环状预览切口、层状腹壁、可剥离皮瓣。
-  - setup:192, is_active:218, toggle:1073, enter_surgery:1083, restore_body:1150, set_tool:1266, debug_forceps_end:6521, cervix_world:7170
+- **scripts/organs/organ_rig.gd** (11375 行, 503 函数) — 体内脏器 + 腹壁透视 + 软组织互动（移植自网页 rouchangmoniqi3 figure.tsx）。
+  - setup:283, prolapse:4170, vagina_canal:4417, viscera_meshes:5276, set_xray_enabled:6579, abdomen_frame:7435, step:7525, belly_snap:8931
+- **scripts/surgery/surgery_system.gd** (10265 行, 532 函数) — 手术模式：检查床上进入 / 退出，直线/环状预览切口、层状腹壁、可剥离皮瓣。
+  - setup:192, is_active:218, toggle:1073, enter_surgery:1083, restore_body:1150, set_tool:1268, debug_forceps_end:6526, cervix_world:7175
 - **scripts/hud.gd** (6090 行, 277 函数) — 中文 HUD：设置 / 互动 / 摄像机 面板（对齐网页 overlay 结构，精简版）。
   - setup:248, sync:2930, close_panels:2935, reticle_mode:3319, set_touch_ui:3629, debug_force_mobile:3656, is_map_open:3920, is_wheel_open:3954
 - **scripts/player_controller.gd** (3487 行, 214 函数) — player_controller
@@ -18,8 +18,8 @@
   - setup:116, endoscope:378, is_active:385, show_picker:423, choose_target:450, set_fullscreen:473, refresh_site_buttons:493, choose_site:507
 - **scripts/interact/cross_section_view.gd** (2733 行, 96 函数) — 断面图辅助小窗。默认在选中长柄金属球时于右上角打开。
   - setup:78, set_visible_on:91, toggle:121, set_view_mode:125, longitudinal_plane:132, debug_section_state:570, debug_cap_thickness:664, deactivate:2707
-- **scripts/body/vulva_flaps.gd** (2768 行, 94 函数) — 0.4.05：外阴皮肤分瓣（为之后「拨开外阴露出阴道通道」做准备）。
-  - build:93, spread:395, introitus_opening:450, introitus_half_extents:462, hinge:500, contact:847, mouth_loop:875, debug_mesh_quality:2552
+- **scripts/body/vulva_flaps.gd** (2772 行, 94 函数) — 0.4.05：外阴皮肤分瓣（为之后「拨开外阴露出阴道通道」做准备）。
+  - build:95, spread:398, introitus_opening:453, introitus_half_extents:465, hinge:503, contact:851, mouth_loop:879, debug_mesh_quality:2556
 - **scripts/interact/vagina_mode.gd** (755 行, 58 函数) — 阴道互动模式：检查床上进入（T-15：观察视角也可以当前站姿直接进入，不上床），镜头飞到外阴，
   - setup:52, is_active:62, enter:175, exit:218, toggle:259, set_tool:266, tool_controller:343, cervix_world:529
 - **scripts/ui/touch_controls.gd** (1254 行, 80 函数) — 触屏操作（移植网页 scene.tsx 触摸手势 + overlay.tsx 第一人称虚拟摇杆 / 按钮 + fp-control.ts Cro
@@ -46,16 +46,16 @@
   - fragment:14
 - **shaders/skin_xray_fade.gdshader** (23 行, 1 函数) — 腹壁透视半透明覆盖层（网页 attachXray fade overlay）：只画孔洞区域，越靠中心越透明
   - fragment:11
-- **shaders/skin_common.gdshaderinc** (311 行, 16 函数) — 皮肤材质参数（从导入的 StandardMaterial3D 拷贝）+ 透视区域 + 皮肤凹陷
-  - fp_clipped:36, prof_at:52, xray_hole_analytic:73, xray_hole:110, smoother:131, fist_offset:138, vertex:228, anus_hole_cut:279
+- **shaders/skin_common.gdshaderinc** (299 行, 16 函数) — 皮肤材质参数（从导入的 StandardMaterial3D 拷贝）+ 透视区域 + 皮肤凹陷
+  - fp_clipped:37, torso_profile:58, xray_hole_analytic:74, xray_hole:111, smoother:132, fist_offset:139, vertex:229, anus_hole_cut:267
 - **shaders/organ.gdshader** (330 行, 3 函数) — 体内脏器（大肠/小肠/子宫/膀胱/卵巢…）：湿润、微透光的粉红组织。
   - vertex:42, fragment:130, light:284
 - **shaders/organ_common.gdshaderinc** (986 行, 40 函数) — 腹部透视 / 脏器互动 公共代码（移植自网页 figure.tsx injectXray + belly-strike.ts + perista
   - to_ab:19, ab_dir_to_world:24, strike_offset:29, drag_offset:63, dent_offset:120, stadium_sdf:137, smooth_push:394, canal_stretch:686
 - **shaders/organ_vertex.gdshaderinc** (552 行, 24 函数) — 0.4.37：脏器（阴道/子宫/宫腔/附件/肠/膀胱）顶点位移，organ.gdshader 与断面 section_cap/section_c
   - organ_torso_profile:22, organ_fist_offset:38, pulse:126, scope_sphere_offset:180, scope_os_w:197, scope_line_offset_w:204, gut_pull_rot1:266, organ_offsets:438
-- **shaders/vulva_soft.gdshader** (41 行, 2 函数) — 0.4.41：扩张器的位移全部由 CPU（vulva_flaps 前庭行）算好，这里不再叠加 speculum_offset（以前双重位移，接缝
-  - vertex:19, fragment:32
+- **shaders/vulva_soft.gdshader** (42 行, 2 函数) — 0.4.41：扩张器的位移全部由 CPU（vulva_flaps 前庭行）算好，这里不再叠加 speculum_offset（以前双重位移，接缝
+  - vertex:19, fragment:33
 - **shaders/uterus_balloon.gdshader** (34 行, 2 函数) — t183u / t184u（0.4.89）：子宫气球（黑色乳胶）。小阶段是普通球；巨胀阶段（uinf_a.w > 0）顶点走与子宫同一个椭球重映
   - vertex:16, fragment:30
 
@@ -84,5 +84,5 @@
 - scripts/surgery/speculum_tool.gd (510 行) — 手术模式「阴道扩张器」：沿阴道轴闭合插入、滑条开合、柔体撑开阴道壁，
 
 ## 测试
-- `scripts/tests/`：172 个测试；最新版本测试：v0546_endoscope_shock_drill_check, v0547_gut_spread_check, v0548_balloon_stack_perf_check, v0549_endoscope_ui_hud_check
+- `scripts/tests/`：173 个测试；最新版本测试：v0547_gut_spread_check, v0548_balloon_stack_perf_check, v0549_endoscope_ui_hud_check, v0550_check
 - 精简运行：`python3 tools/run_test_brief.py <test_name>`（完整日志在 `/workspace/notes/wip/test-logs/`）

@@ -24,14 +24,44 @@ func _run() -> void:
 	player = main.get_node("Player")
 	hud = main.get_node("HUD")
 	var org: Node = player.call("get_organs")
-	for mi in org.get("skin_meshes"):
-		_ok((mi as GeometryInstance3D).extra_cull_margin >= 0.3, "%s extra_cull_margin %.2f (inflated belly outside bone AABB)" % [mi.name, (mi as GeometryInstance3D).extra_cull_margin])
+	_check_fade(org)
+	var vf = org.call("vulva_flaps")
+	for mi: MeshInstance3D in org.get("skin_meshes") + [vf.flaps_mi, vf.vest_mi]:
+		print("v0548: ", mi.name, " basis scale=", mi.global_basis.get_scale(), " custom_aabb=", mi.custom_aabb)
+		_ok(mi.extra_cull_margin >= 0.6, "%s extra_cull_margin %.2f (inflated belly outside bone AABB)" % [mi.name, (mi as GeometryInstance3D).extra_cull_margin])
 	_check_gut_inside_skin(org)
 	await _check_stack_perf(org)
 	_check_soft_surfaces(org)
 	OrganRigScript.belly_test_ratio = 0.0
 	print("v0548_balloon_stack_perf_check: fails=", fails)
 	quit(1 if fails > 0 else 0)
+
+
+# fade 与主层共用 MeshInstance3D，实际可见性由 next_pass 决定。
+func _check_fade(org: Node) -> void:
+	var before: bool = org.get("xray_enabled")
+	var amt: float = org.get("xray_amount")
+	org.call("clear_xray_sphere")
+	org.call("set_xray_amount", 0.38)
+	org.call("set_xray_enabled", false)
+	var skins: Array = org.get("skin_meshes")
+	_ok(not skins.is_empty(), "torso skin present")
+	for mi in skins:
+		_ok(mi.get_active_material(0).next_pass == null, "no transparent draw with both windows off")
+	org.call("set_xray_sphere_world", org.call("navel_world"), 0.04)
+	org.call("flush_uniforms")
+	for mi in skins:
+		_ok(mi.get_active_material(0).next_pass != null, "independent sphere restores fade")
+	org.call("clear_xray_sphere")
+	org.call("flush_uniforms")
+	for mi in skins:
+		_ok(mi.get_active_material(0).next_pass == null, "clearing sphere detaches fade")
+	org.call("set_xray_enabled", true)
+	for mi in skins:
+		var fade := mi.get_active_material(0).next_pass as ShaderMaterial
+		_ok(fade != null and fade.shader == OrganRigScript.SKIN_FADE_SHADER, "global xray restores skin fade")
+	org.call("set_xray_amount", amt)
+	org.call("set_xray_enabled", before)
 
 
 # 在软体提交前给 surface 做标记，清空再重建会丢掉标记。仅在测试末尾临时去掉一个三角。
@@ -76,6 +106,8 @@ func _check_stack_perf(org: Node) -> void:
 	scope.call("set_depth_now", 0.25)
 	await _frames(3)
 	_ok(not org.call("has_xray_sphere"), "xray off suppresses preset sphere")
+	for mi in org.get("skin_meshes"):
+		_ok(mi.get_active_material(0).next_pass == null, "preset sphere cannot keep fade visible")
 	for mat in org.get("_skin_mats"):
 		_ok(mat.get_shader_parameter("xray") == 0.0 and mat.get_shader_parameter("xray_sphere_r") == 0.0, "both skin windows disabled")
 	vm.call("set_tool", "uterus_balloon")

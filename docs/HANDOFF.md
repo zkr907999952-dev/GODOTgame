@@ -480,7 +480,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **退出**：`exit()` —— 尖端过了入口（`depth_in_body() > 0`）→ `_detach()` 进入 held；还在体外 → `_shutdown()`（原来 exit 的全部收尾）。`force_off()` = 立刻 `_shutdown()`（附身切换 `possession.gd` 用、测试用；**旧测试的 `em.call("exit")` 已全改成 `force_off`**，需要完整清理时别再用 exit）。`_session_ok()` 失败（小肠布局切换 / 脱垂 / 子宫摘除 / 器官换掉）也直接 `_shutdown`，held 时同样。
 - **取出**：`extract()`（模式里左上「取出内窥镜」按钮，和「探头视角」同一行；held 时也能调）→ 关掉关口逻辑、`depth_goal = 0`，以 `EXTRACT_SPEED` 0.3 m/s 恒速退到体外起点（全程 3.4 m ≈ 11 秒），到底 `_shutdown()`：撤形变、藏插入管、视口停、显示器黑屏、退出模式。取出途中仍在模式里能看着它退出来；阴道输卵管段退回宫腔靠原有的 `_update_vagina_phase` 切换。
 - **续上 / 打开**：`enter(site)` 在 held 时等于 `resume()`（不管 site，位置 / 阶段 / 关口状态原样）。新插入的条件放宽为任何状态（`_can_enter_any`：活着、没开俯视地图；阴道位置在阴道互动进行中不可用）。**只有旧条件 `can_enter_classic()`（观察站立 / 检查床、没开手术 / 阴道互动）成立时，内窥镜才接管相机**（`_owns_camera`：播放模式切观察、站立定身、环绕锚点、`_frame_camera`）；其它状态（开车、手术中…）只开探头画面，不动相机。
-- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.41）。
+- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.42）。
 - **入口按钮常驻**：`endoscope_ui._place_entry()` 放在「透视」（`hud._btn_xray`）左边 8 px，同高；手机载具里「观察」也在透视左边时再往左让。任何状态都显示（只在死亡 / 地图面板 / 透视按钮隐藏（俯视预览）时藏）。文字：「内窥镜」/ held 时「内窥镜·体内」（高亮）/ 模式里「退出内窥镜」。原来左上那一行（`_active_top_left` + 手机避让探头画面的逻辑）现在是「取出内窥镜 + 探头视角」。
 - **自回正**：`recentering` 标志——退出视角控制（`toggle_view_control` 关）、全屏里松手、退出模式（detach）、取出时置 true；开始拖动清掉。`_recenter()` 每帧 `yaw / pitch` 按 `RECENTER_RATE` 1.6/s 指数回 0（≈0.33 s 回到 60%，3 s 基本归零）；视角控制开着（非全屏）时不回正；全屏里松手先等 `RECENTER_DELAY` 0.5 s。直接写 `yaw`（测试 / 宫腔 `aim_at`）不会触发回正。
 - **全屏（t150u）**：双击 / 双触探头悬浮窗（两次按下 ≤ `DOUBLE_TAP_MS` 350 ms、相距 ≤ 40 px）切换 `endoscope_ui.fullscreen`（同步到 `EndoscopeMode.fullscreen`）。全屏 = 窗口铺满整个视口、`STRETCH_KEEP_ASPECT_CENTERED`、隐藏「拖动」角标和「探头视角」，中上方「退出全屏」按钮（双击也能退出）；**拖动直接转探头**（`begin_free_rotate()` → `rotate_by_pixels` → `end_rotate()`，不需要开视角控制、不移动主相机）。非全屏单指拖窗加了 `DRAG_START_PX` 8 px 起拖阈值，双击时手指的小抖动不会挪窗口。全屏时探头视口升到 `VIEW_SIZE_FULL` 640×480（平时 320×240）。
@@ -718,7 +718,16 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 将背面处理从共用采样函数移至主层。仅透视开启时，腹部高度带内的背面随膨腹半宽 10–13 cm 渐入暖色、低光自发光并减弱外皮法线贴图。半宽来自 `belly_params`，只用 `belly_b.w` 会在充气 3% 时就达到最大效果。无新增网格或逐帧更新。
 - `mobile_xray_check` 无头检查共用位移、开孔、背面底色及材质参数。有显示时另在无光封闭球壳上用强膨腹和真实 fade 采样左右两侧，以关闭透视作对照。沙箱外用 OpenGL3 跑该测试和 `fix_check`。真机按室外站立、横屏内窥镜、透视开、逐步充放气复验，转动镜头检查腰侧、切口和背面颜色。若仍有暗块，逐层隔离 fade、手术袋及方向光阴影，确认实际贡献后再调整。
 
-### 11.41 已知限制 / 下一步（原 12.6）
+### 11.41 Android 膨腹竖条（t246u / t247u，0.4.107，vc150）
+
+- 0.4.106 透视关时仍有屏幕竖条露出肠管，转动相机时沿腹壁扫过。该特征与移动端分块渲染或深度异常相符。没有真机 GPU 捕获，无法确认分箱和绘制阶段是否产生不同顶点。常规 AABB 剔除作用于整个实例，单独不能解释条带。旧 fade 在双窗关闭时本应丢弃全部片元，暗区来源也未证实。
+- `OrganRig._build_skin_widths` 按原截面高度范围一次采样 20 点，写入 `skin_grid` 和五个 `vec4`。皮肤主层、fade、切口预览和涂鸦共用 `skin_deform.gdshaderinc` 的连续分段线性插值与变形法线。皮肤透视片元继续用 RGBA8 剖面和椭球兜底。击腹固定 4 项，手术拉扯固定 23 段并过滤无效段。皮肤与贴皮顶点调用链不采纹理，无按剖面或拉扯点数提前结束的循环。
+- 场景里 PurpleDress、Skin、皮瓣和前庭的模型缩放为 (1, 1, 1)。坐标和位移按 highp 计算，线性逆有行列式保护，法线按逆转置变换。半径、归一化和幂函数作退化保护，主层与 fade 共用位移。保留动态骨骼 AABB，实例剔除余量至少 0.6 m，覆盖挖空版、手术壁、腹腔和预览。没有新增逐帧网格更新。
+- fade 使用同一实例的 `next_pass`。腹窗强度与有效局部球半径都 ≤ 0.001 时解绑，任一开启时恢复，手术腹网在关闭时复制也能恢复。保留 `ALPHA_SCISSOR_THRESHOLD = 0.5`、双面和原深度写入，保证近裁、伤口、肛门开孔和透视背面。关闭透视时仍可能有其他开孔，不按透视开关替换为单面全不透明材质。
+- `v0550_check` 查顶点调用链、半宽插值与手术副本，`mobile_xray_check` 查双层和顶点源码，`v0548_balloon_stack_perf_check` 查真实皮肤材质开关与剔除余量。脏器预算 1274/1315 条语句，9/9 个 varying。
+- PM 在沙箱外用 OpenGL3 跑 `fix_check` 和 `mobile_xray_check`。Android Mobile Vulkan 待真机确认。按原横屏观察机位，透视关、无局部球，从零逐步膨腹至最大，近距离环绕并充放气，检查竖条、暗带及露肠。再切透视、局部球、手术预览和拉扯，检查开孔、背面及还原。若复现，记录机型、GPU / 驱动、分辨率和渲染比例，抓帧对照皮肤深度与颜色覆盖。
+
+### 11.42 已知限制 / 下一步（原 12.6）
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
 - 张嘴是唇骨 + 牙齿 / 舌头骨平移近似（没有下颌骨 / blendshape，t145u 起牙齿舌头跟着动）；牙齿网格上下切缘在静止时互相重叠约 10 mm，张嘴后牙缝只有约 6 mm，而口腔路线中心线（头骨局部 y≈-10 mm）比牙缝中心（≈-15 mm）高约 5 mm、管径 7.8 mm → 插入管穿过牙齿时仍与上牙切缘有约 0.6 mm 的最近距离（会有少量穿插）；真要消除需要把口腔路线节点下移约 5 mm 并加大张嘴量（v0490 打印该最近距离）。

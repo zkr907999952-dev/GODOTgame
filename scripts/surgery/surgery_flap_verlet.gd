@@ -30,6 +30,7 @@ func setup_from_mesh(md, mat: Material, world: World3D, floor_y: float) -> void:
 		_add_edge(idx[f + 2], idx[f], seen)
 	_mi = MeshInstance3D.new()
 	_mi.name = "FlapMesh"
+	_mi.extra_cull_margin = VulvaSystem.SKIN_CULL_MARGIN
 	_mi.material_override = mat
 	add_child(_mi)
 	_rebuild_mesh()

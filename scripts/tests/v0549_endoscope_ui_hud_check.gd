@@ -115,7 +115,7 @@ func _run() -> void:
 		_finish()
 		return
 	_ok(badge.visible and toggle.button_pressed and badge.mouse_filter == Control.MOUSE_FILTER_IGNORE, "badge visible by default and ignores input")
-	_ok(badge.text.contains("FPS") and badge.text.contains("ms") and badge.text.contains("0.4.106") and badge.text.contains("透视"), "badge displays telemetry")
+	_ok(badge.text.contains("FPS") and badge.text.contains("ms") and badge.text.contains(str(ProjectSettings.get_setting("application/config/version"))) and badge.text.contains("透视"), "badge displays telemetry")
 	var settings: Node = main.get_node("GameSettings")
 	var lift_initial := bool(settings.get("debug_lift_overlay"))
 	settings.set("debug_lift_overlay", true)
