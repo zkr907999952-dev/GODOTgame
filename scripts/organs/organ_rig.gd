@@ -32,6 +32,7 @@ const ORGAN_LIGHT_LAYER := 1 << 19
 const STRIKE_LIFE := 3.6
 const InsertTools := preload("res://scripts/organs/insert_tools.gd")
 const PropMeshes := preload("res://scripts/organs/prop_meshes.gd")
+const SKIN_CULL_MARGIN := 0.3   # t223u：躯干皮肤剔除余量（膨腹前推）
 const SKIN_DECAL_LAYER := 1 << 14  # 伤口贴花只投到躯干皮肤（Decal.cull_mask）
 const CHAR_LIGHT_LAYER := 1 << 17  # 只照角色的补光层（= lighting_rig.CHAR_LIGHT_LAYER，CameraFill）
 ## 网页 findCrotch / findAnus 在本模型上的结果（骨架静止空间）
@@ -45,6 +46,7 @@ var xray_enabled: bool = true
 var xray_independent: bool = false
 var xray_amount: float = XRAY_DEFAULT
 var _xray_sphere_ab: Vector3 = Vector3.ZERO
+var _sphere_needs_xray := false
 var _xray_sphere_r: float = 0.0
 var _xray_sphere_k: float = 1.0
 var show_organs: bool = true
@@ -6618,11 +6620,12 @@ func set_fp_clip(eye_w: Vector3, radius: float) -> void:
 
 
 ## 弹道特写局部透视球（世界坐标）。radius<=0 关闭。不改动腹部透视开关。
-func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.0) -> void:
+func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.0, needs_xray := false) -> void:
 	if radius <= 0.001:
 		clear_xray_sphere()
 		return
 	_xray_sphere_ab = _frame.affine_inverse() * world_pos
+	_sphere_needs_xray = needs_xray
 	_xray_sphere_r = radius
 	_xray_sphere_k = clampf(amount, 0.0, 1.0)
 
@@ -6632,7 +6635,7 @@ func xray_sphere_amount() -> float:
 
 
 func xray_sphere_radius_ab() -> float:
-	return _xray_sphere_r
+	return 0.0 if _sphere_needs_xray and not xray_enabled else _xray_sphere_r
 
 
 func debug_xray_skin_alpha_center() -> float:
@@ -6657,7 +6660,7 @@ func clear_xray_sphere() -> void:
 
 
 func has_xray_sphere() -> bool:
-	return _xray_sphere_r > 0.001
+	return xray_sphere_radius_ab() > 0.001
 
 
 func set_show_organs(on: bool) -> void:
@@ -7971,7 +7974,7 @@ func _push_uniforms() -> void:
 	for m in _skin_mats:
 		m.set_shader_parameter("xray", xr)
 		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
+		m.set_shader_parameter("xray_sphere_r", xray_sphere_radius_ab())
 		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 		m.set_shader_parameter("hole_center", _hole_c)
 		m.set_shader_parameter("hole_radius", _hole_r)
@@ -7991,7 +7994,7 @@ func _push_uniforms() -> void:
 			continue
 		m.set_shader_parameter("xray", xr)
 		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
+		m.set_shader_parameter("xray_sphere_r", xray_sphere_radius_ab())
 		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 	for m in _organ_mats:
 		# 0.4.38：拳交也去掉体腔约束（隐形墙压平）。
@@ -8155,6 +8158,8 @@ func _install_skin_xray() -> void:
 		# t172u：躯干皮肤离开第 1 层，只留补光层（CameraFill 仍照）+ 贴花层；房间吸顶灯 / 台灯的 cull_mask
 		# 排除这两层（lighting_rig.SKIN_NO_ROOM_LAMP_MASK）→ 室内皮肤配对全向灯 0 盏，与室外一致。外阴皮瓣 / 前庭建在其后，直接复制 dress.layers。
 		mi.layers = (mi.layers & ~1) | CHAR_LIGHT_LAYER
+		# t223u：膨腹 / 鼓包在着色器里把腹壁前推最多约 25 cm，超出网格（骨骼）包围盒；加剔除余量，避免机位贴近时整块皮肤被视锥 / 阴影剔掉。
+		mi.extra_cull_margin = maxf(mi.extra_cull_margin, SKIN_CULL_MARGIN)
 		skin_meshes.append(mi)
 
 
@@ -8871,8 +8876,9 @@ func _step_belly(dt: float) -> void:
 		if absf(belly_target - belly_ratio) < 1e-4:
 			belly_ratio = belly_target
 	_step_belly_jiggle(dt)
-	_step_uterus_inflate()
+	_ub_env_age = _ub_env_age + dt if dt > 0.0 else 1e9
 	_push_belly_uniforms()
+	_step_uterus_inflate()
 	_step_gut_spread(dt)
 	_sync_belly_fx()
 
@@ -8962,7 +8968,7 @@ func belly_gut_offset_ab(l: Vector3) -> Vector3:
 
 
 ## CPU 复刻 organ_common_extra.belly_skin_offset（ab 坐标，depth = 体表内侧深度）。
-func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> Vector3:
+func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0, with_jig := true) -> Vector3:
 	if not belly_active():
 		return Vector3.ZERO
 	var p := _belly_params
@@ -8983,7 +8989,7 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> V
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
 	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
 	var sag := 0.3 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
-	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
+	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + (belly_jig if with_jig else Vector3.ZERO) * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
 
 ## t202u：世界坐标版皮肤膨腹位移（手术切割预览 / 射线拾取用，与 belly_skin_offset 着色器同一公式，含 jiggle）。
@@ -8998,11 +9004,15 @@ func belly_skin_offset_world(p_world: Vector3, hx: float = -1.0, depth: float = 
 ## 批量版：posed 世界点 → 位移后的世界点（膨腹不开时原样返回）。公式与 belly_skin_offset_ab 逐项一致，
 ## 但把参数提到循环外、腹部高度区间外的点直接跳过、躯干半宽限幅只在 |x| 大时才查剖面，手术悬停拾取每帧也够快。
 func belly_skin_displace_world(pts: PackedVector3Array) -> PackedVector3Array:
+	return _displace_skin(pts, _frame, belly_jig)
+
+
+func _displace_skin(pts: PackedVector3Array, frame: Transform3D, jig: Vector3) -> PackedVector3Array:
 	if not belly_active():
 		return pts
 	var out := pts.duplicate()
-	var inv: Transform3D = _frame.affine_inverse()
-	var bas: Basis = _frame.basis
+	var inv: Transform3D = frame.affine_inverse()
+	var bas: Basis = frame.basis
 	var p := _belly_params
 	var cy := float(p["cy"])
 	var ry_up := float(p["ry_up"])
@@ -9013,7 +9023,6 @@ func belly_skin_displace_world(pts: PackedVector3Array) -> PackedVector3Array:
 	var rzb := float(p["rz_b"])
 	var rd := float(p.get("round", 0.0))
 	var skin_on := float(p["skin_on"])
-	var jig := belly_jig
 	var e_up := lerpf(0.85, 0.56, rd)
 	var e_lo := lerpf(0.7, 0.5, rd)
 	var lm_a := -0.19 - 0.025 * rd
@@ -9240,7 +9249,10 @@ static func ub_vis_radius(ml: float) -> float:
 func _step_uterus_inflate() -> void:
 	var p := {}
 	if not _ub.is_empty() and float(_ub["ml"]) > UB_STAGE_A_ML:
-		p = _uterus_ellipsoid()
+		if bool(_ub["prolapse"]):
+			p = _uterus_ellipsoid()
+		else:
+			p = _ub_internal_fit()
 	_uinf = p
 	var targets: Array = []
 	var a := Vector4.ZERO
@@ -9291,6 +9303,23 @@ func _step_uterus_inflate() -> void:
 
 
 ## 椭球：c0 源中心、c1 椭球中心、E 半轴、anchor 锚点、w 重映射强度、gut 挤肠强度。
+# 只缓存体内腹壁拟合。工具的体积、宫颈和源中心保持原精度。
+func _ub_internal_fit() -> Dictionary:
+	_ub_skin_samples()
+	var key := [_ub["ml"], _ub["c0"], _ub["anchor"], ub_skin_builds]
+	if key != _ub_fit_key:
+		_ub_fit_cache = _uterus_ellipsoid()
+		_ub_fit_key = key
+	if not belly_active() or belly_jig.is_zero_approx():
+		return _ub_fit_cache
+	var p := _ub_fit_cache.duplicate()
+	var center: Vector3 = p["c1"]
+	var front := Vector3(0.0, center.y, _profile_at(center.y).y)
+	var dz := belly_skin_offset_ab(front, -1.0, 0.0, false).z
+	p["c1"] = center + belly_jig * clampf(dz / 0.06, 0.0, 1.0)
+	return p
+
+
 func _uterus_ellipsoid() -> Dictionary:
 	var ml := float(_ub["ml"])
 	var w := smoothstep(UB_STAGE_A_ML, UB_STAGE_B_ML, ml)
@@ -9316,7 +9345,7 @@ func _uterus_ellipsoid() -> Dictionary:
 	var c1 := A + dirc * (0.92 / maxf(q.length(), 1e-4))
 	# 腹壁约束：前 / 侧 / 上离当前（平滑后的）膨胀腹壁至少 3 cm；后不过脊柱前 3 cm。
 	var pr := _profile_at(c1.y)
-	var fz: float = float(belly_front_z(c1.y)["now"]) - 0.03
+	var fz: float = pr.y + belly_skin_offset_ab(Vector3(0, c1.y, pr.y), pr.x, 0.0, false).z - 0.03
 	var bz := pr.z + 0.03
 	var zmin := maxf(c1.z - E.z, bz)
 	var zmax := minf(c1.z + E.z, fz)
@@ -9347,19 +9376,40 @@ var _ub_skin_cache: Dictionary = {}      # 变形后皮肤采样（ab），按�
 var _ub_skin_key := ""
 var _ub_uter_cache: PackedVector3Array = PackedVector3Array()   # 休息子宫外表面采样（ab）
 var _ub_fit_cache := {}
+var _ub_fit_key: Array = []
 
 
-func _ub_skin_samples() -> Dictionary:
-	var key := "%.4f|%.4f|%.4f|%d" % [belly_ratio, belly_bias_dy, belly_jig.length(), skin_meshes.size()]
-	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
-		return _ub_skin_cache
-	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
-	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+## t223u（0.4.105）：拟合用的皮肤包络。以前每次膨腹状态变化（键里还含每帧都在变的颤动 belly_jig）都对两块皮肤整网 CPU 蒙皮 +
+## 每三角 7 点（约 20 万点）逐点查剖面 / 字典 ≈ 1.1 s；子宫气球巨胀时每帧重采样 → 叠加膨腹 / 颤动时卡成幻灯片。
+## 现在：静止皮肤只在躯干姿态变化时采一次（与 _ensure_belly_hf 同一签名判定），并压成外壳——按（高度 5 mm × 绕躯干截面中心角 2.9°）
+## 每格只留最外一点（膨腹位移沿截面径向单调外推，最外点推完仍是最外点）；之后每次只把这几千点走一遍解析膨腹位移。
+const UB_SHELL_DY := 0.005
+const UB_SHELL_DA := 0.05
+var _ub_rest_pts := PackedVector3Array()
+var _ub_rest_hx := PackedFloat32Array()     # 每点所在高度的躯干剖面 (半宽, 前 z, 后 z)，拆成三组
+var _ub_rest_zf := PackedFloat32Array()
+var _ub_rest_zb := PackedFloat32Array()
+var _ub_rest_sig := Transform3D()
+var _ub_rest_n := -1
+var ub_rest_builds := 0
+var ub_skin_builds := 0
+const UB_ENV_PERIOD := 0.1
+var _ub_env_age := 1e9
+var _ub_env_ratio := 0.0
+
+
+func _ub_rest_samples() -> PackedVector3Array:
+	var sig := _belly_hf_signature()
+	if not _ub_rest_pts.is_empty() and _ub_rest_n == skin_meshes.size() and sig.origin.distance_to(_ub_rest_sig.origin) < 0.004 and sig.basis.x.normalized().dot(_ub_rest_sig.basis.x.normalized()) > 0.9995:
+		return _ub_rest_pts
+	_ub_rest_sig = sig
+	_ub_rest_n = skin_meshes.size()
+	var best := {}    # Vector2i(高度格, 角度格) -> [半径, 点]
 	var inv := _frame.affine_inverse()
+	var prow := {}
 	for mi in skin_meshes:
 		if mi == null or mi.mesh == null:
 			continue
-		var P := PackedVector3Array()
 		for surf in posed_surfaces_world(mi):
 			var sv: PackedVector3Array = (surf as Dictionary)["verts"]
 			var si: PackedInt32Array = (surf as Dictionary)["idx"]
@@ -9367,30 +9417,78 @@ func _ub_skin_samples() -> Dictionary:
 				var a := sv[si[t]]
 				var b := sv[si[t + 1]]
 				var c := sv[si[t + 2]]
-				P.append(a)
-				P.append(b)
-				P.append(c)
-				P.append((a + b) * 0.5)
-				P.append((b + c) * 0.5)
-				P.append((c + a) * 0.5)
-				P.append((a + b + c) / 3.0)
-		for i in P.size():
-			var l: Vector3 = inv * P[i]
-			if l.y < -0.2 or l.y > 0.17:
-				continue
-			l += belly_skin_offset_ab(l)
-			var pr := _profile_at(l.y)
-			if absf(l.x) > pr.x + 0.035:
-				continue   # 手臂
-			var ky := int(floor(l.y / UB_FIT_CELL))
-			if l.z > pr.z + 0.5 * (pr.y - pr.z):
-				var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
-				front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
-			if absf(l.x) > 0.5 * pr.x:
-				var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
-				side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
+				for q in [a, b, c, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5, (a + b + c) / 3.0]:
+					var l: Vector3 = inv * (q as Vector3)
+					if l.y < -0.2 or l.y > 0.17:
+						continue
+					var ky := floori(l.y / UB_SHELL_DY)
+					var pr: Vector3
+					if prow.has(ky):
+						pr = prow[ky]
+					else:
+						pr = _profile_at((float(ky) + 0.5) * UB_SHELL_DY)
+						prow[ky] = pr
+					if absf(l.x) > pr.x + 0.035:
+						continue   # 手臂
+					var zc := 0.5 * (pr.y + pr.z)
+					var dz := l.z - zc
+					var ang := atan2(l.x, dz)
+					if absf(ang) > 2.3:
+						continue   # 背侧：前壁 / 侧壁包络都用不到
+					var rr := l.x * l.x + dz * dz
+					var key := Vector2i(ky, floori(ang / UB_SHELL_DA))
+					var cur = best.get(key)
+					if cur == null or rr > float((cur as Array)[0]):
+						best[key] = [rr, l]
+	_ub_rest_pts = PackedVector3Array()
+	_ub_rest_hx = PackedFloat32Array()
+	_ub_rest_zf = PackedFloat32Array()
+	_ub_rest_zb = PackedFloat32Array()
+	for k in best:
+		var l2: Vector3 = (best[k] as Array)[1]
+		var pr2: Vector3 = prow[(k as Vector2i).x]
+		_ub_rest_pts.append(l2)
+		_ub_rest_hx.append(pr2.x)
+		_ub_rest_zf.append(pr2.y)
+		_ub_rest_zb.append(pr2.z)
+	ub_rest_builds += 1
+	_ub_skin_key = ""
+	_ub_skin_cache.clear()
+	_ub_uter_cache.clear()
+	return _ub_rest_pts
+
+
+func _ub_skin_samples() -> Dictionary:
+	var rest := _ub_rest_samples()
+	# 颤动（belly_jig）是瞬时晃动，不进键：拟合按不晃的膨胀腹壁算，再整体跟随颤动。
+	# 膨腹比例按 0.004 取整进键（前壁差约 1 mm，远小于 16 mm 余量），渐变过程中不必每帧重算。
+	var key := "%d|%d|%d|%d" % [roundi(belly_ratio * 250.0), roundi(belly_bias_dy * 2000.0), rest.size(), ub_rest_builds]
+	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
+		return _ub_skin_cache
+	# 膨大时最多 10 Hz。回缩时立即收紧包络，避免按旧腹壁尺寸拟合。
+	if not _ub_skin_cache.is_empty() and _ub_env_age < UB_ENV_PERIOD and belly_ratio >= _ub_env_ratio:
+		return _ub_skin_cache
+	_ub_env_ratio = belly_ratio
+	_ub_env_age = 0.0
+	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
+	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+	var disp := _displace_skin(rest, Transform3D.IDENTITY, Vector3.ZERO)
+	for i in disp.size():
+		var l: Vector3 = disp[i]
+		var hx := _ub_rest_hx[i]
+		if absf(l.x) > hx + 0.035:
+			continue   # 推宽后超出剖面的点（与旧版同一判定）
+		var ky := int(floor(l.y / UB_FIT_CELL))
+		var zb := _ub_rest_zb[i]
+		if l.z > zb + 0.5 * (_ub_rest_zf[i] - zb):
+			var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
+			front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
+		if absf(l.x) > 0.5 * hx:
+			var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
+			side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
 	_ub_skin_cache = {"front": front, "side": side}
 	_ub_skin_key = key
+	ub_skin_builds += 1
 	return _ub_skin_cache
 
 

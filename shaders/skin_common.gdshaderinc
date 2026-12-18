@@ -108,6 +108,7 @@ float xray_sphere_hole(vec3 l) {
 }
 
 float xray_hole(vec3 l) {
+	if (xray <= 0.0) return xray_sphere_hole(l);
 	// 剖面与椭球取较大值：纹理可用时窗口更贴合体型，失败时椭球仍保证开孔。
 	// 特写局部球与腹部窗口取较大值，互不影响；半径为 0 时完全退回旧行为。
 	float base = clamp(max(xray_hole_profile(l), xray_hole_analytic(l)) * xray, 0.0, 1.0);
@@ -225,8 +226,8 @@ vec3 navel_offset(vec3 l) {
 }
 
 void vertex() {
-	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 l = to_ab(wp);
+	highp vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	highp vec3 l = to_ab(wp);
 	float m = belly_mask(l);
 	vec3 pull = surgery_pull_offset(l);
 	vec3 off = (strike_offset(l) * skin_strike_k + drag_offset(l) * skin_drag_k + dent_offset(l)) * m + fist_offset(l) + navel_offset(l) + pull;

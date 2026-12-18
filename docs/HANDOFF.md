@@ -480,7 +480,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **退出**：`exit()` —— 尖端过了入口（`depth_in_body() > 0`）→ `_detach()` 进入 held；还在体外 → `_shutdown()`（原来 exit 的全部收尾）。`force_off()` = 立刻 `_shutdown()`（附身切换 `possession.gd` 用、测试用；**旧测试的 `em.call("exit")` 已全改成 `force_off`**，需要完整清理时别再用 exit）。`_session_ok()` 失败（小肠布局切换 / 脱垂 / 子宫摘除 / 器官换掉）也直接 `_shutdown`，held 时同样。
 - **取出**：`extract()`（模式里左上「取出内窥镜」按钮，和「探头视角」同一行；held 时也能调）→ 关掉关口逻辑、`depth_goal = 0`，以 `EXTRACT_SPEED` 0.3 m/s 恒速退到体外起点（全程 3.4 m ≈ 11 秒），到底 `_shutdown()`：撤形变、藏插入管、视口停、显示器黑屏、退出模式。取出途中仍在模式里能看着它退出来；阴道输卵管段退回宫腔靠原有的 `_update_vagina_phase` 切换。
 - **续上 / 打开**：`enter(site)` 在 held 时等于 `resume()`（不管 site，位置 / 阶段 / 关口状态原样）。新插入的条件放宽为任何状态（`_can_enter_any`：活着、没开俯视地图；阴道位置在阴道互动进行中不可用）。**只有旧条件 `can_enter_classic()`（观察站立 / 检查床、没开手术 / 阴道互动）成立时，内窥镜才接管相机**（`_owns_camera`：播放模式切观察、站立定身、环绕锚点、`_frame_camera`）；其它状态（开车、手术中…）只开探头画面，不动相机。
-- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.39）。
+- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.40）。
 - **入口按钮常驻**：`endoscope_ui._place_entry()` 放在「透视」（`hud._btn_xray`）左边 8 px，同高；手机载具里「观察」也在透视左边时再往左让。任何状态都显示（只在死亡 / 地图面板 / 透视按钮隐藏（俯视预览）时藏）。文字：「内窥镜」/ held 时「内窥镜·体内」（高亮）/ 模式里「退出内窥镜」。原来左上那一行（`_active_top_left` + 手机避让探头画面的逻辑）现在是「取出内窥镜 + 探头视角」。
 - **自回正**：`recentering` 标志——退出视角控制（`toggle_view_control` 关）、全屏里松手、退出模式（detach）、取出时置 true；开始拖动清掉。`_recenter()` 每帧 `yaw / pitch` 按 `RECENTER_RATE` 1.6/s 指数回 0（≈0.33 s 回到 60%，3 s 基本归零）；视角控制开着（非全屏）时不回正；全屏里松手先等 `RECENTER_DELAY` 0.5 s。直接写 `yaw`（测试 / 宫腔 `aim_at`）不会触发回正。
 - **全屏（t150u）**：双击 / 双触探头悬浮窗（两次按下 ≤ `DOUBLE_TAP_MS` 350 ms、相距 ≤ 40 px）切换 `endoscope_ui.fullscreen`（同步到 `EndoscopeMode.fullscreen`）。全屏 = 窗口铺满整个视口、`STRETCH_KEEP_ASPECT_CENTERED`、隐藏「拖动」角标和「探头视角」，中上方「退出全屏」按钮（双击也能退出）；**拖动直接转探头**（`begin_free_rotate()` → `rotate_by_pixels` → `end_rotate()`，不需要开视角控制、不移动主相机）。非全屏单指拖窗加了 `DRAG_START_PX` 8 px 起拖阈值，双击时手指的小抖动不会挪窗口。全屏时探头视口升到 `VIEW_SIZE_FULL` 640×480（平时 320×240）。
@@ -695,7 +695,15 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **代价 / 已知限制**：organ.gdshader 展开语句 1264 → 1274（上限 1315），varying 仍 9，无新灯。C 开时，膨腹小（总量少）而单段高压的小肠会被明显限住：单段压力 100、邻圈不胀时扩张只剩约 20%（内窥镜管腔同比例变小）；腹部胀起后 A 让出空间，限制自动放宽。中心用静止径向（未随骨骼旋转），大幅弯腰时中心有几 mm 误差；只改了膨腹位移，子宫气球挤肠（`uterus_gut_push`）仍是逐顶点；残留少量 < 6 mm 穿入（局部最近节点近似、结肠袋）；真机效果与耗时未验证。
 - 测试：`v0547_gut_spread_check`（继承 v0535；着色器预算 / 源码、设置开关、A / C / 全关穿模对比、单段夹紧与贴图、内窥镜比例、开关全关 = 旧 uniform、不重建网格）；`v0537` 的源码断言改为 `belly_gut_offset(lb, …)`。
 
-### 11.39 已知限制 / 下一步（原 12.6）
+### 11.39 膨腹皮肤缺块与子宫气球叠加性能（t223u，0.4.105，vc148）
+
+- **已确认的开孔路径**：阴道互动腹部预设临时开启全局透视和 18 cm 局部球。旧版关全局窗口后，`xray_hole` 仍取局部球与全局窗口的较大值。内窥镜自身没有开启这个球。现在预设传 `needs_xray=true`，关透视时向皮肤主通道和 fade 都写半径 0，保留弹道特写的独立球。主通道保持 ALPHA_SCISSOR，fade 不写深度。皮肤顶点世界 / 腹部坐标及椭圆除法显式 highp，腹底下垂改为正序 smoothstep，避免反序边界的未定义行为。
+- **网格**：`vulva_flaps` 原来每次软体提交都会清空皮瓣、前庭表面，入口撑开时还会重建整个 Dress 和手术挖空版。现在首建时声明动态更新，之后用 `surface_update_vertex_region` 更新非压缩位置流，皮瓣和前庭还同步八面体法线 / 切线。手术改变遮罩时才重建挖空索引。保留逐次物理解算。躯干剔除余量至少 0.30 m，只防整实例误剔除。无头无法确认矩形缺块究竟由哪一项引起，也不能验证真机动态蒙皮缓冲区。
+- **性能**：旧版颤动长度参与皮肤缓存键，膨腹渐变反复整网蒙皮、每三角 7 点采样。现在先更新当帧腹部参数，再按躯干姿态缓存蒙皮外壳（高度 5 mm × 角度 0.05 rad）。同姿态膨大期包络最多 10 Hz，回缩优先防穿。体内拟合按体积、源中心、宫颈与包络版本号缓存，颤动按前壁外推量平移，脱垂仍逐次计算。首次建壳、换姿态和持续充放气仍可能有耗时峰值。
+- **测量**：`tools/profile_balloon_stack.gd`，Linux headless 固定 60 fps，3000 ml + 60 段肠内充气，0.4.104 与本版前 24 帧平均 1206.53 → 39.83 ms，P95 1337.44 → 74.98 ms，OrganRig.step 1182.670 → 11.608 ms。后续 120 帧平均 24.98 ms，开内窥镜 50.72 ms，保留内窥镜撤掉气球 45.92 ms。手动分项肠管净空 0.515 ms/帧，保留原有脏标记和 10 Hz 上限。
+- **验证**：`v0548` 覆盖腹部预设、透视关、肛门内窥镜并用、颤动和四组肠壁抽样。60 fps 下 90 帧为 1.5 秒，10 Hz 上限 15 次，实测 13 次。沙箱外跑 `xvfb-run -a /home/box/bin/godot --path . --rendering-driver opengl3 -s res://scripts/tests/mobile_xray_check.gd`。真机室外站立强膨腹，切腹部视角与透视、开关内窥镜、充放气、移动机位并复查手术切口和入口软体。
+
+### 11.40 已知限制 / 下一步（原 12.6）
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
 - 张嘴是唇骨 + 牙齿 / 舌头骨平移近似（没有下颌骨 / blendshape，t145u 起牙齿舌头跟着动）；牙齿网格上下切缘在静止时互相重叠约 10 mm，张嘴后牙缝只有约 6 mm，而口腔路线中心线（头骨局部 y≈-10 mm）比牙缝中心（≈-15 mm）高约 5 mm、管径 7.8 mm → 插入管穿过牙齿时仍与上牙切缘有约 0.6 mm 的最近距离（会有少量穿插）；真要消除需要把口腔路线节点下移约 5 mm 并加大张嘴量（v0490 打印该最近距离）。

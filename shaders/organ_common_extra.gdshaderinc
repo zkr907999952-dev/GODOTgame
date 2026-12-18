@@ -12,14 +12,14 @@ vec3 belly_skin_offset(vec3 l, float hx, float depth) {
 	if (f <= 0.0 || tp < 1e-5) return vec3(0.0);
 	vec2 u = d / tp;
 	vec2 ax = max(vec2(belly_b.x, u.y > 0.0 ? belly_b.y : belly_b.z) * f, vec2(1e-4));
-	vec2 q = u / ax;
+	highp vec2 q = u / ax;
 	float tb = inversesqrt(max(dot(q, q), 1e-8));
 	float ts = tp + depth;
 	float h = clamp(0.5 + 0.5 * (ts - tb) / BELLY_W, 0.0, 1.0);
 	float nt = mix(tb, ts, h) + BELLY_W * h * (1.0 - h);
 	float m = belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
 	// t188u：下半球再略向下垂（孕妇腹底向下兜起），按外推量和圆润度
-	float sag = 0.3 * belly_g.z * smoothstep(belly_a.y, belly_a.y - 0.08, l.y);
+	float sag = 0.3 * belly_g.z * (1.0 - smoothstep(belly_a.y - 0.08, belly_a.y, l.y));
 	return vec3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clamp((nt - ts) / 0.06, 0.0, 1.0) * m);
 }
 

@@ -685,7 +685,7 @@ func _push_abdomen_xray(on: bool) -> void:
 		if org.has_method("set_xray_amount"):
 			org.call("set_xray_amount", maxf(_saved_xray_amount, 0.42))
 		if org.has_method("set_xray_sphere_world"):
-			org.call("set_xray_sphere_world", organ_group_center(), 0.18, 1.0)
+			org.call("set_xray_sphere_world", organ_group_center(), 0.18, 1.0, true)
 	else:
 		_restore_xray()
 
