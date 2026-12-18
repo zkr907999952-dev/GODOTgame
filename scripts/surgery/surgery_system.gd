@@ -3592,7 +3592,7 @@ func _build_trail_mesh(bind_pts: PackedVector3Array) -> ArrayMesh:
 	if total < 1e-6:
 		total = 1.0
 	var half := TRAIL_HALF_WIDTH
-	var lift := 0.0016
+	var lift := 0.0016 if _trail_mat == null else 0.0
 	var md := Geom.MeshData.new()
 	for i in range(n - 1):
 		var t0 := worlds[i + 1] - worlds[i]
@@ -9689,7 +9689,7 @@ func _make_dash() -> void:
 	_handles.name = "IncisionPreviewHandles"
 	_handles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_handles.sorting_offset = 0.03
-	var hm: Material = _make_preview_shader_mat(Color(1.0, 0.92, 0.2, 0.95), 0.0, 3)
+	var hm: Material = _make_preview_shader_mat(Color(1.0, 0.92, 0.2, 0.95), 0.005, 3)
 	if hm == null:
 		var hs := StandardMaterial3D.new()
 		hs.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -9741,7 +9741,7 @@ func _build_dashed_trail(bind_pts: PackedVector3Array) -> ArrayMesh:
 	var period := dash + gap
 	var md := Geom.MeshData.new()
 	var half := 0.0048
-	var lift := 0.0020
+	var lift := 0.0020 if _dash_mat == null else 0.0
 	var on := true
 	var walked := 0.0
 	while walked < total - 0.0005:
@@ -9830,11 +9830,8 @@ func _update_preview_handles() -> void:
 		var pz := w + Vector3(0, 0, r)
 		var nz := w + Vector3(0, 0, -r)
 		for tri in [[px, py, pz], [py, nx, pz], [nx, ny, pz], [ny, px, pz], [py, px, nz], [nx, py, nz], [ny, nx, nz], [px, ny, nz]]:
-			var n: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0])
-			if n.length_squared() < 1e-10:
-				n = Vector3.UP
-			else:
-				n = n.normalized()
+			# 八面体各面共享皮肤法线，沿膨腹后的法线整体外移。
+			var n: Vector3 = bn[1]
 			var ia := md.add_vert(tri[0], n, Vector2.ZERO, bones, weights)
 			var ib := md.add_vert(tri[1], n, Vector2.ZERO, bones, weights)
 			var ic := md.add_vert(tri[2], n, Vector2.ZERO, bones, weights)

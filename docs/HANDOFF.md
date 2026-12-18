@@ -753,3 +753,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - PlayerController 已将环绕角速度同时传给乳摇和腹部。原腹部平衡点偏移经过增益及平滑后较弱。BellyJiggle 随膨腹程度增强环绕输入并扩大横向和竖向平衡点范围，保持 240 Hz 子步、0.65 阻尼、椭球限幅和 0.12 m/s 输出限速。
 - 串行无头 v0552_check、v0551_check、v0549_endoscope_ui_hud_check、v0500_endoscope_follow_camera_check、v0478_endoscope_clearance_check、v028_check 均 fails=0。v028 改用项目与导出版本一致性及版本码下限，解除旧 0.2.10 / vc12 断言。v0552 在满膨腹、持镜冲刺转向时提前读取缓存，帧末核对 16050 个体内管线采样、入口、探头、镜头及 CPU 腹壁前缘估算，最大同步误差低于 0.1 mm。环绕横向峰值约 10 mm。
 - PM 在沙箱外补跑 OpenGL fix_check。无头几何验证不覆盖 GPU 像素、深度闪烁或显示器刷新效果，Android Mobile 跑动急转与观察环绕待真机确认。
+
+### 11.44 膨腹晃动、腹壁泄压、直肠喷射与切口预览（t251u，0.4.110，vc153）
+
+- 皮肤、肠道和预览着色器已有 belly_jig 位移，OrganRig 在位移或材质集合变化时写入。旧增益 0.55、阻尼 0.65、限速 0.12 m/s 及厘米级小限幅叠加削弱输出。现用增益 1.15、阻尼 0.34、限速 0.32 m/s，三轴限幅 33/36/30 mm，提高观察环绕驱动。保留 240 Hz 子步、锚点滤波与局部平滑。25/30 FPS 冲刺急转峰值约 30 mm，连续翻转 0 次，观察模式横向约 29 mm。
+- BellyLeak 的富余量改用总量减 500 ml，单步最多扣除富余量。原先所有朝向都能泄压，手术背侧坐标还会回退到前壁。现在按静止外法线 n_ab.z > 0 激活、放置喷口。背侧弹孔仍保留供疝出判定使用。
+- 原先直肠末段压力没有对应喷射显示。各 OrganRig 读取 rectum 最末段，压力比例 0.85 至 1.0 平滑增强。使用 anus_world() 与肛管轴反向，共享静态抛物线管网格，材质和显隐独立，复原清零。仅做视觉反馈，不额外扣除肠内容物。
+- 切口虚线和涂鸦在绑定空间及着色器重复抬高，手柄原先没有向外抬升。着色器路径改为仅沿变形后法线抬高，虚线 2 mm、涂鸦 1.6 mm、手柄中心 5 mm。新登记材质立即同步膨腹参数，早于半宽表登记的材质延迟补绑。拾取仍使用膨胀后的 CPU 表面。
+- 串行无头 v0553_check、v0552_check、v0551_check、v0544_surgery_preview_belly_check、v0542_belly_puncture_spray_check、v0480_mucosa_budget_check、surgery_check、v0447_check、v0537_belly_inflation_check、v0538_uterus_balloon_check 均 fails=0。两个 gdshader 仅更新注释，organ.gdshader 未改，展开 1274 条语句。PM 在沙箱外补跑 OpenGL fix_check，Android Mobile 晃动、创缘深度与喷射显示待真机确认。

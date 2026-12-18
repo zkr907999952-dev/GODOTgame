@@ -19,18 +19,18 @@ const MAX_SUBSTEPS := 24
 ## 腹壁质点在肚脐前方的距离（m）。
 const LEVER := 0.16
 const FREQ := 2.2
-const DAMPING := 0.65
-const OUTPUT_SPEED := 0.12  # m/s，腹部局部坐标
+const DAMPING := 0.34
+const OUTPUT_SPEED := 0.32  # m/s，腹部局部坐标
 ## 位移输出增益 / 椭球限幅（ab：x 侧、y 上下、z 前后，m，乘 k）。
-const GAIN := 0.55
-const LIM := Vector3(0.013, 0.016, 0.014)
+const GAIN := 1.15
+const LIM := Vector3(0.033, 0.036, 0.030)
 const MAX_REL_SPEED := 3.0
 const TELEPORT := 0.6
 ## 锚点跟随器角频率（≈14 Hz，临界阻尼）：滤阶梯，对 2 Hz 级的弹簧动力学几乎无相位影响。
 const FOLLOW_W := TAU * 14.0
 
-## 观察模式转视角带动（比乳摇克制）。0 = 关。
-var view_spin_gain: float = 0.8
+## 观察模式转视角带动。0 = 关。
+var view_spin_gain: float = 1.05
 var _yaw_vel := 0.0
 var _pitch_vel := 0.0
 var _yaw_f := 0.0
@@ -91,7 +91,7 @@ func _update_view_offset(dt: float, k: float) -> void:
 	var ty := -(_pitch_f * 0.004 + _pitch_vel * 0.001) * j - absf(tx) * 0.2
 	var tz := absf(_yaw_f) * 0.002 * j
 	# 软限幅（tanh），不会硬顶
-	_view_off_ab = Vector3(0.024 * tanh(tx / 0.024), 0.020 * tanh(ty / 0.020), 0.008 * tanh(tz / 0.008))
+	_view_off_ab = Vector3(0.036 * tanh(tx / 0.036), 0.030 * tanh(ty / 0.030), 0.008 * tanh(tz / 0.008))
 
 
 func debug_view_offset() -> Vector3:

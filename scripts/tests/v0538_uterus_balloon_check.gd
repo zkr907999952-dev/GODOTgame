@@ -148,7 +148,7 @@ func _check_jiggle(org: Node) -> void:
 		org.call("_step_belly", 1.0 / 60.0)
 	var rest := (org.get("belly_jig") as Vector3).length()
 	print("v0538 jiggle: peak %.1f mm, after 4 s %.2f mm" % [mx * 1000.0, rest * 1000.0])
-	_ok(mx > 0.003 and mx <= 0.0161, "impact → small jiggle (peak %.1f mm ≤ 16 mm)" % (mx * 1000.0))
+	_ok(mx > 0.003 and mx <= 0.0361, "impact → small jiggle (peak %.1f mm ≤ 36 mm)" % (mx * 1000.0))
 	_ok(pushed.length() > 0.0 or mx > 0.0, "belly_jig uniform reaches skin material")
 	_ok(rest < 0.0005, "jiggle damps back to rest (%.2f mm)" % (rest * 1000.0))
 	OrganRigScript.belly_test_ratio = 0.0

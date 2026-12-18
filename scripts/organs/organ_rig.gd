@@ -85,6 +85,7 @@ var _skel: Skeleton3D
 var _spine_i: int = -1
 var _navel_rest: Vector3 = Vector3(0.0, 1.06, 0.114)
 var _prof_tex: ImageTexture
+var _pending_widths: Array[ShaderMaterial] = []
 var _skin_widths: Dictionary = {}
 var _skin_fades: Dictionary[ShaderMaterial, ShaderMaterial] = {}
 var _sphere_dirty := false
@@ -6618,6 +6619,7 @@ func register_deform_material(mat: ShaderMaterial, as_skin: bool = false, source
 		if source and _skin_fades.has(source):
 			_skin_fades[mat] = _skin_fades[source]
 	_push_uniforms()
+	_push_belly_uniforms()
 
 
 func unregister_surgical_skin(mat: ShaderMaterial) -> void:
@@ -7262,6 +7264,9 @@ func reset_interaction() -> void:
 	clear_uterus_straighten()
 	clear_speculum_deform()
 	clear_belly_leaks()
+	if _rectal_jet:
+		_rectal_jet.hide()
+		_rectal_jet.material_override.set_shader_parameter("intensity", 0.0)
 	clear_belly_hernia()
 
 
@@ -8161,9 +8166,16 @@ func _build_skin_widths() -> void:
 		for j in 4:
 			hx[j] = _profile_at(y0 + (i * 4 + j) * dy).x
 		_skin_widths["skin_hx%d" % i] = hx
+	for mat in _pending_widths:
+		bind_skin_widths(mat)
+	_pending_widths.clear()
 
 
 func bind_skin_widths(mat: ShaderMaterial) -> void:
+	if _skin_widths.is_empty():
+		if mat not in _pending_widths:
+			_pending_widths.append(mat)
+		return
 	for key in _skin_widths:
 		mat.set_shader_parameter(key, _skin_widths[key])
 
@@ -9157,7 +9169,7 @@ func _sync_belly_fx() -> void:
 
 ## ======================= t190u / t195u（0.4.92）膨腹惯性颤动 =======================
 ## 稳定管线对齐乳摇（见 belly_jiggle.gd）：腹壁质点弹簧阻尼（世界系，240Hz 固定子步，锚点帧内插值）+ 转身 / 转视角切向惯性，
-## 不再对肚脐位置做逐帧二阶差分。结果 belly_jig（ab 位移，上限约 1.6 cm × k，平腹 0）按鼓起量叠加到皮肤 / 肠子，
+## 不再对肚脐位置做逐帧二阶差分。结果 belly_jig（ab 位移，上限约 3.6 cm × k，平腹 0）按鼓起量叠加到皮肤 / 肠子，
 ## 且每帧只算一次、同一帧内一次写到所有共享腹部形变的材质（第一 / 第三人称、皮肤、手术壁、断面、肠管）。
 const BellyJiggleScript = preload("res://scripts/organs/belly_jiggle.gd")
 var belly_jig := Vector3.ZERO
@@ -10737,11 +10749,10 @@ const BellyLeakScript := preload("res://scripts/organs/belly_leak.gd")
 const BELLY_LEAK_SURG_POLL := 0.25
 var belly_leak = BellyLeakScript.new()
 var _leak_surg_t := 0.0
-var _leak_surg_center_t := 0.0
 
 
 ## 弹道命中腹部后登记腹壁弹孔（apply_ballistic_hit 调用）。只认能在腹壁留孔的子弹；
-## 弹道经过肠道（命中段非空）= 前提 B；膨腹高压（> 1500 ml）下命中段同时直接穿孔。
+## 弹道经过肠道（命中段非空）= 前提 B；膨腹高压（> 500 ml）下命中段同时直接穿孔。
 func _register_ballistic_leak(info: Dictionary, par: Dictionary, hit_segs: Dictionary) -> void:
 	if not bool(info.get("hit", false)) or not BellyLeakScript.ammo_leaves_wall_hole(par):
 		return
@@ -10811,16 +10822,16 @@ func _poll_surgical_breach(dt: float) -> void:
 	_leak_surg_t = BELLY_LEAK_SURG_POLL
 	var surg := _surgery()
 	var open := surg != null and surg.has_method("has_surgical_breach") and bool(surg.call("has_surgical_breach"))
-	if open and (not belly_leak.surgery_open or Time.get_ticks_msec() * 0.001 - _leak_surg_center_t > 1.0):
-		_leak_surg_center_t = Time.get_ticks_msec() * 0.001
-		var ab := Vector3(0.0, -0.02, _profile_at(-0.02).y)
-		if surg.has_method("surgical_breach_world"):
-			var w: Vector3 = surg.call("surgical_breach_world")
-			var l: Vector3 = _frame.affine_inverse() * w
-			if l.is_finite() and Vector2(l.x, l.y).length() < 0.2 and l.z > -0.05:
-				ab = Vector3(l.x, l.y, maxf(l.z, _profile_at(l.y).y - 0.01))
+	if open:
+		var ab: Vector3 = _frame.affine_inverse() * surg.call("surgical_breach_world")
+		# 未烘焙时没有创缘。已知位置必须先判前后，不能把背部投到前壁。
+		if not ab.is_finite():
+			ab = Vector3(0.0, -0.02, _profile_at(-0.02).y)
 		belly_leak.surgery_ab = ab
 		belly_leak.surgery_n_ab = _ellipsoid_normal(ab)
+		open = belly_leak.surgery_n_ab.z > 0.0
+		if not open:
+			belly_leak.vis[BellyLeakScript.MAX_HOLES] = 0.0
 	belly_leak.surgery_open = open
 
 
@@ -10860,12 +10871,39 @@ func belly_leak_emitter(i: int) -> Dictionary:
 		n0 = belly_leak.holes[i]["n_ab"]
 	else:
 		return {}
+	if n0.z <= 0.0:
+		return {}
 	var n := _belly_wall_normal_ab(l, n0)
 	var p := _belly_wall_ab(l) + n * 0.003
 	return {"origin": _frame * p, "dir": (_frame.basis * n).normalized(), "ab": p, "n_ab": n}
 
 
+var _rectal_jet: MeshInstance3D
+var _rectal_id := -1
+
+
+func _sync_rectal_jet() -> void:
+	var gp = gut_physics()
+	var power := 0.0
+	if gp != null and gp.ok:
+		if _rectal_id < 0:
+			var ids: Array = gp.segments.ids_of_route_seg("rectum")
+			if not ids.is_empty():
+				_rectal_id = int(ids.back())
+		if _rectal_id >= 0:
+			var ratio: float = float(gp.segments.get_value(_rectal_id, "pressure")) / gp.P_MAX
+			power = smoothstep(0.85, 1.0, ratio)
+	if power <= 0.0 and _rectal_jet == null:
+		return
+	if _rectal_jet == null:
+		_rectal_jet = BellyLeakScript.make_spray(self, "RectalJet", 9.0)
+		_rectal_jet.material_override.set_shader_parameter("tint", Color(0.42, 0.23, 0.09))
+	if power > 0.0 or _rectal_jet.visible:
+		BellyLeakScript.update_spray(_rectal_jet, anus_world(), -(_frame.basis * anus_axis_ab()), true, power, power, _time)
+
+
 func _sync_belly_leak_fx() -> void:
+	_sync_rectal_jet()
 	var bl = belly_leak
 	var need: bool = float(bl.leak_weight) > 0.0
 	if not need:

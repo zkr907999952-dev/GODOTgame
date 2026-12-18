@@ -40,7 +40,7 @@ func _orbit(player, org) -> void:
 			high = maxf(high, d.x)
 	print("probe552 orbit ", low, " ", high, " speed ", speed, " stop ", prev)
 	_ok(shared and low < -0.008 and high > 0.008, "orbit drives both springs in both directions")
-	_ok(bounded and speed <= 0.121 and prev.length() < 0.002, "bounded smooth return")
+	_ok(bounded and speed <= 0.321 and prev.length() < 0.002, "bounded smooth return")
 
 
 # 膨腹同时横向展开并下垂。先反求体表原坐标，再比较相同 x、y 处的深度。

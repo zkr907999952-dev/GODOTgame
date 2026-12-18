@@ -41,7 +41,7 @@ func _motion(org: Node, dt: float) -> void:
 		prev = d
 		t += dt
 	print("v0551 probe551 dt=", dt, " speed=", speed, " peak=", peak, " flips=", flips)
-	_ok(peak > 0.002 and peak <= 0.0161 and speed <= 0.121 and flips == 0 and prev.length() < 0.0001, "motion dt=%f" % dt)
+	_ok(peak > 0.002 and peak <= 0.0361 and speed <= 0.321 and flips == 0 and prev.length() < 0.0001, "motion dt=%f" % dt)
 
 
 func _run() -> void:

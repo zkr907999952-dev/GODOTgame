@@ -599,7 +599,7 @@ func _check_jiggle_physics(org: Node, corg: Node) -> void:
 	print("v0537 jiggle stair-input: max frame-to-frame jump old %.2f mm → new %.2f mm (new peak %.2f mm, substeps/frame %.1f)" % [old_step * 1000.0, new_step * 1000.0, new_peak * 1000.0, float(n_steps) / 432.0])
 	_ok(old_step > 0.003, "对照：旧二阶差分在阶梯输入下逐帧跳 %.2f mm（重影根因）" % (old_step * 1000.0))
 	_ok(new_step < 0.0015 and new_step < old_step * 0.35, "新管线阶梯输入下帧间跳变 %.2f mm < 1.5 mm（零重影）" % (new_step * 1000.0))
-	_ok(new_peak <= 0.0161, "新管线幅度上限内 %.2f mm" % (new_peak * 1000.0))
+	_ok(new_peak <= 0.0361, "新管线幅度上限内 %.2f mm" % (new_peak * 1000.0))
 	# 2) 大 dt / 瞬移 / 帧时间抖动：有界、有限、不发散
 	var rj = BellyJiggleScript.new()
 	var bad := false
@@ -614,10 +614,10 @@ func _check_jiggle_physics(org: Node, corg: Node) -> void:
 		if i == 300:
 			fr.origin += Vector3(80.0, 0.0, -40.0)   # 瞬移
 		var d: Vector3 = rj.step(fr, 1.0, dtr)
-		if not (is_finite(d.x) and is_finite(d.y) and is_finite(d.z)) or d.length() > 0.0161:
+		if not (is_finite(d.x) and is_finite(d.y) and is_finite(d.z)) or d.length() > 0.0361:
 			bad = true
 		peak = maxf(peak, d.length())
-	_ok(not bad, "大 dt（≤0.2 s）/ 瞬移 / 抖动帧时间：输出有限且 ≤ 16 mm（peak %.2f mm）" % (peak * 1000.0))
+	_ok(not bad, "大 dt（≤0.2 s）/ 瞬移 / 抖动帧时间：输出有限且 ≤ 36 mm（peak %.2f mm）" % (peak * 1000.0))
 	var tj = BellyJiggleScript.new()
 	tj.step(Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)), 1.0, 1.0 / 60.0)
 	tj.step(Transform3D(Basis.IDENTITY, Vector3(500, 1, 0)), 1.0, 1.0 / 60.0)
@@ -654,7 +654,7 @@ func _check_jiggle_physics(org: Node, corg: Node) -> void:
 			vpeak = vpeak.max(d3.abs())
 		if i > 144 * 4:
 			vnext = maxf(vnext, d3.length())
-	_ok(vpeak.x > 0.0015 and vpeak.x <= 0.0131, "转视角 4 rad/s → 腹部横向摇动 %.2f mm（≤ 13 mm，比乳摇克制）" % (vpeak.x * 1000.0))
+	_ok(vpeak.x > 0.0015 and vpeak.x <= 0.0331, "转视角 4 rad/s → 腹部横向摇动 %.2f mm（≤ 33 mm）" % (vpeak.x * 1000.0))
 	_ok(vnext < 0.0003, "停止转视角后平滑归零（%.3f mm）" % (vnext * 1000.0))
 	# 5) 角色转身（第一 / 第三人称同一套躯干参考系）→ 切向惯性
 	var yj = BellyJiggleScript.new()
@@ -686,7 +686,7 @@ func _check_jiggle_physics(org: Node, corg: Node) -> void:
 	for i in 144:
 		m1 = maxf(m1, (h1.step(fr, 1.0, dt) as Vector3).length())
 		m2 = maxf(m2, (h2.step(fr, 0.4, dt) as Vector3).length())
-	_ok(m2 < m1 * 0.6 and m2 <= 0.0161 * 0.4, "幅度随膨胀度缩放（k=1 %.2f mm / k=0.4 %.2f mm）" % [m1 * 1000.0, m2 * 1000.0])
+	_ok(m2 < m1 * 0.6 and m2 <= 0.0361 * 0.4, "幅度随膨胀度缩放（k=1 %.2f mm / k=0.4 %.2f mm）" % [m1 * 1000.0, m2 * 1000.0])
 	# 7) OrganRig：分身独立；所有共享腹部形变的材质同帧拿到完全一致的 belly_jig
 	OrganRigScript.belly_test_ratio = 1.0
 	org.call("belly_snap")

@@ -5,7 +5,7 @@ render_mode unshaded, cull_disabled, depth_draw_never, blend_mix, shadows_disabl
 // 网格 = 固定拓扑单位圆管（UV.x 周向、UV.y 沿流向，脚本只建一次、所有身体共用）；节点 top_level、basis = 单位阵，
 // 顶点着色器按 uniform 把圆管弯成重力抛物线（出口速度 speed 沿外法线 dir_w、重力 gravity、飞行时长 flight），
 // 半径沿程散开 + 脉动；片元程序化生成流动条纹、前段连贯水柱、远端碎成水滴 / 水雾。intensity 控制整体淡入淡出。
-uniform float intensity : hint_range(0.0, 1.0) = 0.0;  // 平滑后的显示强度（接近 1500 ml 时 → 0）
+uniform float intensity : hint_range(0.0, 1.0) = 0.0;  // 平滑后的显示强度（接近 500 ml 时 → 0）
 uniform float strength : hint_range(0.0, 1.0) = 0.0;   // 腹内压（富余量）比例：射程 / 粗细 / 连贯度
 uniform float time_phase = 0.0;
 uniform vec3 dir_w = vec3(0.0, 0.0, 1.0);

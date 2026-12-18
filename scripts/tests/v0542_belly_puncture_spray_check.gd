@@ -1,6 +1,6 @@
 extends "res://scripts/tests/v0535_gut_physics_check.gd"
 ## t200u 膨胀腹壁弹孔 / 手术破口破腹喷水泄压：前提（消化道已穿孔断裂 或 弹道经过肠道）、留孔弹药、最多 5 孔、
-## 流速随孔数 / 富余量、1500 ml 残留、手术破口高速泄压、喷口贴合回缩腹壁、分身独立、喷水网格固定复用、着色器。
+## 流速随孔数 / 富余量、500 ml 残留、手术破口高速泄压、喷口贴合回缩腹壁、分身独立、喷水网格固定复用、着色器。
 ##   timeout 300 godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0542_belly_puncture_spray_check.gd
 const OrganRigScript := preload("res://scripts/organs/organ_rig.gd")
 const BellyLeakScript := preload("res://scripts/organs/belly_leak.gd")
@@ -219,12 +219,12 @@ func _check_multi_hole(org: Node, corg: Node) -> void:
 	_ok(int(s["holes"]) == 5 and int(s["active"]) == 5, "7 holes → capped at 5 active (holes %d active %d)" % [s["holes"], s["active"]])
 	var r5 := float(s["rate"])
 	_ok(r5 > r1 * 4.5 and r1 > 0.0, "5 holes leak much faster than 1 (%.1f vs %.1f ml/s)" % [r5, r1])
-	_ok(BellyLeakScript.rate_for(4000.0, 1.0) > BellyLeakScript.rate_for(2000.0, 1.0) * 2.5 and BellyLeakScript.rate_for(1500.0, 5.0) == 0.0, "more contents → faster (4000: %.1f vs 2000: %.1f ml/s)" % [BellyLeakScript.rate_for(4000.0, 1.0), BellyLeakScript.rate_for(2000.0, 1.0)])
+	_ok(BellyLeakScript.rate_for(4000.0, 1.0) > BellyLeakScript.rate_for(2000.0, 1.0) * 1.8 and BellyLeakScript.rate_for(500.0, 5.0) == 0.0, "more contents → faster (4000: %.1f vs 2000: %.1f ml/s)" % [BellyLeakScript.rate_for(4000.0, 1.0), BellyLeakScript.rate_for(2000.0, 1.0)])
 	var cs: Dictionary = corg.call("belly_leak_state")
 	_ok(int(cs["holes"]) == 0 and float(cs["rate"]) == 0.0 and int(cs["visible"]) == 0, "clone B has no holes / no spray")
 
 
-## 1500 ml 残留：5 孔持续泄压 → 平滑下降、腹部回缩、停在 1500（< 1 ml）、水流归零隐藏；再灌入可再次喷水
+## 500 ml 残留：5 孔持续泄压 → 平滑下降、腹部回缩、停在 500（< 1 ml）、水流归零隐藏；再灌入可再次喷水
 func _check_residual(org: Node, corg: Node) -> void:
 	var bl = org.get("belly_leak")
 	org.call("_sync_belly_leak_fx")
@@ -253,7 +253,7 @@ func _check_residual(org: Node, corg: Node) -> void:
 		var t := _total(org)
 		if t > prev + 1e-4:
 			mono = false
-		if t < 1500.0 - 1e-3:
+		if t < 500.0 - 1e-3:
 			below = true
 		var k := float(org.get("belly_ratio"))
 		if k > prev_k + 1e-4:
@@ -270,15 +270,15 @@ func _check_residual(org: Node, corg: Node) -> void:
 			z_last = (em["ab"] as Vector3).z
 		if i == 40:
 			mid_sp = float(mat0.get_shader_parameter("speed"))
-		if absf(t - 1500.0) < 1e-6 and i > 50 and float(_st(org)["vis"][0]) <= 0.0:
+		if absf(t - 500.0) < 1e-6 and i > 50 and float(_st(org)["vis"][0]) <= 0.0:
 			break
 	org.call("belly_snap")
 	org.call("_sync_belly_leak_fx")
 	var s := _st(org)
-	_ok(mono and not below, "total falls monotonically and never below 1500")
-	_ok(absf(_total(org) - 1500.0) < 1.0, "stops at 1500 ml residual (%.3f)" % _total(org))
-	_ok(k_mono and absf(float(org.get("belly_ratio")) - 0.3) < 0.01, "belly retracts smoothly to 1500/5000 = 0.30 (%.3f)" % float(org.get("belly_ratio")))
-	_ok(float(s["rate"]) == 0.0 and int(s["visible"]) == 0 and float(s["vis"][0]) == 0.0, "spray strength 0 and hidden at 1500 (rate %.4f visible %d vis0 %.4f excess %.5f)" % [s["rate"], s["visible"], s["vis"][0], s["excess"]])
+	_ok(mono and not below, "total falls monotonically and never below 500")
+	_ok(absf(_total(org) - 500.0) < 1.0, "stops at 500 ml residual (%.3f)" % _total(org))
+	_ok(k_mono and absf(float(org.get("belly_ratio")) - 0.1) < 0.01, "belly retracts smoothly to 500/5000 = 0.10 (%.3f)" % float(org.get("belly_ratio")))
+	_ok(float(s["rate"]) == 0.0 and int(s["visible"]) == 0 and float(s["vis"][0]) == 0.0, "spray strength 0 and hidden at 500 (rate %.4f visible %d vis0 %.4f excess %.5f)" % [s["rate"], s["visible"], s["vis"][0], s["excess"]])
 	_ok(follow_err < 0.0045 and z_last < z_first - 0.03, "emitter hugs the retracting wall (err %.1f mm, z %.3f → %.3f)" % [follow_err * 1000.0, z_first, z_last])
 	_ok(mid_sp > 0.0 and mid_sp < sp_hi, "jet weakens as pressure drops (speed %.2f → %.2f)" % [sp_hi, mid_sp])
 	var same := (bl.nodes as Array).size() == nodes0.size()
@@ -290,17 +290,17 @@ func _check_residual(org: Node, corg: Node) -> void:
 		if str(c.name).begins_with("BellyLeakSpray"):
 			cnt += 1
 	_ok(same and cnt == 6 and mesh0 == BellyLeakScript.spray_mesh(), "spray nodes / shared mesh reused, never rebuilt (%d nodes)" % cnt)
-	# 再灌入超过 1500 → 再次喷水泄回 1500
+	# 再灌入超过 500 → 再次喷水泄回 500
 	_fill(org, 800.0)
 	org.call("_step_belly_leak", 0.0)
-	_ok(float(_st(org)["rate"]) > 1.0, "refill above 1500 → leaks again (%.1f ml/s)" % float(_st(org)["rate"]))
+	_ok(float(_st(org)["rate"]) > 1.0, "refill above 500 → leaks again (%.1f ml/s)" % float(_st(org)["rate"]))
 	_run_leak(org, 120.0)
-	_ok(absf(_total(org) - 1500.0) < 1.0, "drains back to 1500 (%.3f)" % _total(org))
+	_ok(absf(_total(org) - 500.0) < 1.0, "drains back to 500 (%.3f)" % _total(org))
 	var cc: Dictionary = corg.call("belly_contents")
 	_ok(float(cc["total"]) < 1e-3, "clone B untouched (total %.3f)" % float(cc["total"]))
 
 
-## 手术破损：消化道有泄漏且 > 1500 ml → 手术破口喷水，流速 ≫ 单弹孔，同样停在 1500
+## 手术破损：消化道有泄漏且 > 500 ml → 手术破口喷水，流速 ≫ 单弹孔，同样停在 500
 func _check_surgery(org: Node) -> void:
 	var surg: Node = player.call("get_surgery")
 	_ok(surg != null and surg.has_method("has_surgical_breach"), "surgery system exposes has_surgical_breach")
@@ -325,10 +325,10 @@ func _check_surgery(org: Node) -> void:
 	var smi: MeshInstance3D = bl.nodes[BellyLeakScript.MAX_HOLES]
 	_ok(smi.visible and float((smi.material_override as ShaderMaterial).get_shader_parameter("r0")) > 0.006, "surgery spray visible and thicker than bullet jets")
 	var t := 0.0
-	while t < 120.0 and _total(org) > 1500.0 + 1e-6:
+	while t < 120.0 and _total(org) > 500.0 + 1e-6:
 		org.call("_step_belly_leak", 0.1)
 		t += 0.1
-	_ok(absf(_total(org) - 1500.0) < 1.0 and t < 40.0, "surgical breach drains to 1500 fast (%.1f s, %.3f ml)" % [t, _total(org)])
+	_ok(absf(_total(org) - 500.0) < 1.0 and t < 40.0, "surgical breach drains to 500 fast (%.1f s, %.3f ml)" % [t, _total(org)])
 	surg.set("surgical_breach", false)
 	surg.set("cut_open", was_open)
 	org.call("_step_belly_leak", 0.0)
