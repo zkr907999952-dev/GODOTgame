@@ -12,8 +12,17 @@ Codex 每次运行会自动读取本文件。细节见 `docs/HANDOFF.md`（环�
 - Python 一律用 `python3`（没有 `python` 命令）。
 - 新 worktree 首次运行先导入：`/home/box/bin/godot --headless --path . --import`。
 
+## 定位代码
+- 先查 `docs/CODE_MAP.md`（核心文件行数 / 职责 / 关键函数行号；`python3 tools/gen_code_map.py` 重新生成），再去大文件精确跳转，少做全库盲搜。
+- 临时脚本、诊断报告、日志一律放 `/workspace/notes/wip/`（持久化），**不要放 `/tmp`**（容器重启会清空）。
+
 ## 测试
-- 无头串行模板（**逐个串行，绝不并行**）：
+- **推荐**：用精简测试脚本跑（输出只含退出码 / 耗时 / 首个错误块 / FAIL 与 fails= 汇总，省 token）：
+  ```bash
+  python3 tools/run_test_brief.py <name>
+  ```
+  完整原始日志存 `/workspace/notes/wip/test-logs/<name>.log`，需要细节时再按需查看（`rg` 过滤，别整篇 cat）。
+- 等价的原始无头串行模板（**逐个串行，绝不并行**）：
   ```bash
   timeout 900 env HOME=/tmp /home/box/bin/godot --headless --fixed-fps 60 --path . -s res://scripts/tests/<name>.gd
   ```
