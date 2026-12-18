@@ -320,7 +320,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 判断是不是回归：在干净的基线 worktree（`git worktree add .../base <上一个版本提交>`）上同样跑一遍，对比失败清单。
 - 修老失败不是当前任务；若顺手修了，要在提交里说明。
 - v0469_three_si_pulls_check：手机长按路径 9 条（touch: …，0 根肠袢）——在未改动的 1e294d7 上同样 9 条，电脑路径全过（2026-12-11 实测）。
-- v0476_endoscope_mobile_ui_check：2 条「buttons stacked on the right edge」（2400×1080 / 2340×1080），0.4.74 上同样。
+- v0476_endoscope_mobile_ui_check：2 条「buttons stacked on the right edge」（2400×1080 / 2340×1080），0.4.74 上同样。0.4.106 右边缘对齐修复后该测试为 0 条。
 - v0510_endoscope_window_touch_check：约 10 条触摸 / 双击相关（见 11.16，结果混合未查清）。
 - 0.4.88 基线（7f71a25，2026-12-12 实测）：v0452 1 条（ball-out 帧耗时）；v0438 4 条（深插子宫抬升）；v0418_uterus_check 2 条（阴道过渡长度）；v0420_prolapse_check 5–6 条（简化网格 / 朝向 / 悬垂 / PiP，耗时项随负载浮动）；v0423_prolapse_color_thigh_check 11 条（色调 / 大腿间隙）。0.4.90 与之一致。
 - ⚠ **`v0426_possess_independence_check` 失败 1 条**：「entering it closes B's surgery but keeps the incision」——即用户报告的「子宫扯出 / 手术后再进阴道互动，剖开的腹壁又还原了」（t106u）。原因：外阴软体每帧重写 Dress 网格，把手术换上的「去掉腹部的网格」盖回完整腹壁。旧检出备份里有未提交的修法（手术改为让 `vulva_flaps` 做 `set_body_index_filter` 过滤三角，而不换网格；`restore_body` 清除过滤；`is_body_pristine` 同步），但该补丁所在的备份路径已不存在。0.4.94 时仍剩这 1 条（README）。
@@ -480,7 +480,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **退出**：`exit()` —— 尖端过了入口（`depth_in_body() > 0`）→ `_detach()` 进入 held；还在体外 → `_shutdown()`（原来 exit 的全部收尾）。`force_off()` = 立刻 `_shutdown()`（附身切换 `possession.gd` 用、测试用；**旧测试的 `em.call("exit")` 已全改成 `force_off`**，需要完整清理时别再用 exit）。`_session_ok()` 失败（小肠布局切换 / 脱垂 / 子宫摘除 / 器官换掉）也直接 `_shutdown`，held 时同样。
 - **取出**：`extract()`（模式里左上「取出内窥镜」按钮，和「探头视角」同一行；held 时也能调）→ 关掉关口逻辑、`depth_goal = 0`，以 `EXTRACT_SPEED` 0.3 m/s 恒速退到体外起点（全程 3.4 m ≈ 11 秒），到底 `_shutdown()`：撤形变、藏插入管、视口停、显示器黑屏、退出模式。取出途中仍在模式里能看着它退出来；阴道输卵管段退回宫腔靠原有的 `_update_vagina_phase` 切换。
 - **续上 / 打开**：`enter(site)` 在 held 时等于 `resume()`（不管 site，位置 / 阶段 / 关口状态原样）。新插入的条件放宽为任何状态（`_can_enter_any`：活着、没开俯视地图；阴道位置在阴道互动进行中不可用）。**只有旧条件 `can_enter_classic()`（观察站立 / 检查床、没开手术 / 阴道互动）成立时，内窥镜才接管相机**（`_owns_camera`：播放模式切观察、站立定身、环绕锚点、`_frame_camera`）；其它状态（开车、手术中…）只开探头画面，不动相机。
-- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.40）。
+- **held 与其它系统**：`GameRoot._endoscope_on()` 只看 active，所以 held 时手术 / 阴道互动 / 载具都不被挡；例外：**阴道位置 held 时不能进阴道互动**（`EndoscopeMode.blocks_vagina_mode()` → `GameRoot._endoscope_blocks_vagina()`，两者共用 vulva inserter / canal dilate 会打架），先取出。肛门位置 held 时用肛门球 / 球杆也会共用 `set_anus_insert`（未处理，互相覆盖，见 11.41）。
 - **入口按钮常驻**：`endoscope_ui._place_entry()` 放在「透视」（`hud._btn_xray`）左边 8 px，同高；手机载具里「观察」也在透视左边时再往左让。任何状态都显示（只在死亡 / 地图面板 / 透视按钮隐藏（俯视预览）时藏）。文字：「内窥镜」/ held 时「内窥镜·体内」（高亮）/ 模式里「退出内窥镜」。原来左上那一行（`_active_top_left` + 手机避让探头画面的逻辑）现在是「取出内窥镜 + 探头视角」。
 - **自回正**：`recentering` 标志——退出视角控制（`toggle_view_control` 关）、全屏里松手、退出模式（detach）、取出时置 true；开始拖动清掉。`_recenter()` 每帧 `yaw / pitch` 按 `RECENTER_RATE` 1.6/s 指数回 0（≈0.33 s 回到 60%，3 s 基本归零）；视角控制开着（非全屏）时不回正；全屏里松手先等 `RECENTER_DELAY` 0.5 s。直接写 `yaw`（测试 / 宫腔 `aim_at`）不会触发回正。
 - **全屏（t150u）**：双击 / 双触探头悬浮窗（两次按下 ≤ `DOUBLE_TAP_MS` 350 ms、相距 ≤ 40 px）切换 `endoscope_ui.fullscreen`（同步到 `EndoscopeMode.fullscreen`）。全屏 = 窗口铺满整个视口、`STRETCH_KEEP_ASPECT_CENTERED`、隐藏「拖动」角标和「探头视角」，中上方「退出全屏」按钮（双击也能退出）；**拖动直接转探头**（`begin_free_rotate()` → `rotate_by_pixels` → `end_rotate()`，不需要开视角控制、不移动主相机）。非全屏单指拖窗加了 `DRAG_START_PX` 8 px 起拖阈值，双击时手指的小抖动不会挪窗口。全屏时探头视口升到 `VIEW_SIZE_FULL` 640×480（平时 320×240）。
@@ -703,7 +703,22 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **测量**：`tools/profile_balloon_stack.gd`，Linux headless 固定 60 fps，3000 ml + 60 段肠内充气，0.4.104 与本版前 24 帧平均 1206.53 → 39.83 ms，P95 1337.44 → 74.98 ms，OrganRig.step 1182.670 → 11.608 ms。后续 120 帧平均 24.98 ms，开内窥镜 50.72 ms，保留内窥镜撤掉气球 45.92 ms。手动分项肠管净空 0.515 ms/帧，保留原有脏标记和 10 Hz 上限。
 - **验证**：`v0548` 覆盖腹部预设、透视关、肛门内窥镜并用、颤动和四组肠壁抽样。60 fps 下 90 帧为 1.5 秒，10 Hz 上限 15 次，实测 13 次。沙箱外跑 `xvfb-run -a /home/box/bin/godot --path . --rendering-driver opengl3 -s res://scripts/tests/mobile_xray_check.gd`。真机室外站立强膨腹，切腹部视角与透视、开关内窥镜、充放气、移动机位并复查手术切口和入口软体。
 
-### 11.40 已知限制 / 下一步（原 12.6）
+### 11.40 内窥镜横屏布局与调试角标、膨腹透视暗斑（t238u / t240u，0.4.106，vc149）
+
+- HUD 默认在右上方显示两行状态，每 0.22 秒采样 `Engine.get_frames_per_second()`，以其倒数显示平均每帧毫秒数，并显示版本、模式、透视和 `OrganRig.last_step_usec`。角标不接收输入。设置写入 `debug/status_overlay`，旧存档缺少该字段时默认开启。全屏探头或探头窗拖至角标位置时让出画面。
+- 内窥镜进入及续用时，接管自用环绕相机的路径共用现有腹部预设的目标和方向，距离 0.46 m。目标以腹部坐标保存，随姿态移动。第一人称与载具中的使用及分身观察继续沿用原有相机接管条件。
+- 监视器内分开显示肠段、拖动、插入深度和体内气液统计。统计区在底部自动换行。功能键在前进键上方横排，抽气、抽液、电压和气球调节与前进并列，触发与后退并列。
+- 主 HUD 提示让出站立模式入口，右上角标让开载具交互键，插入调试让开探头小窗和工具，阴道断面图下移至角标下方。打开设置时暂停显示探头浮窗和控制键，关闭后恢复当前会话。触屏层继续负责划屏，体内模式用不到的走路按键隐藏。
+- 无头检查用 `v0549_endoscope_ui_hud_check`、`v0476_endoscope_mobile_ui_check`、`v0538_uterus_balloon_check`、`surgery_check`，串行均为 `fails=0`。聚焦测试另查全屏探头和 1280×720 下的 2 倍 UI 缩放。真机横屏下的字体、安全区、触控和默认取景待确认。
+
+**t240u 膨腹透视窗两侧暗斑**
+
+- §11.39 处理的是关闭透视后的局部球残留。这次截图中透视开启。皮肤主层双面绘制，前腹壁被 ALPHA_SCISSOR 裁开后，未被脏器遮挡的视线可落在皮肤背面。旧 `skin_surface` 将透视背面统一设成暗红 (0.32, 0.09, 0.07)，没有最低亮度。fade 只画正面，中心透明度高，无法遮住后面的暗色。与截图的颜色、位置吻合，归因把握中等，尚未在真机分层验证。
+- `OrganRig` 给主层和 next_pass 同步膨腹参数。两层共用顶点位移和形变后的窗口坐标，法线按梯度重算并校正切线。未找到投影专用的位移旁路。皮肤 AO 为 1，场景未开 SSAO。手术袋透视时 alpha 为 0.32，脏器和手术壁都禁收阴影。保留投影、开孔、手术袋和 fade 混合规则。
+- 将背面处理从共用采样函数移至主层。仅透视开启时，腹部高度带内的背面随膨腹半宽 10–13 cm 渐入暖色、低光自发光并减弱外皮法线贴图。半宽来自 `belly_params`，只用 `belly_b.w` 会在充气 3% 时就达到最大效果。无新增网格或逐帧更新。
+- `mobile_xray_check` 无头检查共用位移、开孔、背面底色及材质参数。有显示时另在无光封闭球壳上用强膨腹和真实 fade 采样左右两侧，以关闭透视作对照。沙箱外用 OpenGL3 跑该测试和 `fix_check`。真机按室外站立、横屏内窥镜、透视开、逐步充放气复验，转动镜头检查腰侧、切口和背面颜色。若仍有暗块，逐层隔离 fade、手术袋及方向光阴影，确认实际贡献后再调整。
+
+### 11.41 已知限制 / 下一步（原 12.6）
 - 模型是占位几何（插入管、先端部、立式显示器）；用户之后会要求做真实模型。
 - 位置文字：盲肠没有单独段名，用「大肠起点 3 cm 内 = 盲肠」近似；回盲部节点显示「回盲部」/「回盲部1」（肠段矩阵名）。没有进盲肠囊底 / 阑尾。
 - 张嘴是唇骨 + 牙齿 / 舌头骨平移近似（没有下颌骨 / blendshape，t145u 起牙齿舌头跟着动）；牙齿网格上下切缘在静止时互相重叠约 10 mm，张嘴后牙缝只有约 6 mm，而口腔路线中心线（头骨局部 y≈-10 mm）比牙缝中心（≈-15 mm）高约 5 mm、管径 7.8 mm → 插入管穿过牙齿时仍与上牙切缘有约 0.6 mm 的最近距离（会有少量穿插）；真要消除需要把口腔路线节点下移约 5 mm 并加大张嘴量（v0490 打印该最近距离）。

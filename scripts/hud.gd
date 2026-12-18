@@ -201,6 +201,11 @@ var _chk_bullet_hole: CheckButton
 var _chk_gut_spread_a: CheckButton
 var _chk_gut_spread_c: CheckButton
 var _chk_show_collision: CheckButton
+var _chk_debug_status: CheckButton
+var _debug_status: Label
+const DEBUG_STATUS_INTERVAL := 0.22
+var _debug_status_elapsed := DEBUG_STATUS_INTERVAL
+var _build_version := str(ProjectSettings.get_setting("application/config/version"))
 var _chk_lift_debug: CheckButton
 var _lift_debug_label: Label
 var _btn_restore_body: Button
@@ -381,6 +386,7 @@ func _build_ui() -> void:
 		_wui.call("build_into", interact_body)
 	_wui.call("build_ammo_hud", root)
 	_build_health_ui(root)
+	_build_debug_status(root)
 	_build_reticle(root)
 	_wrap_scroll(_panel_settings)
 	_wrap_scroll(_panel_map)
@@ -543,7 +549,7 @@ func _hp_color(ratio: float) -> Color:
 func _refresh_player_hp() -> void:
 	if _hp_box == null:
 		return
-	_hp_box.visible = not is_map_open()
+	_hp_box.visible = not is_map_open() and not is_endoscope_fullscreen()
 	if _player == null:
 		return
 	var hp := 100.0
@@ -1406,7 +1412,8 @@ func _refresh_vehicle_touch() -> void:
 	var near = vs.get("nearest") if vs else null
 	var kind := str(vs.call("kind_of", occ if occ else near)) if vs and (occ or near) and vs.has_method("kind_of") else ""
 	var v := get_viewport().get_visible_rect().size
-	var show_enter := occ != null or near != null
+	var show_vehicle_chrome := not is_surgery_active() and not is_vagina_active() and not is_endoscope_active()
+	var show_enter := show_vehicle_chrome and (occ != null or near != null)
 	# Exit + gear sit on the same top-right row, gear to the RIGHT of exit,
 	# no overlap. Leave room under the chrome bar.
 	var right := v.x - _safe.z - 16.0
@@ -1436,7 +1443,7 @@ func _refresh_vehicle_touch() -> void:
 		var show_place := false
 		if vs and vs.has_method("can_place_clone_on_bed"):
 			show_place = (occ == null) and near != null and bool(vs.call("can_place_clone_on_bed", near))
-		show_place = show_place and not (_touch and bool(_touch.get("layout_edit"))) and not is_map_open()
+		show_place = show_vehicle_chrome and show_place and not (_touch and bool(_touch.get("layout_edit"))) and not is_map_open()
 		_btn_place_clone.visible = show_place
 		_btn_place_clone.disabled = false
 		if show_place:
@@ -1624,6 +1631,13 @@ func _build_settings_panel() -> PanelContainer:
 	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	v.add_child(title)
+
+	_chk_debug_status = CheckButton.new()
+	_chk_debug_status.name = "DebugStatusToggle"
+	_chk_debug_status.text = "调试状态角标（FPS）"
+	_chk_debug_status.button_pressed = true
+	_chk_debug_status.toggled.connect(_on_debug_status_toggled)
+	v.add_child(_chk_debug_status)
 
 	_chk_touch = CheckButton.new()
 	_chk_touch.text = "触屏操作（摇杆 / 手势）"
@@ -2984,6 +2998,8 @@ func _sync_from_systems() -> void:
 		_chk_ads_toggle.set_pressed_no_signal(tog)
 		_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）" if tog else "举枪瞄准：长按（开=切换）"
 	var st := _settings()
+	if st and _chk_debug_status:
+		_chk_debug_status.set_pressed_no_signal(bool(st.get("debug_status_overlay")))
 	if st and _chk_infinite_reserve:
 		_chk_infinite_reserve.set_pressed_no_signal(bool(st.get("infinite_reserve")))
 	if st and _chk_no_reload:
@@ -3331,7 +3347,9 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	_tick_debug_status(_delta)
 	_tick_lift_debug()
+	_layout_status_hint()
 	if not _gut_seg_dirty.is_empty():
 		_flush_gut_seg_dirty()
 	if _ub_box and _ub_box.visible:
@@ -3825,6 +3843,9 @@ func _apply_layout() -> void:
 			content_h = (sc.get_child(0) as Control).get_combined_minimum_size().y
 		var right_side := panel == _panel_interact or panel == _panel_camera or panel == _panel_weapon
 		var base_h := 540.0 if panel == _panel_interact else (520.0 if panel == _panel_camera or panel == _panel_weapon else content_h)
+		var panel_top := top
+		if panel == _panel_settings and _btn_surgery_enter and _btn_surgery_enter.visible:
+			panel_top = maxf(top, _btn_surgery_enter.get_global_rect().end.y + 8.0)
 		if compact:
 			var h := clampf(content_h + 24.0, 160.0, v.y * 0.5)
 			panel.anchor_left = 0.0
@@ -3839,7 +3860,7 @@ func _apply_layout() -> void:
 			if sc:
 				sc.custom_minimum_size = Vector2(0, h - 24.0)
 		else:
-			var h2 := minf(base_h, maxf(160.0, v.y - top - sb))
+			var h2 := minf(base_h, maxf(160.0, v.y - panel_top - sb))
 			panel.grow_vertical = Control.GROW_DIRECTION_END
 			if right_side:
 				panel.anchor_left = 1.0
@@ -3848,17 +3869,17 @@ func _apply_layout() -> void:
 				panel.anchor_bottom = 0.0
 				panel.offset_left = -sr - 264.0
 				panel.offset_right = -sr
-				panel.offset_top = top
-				panel.offset_bottom = top
+				panel.offset_top = panel_top
+				panel.offset_bottom = panel_top
 			else:
 				panel.anchor_left = 0.0
 				panel.anchor_right = 0.0
 				panel.anchor_top = 0.0
 				panel.anchor_bottom = 0.0
 				panel.offset_left = sl
-				panel.offset_top = top
+				panel.offset_top = panel_top
 				panel.offset_right = sl
-				panel.offset_bottom = top
+				panel.offset_bottom = panel_top
 			if sc:
 				sc.custom_minimum_size = Vector2(250 if right_side else 0, h2)
 	if _wui:
@@ -4118,6 +4139,85 @@ func _on_show_collision_toggled(on: bool) -> void:
 		g.call("set_show_collision", on)
 
 
+func is_settings_open() -> bool:
+	return _open == PanelId.SETTINGS
+
+
+func _build_debug_status(root: Control) -> void:
+	_debug_status = Label.new()
+	_debug_status.name = "DebugStatusBadge"
+	_debug_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_debug_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_debug_status.add_theme_font_size_override("font_size", 13)
+	_debug_status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_debug_status.add_theme_constant_override("outline_size", 5)
+	root.add_child(_debug_status)
+	_debug_status.visible = _chk_debug_status.button_pressed
+
+
+func _on_debug_status_toggled(on: bool) -> void:
+	var settings := _settings()
+	if settings:
+		settings.call("set_debug_status_overlay", on)
+	_debug_status_elapsed = DEBUG_STATUS_INTERVAL
+	_tick_debug_status(0.0)
+
+
+func _tick_debug_status(delta: float) -> void:
+	if _debug_status == null or not _chk_debug_status.button_pressed:
+		if _debug_status:
+			_debug_status.hide()
+		return
+	_debug_status_elapsed += delta
+	if _debug_status_elapsed >= DEBUG_STATUS_INTERVAL:
+		_debug_status_elapsed = 0.0
+		var fps := Engine.get_frames_per_second()
+		var mode := "观察" if _player and _player.call("is_display_mode") else "控制"
+		if is_endoscope_active():
+			mode = "内窥镜"
+		elif is_surgery_active():
+			mode = "手术"
+		elif is_vagina_active():
+			mode = "阴道互动"
+		elif is_map_open():
+			mode = "地图"
+		var org := _org()
+		var rig := ""
+		if org:
+			rig = " · OrganRig %.1f ms" % (float(org.get("last_step_usec")) * 0.001)
+		var xray := _btn_xray.button_pressed
+		_debug_status.text = "%d FPS · %.1f ms%s\n%s · %s · 透视%s" % [
+			fps, 1000.0 / maxf(fps, 1.0), rig, _build_version, mode, "开" if xray else "关",
+		]
+		_debug_status.size = Vector2.ZERO
+	_place_debug_status()
+
+
+func _layout_status_hint() -> void:
+	if not _status.visible:
+		return
+	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	var entry := _btn_vagina_enter if _btn_vagina_enter.visible else _btn_surgery_enter
+	if entry.visible:
+		top = maxf(top, entry.get_global_rect().end.y + 8.0)
+	_status.position.y = top
+	# The settings panel occupies this area while it is open.
+	_status.modulate.a = 0.0 if is_settings_open() else 1.0
+
+
+func _place_debug_status() -> void:
+	var right := get_viewport().get_visible_rect().size.x - _safe.z - 16.0
+	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	if _btn_enter_exit.visible:
+		top = maxf(top, _btn_enter_exit.get_global_rect().end.y + 8.0)
+	if _btn_place_clone.visible:
+		top = maxf(top, _btn_place_clone.get_global_rect().end.y + 8.0)
+	_debug_status.position = Vector2(right - _debug_status.size.x, top)
+	var monitor := endoscope_ui.get("view_frame") as Control if endoscope_ui else null
+	var covered := monitor != null and monitor.visible and monitor.get_global_rect().intersects(_debug_status.get_global_rect())
+	_debug_status.visible = not covered and _open != PanelId.INTERACT and _open != PanelId.CAMERA and _open != PanelId.WEAPON
+
+
 func _on_lift_debug_toggled(on: bool) -> void:
 	var s := _settings()
 	if s and s.has_method("set_debug_lift_overlay"):
@@ -4137,9 +4237,8 @@ func _ensure_lift_debug_label() -> void:
 	lab.add_theme_color_override("font_color", Color(0.95, 0.98, 0.7, 1.0))
 	lab.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	lab.add_theme_constant_override("outline_size", 4)
-	lab.position = Vector2(12, 80)
 	lab.z_index = 80
-	add_child(lab)
+	_root_ui.add_child(lab)
 	_lift_debug_label = lab
 
 
@@ -4176,6 +4275,23 @@ func _tick_lift_debug() -> void:
 				str(d.get("clamp", "无")),
 			]
 	_lift_debug_label.text = txt
+	_lift_debug_label.size = Vector2.ZERO
+	var v := get_viewport().get_visible_rect().size
+	var top := _safe.y + (120.0 if touch_ui else 104.0)
+	if _debug_status.visible:
+		top = maxf(top, _debug_status.get_global_rect().end.y + 8.0)
+	elif _btn_enter_exit.visible:
+		top = maxf(top, _btn_enter_exit.get_global_rect().end.y + 8.0)
+	if is_vagina_active():
+		# 断面小窗和开关在右侧，插入调试接在它们下方。
+		top = maxf(top, _safe.y + 380.0)
+	_lift_debug_label.position = Vector2(v.x - _safe.z - 16.0 - _lift_debug_label.size.x, top)
+	if is_endoscope_active():
+		var monitor: Control = endoscope_ui.get("view_frame")
+		var tools: Control = endoscope_ui.get("tool_box")
+		var rect := _lift_debug_label.get_global_rect()
+		_lift_debug_label.visible = not (monitor.visible and rect.intersects(monitor.get_global_rect())) \
+			and not (tools.visible and rect.intersects(tools.get_global_rect()))
 
 
 func _on_restore_body_pressed() -> void:
@@ -5284,6 +5400,10 @@ func _vagina() -> Node:
 
 func is_endoscope_active() -> bool:
 	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
+
+
+func is_endoscope_fullscreen() -> bool:
+	return is_endoscope_active() and bool(endoscope_ui.get("fullscreen")) and not is_settings_open()
 
 
 func is_vagina_active() -> bool:

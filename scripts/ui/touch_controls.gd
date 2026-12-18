@@ -101,6 +101,8 @@ func _fp() -> bool:
 
 
 func _blocked() -> bool:
+	if hud and bool(hud.call("is_settings_open")):
+		return true
 	if game and game.get("map_view") and bool(game.get("map_view").get("is_open")):
 		return true
 	return player == null or bool(player.get("input_locked"))
@@ -195,10 +197,14 @@ func _map_open() -> bool:
 	return hud != null and hud.has_method("is_map_open") and bool(hud.call("is_map_open"))
 
 
+func _in_endoscope() -> bool:
+	return hud != null and bool(hud.call("is_endoscope_active"))
+
+
 func _show_stick() -> bool:
 	if layout_edit:
 		return true
-	if _map_open() or _in_surgery():
+	if _map_open() or _in_surgery() or _in_endoscope():
 		return false
 	return _fp() or _in_drive()
 
@@ -522,8 +528,10 @@ func buttons() -> Dictionary:
 	# Walking: 切换 is play-mode. In a vehicle, the top view-switch (vcam)
 	# toggles first/third person and is shown instead of play-mode 切换.
 	if layout_edit or not _in_drive():
-		out["mode"] = [_rect_from("mode", item_mode["center"] - item_mode["size"] * 0.5, item_mode["size"]), item_mode["label"]]
-	var walk := layout_edit or (_fp() and not _in_drive())
+		var mode_rect := _rect_from("mode", item_mode["center"] - item_mode["size"] * 0.5, item_mode["size"])
+		if layout_edit or not _probe_mode_button_covered(mode_rect):
+			out["mode"] = [mode_rect, item_mode["label"]]
+	var walk := layout_edit or (_fp() and not _in_drive() and not _in_endoscope() and not _in_vagina())
 	if walk:
 		var crouch_txt := "下蹲"
 		if player and player.has_method("get_stance"):
@@ -547,6 +555,16 @@ func buttons() -> Dictionary:
 			var it := _default_item(id)
 			out[id] = [_rect_from(id, it["center"] - it["size"] * 0.5, it["size"]), it["label"]]
 	return out
+
+
+func _probe_mode_button_covered(rect: Rect2) -> bool:
+	if not _in_endoscope():
+		return false
+	if bool(hud.call("is_endoscope_fullscreen")):
+		return true
+	var scope_ui: Node = hud.get("endoscope_ui")
+	var entry: Control = scope_ui.get("btn_enter")
+	return rect.intersects(entry.get_global_rect())
 
 
 func _weapons() -> Node:

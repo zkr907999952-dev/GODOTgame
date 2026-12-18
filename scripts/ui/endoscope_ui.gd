@@ -31,7 +31,7 @@ var _bound: Node = null
 var gate_overlay: Control
 var flash_label: Label
 ## t132u：探头画面 = 可拖拽悬浮窗。拖动后记住位置（按可用区域的比例，换分辨率 / 旋转屏幕也保持相对位置），本次运行内一直保留；
-## 手机默认放左侧（用户图示 x 4–46%、y 30–85%），电脑默认右上（原来的位置）。
+## 默认放左侧，给右侧工具和动作留出空间。
 var view_grip: Label
 var view_ratio := Vector2(-1, -1)
 var _view_drag := false
@@ -44,7 +44,7 @@ const HOLD_BACK_Y := Vector2(0.70, 0.88)
 ## t147u：「取出内窥镜」（模式里，和「探头视角」同一行）；入口按钮常驻在「透视」左边（任何状态都在）。
 var btn_extract: Button
 ## 0.4.80 右侧功能切换（充气/灌肠/电击/钻孔）+ 右下角触发
-var tool_box: VBoxContainer
+var tool_box: HBoxContainer
 var tool_buttons: Dictionary = {}
 var btn_tool_trigger: Button
 var btn_balloon_plus: Button
@@ -79,6 +79,7 @@ var _last_src := ""
 
 class GateOverlay extends Control:
 	var charge := 0.0
+	var footer_height := 0.0
 	var label := ""
 	var _last := [-1.0, ""]
 
@@ -103,7 +104,7 @@ class GateOverlay extends Control:
 		# 蓄力条（底部居中）
 		var bw := sz.x * 0.5
 		var bh := 8.0
-		var bp := Vector2((sz.x - bw) * 0.5, sz.y - 46.0)
+		var bp := Vector2((sz.x - bw) * 0.5, sz.y - footer_height - 20.0)
 		draw_rect(Rect2(bp, Vector2(bw, bh)), Color(0, 0, 0, 0.55))
 		draw_rect(Rect2(bp, Vector2(bw * clampf(charge, 0.0, 1.0), bh)), Color(1.0, 0.45, 0.15, 0.95))
 		draw_rect(Rect2(bp, Vector2(bw, bh)), Color(1, 1, 1, 0.6), false, 1.0)
@@ -200,6 +201,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	location_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	location_label.add_theme_constant_override("outline_size", 5)
 	location_label.position = Vector2(8, 6)
+	location_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	view.add_child(location_label)
 	view_grip = Label.new()
 	view_grip.name = "EndoscopeViewGrip"
@@ -267,8 +269,8 @@ func setup(p_hud: Node, root: Control) -> void:
 		if em and em.has_method("extract"):
 			em.call("extract"))
 	root.add_child(btn_extract)
-	# 0.4.80 功能切换（右侧竖排，前进按钮左侧）+ 触发（右下）
-	tool_box = VBoxContainer.new()
+	# 0.4.80 功能切换（右侧横排，前进按钮上方）+ 触发（右下）
+	tool_box = HBoxContainer.new()
 	tool_box.name = "EndoscopeToolBox"
 	tool_box.add_theme_constant_override("separation", 6)
 	tool_box.visible = false
@@ -317,12 +319,13 @@ func setup(p_hud: Node, root: Control) -> void:
 	volume_label.name = "EndoscopeVolumeLabel"
 	volume_label.visible = false
 	volume_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	volume_label.add_theme_font_size_override("font_size", 16)
+	volume_label.add_theme_font_size_override("font_size", 13)
 	volume_label.add_theme_color_override("font_color", Color(0.8, 0.95, 1.0))
 	volume_label.add_theme_color_override("font_outline_color", Color(0.0, 0.05, 0.1))
 	volume_label.add_theme_constant_override("outline_size", 4)
 	volume_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(volume_label)
+	volume_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	view.add_child(volume_label)
 	tool_hint = Label.new()
 	tool_hint.name = "EndoscopeToolHint"
 	tool_hint.visible = false
@@ -348,7 +351,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	voltage_box.add_child(vcol)
 	voltage_label = Label.new()
 	voltage_label.name = "EndoscopeVoltageLabel"
-	voltage_label.add_theme_font_size_override("font_size", 16)
+	voltage_label.add_theme_font_size_override("font_size", 13)
 	voltage_label.add_theme_color_override("font_color", Color(0.7, 0.88, 1.0))
 	voltage_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vcol.add_child(voltage_label)
@@ -678,8 +681,12 @@ func _layout_view(touch: bool, v: Vector2, safe: Vector4, sl: float, st: float) 
 	elif touch:
 		pos = Vector2(VIEW_MOBILE_RECT.position.x * v.x, VIEW_MOBILE_RECT.position.y * v.y)
 	else:
-		var right := v.x - safe.z - 16.0
-		pos = Vector2(right - fs.x, st + 52.0)
+		pos = _active_top_left(sl, st) + Vector2(0.0, maxf(btn_extract.size.y, 32.0) + 8.0)
+	if view_ratio.x < 0.0:
+		var hp := hud.get("_hp_box") as Control
+		var hp_rect := hp.get_global_rect()
+		if hp.visible and Rect2(pos, fs).intersects(hp_rect.grow(4.0)):
+			fs.y = minf(fs.y, hp_rect.position.y - pos.y - 4.0)
 	pos = _clamp_to(pos, fs, area)
 	view_frame.position = pos
 	view_frame.size = fs
@@ -825,75 +832,69 @@ func _layout_hold_buttons(v: Vector2, safe: Vector4) -> void:
 	var bw := clampf(v.x * (HOLD_X.y - HOLD_X.x), 96.0, 300.0)
 	var fh := clampf(v.y * (HOLD_FWD_Y.y - HOLD_FWD_Y.x), 60.0, 240.0)
 	var bh := clampf(v.y * (HOLD_BACK_Y.y - HOLD_BACK_Y.x), 60.0, 260.0)
-	var x := clampf(HOLD_X.x * v.x, area.position.x, area.end.x - bw)
-	var fy := clampf(HOLD_FWD_Y.x * v.y, area.position.y, area.end.y - fh - bh - 8.0)
+	var x := area.end.x - bw
+	var fy := clampf(HOLD_FWD_Y.x * v.y, area.position.y + 104.0, area.end.y - fh - bh - 8.0)
 	var by := minf(maxf(HOLD_BACK_Y.x * v.y, fy + fh + 8.0), area.end.y - bh)
 	for pair in [[btn_fwd, Vector2(bw, fh), Vector2(x, fy)], [btn_back, Vector2(bw, bh), Vector2(x, by)]]:
 		var b: Button = pair[0]
 		b.custom_minimum_size = pair[1]
 		b.size = pair[1]
 		b.position = pair[2]
-		b.add_theme_font_size_override("font_size", int(clampf(fh * 0.3, 18.0, 40.0)))
+		b.add_theme_font_size_override("font_size", int(clampf(fh * 0.26, 16.0, 32.0)))
 
-## 0.4.80：功能键在前进按钮左侧竖排；触发在右下角（不挡前进/后退）。
+## 功能键横排；动作列与前进 / 后退并排，先布局移动键再对齐。
 func _layout_tools(v: Vector2, safe: Vector4, show_hold: bool) -> void:
-	if tool_box == null or btn_tool_trigger == null:
-		return
 	var area := _safe_rect(v, safe, 8.0)
-	var tw := clampf(v.x * 0.11, 72.0, 120.0)
-	var th := clampf(v.y * 0.055, 36.0, 52.0)
-	var gap := 6.0
-	var total_h := float(tool_buttons.size()) * th + float(maxi(tool_buttons.size() - 1, 0)) * gap
-	var hold_x := clampf(0.86 * v.x, area.position.x, area.end.x)
-	if show_hold and btn_fwd:
-		hold_x = btn_fwd.position.x
-	var x := clampf(hold_x - tw - 10.0, area.position.x, area.end.x - tw)
-	var y0 := clampf(0.48 * v.y, area.position.y, area.end.y - total_h)
-	tool_box.position = Vector2(x, y0)
-	tool_box.size = Vector2(tw, total_h)
-	for tid in tool_buttons.keys():
-		var b: Button = tool_buttons[tid]
+	var right := area.end.x
+	var forward_y := btn_fwd.position.y if show_hold else maxf(v.y * 0.5, area.position.y + 104.0)
+	var back_y := btn_back.position.y if show_hold else v.y * 0.70
+	var action_right := btn_fwd.position.x - 10.0 if show_hold else right
+	var th := 44.0
+	var count := tool_buttons.size()
+	var left := maxf(area.position.x, v.x * VIEW_MOBILE_RECT.end.x + 8.0)
+	var tw := clampf((right - left - 6.0 * (count - 1)) / count, 44.0, 88.0)
+	for b: Button in tool_buttons.values():
 		b.custom_minimum_size = Vector2(tw, th)
-		b.size = Vector2(tw, th)
-		b.add_theme_font_size_override("font_size", int(clampf(th * 0.38, 13.0, 20.0)))
-	var trg := Vector2(clampf(v.x * 0.22, 110.0, 160.0), clampf(v.y * 0.09, 56.0, 72.0))
-	var tx := clampf(area.end.x - trg.x - 8.0, area.position.x, area.end.x - trg.x)
-	var ty := clampf(area.end.y - trg.y - 8.0, area.position.y, area.end.y - trg.y)
-	if show_hold and btn_back and btn_back.visible:
-		tx = minf(tx, btn_back.position.x - trg.x - 10.0)
-	btn_tool_trigger.custom_minimum_size = trg
-	btn_tool_trigger.size = trg
-	btn_tool_trigger.position = Vector2(maxf(tx, area.position.x), ty)
-	if btn_balloon_plus and btn_balloon_minus:
-		var bs := Vector2(trg.x * 0.5 - 3.0, trg.y)
-		for bp in [[btn_balloon_minus, 0.0], [btn_balloon_plus, 1.0]]:
-			var bbn: Button = bp[0]
-			bbn.custom_minimum_size = bs
-			bbn.size = bs
-			bbn.position = Vector2(btn_tool_trigger.position.x + float(bp[1]) * (bs.x + 6.0), btn_tool_trigger.position.y - trg.y - 8.0)
-	if btn_suction:
-		var ss := Vector2(trg.x, trg.y * 0.8)
-		btn_suction.custom_minimum_size = ss
-		btn_suction.size = ss
-		btn_suction.position = Vector2(btn_tool_trigger.position.x, btn_tool_trigger.position.y - ss.y - 8.0)
-	if voltage_box:
-		var vbw := clampf(v.x * 0.3, 200.0, 320.0)
-		voltage_slider.custom_minimum_size = Vector2(vbw - 20.0, clampf(v.y * 0.06, 32.0, 48.0))
-		var vbs := voltage_box.get_combined_minimum_size()
-		voltage_box.size = vbs
-		voltage_box.position = Vector2(clampf(btn_tool_trigger.position.x + trg.x - vbs.x, area.position.x, area.end.x - vbs.x), btn_tool_trigger.position.y - vbs.y - 8.0)
-	if volume_label:
-		var vw := 360.0
-		volume_label.size = Vector2(vw, 24)
-		volume_label.position = Vector2(clampf(btn_tool_trigger.position.x + trg.x - vw, area.position.x, area.end.x - vw), maxf(area.position.y, tool_box.position.y - 30.0))
-	if tool_hint and tool_hint.visible:
-		tool_hint.size = Vector2(180, 28)
-		var hint_y := btn_tool_trigger.position.y - 32.0
-		if voltage_box and voltage_box.visible:
-			hint_y = voltage_box.position.y - 32.0
-		tool_hint.position = Vector2(btn_tool_trigger.position.x + (trg.x - 180.0) * 0.5, hint_y)
+	var row_size := tool_box.get_combined_minimum_size()
+	tool_box.size = row_size
+	tool_box.position = Vector2(right - row_size.x, forward_y - row_size.y - 8.0)
+
+	var action_size := Vector2(144.0, 56.0)
+	btn_tool_trigger.custom_minimum_size = action_size
+	btn_tool_trigger.size = action_size
+	btn_tool_trigger.position = Vector2(action_right - btn_tool_trigger.size.x, minf(back_y, area.end.y - btn_tool_trigger.size.y))
+	var hp := hud.get("_hp_box") as Control
+	var hp_rect := hp.get_global_rect()
+	if hp.visible and btn_tool_trigger.get_global_rect().intersects(hp_rect.grow(4.0)):
+		btn_tool_trigger.position.y = hp_rect.position.y - btn_tool_trigger.size.y - 4.0
+	btn_suction.custom_minimum_size = action_size
+	btn_suction.size = action_size
+	btn_suction.position = Vector2(action_right - btn_suction.size.x, forward_y)
+	var split := Vector2((action_size.x - 6.0) * 0.5, action_size.y)
+	for b in [btn_balloon_minus, btn_balloon_plus]:
+		b.custom_minimum_size = split
+		b.size = split
+	btn_balloon_plus.position = Vector2(action_right - btn_balloon_plus.size.x, forward_y)
+	btn_balloon_minus.position = Vector2(btn_balloon_plus.position.x - 6.0 - btn_balloon_minus.size.x, forward_y)
+	var vbs := voltage_box.get_combined_minimum_size()
+	voltage_box.size = vbs
+	voltage_box.position = Vector2(action_right - vbs.x, forward_y)
+	if tool_hint.visible:
+		tool_hint.size = Vector2.ZERO
+		tool_hint.position = Vector2(right - tool_hint.size.x, tool_box.position.y - tool_hint.size.y - 6.0)
 
 
+func _layout_view_labels(vs: Vector2) -> void:
+	view_grip.visible = not fullscreen
+	var grip_width := view_grip.get_combined_minimum_size().x if view_grip.visible else 0.0
+	view_grip.position = Vector2(vs.x - grip_width - 8.0, 6.0)
+	location_label.size = Vector2(maxf(0.0, vs.x - grip_width - 24.0), 0.0)
+	location_label.position.y = btn_extract.position.y + btn_extract.size.y + 4.0 if fullscreen else 6.0
+	volume_label.size = Vector2(maxf(0.0, vs.x - 16.0), 0.0)
+	volume_label.position = Vector2(8, vs.y - volume_label.size.y - 6.0)
+	info_label.size = Vector2.ZERO
+	info_label.position = Vector2(8, volume_label.position.y - info_label.size.y - 4.0)
+	gate_overlay.footer_height = vs.y - info_label.position.y
 
 
 func _process(_dt: float) -> void:
@@ -922,19 +923,21 @@ func _process(_dt: float) -> void:
 		picker.position = Vector2((v.x - ps.x) * 0.5, maxf(st + 100.0, (v.y - ps.y) * 0.42))
 	if not active and fullscreen:
 		set_fullscreen(false)
-	view_frame.visible = active
-	btn_view_ctl.visible = active and not fullscreen
-	btn_extract.visible = active
-	btn_exit_full.visible = active and fullscreen
 	var em1 := endoscope()
 	if em1:
 		em1.set("fullscreen", fullscreen and active)
 		btn_extract.disabled = bool(em1.get("extracting"))
 		btn_extract.text = "取出中…" if bool(em1.get("extracting")) else "取出内窥镜"
-	var show_hold := active and (touch or force_hold_buttons)
+	var settings_open := bool(hud.call("is_settings_open"))
+	var show_controls := active and not settings_open
+	view_frame.visible = show_controls
+	btn_extract.visible = show_controls
+	btn_view_ctl.visible = show_controls and not fullscreen
+	btn_exit_full.visible = show_controls and fullscreen
+	var show_hold := show_controls and (touch or force_hold_buttons)
 	btn_fwd.visible = show_hold
 	btn_back.visible = show_hold
-	var show_tools := active
+	var show_tools := show_controls
 	if tool_box:
 		tool_box.visible = show_tools
 	if btn_tool_trigger:
@@ -944,27 +947,24 @@ func _process(_dt: float) -> void:
 		var flash := str(emh.get("tool_flash")) if emh else ""
 		tool_hint.visible = show_tools and flash != ""
 		tool_hint.text = flash
-	if volume_label:
-		var emv := endoscope()
-		volume_label.visible = show_tools and emv != null
-		if volume_label.visible:
-			volume_label.text = str(emv.call("belly_text")) if emv.has_method("belly_text") else ""
-	if show_tools:
-		_refresh_tool_buttons()
-		_layout_tools(v, safe, show_hold)
 	if not active:
 		# t194u：抽气 / 抽液与气球 放大 / 缩小 不在 tool_box 里，可见性只在 _refresh_tool_buttons（仅模式中调用）里更新，
 		# 退出后会残留并挡住触屏按键；这里统一隐藏，并清掉按住状态。同时恢复模式中隐藏的 HUD 按键。
 		_hide_tool_extras()
 		_sync_chrome_hide(false)
 		return
+	_sync_chrome_hide(active)
+	if not show_controls:
+		_hold(0)
+		_hide_tool_extras()
+		return
+	if show_hold:
+		_layout_hold_buttons(v, safe)
+	_refresh_tool_buttons()
+	_layout_tools(v, safe, show_hold)
 	var em := endoscope()
 	# t132u：探头画面可拖拽悬浮窗
 	var vs := _layout_view(touch, v, safe, sl, st)
-	if view_grip:
-		view_grip.visible = not fullscreen
-		var gw := view_grip.get_combined_minimum_size().x
-		view_grip.position = Vector2(vs.x - gw - 6.0, 6.0)
 	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED if fullscreen else TextureRect.STRETCH_SCALE
 	if fullscreen:
 		btn_exit_full.custom_minimum_size = Vector2(130, 44) if touch else Vector2(110, 34)
@@ -975,7 +975,8 @@ func _process(_dt: float) -> void:
 	location_label.text = str(em.call("location_text"))
 	var din := float(em.call("depth_in_body"))
 	info_label.text = "%s%.1f cm%s" % ["插入 " if din >= 0.0 else "体外 ", absf(din) * 100.0, "  · 视角控制" if bool(em.get("view_control")) else ""]
-	info_label.position = Vector2(8, vs.y - 24.0)
+	volume_label.visible = true
+	volume_label.text = str(em.call("belly_text"))
 	gate_overlay.size = vs
 	gate_overlay.set_state(float(em.get("gate_charge")), str(em.call("gate_label")) if float(em.get("gate_charge")) > 0.005 else "")
 	var fa := float(em.call("flash_alpha"))
@@ -1001,7 +1002,7 @@ func _process(_dt: float) -> void:
 		var ew := maxf(btn_extract.size.x, btn_extract.custom_minimum_size.x)
 		var vw := maxf(btn_view_ctl.size.x, btn_view_ctl.custom_minimum_size.x)
 		var row := Rect2(Vector2(btn_extract.position.x, top_y), Vector2(btn_view_ctl.position.x + vw - btn_extract.position.x, bh))
-		if view_ratio.x < 0.0 and row.intersects(probe_r.grow(4.0)):
+		if not fullscreen and view_ratio.x < 0.0 and row.intersects(probe_r.grow(4.0)):
 			var limit := probe_r.position.y - 4.0
 			var y2 := top_y - 4.0 if top_y > st else top_y
 			if limit - y2 >= 30.0:
@@ -1017,9 +1018,8 @@ func _process(_dt: float) -> void:
 			b.size = Vector2(b.size.x, bh)
 			b.position = Vector2(b.position.x, top_y)
 		btn_view_ctl.position.x = btn_extract.position.x + ew + 8.0
-	if show_hold:
-		_layout_hold_buttons(v, safe)
-	_sync_chrome_hide(active)
+
+	_layout_view_labels(vs)
 
 
 ## t152u：内窥镜模式里隐藏用不到的 HUD 按键防止重叠。保留：透视、设置（菜单）、内窥镜自己的按钮（入口 / 退出内窥镜、

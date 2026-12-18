@@ -271,6 +271,7 @@ const VIEW_SIZE_FULL := Vector2i(640, 480)   # 全屏时探头视口分辨率（
 var held := false
 var extracting := false
 var fullscreen := false          # 由 endoscope_ui 设置（全屏观察）
+var _abdomen_anchor_local := Vector3.ZERO
 var _owns_camera := false        # 进入时角色是否处于「观察站立 / 检查床」：只有这时内窥镜接管环绕锚点 / 播放模式
 var _since_rotate := 0.0
 var recentering := false          # 自回正进行中（退出视角控制 / 全屏停手 / 退出模式 / 取出时触发；开始拖动即停）
@@ -1333,7 +1334,8 @@ func _update(delta: float) -> void:
 	_push_deform(tip)
 	_update_mouth(delta)
 	if active and _owns_camera and player and player.has_method("set_orbit_anchor_world") and _organs:
-		player.call("set_orbit_anchor_world", path.position_at(path.entry_s))
+		var frame: Transform3D = _organs.get("_frame")
+		player.call("set_orbit_anchor_world", frame * _abdomen_anchor_local)
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 	# t144u：取出时等入口（肛门 / 阴道口）按 DILATE_CLOSE_TIME 慢慢合上再关机（关机会直接清掉撑开）
 	if extracting and depth <= 1e-4 and (_open_f <= 0.02 or not (site == "anus" or site == "vagina")):
@@ -1986,22 +1988,14 @@ func _line_points(s_lo: float, radius: float) -> Array:
 func _frame_camera() -> void:
 	if player == null or _organs == null or not player.has_method("apply_orbit_pose"):
 		return
-	var fr: Transform3D = _organs.get("_frame")
-	if site == "vagina":
-		var vo := path.position_at(path.entry_s)
-		var vax: Vector3 = path.axis_fn.call()
-		var from_v := (fr.basis.z * 0.6 - vax * 0.5 + fr.basis.x * 0.4).normalized()
-		player.call("apply_orbit_pose", vo, from_v, 0.75, false)
+	var vm: Node = player.call("get_vagina_mode")
+	if vm == null:
 		return
-	if site == "mouth":
-		var m := path.position_at(path.entry_s)
-		var from_m := (fr.basis.z * 0.8 + fr.basis.x * 0.45 + fr.basis.y * 0.2).normalized()
-		player.call("apply_orbit_pose", m, from_m, 0.7, false)
-		return
-	var a: Vector3 = _organs.call("anus_world")
-	var ax: Vector3 = _organs.call("anus_axis_world")
-	var from := (-fr.basis.z * 0.75 - ax * 0.35 + fr.basis.x * 0.45).normalized()
-	player.call("apply_orbit_pose", a, from, 0.8, false)
+	var frame: Transform3D = _organs.get("_frame")
+	var target: Vector3 = vm.call("organ_group_center")
+	var from: Vector3 = vm.call("canal_up_world")
+	_abdomen_anchor_local = frame.affine_inverse() * target
+	player.call("apply_orbit_pose", target, from, 0.46, true)
 
 
 # ------------------------------------------------------------------ 张嘴（t121u）

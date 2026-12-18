@@ -1,7 +1,7 @@
 extends SceneTree
-## Mobile 渲染器下确认透视窗口着色器可编译、孔洞与内脏材质不会被丢弃。
+## 无头检查透视材质、参数与源码约束。有显示时另测膨腹透视窗左右两侧像素。
 ##   godot --headless --path . --rendering-method mobile -s res://scripts/tests/mobile_xray_check.gd
-##   也可加 --rendering-driver vulkan 做一次真实 Mobile 管线编译。
+##   真实渲染时去掉 --headless，按平台选择 --rendering-driver vulkan 或 opengl3。
 
 var fails := 0
 
@@ -32,6 +32,18 @@ func _run() -> void:
 	_ok(skin_c.find("uniform float prof_y[24]") < 0, "no float[24] profile arrays")
 	_ok(skin_c.find("prof_bias") >= 0 and skin_c.find("prof_scale") >= 0, "RGBA8 bias/scale decode")
 	_ok(skin_c.find("xray_hole_analytic") >= 0 and skin_c.find("hole_center") >= 0, "analytic texture-free hole")
+
+	var fade_src := FileAccess.get_file_as_string("res://shaders/skin_xray_fade.gdshader")
+	for src in [skin_src, fade_src]:
+		_ok(src.contains('#include "res://shaders/skin_common.gdshaderinc"')
+			and src.contains("xray_hole(v_ab)") and not src.contains("void vertex("),
+			"skin passes share displacement and aperture")
+	_ok(skin_c.contains("off += bo;") and skin_c.contains("VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;")
+		and not skin_c.contains("IN_SHADOW_PASS"), "unconditional belly displacement across passes")
+	_ok(skin_src.contains("!FRONT_FACING && xray > 0.001")
+		and skin_src.contains("belly_b.w * smoothstep(") and skin_src.contains("belly_b.x)")
+		and skin_src.contains("EMISSION = lining_color * ")
+		and not skin_c.contains("albedo = cavity_color"), "inflated xray lining has a light floor")
 
 	# 编译材质：挂到场景里让渲染器实际 set_code
 	var world := Node3D.new()
@@ -72,13 +84,13 @@ func _run() -> void:
 	for i in 8:
 		await process_frame
 
-	# 材质仍在、关键参数没被清掉，视为编译成功（失败时 Godot 常回退/丢掉 shader）。
+	# 无头模式只能验证材质绑定，不能由此推断 GPU 编译成功。
 	_ok(skin_mi.material_override is ShaderMaterial, "skin still ShaderMaterial")
 	_ok(organ_mi.material_override is ShaderMaterial, "organ still ShaderMaterial")
 	var smat := skin_mi.material_override as ShaderMaterial
 	var omat := organ_mi.material_override as ShaderMaterial
-	_ok(smat.shader == skin_sh, "skin shader stayed compiled")
-	_ok(omat.shader == organ_sh, "organ shader stayed compiled")
+	_ok(smat.shader == skin_sh, "skin shader stayed bound")
+	_ok(omat.shader == organ_sh, "organ shader stayed bound")
 	_ok(absf(float(smat.get_shader_parameter("xray")) - 0.85) < 0.01, "xray uniform retained")
 
 	# 编码闭环：用 RGBA8（不是 RGBAF）上传带符号剖面，再用 bias/scale 还原。
@@ -125,5 +137,40 @@ func _run() -> void:
 	_ok(worst < 0.01, "RGBA8 encode/decode error < 1cm (%.4f m)" % worst)
 	_ok(smat.get_shader_parameter("prof_tex") != null, "prof_tex bound on Mobile")
 
-	print("mxray_check: fails=%d method=%s" % [fails, method])
+	# 用封闭球壳隔离腹壁背面。黑环境、无灯、无脏器，保留实际 fade 和剖面开孔。
+	var fade := smat.duplicate() as ShaderMaterial
+	fade.shader = load("res://shaders/skin_xray_fade.gdshader")
+	smat.next_pass = fade
+	organ_mi.hide()
+	light.hide()
+	cam.environment = Environment.new()
+	cam.environment.background_mode = Environment.BG_COLOR
+	cam.environment.background_color = Color.BLACK
+	cam.environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	cam.set_orthogonal(0.30, 0.01, 2.0)
+	sm.radius = 0.12
+	sm.height = 0.24
+	skin_mi.position.z = -0.09
+	for mat: ShaderMaterial in [smat, fade]:
+		mat.set_shader_parameter("ab_navel", Vector3.ZERO)
+		mat.set_shader_parameter("belly_a", Vector4(-0.02, 0.0, 0.215, 0.175))
+		mat.set_shader_parameter("belly_b", Vector4(0.195, 0.205, 0.095, 1.0))
+		mat.set_shader_parameter("belly_g", Vector4(0, 0, 1, 1))
+		mat.set_shader_parameter("xray", 0.85)
+		_ok(mat.get_shader_parameter("prof_tex") != null, "inflated shell profile bound")
+	if DisplayServer.get_name() == "headless":
+		print("mxray: SKIP dark scene pixel checks (headless)")
+	else:
+		for enabled in [true, false]:
+			for mat: ShaderMaterial in [smat, fade]:
+				mat.set_shader_parameter("xray", 0.85 if enabled else 0.0)
+			await RenderingServer.frame_post_draw
+			var frame := root.get_texture().get_image()
+			for side in [-1, 1]:
+				var pt := cam.unproject_position(Vector3(side * 0.065, 0, 0))
+				var c := frame.get_pixelv(Vector2i(pt))
+				_ok((c.r > 0.10 and c.g > 0.04) if enabled else c.r < 0.04,
+					"dark shell side=%d xray=%s color=%s" % [side, enabled, c])
+
+	print("mobile_xray_check: fails=%d method=%s" % [fails, method])
 	quit(1 if fails > 0 else 0)

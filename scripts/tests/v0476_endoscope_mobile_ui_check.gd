@@ -127,8 +127,11 @@ func _drag_checks() -> void:
 	ui.call("choose_site", "anus")
 	await _frames(4)
 	_ok(vf.position.distance_to(start + Vector2(300, -60)) < 3.0, "re-entering keeps the dragged position (%s vs %s)" % [str(vf.position), str(start + Vector2(300, -60))])
-	# 拖出屏幕 → 夹住
-	c = vf.get_global_rect().get_center()
+	# 横排工具在窗口上层。用窗内仍可拖动的左侧，等触摸防重入时间过去后换真鼠标。
+	while Time.get_ticks_msec() - int(ui.get("_last_touch_ms")) < int(ui.get("EMU_IGNORE_MS")):
+		await process_frame
+	var current := vf.get_global_rect()
+	c = Vector2(current.position.x + 24.0, current.get_center().y)
 	var far := Vector2(3000, 3000)
 	var mb := InputEventMouseButton.new()
 	mb.button_index = MOUSE_BUTTON_LEFT

@@ -291,7 +291,7 @@ bool anus_hole_cut(vec3 p) {
 	return pr < T * 0.7;
 }
 
-void skin_surface(vec2 uv, bool front, inout vec3 albedo, inout float metal, inout float rough,
+void skin_surface(vec2 uv, inout vec3 albedo, inout float metal, inout float rough,
 		inout float spec, inout float ao, inout vec3 nmap, inout float nmap_depth) {
 	vec4 a = texture(albedo_tex, uv) * albedo_color;
 	vec4 orm = has_orm ? texture(orm_tex, uv) : vec4(1.0);
@@ -307,11 +307,5 @@ void skin_surface(vec2 uv, bool front, inout vec3 albedo, inout float metal, ino
 	if (has_normal) {
 		nmap = texture(normal_tex, uv).rgb;
 		nmap_depth = normal_scale;
-	}
-	// 透视开启时，从孔洞看到的体壁内侧画成暗红腔壁（网页直接丢弃背面）
-	if (!front && xray > 0.001) {
-		albedo = cavity_color;
-		metal = 0.0;
-		rough = 0.55;
 	}
 }
