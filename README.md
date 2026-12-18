@@ -15,6 +15,13 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.111（§11.45，t254u 面部表情测试与张嘴/手部细化，versionCode 154）
+
+- 无头 Blender 复查确认角色 **0 形态键**；不改 Tifa_Web_Skinned.glb 顶点/权重。
+- 新增 scripts/face_expression.gd：面部骨骼表情预设（平静/待机微表情/微笑/皱眉/疼痛/喘息/惊讶/眨眼）、张嘴滑条、手部自然/半握/握拳/张开。
+- 互动面板增加「表情测试」分区；与 SoftSecondary 眨眼/注视/呼吸及内窥镜张嘴协调（external mouth 取 max）。
+- 测试：v0554_check。
+
 ## 0.4.110（§11.44，t251u 膨腹、泄压与切口预览，versionCode 153）
 
 - 原先的阻尼、增益和限速使膨腹晃动偏小。调大行走、急停、转向与观察环绕的响应，满膨腹时横向峰值约 2.9 cm。

@@ -761,3 +761,13 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 原先直肠末段压力没有对应喷射显示。各 OrganRig 读取 rectum 最末段，压力比例 0.85 至 1.0 平滑增强。使用 anus_world() 与肛管轴反向，共享静态抛物线管网格，材质和显隐独立，复原清零。仅做视觉反馈，不额外扣除肠内容物。
 - 切口虚线和涂鸦在绑定空间及着色器重复抬高，手柄原先没有向外抬升。着色器路径改为仅沿变形后法线抬高，虚线 2 mm、涂鸦 1.6 mm、手柄中心 5 mm。新登记材质立即同步膨腹参数，早于半宽表登记的材质延迟补绑。拾取仍使用膨胀后的 CPU 表面。
 - 串行无头 v0553_check、v0552_check、v0551_check、v0544_surgery_preview_belly_check、v0542_belly_puncture_spray_check、v0480_mucosa_budget_check、surgery_check、v0447_check、v0537_belly_inflation_check、v0538_uterus_balloon_check 均 fails=0。两个 gdshader 仅更新注释，organ.gdshader 未改，展开 1274 条语句。PM 在沙箱外补跑 OpenGL fix_check，Android Mobile 晃动、创缘深度与喷射显示待真机确认。
+
+
+### 11.45 面部骨骼表情分析与测试（t254u，0.4.111，vc154）
+
+- **分析**：Blender 4.5.18 副本复查 — 形态键 0；面部骨齐全且 Head/Mouth 有权重；无独立下颌。报告见 notes/wip/gb73/rig_analysis.txt。**GLB 未改**（sha256 65e0a8ec…）。
+- **控制**：scripts/face_expression.gd 挂在 SoftLoco，于 SoftSecondary 之后驱动；预设中文：平静、待机微表情、微笑、皱眉、疼痛、喘息、惊讶、眨眼。
+- **入口**：顶栏「互动」→「表情测试」。张嘴滑条 0–1；手部：自然/半握/握拳/张开（肚脐点刺时手部锁定让路）。
+- **协调**：内窥镜 set_external_mouth 与表情/滑条取 max；眨眼仍走 SoftSecondary.blink_now。
+- **测试**：v0554_check + 相关回归。
+

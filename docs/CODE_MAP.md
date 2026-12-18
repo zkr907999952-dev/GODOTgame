@@ -64,6 +64,7 @@
 - scripts/vehicles/vehicle_system.gd (2400 行) — Vehicle manager: city/room default spawns, menu spawn/clear, enter/exit,
 - scripts/validate_headless.gd (1377 行) — Headless self-check: load main, sample walk, exercise blink + hair Verle
 - scripts/soft_secondary.gd (1135 行) — Hair Verlet + eyelid blink + chest/belly breath (from soft-skeleton.ts).
+- **scripts/face_expression.gd** — 0.4.111 / t254u：面部骨骼表情层（预设/张嘴/手部），SoftLoco 在 SoftSecondary 之后调用；HUD「表情测试」。
 - scripts/weapons/ballistics.gd (1095 行) — 弹道：真实弹头网格按速度 / 重力 / 阻力飞行，扫掠检测避免高速穿透。
 - scripts/weapons/bullet_cam.gd (984 行) — 狙击精英式弹道特写：判定本发将命中肠道 / 子宫后，慢动作从枪口跟随弹头，
 - scripts/surgery/gut_rope.gd (927 行) — 0.4.03：用手术钳从开放创口里扯出来的一段小肠袢（Verlet 链条）。

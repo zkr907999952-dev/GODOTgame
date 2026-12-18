@@ -82,6 +82,11 @@ var _precision_syncing := false
 var _btn_precision_reset: Button
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
+## 0.4.111 表情测试（互动面板）
+var _expr_status: Label
+var _expr_mouth: HSlider
+var _expr_buttons: Dictionary = {}  # id -> Button
+var _hand_buttons: Dictionary = {}  # id -> Button
 var _panel_camera: PanelContainer
 var _status: Label
 var _help_label: Label
@@ -2047,12 +2052,153 @@ func _build_interact_panel() -> PanelContainer:
 	_interact_status.add_theme_font_size_override("font_size", 13)
 	_interact_status.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
 	v.add_child(_interact_status)
+	_build_expression_test_box(v)
 	_build_tool_boxes(v)
 	_build_clone_box(v)
 	_build_gut_seg_box(v)
 	_build_interact_action_bar(v)
 	_refresh_interact_status()
 	return p
+
+
+
+func _face_expr():
+	if _player == null or not _player.has_method("get_face_expression"):
+		return null
+	return _player.call("get_face_expression")
+
+
+func _build_expression_test_box(v: VBoxContainer) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	v.add_child(box)
+	var title := Label.new()
+	title.text = "表情测试"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	box.add_child(title)
+	var hint := Label.new()
+	hint.text = "预设驱动面部骨骼（无形态键）。张嘴滑条与表情叠加；手部姿态在专用动作（如肚脐）占用时自动让路。"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(210, 0)
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.7, 0.74, 0.8))
+	box.add_child(hint)
+
+	_expr_buttons.clear()
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	var presets := [
+		["neutral", "平静"], ["idle_micro", "待机微表情"], ["smile", "微笑"], ["frown", "皱眉"],
+		["pain", "疼痛"], ["pant", "喘息"], ["surprise", "惊讶"], ["blink", "眨眼"],
+	]
+	for item in presets:
+		var b := Button.new()
+		b.text = str(item[1])
+		b.custom_minimum_size = Vector2(100, 30)
+		b.add_theme_font_size_override("font_size", 13)
+		_style_button(b, false)
+		var pid: String = str(item[0])
+		b.pressed.connect(_on_expr_preset.bind(pid))
+		grid.add_child(b)
+		_expr_buttons[pid] = b
+
+	var mouth_row := HBoxContainer.new()
+	mouth_row.add_theme_constant_override("separation", 8)
+	box.add_child(mouth_row)
+	var ml := Label.new()
+	ml.text = "张嘴"
+	ml.custom_minimum_size = Vector2(36, 0)
+	ml.add_theme_font_size_override("font_size", 12)
+	mouth_row.add_child(ml)
+	_expr_mouth = HSlider.new()
+	_expr_mouth.min_value = 0.0
+	_expr_mouth.max_value = 1.0
+	_expr_mouth.step = 0.01
+	_expr_mouth.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_expr_mouth.value_changed.connect(_on_expr_mouth)
+	mouth_row.add_child(_expr_mouth)
+
+	var hand_l := Label.new()
+	hand_l.text = "手部"
+	hand_l.add_theme_font_size_override("font_size", 12)
+	hand_l.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
+	box.add_child(hand_l)
+	_hand_buttons.clear()
+	var hgrid := GridContainer.new()
+	hgrid.columns = 2
+	hgrid.add_theme_constant_override("h_separation", 8)
+	hgrid.add_theme_constant_override("v_separation", 8)
+	box.add_child(hgrid)
+	for item in [["relax", "自然"], ["half", "半握"], ["fist", "握拳"], ["open", "张开"]]:
+		var hb := Button.new()
+		hb.text = str(item[1])
+		hb.custom_minimum_size = Vector2(100, 28)
+		hb.add_theme_font_size_override("font_size", 13)
+		_style_button(hb, false)
+		var hid: String = str(item[0])
+		hb.pressed.connect(_on_hand_pose.bind(hid))
+		hgrid.add_child(hb)
+		_hand_buttons[hid] = hb
+
+	_expr_status = Label.new()
+	_expr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_expr_status.custom_minimum_size = Vector2(210, 0)
+	_expr_status.add_theme_font_size_override("font_size", 12)
+	_expr_status.add_theme_color_override("font_color", Color(0.8, 0.86, 0.92))
+	_expr_status.text = "当前：平静"
+	box.add_child(_expr_status)
+
+
+func _on_expr_preset(pid: String) -> void:
+	var fe = _face_expr()
+	if fe == null:
+		if _expr_status:
+			_expr_status.text = "表情层未就绪"
+		return
+	if pid == "neutral":
+		fe.call("clear_expression")
+		if _expr_mouth:
+			_expr_mouth.set_value_no_signal(0.0)
+		fe.call("set_mouth_open", 0.0)
+	else:
+		fe.call("set_expression", pid, 1.0)
+	_refresh_expr_status()
+
+
+func _on_expr_mouth(v: float) -> void:
+	var fe = _face_expr()
+	if fe and fe.has_method("set_mouth_open"):
+		fe.call("set_mouth_open", v)
+	_refresh_expr_status()
+
+
+func _on_hand_pose(hid: String) -> void:
+	var fe = _face_expr()
+	if fe == null:
+		return
+	fe.call("set_hand_pose", hid, 1.0)
+	_refresh_expr_status()
+
+
+func _refresh_expr_status() -> void:
+	var fe = _face_expr()
+	if _expr_status == null:
+		return
+	if fe == null:
+		_expr_status.text = "表情层未就绪"
+		return
+	var st: Dictionary = fe.call("debug_state") if fe.has_method("debug_state") else {}
+	var label := str(fe.call("preset_label", str(st.get("preset", "neutral")))) if fe.has_method("preset_label") else str(st.get("preset", ""))
+	var hand := str(fe.call("hand_label", str(st.get("hand", "relax")))) if fe.has_method("hand_label") else str(st.get("hand", ""))
+	_expr_status.text = "当前：%s · 张嘴 %.0f%% · 手部 %s" % [label, float(st.get("mouth", 0.0)) * 100.0, hand]
+	for k in _expr_buttons.keys():
+		_style_button(_expr_buttons[k], str(k) == str(st.get("preset", "neutral")))
+	for k in _hand_buttons.keys():
+		_style_button(_hand_buttons[k], str(k) == str(st.get("hand", "relax")))
 
 
 ## 0.4.48 肠段状态：小肠 / 大肠各一个方块矩阵（按小肠入口 → 肛管顺序），方块带名称，颜色 = 生命值（绿 100 → 黄 → 橙 → 红 0）。

@@ -1360,6 +1360,12 @@ func get_secondary() -> RefCounted:
 	return _loco.get("secondary")
 
 
+func get_face_expression() -> RefCounted:
+	if _loco == null:
+		return null
+	return _loco.get("face_expression")
+
+
 func reset_camera() -> void:
 	fp_fov = _default_fp_fov
 	tp_fov = _default_tp_fov

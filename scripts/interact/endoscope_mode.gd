@@ -2031,7 +2031,18 @@ func _update_mouth(delta: float) -> void:
 		mouth_open = move_toward(mouth_open, want, MOUTH_SPEED * delta)
 	else:
 		mouth_open = want
+	# 0.4.111：有 FaceExpression 时把张嘴需求交给表情层（与测试滑条/预设取 max），避免互抢唇骨。
+	var fe := _face_expression()
+	if fe != null and fe.has_method("set_external_mouth"):
+		fe.call("set_external_mouth", mouth_open)
+		return
 	_apply_mouth(mouth_open)
+
+
+func _face_expression() -> RefCounted:
+	if player != null and player.has_method("get_face_expression"):
+		return player.call("get_face_expression")
+	return null
 
 
 func _mouth_setup() -> bool:
