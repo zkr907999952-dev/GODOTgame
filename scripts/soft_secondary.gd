@@ -102,6 +102,10 @@ var gaze_head_pitch: float = 0.0
 var gaze_eye_yaw: float = 0.0
 var gaze_eye_pitch: float = 0.0
 
+# FaceExpression 给出点头和侧倾的目标弧度，和注视合成后只写一次头骨。
+var speech_active := false
+var speech_head := Vector2.ZERO
+var _speech_offset := Vector2.ZERO
 var _head_velocity := Vector2.ZERO
 var _neck_velocity := Vector2.ZERO
 var _fixation := Vector2.ZERO
@@ -323,6 +327,12 @@ func blink_now() -> void:
 	_start_blink(true)
 
 
+func speech_pause_blink() -> void:
+	if blink_enabled and not corpse_mode and debug_blink < 0 and blink_t < 0 and _blink_cooldown <= 0:
+		_start_blink(true)
+		_depth = 0.86
+
+
 func _start_blink(forced: bool) -> void:
 	blink_t = 0.0
 	_blink_cooldown = 0.85
@@ -366,6 +376,14 @@ func update(delta: float, sprint: bool = false) -> void:
 
 	_update_breath(d)
 	_apply_breath()
+	var had_offset := not _speech_offset.is_zero_approx()
+	if body_look_on or cheek_weld > 0.01:
+		_speech_offset = Vector2.ZERO
+	else:
+		_speech_offset = _speech_offset.lerp(speech_head, 1 - exp(-24 * d))
+		if _speech_offset.is_zero_approx():
+			_speech_offset = Vector2.ZERO
+	var speech_motion := had_offset or not _speech_offset.is_zero_approx()
 	_update_gaze(d)
 	if not corpse_mode and not body_look_on and not gaze_want and gaze_eye_blend <= 0.01:
 		_nudge_look_bone(eye_l, 0.0, idle_eye_yaw)
@@ -373,8 +391,8 @@ func update(delta: float, sprint: bool = false) -> void:
 	# FP body-look takes priority over display gaze.
 	if body_look_on:
 		_apply_body_look()
-	elif gaze_blend > 0.01 or gaze_eye_blend > 0.01 or gaze_neck_blend > 0.01:
-		_apply_gaze()
+	elif gaze_blend > 0.01 or gaze_eye_blend > 0.01 or gaze_neck_blend > 0.01 or speech_motion:
+		_apply_gaze(speech_motion)
 	elif cheek_weld > 0.01:
 		_apply_cheek_weld_only()
 
@@ -529,7 +547,7 @@ func _fixate(target: Vector2, d: float) -> Vector2:
 		_shift_origin = target
 	elif _shift_origin.distance_to(target) > 0.38:
 		_shift_origin = target
-		if blink_enabled and debug_blink < 0 and blink_t < 0 and _blink_cooldown <= 0 and _rng.randf() < 0.55:
+		if not speech_active and blink_enabled and debug_blink < 0 and blink_t < 0 and _blink_cooldown <= 0 and _rng.randf() < 0.55:
 			_start_blink(false)
 	else:
 		_shift_origin = _shift_origin.lerp(target,1-exp(-7*d))
@@ -596,21 +614,22 @@ func _update_gaze(d: float) -> void:
 	gaze_head_pitch = head.y
 	# Eyes cover the remaining angle while the head is still catching up.
 	var residual := aim - neck*gaze_neck_blend - head*gaze_blend
+	residual.y -= _speech_offset.x
 	var follow := 1.0 - exp(-48*d)
 	gaze_eye_yaw = lerpf(gaze_eye_yaw,clampf(residual.x,-0.52,0.52),follow)
 	gaze_eye_pitch = lerpf(gaze_eye_pitch,clampf(residual.y,-0.42,0.48),follow)
 
 
-func _apply_gaze() -> void:
+func _apply_gaze(speech_motion := false) -> void:
 	if skeleton == null:
 		return
 	var weld := cheek_weld * 0.22
 	if gaze_neck_blend > 0.01 or weld > 0.002:
 		_nudge_look_bone("C_Neck_a", gaze_neck_pitch * gaze_neck_blend + weld * 0.55, gaze_neck_yaw * gaze_neck_blend,
 			-0.035 * gaze_neck_yaw * gaze_neck_blend)
-	if gaze_blend > 0.01 or weld > 0.002:
-		_nudge_look_bone("C_Head_a", gaze_head_pitch * gaze_blend + weld * 0.45, gaze_head_yaw * gaze_blend,
-			-0.10 * gaze_head_yaw * gaze_blend)
+	if gaze_blend > 0.01 or weld > 0.002 or speech_motion:
+		_nudge_look_bone("C_Head_a", gaze_head_pitch * gaze_blend + weld * 0.45 + _speech_offset.x,
+			gaze_head_yaw * gaze_blend, -0.10 * gaze_head_yaw * gaze_blend + _speech_offset.y)
 	if gaze_eye_blend > 0.01:
 		_nudge_look_bone(eye_l, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
 		_nudge_look_bone(eye_r, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
@@ -716,9 +735,10 @@ func _update_blink(d: float) -> void:
 	else:
 		if blink_t < 0:
 			_blink_pair = Vector2.ZERO
-			next_blink -= d
-			if next_blink <= 0:
-				_start_blink(false)
+			if not speech_active:
+				next_blink -= d
+				if next_blink <= 0:
+					_start_blink(false)
 		if blink_t >= 0:
 			blink_t += d
 			_blink_pair = Vector2(_blink_curve(blink_t - maxf(_lag, 0)), _blink_curve(blink_t + minf(_lag, 0)))

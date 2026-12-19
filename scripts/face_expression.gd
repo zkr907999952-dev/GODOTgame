@@ -35,6 +35,16 @@ const GESTURES := {
 const FOOT_LABELS := {"relax":"自然", "point":"踮脚", "flex":"勾脚", "curl":"脚趾蜷缩",
 	"spread":"脚趾张开", "invert":"内翻", "evert":"外翻"}
 const VISEMES := ["aa","ee","ih","oh","oo","fv","mbp"]
+const VISEME_PEAK := {"aa":0.85, "ee":0.85, "ih":0.70, "oh":0.98, "oo":0.98, "fv":1.0, "mbp":1.0}
+# 连读附加量（提颊、抬上唇、收唇）。圆唇、唇齿接触与闭唇由原形态键完成。
+const SPEECH_DETAIL := {
+	"aa":Vector3(0.10,0.045,0.012), "ee":Vector3(0.17,0.078,0.018),
+	"ih":Vector3(0.12,0.052,0.040), "oh":Vector3(0.055,0,0),
+	"oo":Vector3(0.045,0,0), "fv":Vector3(0.09,0,0), "mbp":Vector3(0.06,0,0),
+}
+# 下颌和嘴角走独立平滑通道，其余键由预设表驱动。
+const SMILE_JAW := 0.045
+const SMILE_CURVE := 0.88
 const EXPRESSIONS := {
 	"smile":{"mouthUpperUp":0.10, "cheekSquint":0.65, "eyeSquint":0.24, "browOuterUp":0.15},
 	"frown":{"browDown":0.88, "eyeSquint":0.28, "mouthPress":0.32},
@@ -48,17 +58,17 @@ const SENTENCE := "我是蒂法·洛克哈特，请多指教"
 # 毫秒、字序、字音、形态键、峰值。相邻峰之间交叉淡化，逗号和句末回到自然。
 const SPEECH := [
 	[0,0,"","","",0.0],
-	[85,1,"我","wǒ","oo",0.78], [220,1,"我","wǒ","oh",0.90],
+	[85,1,"我","wǒ","oo",0.87], [220,1,"我","wǒ","oh",0.98],
 	[330,2,"是","shì","ih",0.63], [435,2,"是","shì","ee",0.47],
 	[545,3,"蒂","dì","ih",0.54], [655,3,"蒂","dì","ee",0.84],
-	[755,4,"法","fǎ","fv",0.90], [915,4,"法","fǎ","aa",0.81],
-	[1090,5,"洛","luò","oo",0.79], [1220,5,"洛","luò","oh",0.86],
+	[755,4,"法","fǎ","fv",1.0], [915,4,"法","fǎ","aa",0.81],
+	[1090,5,"洛","luò","oo",0.98], [1220,5,"洛","luò","oh",0.98],
 	[1330,6,"克","kè","ih",0.43], [1435,6,"克","kè","aa",0.48],
-	[1610,7,"哈","hā","aa",0.88],
+	[1610,7,"哈","hā","aa",0.85],
 	[1750,8,"特","tè","ih",0.62], [1855,8,"特","tè","ee",0.42],
 	[1970,8,"，","停顿","",0.0], [2140,8,"，","停顿","",0.0],
 	[2250,9,"请","qǐng","ee",0.82], [2410,9,"请","qǐng","ih",0.62],
-	[2540,10,"多","duō","oo",0.80], [2680,10,"多","duō","oh",0.88],
+	[2540,10,"多","duō","oo",0.98], [2680,10,"多","duō","oh",0.98],
 	[2800,11,"指","zhǐ","ih",0.67],
 	[2940,12,"教","jiào","ee",0.77], [3070,12,"教","jiào","aa",0.84],
 	[3230,12,"教","jiào","oo",0.69], [3390,12,"","","",0.0],
@@ -70,6 +80,8 @@ var speech_label := "自然"
 var _speech_gain := 1.0
 var _speech_frame := 0
 var _speech_weights := {}
+var _jaw_follow := 0.0
+var _accent := 0.0
 var _upper_lip := 0.0
 
 var skeleton: Skeleton3D = null
@@ -305,12 +317,12 @@ func update(delta: float) -> void:
 	elif _preset_id == "panic":
 		opening = (0.38 + breath * 0.17) * _strength
 	elif _preset_id == "smile":
-		opening = 0.045 * _strength
+		opening = SMILE_JAW * _strength
 	var want := maxf(_mouth_user, maxf(opening, _mouth_external))
 	_mouth_applied = lerpf(_mouth_applied, want, 1 - exp(-8 * d))
 	var curve := _curve
 	match _preset_id:
-		"smile": curve += 0.88 * _strength
+		"smile": curve += SMILE_CURVE * _strength
 		"frown": curve -= 0.46 * _strength
 		"pain": curve -= 0.35 * _strength
 	var targets: Dictionary = EXPRESSIONS.get(_preset_id, {}).duplicate()
@@ -396,6 +408,11 @@ func _reset_speech() -> void:
 	_speech_frame = 0
 	speech_label = "自然"
 	_speech_weights.clear()
+	_accent = 0
+	_jaw_follow = 0
+	if secondary:
+		secondary.speech_active = false
+		secondary.speech_head = Vector2.ZERO
 	for id in VISEMES:
 		_manual.erase("viseme_" + id)
 
@@ -412,7 +429,20 @@ func play_sentence() -> void:
 	_apply_face()
 
 
+func _pulse(start: float, peak: float, end: float) -> float:
+	return smoothstep(start, peak, speech_ms) * (1 - smoothstep(peak, end, speech_ms))
+
+
+# 向下一个圆唇或唇齿音稍早过渡，峰点仍精确到达，端点速度为零。
+func _blend(a: Array, b: Array, t: float) -> float:
+	var u := smoothstep(a[0], b[0], t)
+	if a[4] != "" and b[4] in ["oo","fv","mbp"]:
+		u += 0.26 * u * (1 - u)
+	return u
+
+
 func _advance_speech(ms: float) -> void:
+	var previous := speech_ms
 	speech_ms += ms
 	if speech_ms >= SPEECH[-1][0]:
 		if not speech_loop:
@@ -420,16 +450,38 @@ func _advance_speech(ms: float) -> void:
 			return
 		speech_ms = fmod(speech_ms, SPEECH[-1][0])
 		_speech_frame = 0
+		previous = 0
 	while speech_ms >= SPEECH[_speech_frame+1][0]:
 		_speech_frame += 1
 	var a: Array = SPEECH[_speech_frame]
 	var b: Array = SPEECH[_speech_frame+1]
-	var u := smoothstep(a[0], b[0], speech_ms)
+	var u := _blend(a, b, speech_ms)
 	_speech_weights.clear()
 	for pair in [[a,1-u],[b,u]]:
 		var key: String = pair[0][4]
 		if key != "":
 			_speech_weights[key] = _speech_weights.get(key,0.0) + pair[0][5] * pair[1]
+	# 收口时留一点下颌惯性。直接采样 38 ms 前的大开口，避免帧率依赖和循环残留。
+	var delay := speech_ms - 38
+	var i := _speech_frame
+	while i > 0 and delay < SPEECH[i][0]:
+		i -= 1
+	var past: Array = SPEECH[i]
+	var next: Array = SPEECH[i+1]
+	var lag := _blend(past, next, delay)
+	var before := lerpf(past[5] if past[4] in ["aa","oh"] else 0.0,
+		next[5] if next[4] in ["aa","oh"] else 0.0, lag)
+	_jaw_follow = 0.12 * maxf(0, before - _speech_weights.get("aa",0.0) - _speech_weights.get("oh",0.0))
+	var name_beat := _pulse(410,655,1090)
+	var request := _pulse(2090,2280,2630)
+	var finish := _pulse(2730,2990,3300)
+	_accent = 0.16 * name_beat + 0.19 * request + 0.12 * finish
+	if secondary:
+		secondary.speech_active = true
+		if previous < 1970 and speech_ms >= 1970 and speech_ms < 2140:
+			secondary.speech_pause_blink()
+		var nod := 0.032 * _pulse(620,890,1220) + 0.038 * _pulse(2820,3080,3380)
+		secondary.speech_head = Vector2(nod - 0.014 * request, 0.019 * (name_beat - request))
 	var active := a if a[5]*(1-u) >= b[5]*u else b
 	if active[2] == "":
 		active = b if a[1] == 0 else a
@@ -443,7 +495,7 @@ func set_viseme(id: String, amount := 1.0) -> void:
 	if id in VISEMES:
 		_reset_speech()
 		speech_label = id
-		_speech_weights[id] = clampf(amount,0,1)
+		_speech_weights[id] = VISEME_PEAK[id] * clampf(amount,0,1)
 		_apply_face()
 
 
@@ -460,8 +512,24 @@ func _apply_face() -> void:
 	for id in VISEMES:
 		values["viseme_" + id] *= scale
 	speech *= scale
+	# 预览按标定峰值独立取样，不能把 1 - 峰值误当作允许叠加的开口。
+	var preview := speech_ms < 0 and not _speech_weights.is_empty()
+	var room := 0.0 if preview else 1 - speech
+	var detail := Vector3.ZERO
+	var warmth := 0.0
+	var follow := 0.0
+	if speech_ms >= 0:
+		for id in _speech_weights:
+			detail += SPEECH_DETAIL[id] * values["viseme_" + id]
+		var protected_weight: float = values.viseme_oo + values.viseme_oh + values.viseme_fv + values.viseme_mbp
+		var lip_freedom := 1 - smoothstep(0.08, 0.80, protected_weight)
+		room *= lip_freedom
+		warmth = (0.10 + _accent * 0.22) * speech * lip_freedom
+		follow = _jaw_follow * _speech_gain * lip_freedom
+		values.mouthPucker = maxf(values.get("mouthPucker",0.0), detail.z * lip_freedom)
+		values.browInnerUp = maxf(values.get("browInnerUp",0.0), 0.55 * _accent)
 	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
-	values.jawOpen = maxf(_mouth_external, base_jaw * (1 - speech))
+	values.jawOpen = maxf(_mouth_external, minf(1 - speech, base_jaw * room + follow))
 	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
 	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)
 	var pitch: float = secondary.gaze_eye_pitch * secondary.gaze_eye_blend if secondary and not secondary.body_look_on else 0.0
@@ -474,8 +542,13 @@ func _apply_face() -> void:
 			var channel: String = key if _bindings.has(key) else key + side
 			var weight: float = _weights[key]
 			if key.begins_with("mouth"):
-				weight *= (1 - speech) * lip_room
+				weight *= room * lip_room
 			values[channel] = maxf(values.get(channel, 0.0), weight)
+		if speech_ms >= 0:
+			values["mouthSmile"+side] = maxf(values.get("mouthSmile"+side,0.0), warmth)
+			values["cheekSquint"+side] = maxf(values.get("cheekSquint"+side,0.0), detail.x)
+			values["browOuterUp"+side] = maxf(values.get("browOuterUp"+side,0.0), _accent)
+			values["mouthUpperUp"+side] = maxf(values.get("mouthUpperUp"+side,0.0), detail.y)
 		# 圆唇与抬唇已有音素分量，满强度只保留少量上唇微调空间。
 		var upper: String = "mouthUpperUp" + side
 		values[upper] = maxf(values.get(upper,0.0), _upper_lip * (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw)))

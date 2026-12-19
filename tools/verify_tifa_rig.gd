@@ -51,7 +51,7 @@ func _check(ok: bool, message: String) -> void:
 
 
 # Work in mm, with deltas even when the importer stores absolute targets.
-func _surface(mi: MeshInstance3D) -> Dictionary:
+func _surface(mi: MeshInstance3D, head_rest := PackedVector3Array()) -> Dictionary:
 	var arrays := mi.mesh.surface_get_arrays(0)
 	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var shapes := mi.mesh.surface_get_blend_shape_arrays(0)
@@ -72,20 +72,74 @@ func _surface(mi: MeshInstance3D) -> Dictionary:
 		for j in range(4*i, 4*i+4):
 			var bone := String(mi.skin.get_bind_name(arrays[Mesh.ARRAY_BONES][j]))
 			var w: float = arrays[Mesh.ARRAY_WEIGHTS][j]
-			if "Ulip" in bone:
+			if "Ulip" in bone or "Uteeth" in bone:
 				vote += w
-			elif "Dlip" in bone:
+			elif "Dlip" in bone or "Dteeth" in bone:
 				vote -= w
 		labels.append(int(signf(vote)))
 	var edges := {}
 	var sheets := []
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var upper := {}
+	var lower := {}
+	var triangles := []
+	var top := []
+	var bottom := []
+	var tips := [-1,-1]
+	var oral := mi.name.ends_with("Mouth_0")
+	# Follow index connectivity from the lining attachments. The rigid
+	# arches have their own indices even at coincident gum vertices.
+	var lining := {}
+	if oral:
+		for i in rest.size():
+			if head_rest.has(rest[i]):
+				lining[i] = true
+		var last := 0
+		while last != lining.size():
+			last = lining.size()
+			for j in range(0,indices.size(),3):
+				if lining.has(indices[j]) or lining.has(indices[j+1]) or lining.has(indices[j+2]):
+					for k in 3:
+						lining[indices[j+k]] = true
+		_check(lining.size()==84,"Mouth lining vertices %d" % lining.size())
+	else:
+		for i in rest.size():
+			var p := rest[i]
+			if absf(p.x)<4 and absf(p.y-1483)<6 and labels[i]!=0:
+				var side := 0 if labels[i]>0 else 1
+				if tips[side]<0 or p.z>rest[tips[side]].z:
+					tips[side] = i
+		_check(not tips.has(-1),"Missing lip tips")
 	for i in range(0, indices.size(), 3):
 		var a := indices[i]
 		var b := indices[i+1]
 		var c := indices[i+2]
-		if not (_near_lip(rest[a]) and _near_lip(rest[b]) and _near_lip(rest[c])):
+		var tri := Vector3i(a,b,c)
+		var is_upper := labels[a]>=0 and labels[b]>=0 and labels[c]>=0
+		var is_lower := labels[a]<=0 and labels[b]<=0 and labels[c]<=0
+		var local := _near_lip(rest[a]) and _near_lip(rest[b]) and _near_lip(rest[c])
+		if oral and not lining.has(a) and (is_upper or is_lower) and labels[a]!=0:
+			if maxf(rest[a].z,maxf(rest[b].z,rest[c].z))>90:
+				triangles.append(tri)
+				for e in [Vector2i(a,b),Vector2i(b,c),Vector2i(c,a)]:
+					if is_upper:
+						upper[e] = true
+					if is_lower:
+						lower[e] = true
+		if not local:
 			continue
+		if not oral:
+			triangles.append(tri)
+			if maxf(absf(rest[a].x),maxf(absf(rest[b].x),absf(rest[c].x)))<20:
+				for e in [Vector2i(a,b),Vector2i(b,c),Vector2i(c,a)]:
+					if is_upper:
+						upper[e] = true
+					if is_lower:
+						lower[e] = true
+			if mini(labels[a],mini(labels[b],labels[c]))>0:
+				top.append(tri)
+			if maxi(labels[a],maxi(labels[b],labels[c]))<0:
+				bottom.append(tri)
 		if labels[a] != 0 and labels[a] == labels[b] and labels[b] == labels[c]:
 			sheets.append(Vector4i(a,b,c,labels[a]))
 		for e in [Vector2i(a,b), Vector2i(b,c), Vector2i(c,a)]:
@@ -93,7 +147,8 @@ func _surface(mi: MeshInstance3D) -> Dictionary:
 			if length > 0.001:
 				edges[Vector2i(mini(e.x,e.y),maxi(e.x,e.y))] = length
 	_check(not edges.is_empty(), "Missing mouth edges")
-	return {"rest":rest, "delta":deltas, "edges":edges, "sheets":sheets, "labels":labels}
+	return {"rest":rest, "delta":deltas, "edges":edges, "sheets":sheets, "labels":labels,
+		"triangles":triangles,"top":top,"bottom":bottom,"upper":upper.keys(),"lower":lower.keys(),"tips":tips}
 
 
 func _near_lip(p: Vector3) -> bool:
@@ -255,11 +310,106 @@ func _runtime_poses(face: FaceExpression, poses: Dictionary) -> void:
 	face.clear_expression()
 
 
+# Sample a vertical section of the frontal silhouette. Upper sheets use
+# the minimum Y, lower sheets the maximum. Include the hidden folds.
+func _margin(points: PackedVector3Array, edges: Array, x: float, sign_y: int) -> float:
+	var best := INF
+	for e in edges:
+		var a := points[e.x]
+		var b := points[e.y]
+		if x < minf(a.x,b.x) or x > maxf(a.x,b.x) or a.x == b.x:
+			continue
+		best = minf(best,sign_y*lerpf(a.y,b.y,(x-a.x)/(b.x-a.x)))
+	return best*sign_y
+
+
+func _aperture(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
+	var width := 0.0
+	var height := 0.0
+	var area := 0.0
+	var perimeter := 0.0
+	for side in [-1,1]:
+		var previous := Vector2.ZERO
+		for step in range(201):
+			var x: float = side*step*.1
+			var top := _margin(h,head.upper,x,1)
+			var bottom := _margin(h,head.lower,x,-1)
+			if not is_finite(top-bottom) or top <= bottom:
+				break
+			height = maxf(height,top-bottom)
+			if step:
+				width += .1
+				area += .05*(top-bottom+previous.x-previous.y)
+				perimeter += Vector2(.1,top-previous.x).length()+Vector2(.1,bottom-previous.y).length()
+			previous = Vector2(top,bottom)
+		perimeter += previous.x-previous.y
+	var aspect := height/maxf(width,.001)
+	var circle := 4*PI*area/maxf(perimeter*perimeter,.001)
+	var dz := Vector2.ZERO
+	for i in 2:
+		var j: int = head.tips[i]
+		dz[i] = h[j].z-head.rest[j].z
+	print("%s width=%.3f height=%.3f H/W=%.6f circularity=%.6f upper/lower_dz_mm=%s" %
+			[name,width,height,aspect,circle,dz])
+	_check(circle>.72 and minf(dz.x,dz.y)>5, name+" lip rounding and protrusion")
+	if name.begins_with("viseme"):
+		_check(aspect>.85 and aspect<1.1 and circle>.88, name+" aperture")
+	return Vector4(width,height,dz.x,dz.y)
+
+
+func _exposure(head: Dictionary, mouth: Dictionary, h: PackedVector3Array, m: PackedVector3Array, name: String) -> void:
+	var upper := 0.0
+	var lower := 0.0
+	var raw := 0.0
+	for j in 8:
+		var x := j-3.5
+		var top := _margin(h,head.upper,x,1)
+		var bottom := _margin(h,head.lower,x,-1)
+		var u := _margin(m,mouth.upper,x,1)
+		var d := _margin(m,mouth.lower,x,-1)
+		_check(is_finite(top-bottom+u-d),name+" missing incisor or rim")
+		# The upper incisors are anterior to the lowers in this rig.
+		upper += maxf(0,top-maxf(bottom,u))/8
+		lower += maxf(0,minf(top,minf(u,d))-bottom)/8
+		raw += maxf(0,d-bottom)/8
+	print("%s exposed_mm upper=%.6f lower=%.6f lower_before_overlap=%.6f" % [name,upper,lower,raw])
+	_check(upper>1.5 and upper>raw and raw>=lower,name+" incisor exposure")
+
+
+# Intersect the actual triangles as well as checking the XZ separation grid.
+func _hits(p: PackedVector3Array, first: Array, q: PackedVector3Array, second: Array) -> int:
+	var boxes := []
+	for t in second:
+		boxes.append(_triangle_box(q,t))
+	var count := 0
+	for t in first:
+		var box := _triangle_box(p,t)
+		for j in second.size():
+			if not box.intersects(boxes[j]):
+				continue
+			var u: Vector3i = second[j]
+			for k in 3:
+				if Geometry3D.segment_intersects_triangle(p[t[(k+2)%3]],p[t[k]],q[u.x],q[u.y],q[u.z]) != null or \
+						Geometry3D.segment_intersects_triangle(q[u[(k+2)%3]],q[u[k]],p[t.x],p[t.y],p[t.z]) != null:
+					count += 1
+					break
+	return count
+
+
 func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array, face: FaceExpression) -> void:
 	var head := _surface(head_mi)
-	var mouth := _surface(mouth_mi)
+	var mouth := _surface(mouth_mi,head.rest)
 	var hr: PackedVector3Array = head.rest
 	var mr: PackedVector3Array = mouth.rest
+	var first := {}
+	var splits := []
+	for i in hr.size():
+		if first.has(hr[i]):
+			splits.append(Vector2i(first[hr[i]],i))
+		else:
+			first[hr[i]] = i
+	_check(not splits.is_empty() and not head.top.is_empty() and not head.bottom.is_empty()
+			and not mouth.triangles.is_empty(), "Missing UV splits or collision triangles")
 	# Mouth_0 contains teeth, tongue and lining. Its actual lip attachments
 	# are coincident with Head_0 at rest. Match by position, never export ID.
 	var joins := []
@@ -293,16 +443,30 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 	var lining_min := INF
 	var peak := Vector3.ZERO
 	var sync := 0.0
+	var split_error := 0.0
 	var minimum := INF
 	var center := INF
 	var samples := 0
 	var crossings := 0
+	var hits := Vector2i.ZERO
+	var rounded := {}
 	for name in poses:
 		var h := _pose(head,poses[name])
 		var m := _pose(mouth,poses[name])
+		if name in ["smile","runtime_smile","mouthSmile"]:
+			_exposure(head,mouth,h,m,name)
+		if name in ["viseme_oh","viseme_oo","mouthFunnel","mouthPucker"]:
+			rounded[name] = _aperture(head,h,name)
+		if name in ["rest","smile","runtime_smile","mouthSmile","mouthFunnel","mouthPucker"] or name.begins_with("viseme_"):
+			var lip_hits := _hits(h,head.top,h,head.bottom)
+			var tooth_hits := _hits(h,head.triangles,m,mouth.triangles)
+			_check(lip_hits==0 and tooth_hits==0,"%s lip/lip=%d lip/teeth=%d" % [name,lip_hits,tooth_hits])
+			hits += Vector2i(lip_hits,tooth_hits)
 		lining_min = minf(lining_min,m[lining_top].y-m[lining_bottom].y)
 		for pair in joins:
 			sync = maxf(sync,h[pair.x].distance_to(m[pair.y]))
+		for pair in splits:
+			split_error = maxf(split_error,h[pair.x].distance_to(h[pair.y]))
 		var seam := _seam(head.sheets,h)
 		_check(seam.x > 0 and is_finite(seam.y) and seam.z > 100, "Seam %s %s" % [name,seam])
 		minimum = minf(minimum,seam.x)
@@ -321,10 +485,16 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 					and h[right].y-hr[right].y > 1.5, "Smile lift/separation")
 		if name == "jawOpen":
 			_check(seam.y > 12, "Jaw excursion")
+	var oh: Vector4 = rounded.viseme_oh
+	var oo: Vector4 = rounded.viseme_oo
+	_check(oo.x<oh.x and oo.y<oh.y and oo.z>oh.z and oo.w>oh.w, "OO size and protrusion")
+	print("triangle intersections lip/lip, lip/teeth=",hits)
 	print("poses=%d samples=%d crossings=%d min_gap_mm=%.6f center_min_mm=%.6f" % [poses.size(),samples,crossings,minimum,center])
 	print("lining_center_min_mm=%.6f" % lining_min)
 	_check(lining_min > 0, "Lining inversion")
 	print("joins=%d max_error_mm=%.6f peak_stretch(head,mouth,width)=%s" % [joins.size(),sync,peak])
+	print("head_uv_splits=%d max_error_mm=%.6f" % [splits.size(),split_error])
+	_check(split_error == 0, "Head UV seam separation")
 	_check(sync < .005 and center > .1 and crossings == 0, "Lip seam or lining alignment")
 
 

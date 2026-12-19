@@ -132,7 +132,9 @@ func _run() -> void:
 	_ok(absf(fe.get_blend_shape("jawOpen")-0.25)<0.002, "scope release")
 	for id in fe.list_visemes():
 		fe.set_viseme(id)
-		_ok(_weight(head,"viseme_"+id)==1 and _weight(mouth,"viseme_"+id)==1 and _weight(head,"jawOpen")==0, id)
+		var peak: float = FaceExpression.VISEME_PEAK[id]
+		_ok(is_equal_approx(_weight(head,"viseme_"+id),peak) and is_equal_approx(_weight(mouth,"viseme_"+id),peak)
+			and _weight(head,"jawOpen")==0, id)
 	fe.set_viseme("p",0.5)
 	_ok(fe.get_blend_shape("viseme_mbp")==0.5, "alias")
 	fe.clear_visemes()
@@ -284,7 +286,7 @@ func _speech_page(hud: Node, head: MeshInstance3D, mouth: MeshInstance3D) -> voi
 	hud.get("_speech_gain").value = 0.65
 	for id in face.list_visemes():
 		buttons[id].pressed.emit()
-		_ok(is_equal_approx(_weight(head,"viseme_"+id),0.65) and status.text == id, "preview "+id)
+		_ok(is_equal_approx(_weight(head,"viseme_"+id),0.65 * FaceExpression.VISEME_PEAK[id]) and status.text == id, "preview "+id)
 	hud.get("_upper_lip").value = 0.8
 	_ok(_weight(head,"mouthUpperUpRight") > 0 and _weight(head,"mouthUpperUpRight") < 0.8, "speech lift limited")
 	buttons[""].pressed.emit()
@@ -339,7 +341,7 @@ func _speech_page(hud: Node, head: MeshInstance3D, mouth: MeshInstance3D) -> voi
 	_ok(face.speech_ms < 0 and status.text == "自然" and _weight(head,"viseme_oo")==0,"stop")
 	play.pressed.emit()
 	buttons["aa"].pressed.emit()
-	_ok(face.speech_ms < 0 and _weight(head,"viseme_aa")==1,"preview interrupts demo")
+	_ok(face.speech_ms < 0 and is_equal_approx(_weight(head,"viseme_aa"),0.85),"preview interrupts demo")
 	face.set_external_mouth(1)
 	_ok(_weight(head,"jawOpen")==1 and _weight(head,"viseme_aa")==0,"scope overrides preview")
 	face.set_external_mouth(0)
