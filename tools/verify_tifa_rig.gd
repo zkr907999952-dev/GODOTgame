@@ -77,6 +77,7 @@ func _surface(mi: MeshInstance3D, head_rest := PackedVector3Array()) -> Dictiona
 			elif "Dlip" in bone or "Dteeth" in bone:
 				vote -= w
 		labels.append(int(signf(vote)))
+	var all_edges := {}
 	var edges := {}
 	var sheets := []
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
@@ -87,21 +88,9 @@ func _surface(mi: MeshInstance3D, head_rest := PackedVector3Array()) -> Dictiona
 	var bottom := []
 	var tips := [-1,-1]
 	var oral := mi.name.ends_with("Mouth_0")
-	# Follow index connectivity from the lining attachments. The rigid
-	# arches have their own indices even at coincident gum vertices.
-	var lining := {}
+	var islands := {}
 	if oral:
-		for i in rest.size():
-			if head_rest.has(rest[i]):
-				lining[i] = true
-		var last := 0
-		while last != lining.size():
-			last = lining.size()
-			for j in range(0,indices.size(),3):
-				if lining.has(indices[j]) or lining.has(indices[j+1]) or lining.has(indices[j+2]):
-					for k in 3:
-						lining[indices[j+k]] = true
-		_check(lining.size()==84,"Mouth lining vertices %d" % lining.size())
+		islands = _oral_islands(indices,rest,head_rest,labels)
 	else:
 		for i in rest.size():
 			var p := rest[i]
@@ -118,14 +107,19 @@ func _surface(mi: MeshInstance3D, head_rest := PackedVector3Array()) -> Dictiona
 		var is_upper := labels[a]>=0 and labels[b]>=0 and labels[c]>=0
 		var is_lower := labels[a]<=0 and labels[b]<=0 and labels[c]<=0
 		var local := _near_lip(rest[a]) and _near_lip(rest[b]) and _near_lip(rest[c])
-		if oral and not lining.has(a) and (is_upper or is_lower) and labels[a]!=0:
-			if maxf(rest[a].z,maxf(rest[b].z,rest[c].z))>90:
-				triangles.append(tri)
-				for e in [Vector2i(a,b),Vector2i(b,c),Vector2i(c,a)]:
-					if is_upper:
-						upper[e] = true
-					if is_lower:
-						lower[e] = true
+		for e in [Vector2i(a,b),Vector2i(b,c),Vector2i(c,a)]:
+			var length := rest[e.x].distance_to(rest[e.y])
+			if length > .001:
+				var edge := Vector2i(mini(e.x,e.y),maxi(e.x,e.y))
+				all_edges[edge] = length
+				if local:
+					edges[edge] = length
+		if oral and maxf(rest[a].z,maxf(rest[b].z,rest[c].z))>90:
+			for e in [Vector2i(a,b),Vector2i(b,c),Vector2i(c,a)]:
+				if islands.upper.ids.has(a):
+					upper[e] = true
+				if islands.lower.ids.has(a):
+					lower[e] = true
 		if not local:
 			continue
 		if not oral:
@@ -142,13 +136,52 @@ func _surface(mi: MeshInstance3D, head_rest := PackedVector3Array()) -> Dictiona
 				bottom.append(tri)
 		if labels[a] != 0 and labels[a] == labels[b] and labels[b] == labels[c]:
 			sheets.append(Vector4i(a,b,c,labels[a]))
-		for e in [Vector2i(a,b), Vector2i(b,c), Vector2i(c,a)]:
-			var length := rest[e.x].distance_to(rest[e.y])
-			if length > 0.001:
-				edges[Vector2i(mini(e.x,e.y),maxi(e.x,e.y))] = length
 	_check(not edges.is_empty(), "Missing mouth edges")
 	return {"rest":rest, "delta":deltas, "edges":edges, "sheets":sheets, "labels":labels,
+		"all_edges":all_edges,"islands":islands,
 		"triangles":triangles,"top":top,"bottom":bottom,"upper":upper.keys(),"lower":lower.keys(),"tips":tips}
+
+
+# Follow triangle indices, since the importer can reorder vertices and the
+# lining can coincide with a tooth without being part of the same shell.
+func _oral_islands(indices: PackedInt32Array, rest: PackedVector3Array,
+		head_rest: PackedVector3Array, labels: PackedInt32Array) -> Dictionary:
+	var neighbors := []
+	for i in rest.size():
+		neighbors.append([])
+	for i in range(0,indices.size(),3):
+		for k in 3:
+			neighbors[indices[i+k]].append(indices[i+(k+1)%3])
+	var expected := {"upper":633,"lower":655,"tongue":164,"lining":84}
+	var islands := {}
+	for part in expected:
+		islands[part] = {"ids":{}, "tris":[]}
+	var parts := {}
+	for seed in rest.size():
+		if parts.has(seed):
+			continue
+		var ids := {seed:true}
+		var stack := [seed]
+		var attached := false
+		while not stack.is_empty():
+			var i: int = stack.pop_back()
+			if head_rest.has(rest[i]):
+				attached = true
+			for j in neighbors[i]:
+				if not ids.has(j):
+					ids[j] = true
+					stack.append(j)
+		var part: String = "lining" if attached else {0:"tongue",1:"upper",-1:"lower"}[labels[seed]]
+		_check(ids.size()==expected[part] and islands[part].ids.is_empty(),
+				"Mouth island %s vertices=%d" % [part,ids.size()])
+		islands[part].ids = ids
+		for i in ids:
+			parts[i] = part
+	for i in range(0,indices.size(),3):
+		islands[parts[indices[i]]].tris.append(Vector3i(indices[i],indices[i+1],indices[i+2]))
+	for part in expected:
+		_check(not islands[part].tris.is_empty(),"Missing "+part)
+	return islands
 
 
 func _near_lip(p: Vector3) -> bool:
@@ -166,10 +199,11 @@ func _pose(surface: Dictionary, weights: Dictionary) -> PackedVector3Array:
 	return p
 
 
-func _stretch(surface: Dictionary, p: PackedVector3Array) -> float:
+func _stretch(surface: Dictionary, p: PackedVector3Array, full := false) -> float:
 	var peak := 0.0
-	for e in surface.edges:
-		peak = maxf(peak, p[e.x].distance_to(p[e.y]) / surface.edges[e])
+	var edges: Dictionary = surface.all_edges if full else surface.edges
+	for e in edges:
+		peak = maxf(peak, p[e.x].distance_to(p[e.y]) / edges[e])
 	return peak
 
 
@@ -309,6 +343,13 @@ func _runtime_poses(face: FaceExpression, poses: Dictionary) -> void:
 			poses["%s_sentence_%d" % [mode,i]] = face._applied.duplicate()
 	face.clear_expression()
 
+	for frame in 20:
+		face.update(0.1)
+	# Include the calibrated previews in the same strain and collision checks.
+	for id in ["oh","oo"]:
+		face.set_viseme(id)
+		poses["viseme_"+id+"_preview"] = face._applied.duplicate()
+	face.clear_expression()
 
 # Sample a vertical section of the frontal silhouette. Upper sheets use
 # the minimum Y, lower sheets the maximum. Include the hidden folds.
@@ -323,26 +364,56 @@ func _margin(points: PackedVector3Array, edges: Array, x: float, sign_y: int) ->
 	return best*sign_y
 
 
-func _aperture(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
-	var width := 0.0
+# Locate both ends of the connected aperture at 0.1 mm resolution. Sample
+# through both endpoints at ~0.5 mm, independent of local vertex density.
+func _contour(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
+	var ends := Vector2.ZERO
 	var height := 0.0
 	var area := 0.0
 	var perimeter := 0.0
 	for side in [-1,1]:
 		var previous := Vector2.ZERO
-		for step in range(201):
+		for step in range(251):
 			var x: float = side*step*.1
 			var top := _margin(h,head.upper,x,1)
 			var bottom := _margin(h,head.lower,x,-1)
 			if not is_finite(top-bottom) or top <= bottom:
 				break
+			ends[0 if side<0 else 1] = x
 			height = maxf(height,top-bottom)
 			if step:
-				width += .1
 				area += .05*(top-bottom+previous.x-previous.y)
 				perimeter += Vector2(.1,top-previous.x).length()+Vector2(.1,bottom-previous.y).length()
 			previous = Vector2(top,bottom)
 		perimeter += previous.x-previous.y
+	var width := ends.y-ends.x
+	var count := roundi(width/.5)
+	_check(ends.x < -3 and ends.y > 3 and ends.x > -25 and ends.y < 25,name+" missing corners")
+	if count<2:
+		return Vector4.ZERO
+	var dx := width/count
+	var slope := Vector2.ZERO
+	var kink := Vector2.ZERO
+	var last := Vector2.ZERO
+	var derivative := Vector2.ZERO
+	for i in range(count+1):
+		var x := lerpf(ends.x,ends.y,float(i)/count)
+		var rim := Vector2(_margin(h,head.upper,x,1),_margin(h,head.lower,x,-1))
+		var d := (rim-last)/dx
+		if i>0:
+			slope = slope.max(d.abs())
+		if i>1:
+			kink = kink.max((d-derivative).abs()/dx)
+		last = rim
+		derivative = d
+	print("%s ends=%s max_slope(U,L)=%s max_kink_per_mm(U,L)=%s" % [name,ends,slope,kink])
+	if "smile" in name.to_lower():
+		_check(ends.x < -19 and ends.y > 19,name+" clipped smile")
+		_check(slope.x<.4 and slope.y<.35 and kink.x<.75 and kink.y<.5,name+" smile rim step")
+		return Vector4(width,height,0,0)
+	# The 0.98 OH preview retains 2% of the wide rest rim at the corner.
+	var max_kink := 1.65 if name=="viseme_oh_preview" else 1.4
+	_check(slope.x<2.2 and slope.y<1.9 and kink.x<max_kink and kink.y<1.0,name+" rounded rim step")
 	var aspect := height/maxf(width,.001)
 	var circle := 4*PI*area/maxf(perimeter*perimeter,.001)
 	var dz := Vector2.ZERO
@@ -355,6 +426,24 @@ func _aperture(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4
 	if name.begins_with("viseme"):
 		_check(aspect>.85 and aspect<1.1 and circle>.88, name+" aperture")
 	return Vector4(width,height,dz.x,dz.y)
+
+
+func _round_lips(head: Dictionary, mouth: Dictionary, h: PackedVector3Array,
+		m: PackedVector3Array, name: String) -> Vector4:
+	var shape := _contour(head,h,name)
+	var offset := _margin(h,head.upper,0,1)-_margin(m,mouth.upper,0,1)
+	_check(offset >= -1 and offset <= .1, name+" upper lip relative to incisors mm="+str(offset))
+	for side in [-1,1]:
+		var i := _nearest(head.rest,Vector3(side*19.8,1483.2,113.5))
+		var corner: float = side*h[i].x
+		# A contracted aperture must reach the commissure, and stay open
+		# near its flanks instead of tapering into a horizontal slit.
+		var x: float = .8*side*corner
+		var gap := _margin(h,head.upper,x,1)-_margin(h,head.lower,x,-1)
+		_check(corner < .35*absf(head.rest[i].x) and absf(corner-shape.x*.5)<.5
+				and gap>.2*shape.y, name+" slit wing at "+str(h[i])+" gap="+str(gap))
+	print(name," incisal_offset_mm=",offset)
+	return shape
 
 
 func _exposure(head: Dictionary, mouth: Dictionary, h: PackedVector3Array, m: PackedVector3Array, name: String) -> void:
@@ -370,30 +459,108 @@ func _exposure(head: Dictionary, mouth: Dictionary, h: PackedVector3Array, m: Pa
 		_check(is_finite(top-bottom+u-d),name+" missing incisor or rim")
 		# The upper incisors are anterior to the lowers in this rig.
 		upper += maxf(0,top-maxf(bottom,u))/8
-		lower += maxf(0,minf(top,minf(u,d))-bottom)/8
+		var visible := maxf(0,minf(top,minf(u,d))-bottom)
+		_check(visible<=.01,name+" lower teeth exposed at "+str(x))
+		lower += visible/8
 		raw += maxf(0,d-bottom)/8
 	print("%s exposed_mm upper=%.6f lower=%.6f lower_before_overlap=%.6f" % [name,upper,lower,raw])
-	_check(upper>1.5 and upper>raw and raw>=lower,name+" incisor exposure")
+	_check(upper>=1.5 and upper<=2.6 and upper>raw and raw>=lower,name+" incisor exposure")
 
 
-# Intersect the actual triangles as well as checking the XZ separation grid.
-func _hits(p: PackedVector3Array, first: Array, q: PackedVector3Array, second: Array) -> int:
-	var boxes := []
-	for t in second:
-		boxes.append(_triangle_box(q,t))
+# Jaw-space articulation in mm (tip lift, advance, dorsum lift). FV
+# follows the small hinge excursion, MBP seals the lips at resting occlusion.
+const JAW := {"jawOpen":1.0,"viseme_aa":.91,"viseme_ee":.16,"viseme_ih":.36,
+	"viseme_oh":.36,"viseme_oo":.19,"viseme_fv":.06,"viseme_mbp":0.0}
+const TONGUE := {"viseme_aa":Vector3(-.55,0,-.35),"viseme_ee":Vector3(1.65,.85,1),
+	"viseme_ih":Vector3(1.2,.55,.75),"viseme_oh":Vector3(-.35,-2.6,.65),
+	"viseme_oo":Vector3(-.2,-3.1,.9)}
+
+
+func _linkage(mouth: Dictionary) -> void:
+	var pivot := Vector3(0,1500,18)
+	var peak := Vector3.ZERO
+	# Only duplicate positions on the same shell must share motion.
+	for part in mouth.islands:
+		var first := {}
+		for i in mouth.islands[part].ids:
+			var point: Vector3 = mouth.rest[i]
+			if first.has(point):
+				for key in mouth.delta:
+					_check(mouth.delta[key][i]==mouth.delta[key][first[point]],part+" UV seam "+key)
+			else:
+				first[point] = i
+	for key in mouth.delta:
+		var angle: float = .17*JAW.get(key,0.0)
+		var target: Vector3 = TONGUE.get(key,Vector3.ZERO)
+		var delta: PackedVector3Array = mouth.delta[key]
+		var error := Vector3.ZERO
+		for i in mouth.islands.upper.ids:
+			error.x = maxf(error.x,delta[i].length())
+		for i in mouth.islands.lower.ids:
+			var p: Vector3 = mouth.rest[i]-pivot
+			error.y = maxf(error.y,(p+delta[i]).distance_to(p.rotated(Vector3.RIGHT,angle)))
+		for i in mouth.islands.tongue.ids:
+			var p: Vector3 = mouth.rest[i]-pivot
+			var blade := smoothstep(77,106,mouth.rest[i].z)
+			var arch := smoothstep(62,86,mouth.rest[i].z)*(1-blade)
+			var actual := (p+delta[i]).rotated(Vector3.RIGHT,-angle)-p
+			var expected := Vector3(0,target.x*blade+target.z*arch,target.y*(blade+.55*arch))
+			error.z = maxf(error.z,actual.distance_to(expected))
+		_check(error.x==0 and error.y<.001 and error.z<.001,key+" arch/tongue errors "+str(error))
+		peak = peak.max(error)
+	print("Mouth_0 max_error_mm(upper,hinge,tongue)=",peak)
+
+
+# Bin triangle boxes into 4 mm cells. Check each overlapping pair once,
+# in the first common cell, with segment tests in both directions.
+func _bins(p: PackedVector3Array, triangles: Array) -> Dictionary:
+	var bins := {}
+	for t in triangles:
+		var box := _triangle_box(p,t).grow(.0001)
+		var lo := Vector3i((box.position/4).floor())
+		var hi := Vector3i((box.end/4).floor())
+		var entry := [t,box,lo]
+		for x in range(lo.x,hi.x+1):
+			for y in range(lo.y,hi.y+1):
+				for z in range(lo.z,hi.z+1):
+					var cell := Vector3i(x,y,z)
+					if not bins.has(cell):
+						bins[cell] = []
+					bins[cell].append(entry)
+	return bins
+
+
+func _hits(p: PackedVector3Array, first: Dictionary, q: PackedVector3Array, second: Dictionary) -> int:
 	var count := 0
-	for t in first:
-		var box := _triangle_box(p,t)
-		for j in second.size():
-			if not box.intersects(boxes[j]):
-				continue
-			var u: Vector3i = second[j]
-			for k in 3:
-				if Geometry3D.segment_intersects_triangle(p[t[(k+2)%3]],p[t[k]],q[u.x],q[u.y],q[u.z]) != null or \
-						Geometry3D.segment_intersects_triangle(q[u[(k+2)%3]],q[u[k]],p[t.x],p[t.y],p[t.z]) != null:
-					count += 1
-					break
+	for cell in first:
+		if not second.has(cell):
+			continue
+		for a in first[cell]:
+			for b in second[cell]:
+				if not a[1].intersects(b[1]) or a[2].max(b[2])!=cell:
+					continue
+				var t: Vector3i = a[0]
+				var u: Vector3i = b[0]
+				for k in 3:
+					if Geometry3D.segment_intersects_triangle(p[t[(k+2)%3]],p[t[k]],q[u.x],q[u.y],q[u.z]) != null or \
+							Geometry3D.segment_intersects_triangle(q[u[(k+2)%3]],q[u[k]],p[t.x],p[t.y],p[t.z]) != null:
+						count += 1
+						break
 	return count
+
+
+func _collision(head: Dictionary, mouth: Dictionary, h: PackedVector3Array,
+		m: PackedVector3Array, name: String) -> Vector4i:
+	var lips := _bins(h,head.triangles)
+	var upper := _bins(m,mouth.islands.upper.tris)
+	var lower := _bins(m,mouth.islands.lower.tris)
+	var tongue := _bins(m,mouth.islands.tongue.tris)
+	var hits := Vector4i(_hits(h,_bins(h,head.top),h,_bins(h,head.bottom)),
+			_hits(h,lips,m,upper)+_hits(h,lips,m,lower),_hits(m,upper,m,lower),
+			_hits(m,tongue,m,upper)+_hits(m,tongue,m,lower)+_hits(m,tongue,h,lips))
+	_check(hits==Vector4i.ZERO,
+			"%s lip/lip, lip/teeth, teeth/teeth, tongue/teeth+lip=%s" % [name,hits])
+	return hits
 
 
 func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array, face: FaceExpression) -> void:
@@ -409,7 +576,7 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 		else:
 			first[hr[i]] = i
 	_check(not splits.is_empty() and not head.top.is_empty() and not head.bottom.is_empty()
-			and not mouth.triangles.is_empty(), "Missing UV splits or collision triangles")
+			and not mouth.upper.is_empty() and not mouth.lower.is_empty(), "Missing UV splits or collision triangles")
 	# Mouth_0 contains teeth, tongue and lining. Its actual lip attachments
 	# are coincident with Head_0 at rest. Match by position, never export ID.
 	var joins := []
@@ -418,6 +585,7 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 		if j >= 0:
 			joins.append(Vector2i(j,i))
 	_check(joins.size() == 40, "Expected 40 lining attachments, found %d" % joins.size())
+	_linkage(mouth)
 	_isolation(head,mouth,joins)
 	_profile(head,mouth)
 	var left := _nearest(hr,Vector3(19.8,1483.2,113.5))
@@ -448,20 +616,18 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 	var center := INF
 	var samples := 0
 	var crossings := 0
-	var hits := Vector2i.ZERO
+	var hits := Vector4i.ZERO
 	var rounded := {}
 	for name in poses:
 		var h := _pose(head,poses[name])
 		var m := _pose(mouth,poses[name])
 		if name in ["smile","runtime_smile","mouthSmile"]:
 			_exposure(head,mouth,h,m,name)
-		if name in ["viseme_oh","viseme_oo","mouthFunnel","mouthPucker"]:
-			rounded[name] = _aperture(head,h,name)
-		if name in ["rest","smile","runtime_smile","mouthSmile","mouthFunnel","mouthPucker"] or name.begins_with("viseme_"):
-			var lip_hits := _hits(h,head.top,h,head.bottom)
-			var tooth_hits := _hits(h,head.triangles,m,mouth.triangles)
-			_check(lip_hits==0 and tooth_hits==0,"%s lip/lip=%d lip/teeth=%d" % [name,lip_hits,tooth_hits])
-			hits += Vector2i(lip_hits,tooth_hits)
+			_contour(head,h,name)
+		var round_pose: bool = name in ["viseme_oh","viseme_oo","mouthFunnel","mouthPucker","viseme_oh_preview","viseme_oo_preview"]
+		if round_pose:
+			rounded[name] = _round_lips(head,mouth,h,m,name)
+		hits += _collision(head,mouth,h,m,name)
 		lining_min = minf(lining_min,m[lining_top].y-m[lining_bottom].y)
 		for pair in joins:
 			sync = maxf(sync,h[pair.x].distance_to(m[pair.y]))
@@ -473,12 +639,20 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 		center = minf(center,seam.y)
 		samples += int(seam.z)
 		crossings += int(seam.w)
-		var ratio := Vector3(_stretch(head,h),_stretch(mouth,m),(h[left].x-h[right].x)/(hr[left].x-hr[right].x))
+		var full: bool = round_pose or name in ["mouthSmile","open_smile","runtime_smile"]
+		var ratio := Vector3(_stretch(head,h,full),_stretch(mouth,m,full),(h[left].x-h[right].x)/(hr[left].x-hr[right].x))
 		peak = peak.max(ratio)
 		# Local edge strain near a hinge differs from whole-mouth widening.
 		var limit := 1.4 if name == "smile" else 1.8
+		if round_pose or name=="mouthSmile":
+			_check(maxf(ratio.x,ratio.y)<=1.35,"Full edge stretch "+name+" "+str(ratio))
+		if name=="runtime_smile":
+			# The full head includes squinting eyelids. Also bound the lip region separately.
+			var lip_peak := maxf(_stretch(head,h),_stretch(mouth,m))
+			print("runtime_smile lip_stretch=",lip_peak)
+			_check(lip_peak<=1.35,"Runtime smile lip stretch")
 		_check(ratio.x < limit and ratio.y < limit and ratio.z < 1.26, "Stretch %s %s" % [name,ratio])
-		if name in ["rest","smile","jawOpen"]:
+		if full or name in ["rest","smile","jawOpen"]:
 			print(name, " min_gap_mm=",seam.x," center_mm=",seam.y," stretch(head,mouth,width)=",ratio)
 		if name == "smile":
 			_check(seam.y > 1 and ratio.z > 1.05 and h[left].y-hr[left].y > 1.5
@@ -488,14 +662,14 @@ func _geometry(head_mi: MeshInstance3D, mouth_mi: MeshInstance3D, speech: Array,
 	var oh: Vector4 = rounded.viseme_oh
 	var oo: Vector4 = rounded.viseme_oo
 	_check(oo.x<oh.x and oo.y<oh.y and oo.z>oh.z and oo.w>oh.w, "OO size and protrusion")
-	print("triangle intersections lip/lip, lip/teeth=",hits)
+	print("triangle intersections lip/lip, lip/teeth, teeth/teeth, tongue/teeth+lip=",hits)
 	print("poses=%d samples=%d crossings=%d min_gap_mm=%.6f center_min_mm=%.6f" % [poses.size(),samples,crossings,minimum,center])
 	print("lining_center_min_mm=%.6f" % lining_min)
 	_check(lining_min > 0, "Lining inversion")
 	print("joins=%d max_error_mm=%.6f peak_stretch(head,mouth,width)=%s" % [joins.size(),sync,peak])
 	print("head_uv_splits=%d max_error_mm=%.6f" % [splits.size(),split_error])
 	_check(split_error == 0, "Head UV seam separation")
-	_check(sync < .005 and center > .1 and crossings == 0, "Lip seam or lining alignment")
+	_check(sync == 0 and center > .1 and crossings == 0, "Lip seam or lining alignment")
 
 
 # Skin the imported hand with the actual runtime pose and inverse binds.
@@ -593,7 +767,7 @@ func _clearance(p: PackedVector3Array, thumb: Array, other: Array) -> float:
 					return 0
 				best = minf(best,minf(_face_gap(a[j],b),_face_gap(b[j],a)))
 				for k in 3:
-					var pair := Geometry3D.get_closest_points_between_segments(a[j-1],a[j],b[k-1],b[k])
+					var pair := Geometry3D.get_closest_points_between_segments(a[j-1],a[j],b[(k+2)%3],b[k])
 					best = minf(best,pair[0].distance_to(pair[1]))
 	return best
 

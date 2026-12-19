@@ -514,24 +514,32 @@ func _apply_face() -> void:
 	speech *= scale
 	# 预览按标定峰值独立取样，不能把 1 - 峰值误当作允许叠加的开口。
 	var preview := speech_ms < 0 and not _speech_weights.is_empty()
-	var room := 0.0 if preview else 1 - speech
+	var rounded: float = values.viseme_oo + values.viseme_oh
+	var protected_weight: float = rounded + values.viseme_fv + values.viseme_mbp
+	var lip_freedom := 1 - smoothstep(0.08, 0.80, protected_weight)
+	var remaining := maxf(0,1 - speech)
+	var room := 0.0 if preview else remaining * lip_freedom
+	# 手动形态键与预设共用剩余权重，不能绕过圆唇、唇齿音和闭唇保护。
+	for key in _manual:
+		if key.begins_with("mouth"):
+			values[key] *= room
 	var detail := Vector3.ZERO
 	var warmth := 0.0
 	var follow := 0.0
 	if speech_ms >= 0:
 		for id in _speech_weights:
 			detail += SPEECH_DETAIL[id] * values["viseme_" + id]
-		var protected_weight: float = values.viseme_oo + values.viseme_oh + values.viseme_fv + values.viseme_mbp
-		var lip_freedom := 1 - smoothstep(0.08, 0.80, protected_weight)
-		room *= lip_freedom
 		warmth = (0.10 + _accent * 0.22) * speech * lip_freedom
 		follow = _jaw_follow * _speech_gain * lip_freedom
 		values.mouthPucker = maxf(values.get("mouthPucker",0.0), detail.z * lip_freedom)
 		values.browInnerUp = maxf(values.get("browInnerUp",0.0), 0.55 * _accent)
 	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
-	values.jawOpen = maxf(_mouth_external, minf(1 - speech, base_jaw * room + follow))
+	values.jawOpen = maxf(_mouth_external, minf(remaining, base_jaw * room + follow))
 	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
 	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)
+	# 圆唇峰值已包含上唇轮廓，滑条随圆唇淡出。
+	var upper_lift := _upper_lip * (1 - smoothstep(0.08, 0.80, rounded))
+	upper_lift *= (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw))
 	var pitch: float = secondary.gaze_eye_pitch * secondary.gaze_eye_blend if secondary and not secondary.body_look_on else 0.0
 	for side in ["Left","Right"]:
 		var close := float(values.get("eyeBlink" + side, 0.0))
@@ -548,10 +556,9 @@ func _apply_face() -> void:
 			values["mouthSmile"+side] = maxf(values.get("mouthSmile"+side,0.0), warmth)
 			values["cheekSquint"+side] = maxf(values.get("cheekSquint"+side,0.0), detail.x)
 			values["browOuterUp"+side] = maxf(values.get("browOuterUp"+side,0.0), _accent)
-			values["mouthUpperUp"+side] = maxf(values.get("mouthUpperUp"+side,0.0), detail.y)
-		# 圆唇与抬唇已有音素分量，满强度只保留少量上唇微调空间。
+			values["mouthUpperUp"+side] = maxf(values.get("mouthUpperUp"+side,0.0), detail.y * lip_freedom)
 		var upper: String = "mouthUpperUp" + side
-		values[upper] = maxf(values.get(upper,0.0), _upper_lip * (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw)))
+		values[upper] = maxf(values.get(upper,0.0), upper_lift)
 		# 同侧眼睑形态在剩余开度内做凸组合，避免注视、挤眼和抬颊重复推挤。
 		var lid_keys := ["eyeLookDown","eyeLookUp","eyeSquint","eyeWide","cheekSquint"]
 		var total := 0.0
@@ -569,6 +576,12 @@ func _apply_face() -> void:
 			var action: String = {"point":"Arch","flex":"ToeUp","curl":"ToeCurl","spread":"ToeSpread"}.get(_foot,"")
 			if action != "":
 				values["foot" + action + side] = _foot_strength
+	# 双侧微笑是同一个动作，按较强侧与漏斗唇、噘嘴共享音素之外的余量。
+	var corners := maxf(values.get("mouthSmileLeft",0.0), values.get("mouthSmileRight",0.0))
+	var total_lip: float = corners + values.get("mouthFunnel",0.0) + values.get("mouthPucker",0.0)
+	if total_lip > remaining:
+		for key in ["mouthSmileLeft","mouthSmileRight","mouthFunnel","mouthPucker"]:
+			values[key] = values.get(key,0.0) * remaining / total_lip
 	for b in _brows:
 		var lift: float = values.get("browInnerUp", 0.0) + values.get("browOuterUp" + b[3], 0.0) - values.get("browDown" + b[3], 0.0)
 		skeleton.set_bone_pose_position(b[0], b[1] + b[2] * (0.00006 * lift))

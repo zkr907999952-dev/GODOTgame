@@ -1,5 +1,5 @@
 extends "res://tools/verify_tifa_rig.gd"
-## 0.4.115 用实际预览权重测唇形及碰撞，复用导入后网格的唇缘和三角形分类。
+## 0.4.116 用实际预览权重测唇形及碰撞，复用导入后网格的唇缘和三角形分类。
 
 
 func _initialize() -> void:
@@ -14,16 +14,9 @@ func _initialize() -> void:
 		face.update(0.1)
 	var h := _pose(head,face._applied)
 	var m := _pose(mouth,face._applied)
-	# 中间 8 mm 的上门齿平均露出至少 3 mm，下门齿应被下唇或上门齿遮住。
-	var exposure := 0.0
-	for i in 8:
-		var x := i - 3.5
-		var bottom := _margin(h,head.lower,x,-1)
-		var upper := _margin(m,mouth.upper,x,1)
-		exposure += maxf(0,_margin(h,head.upper,x,1)-maxf(bottom,upper)) / 8
-		var teeth := minf(upper,_margin(m,mouth.lower,x,-1))
-		_check(teeth <= bottom + 0.01, "Lower teeth exposed at %s" % x)
-	_check(exposure>=3.0 and is_finite(exposure), "Upper teeth exposed mm="+str(exposure))
+	_exposure(head,mouth,h,m,"runtime_smile")
+	_contour(head,h,"runtime_smile")
+	_linkage(mouth)
 	face.clear_expression()
 	for i in 20:
 		face.update(0.1)
@@ -32,7 +25,7 @@ func _initialize() -> void:
 		h = _pose(head,face._applied)
 		m = _pose(mouth,face._applied)
 		if id in ["oh","oo"]:
-			_aperture(head,h,"viseme_"+id+"_preview")
+			_round_lips(head,mouth,h,m,"viseme_"+id+"_preview")
 		_collision(head,mouth,h,m,id)
 	face.play_sentence()
 	# 取过渡中点和峰值，覆盖附加的下颌、嘴角和上唇形变。
@@ -42,8 +35,3 @@ func _initialize() -> void:
 	model.free()
 	print("v0556_check: fails=",fails)
 	quit(int(fails>0))
-
-
-func _collision(head: Dictionary, mouth: Dictionary, h: PackedVector3Array, m: PackedVector3Array, label: String) -> void:
-	_check(_hits(h,head.top,h,head.bottom)==0, "Lip collision "+label)
-	_check(_hits(h,head.triangles,m,mouth.triangles)==0, "Teeth collision "+label)
