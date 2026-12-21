@@ -3,6 +3,8 @@ extends RefCounted
 ## 固定截面在登记时二分定位。每次查询只蒙皮相邻点，无需触发整条路线缓存。
 const Route := preload("res://scripts/organs/gut_route.gd")
 
+const Rope := preload("res://scripts/surgery/gut_rope.gd")
+var on_rope := false
 var overlay: MeshInstance3D
 var last_fx := Vector2(-1.0, -1.0)
 var kind: String
@@ -36,6 +38,16 @@ class History:
 
 var _base := History.new()
 var _wall := History.new()
+
+# 窗口跨过锚点时，体内拉直会在边界内侧突然归零，绳的 along 方向也可能掉头。
+# 只对交接期间的突变限速，同帧重采使用同一个上一帧截面。
+var _prior_pose := Transform3D.IDENTITY
+var _pose := Transform3D.IDENTITY
+var _prior_radius := 0.0
+var _pose_radius := 0.0
+var _transition := false
+var _prior_transition := false
+var _prior_valid := false
 
 
 func bind(rig, route: Route) -> void:
@@ -94,6 +106,56 @@ func sample(rig, route: Route, dt: float, include_wall_deform: bool) -> Dictiona
 		b1 = rig._gut_perf_dir(tangent)
 	var b2 := tangent.cross(b1).normalized()
 	var radius := _radius * maxf(0.0, 1.0 + _out.expansion - _out.pulse - _out.spasm)
+	if include_wall_deform:
+		on_rope = false
+		var best := -1.0
+		var selected: Rope
+		var inside := Basis(b1, b2, tangent)
+		for item in route.hanging:
+			if item.kind != tube or not is_instance_valid(item.rope):
+				continue
+			var rope := item.rope as Rope
+			if rope == null or rope.is_queued_for_deletion():
+				continue
+			var weight := rope.section_weight(mesh_along, inside)
+			if weight > best:
+				best = weight
+				selected = rope
+		if selected != null:
+			on_rope = true
+			var section := selected.sample_section(mesh_along)
+			center = center.lerp(section.center, best)
+			radius = lerpf(radius, section.radius, best)
+			var outside: Basis = section.basis
+			var frame := Basis(inside.get_rotation_quaternion().slerp(outside.get_rotation_quaternion(), best))
+			b1 = frame.x
+			b2 = frame.y
+			tangent = frame.z
+		var now := Engine.get_process_frames()
+		if _wall.frame != now:
+			_prior_valid = _wall.frame >= 0 and _wall.frame == now - 1
+			_prior_pose = _pose
+			_prior_radius = _pose_radius
+			_prior_transition = _transition
+		_transition = on_rope or (_out.pull > 0.0 and not route.hanging.is_empty())
+		_pose = Transform3D(Basis(b1, b2, tangent), center)
+		_pose_radius = radius
+		if (_transition or _prior_transition) and _prior_valid and dt > 0.0:
+			var step := minf(dt, 1.0 / 30.0)
+			var distance := _prior_pose.origin.distance_to(center)
+			var angle := _prior_pose.basis.get_rotation_quaternion().angle_to(_pose.basis.get_rotation_quaternion())
+			var f := minf(1.0, 1.8 * step / maxf(distance, 1e-6))
+			var turn := minf(1.0, 48.0 * step / maxf(angle, 1e-6))
+			if f < 1.0 or turn < 1.0:
+				_transition = true
+				_pose.origin = _prior_pose.origin.lerp(center, f)
+				_pose.basis = _prior_pose.basis.slerp(_pose.basis, turn)
+				_pose_radius = lerpf(_prior_radius, radius, f)
+				center = _pose.origin
+				b1 = _pose.basis.x
+				b2 = _pose.basis.y
+				tangent = _pose.basis.z
+				radius = _pose_radius
 	_out.center = center
 	_out.tangent = tangent
 	_out.b1 = b1

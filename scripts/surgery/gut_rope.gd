@@ -52,6 +52,7 @@ func apply_profile(p: Dictionary) -> void:
 		min_pts = int(p["min_pts"])
 	if p.has("max_pts"):
 		max_pts = int(p["max_pts"])
+		_reserve_sections()
 	if p.has("k_in"):
 		k_in = int(p["k_in"])
 	if p.has("mes_every"):
@@ -150,6 +151,7 @@ const RETRACT_END_LEN := 0.05
 
 
 func _ready() -> void:
+	_reserve_sections()
 	top_level = true
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -228,12 +230,101 @@ func points() -> PackedVector3Array:
 
 
 func set_points(pts: PackedVector3Array) -> void:
+	_sections_dirty = true
 	_p = pts.duplicate()
 	if _q.size() != _p.size():
 		_q = _p.duplicate()
 	else:
 		for i in mini(_q.size(), _p.size()):
 			_q[i] = _p[i]
+
+
+# C3。与 TubeSurface 同用世界质点和中心差分切线。按绳共享，首次查询才运输截面。
+var _arc := PackedFloat64Array()
+var _frames := PackedVector3Array() # 每环连续存 tangent、b1
+var _sections_dirty := true
+var _seed_t := Vector3.ZERO
+var _seed_n := Vector3.ZERO
+var _section := {"center": Vector3.ZERO, "radius": 0.0, "basis": Basis.IDENTITY}
+
+
+func _reserve_sections() -> void:
+	_arc.resize(max_pts)
+	_frames.resize(2 * max_pts)
+	_sections_dirty = true
+
+
+func _transport(t: Vector3, n: Vector3, next: Vector3) -> Vector3:
+	# 反平行时绕原法线回转，避免最短弧的任意轴。
+	if t.dot(next) > -0.99999:
+		n = Quaternion(t, next) * n
+	return n.slide(next).normalized()
+
+
+func _prepare_sections(reference: Basis) -> void:
+	var last := _p.size() - 1
+	var t := _seed_t
+	var normal := _seed_n
+	if t == Vector3.ZERO:
+		t = reference.z * signf(along_b - along_a)
+		normal = reference.x
+	for i in _p.size():
+		if i > 0:
+			_arc[i] = _arc[i - 1] + _p[i].distance_to(_p[i - 1])
+		var next := _p[mini(last, i + 1)] - _p[maxi(0, i - 1)]
+		if next.length_squared() > 1e-12:
+			next = next.normalized()
+			normal = _transport(t, normal, next)
+			t = next
+		_frames[2 * i] = t
+		_frames[2 * i + 1] = normal
+	_seed_t = _frames[0]
+	_seed_n = _frames[1]
+	_sections_dirty = false
+
+
+# 负值表示不匹配。通道内按两端实际弧长混合，末段回收时即使夹点仍在窗口中央也退回体内。
+func section_weight(along: float, reference: Basis) -> float:
+	var last := _p.size() - 1
+	if last < 1 or along_a < 0.0 or along_b < 0.0 or absf(along_b - along_a) < 1e-7:
+		return -1.0
+	var u := inverse_lerp(along_a, along_b, along)
+	if u < 0.0 or u > 1.0:
+		return -1.0
+	if _sections_dirty:
+		_prepare_sections(reference)
+	var total := _arc[last]
+	if total < 1e-6:
+		return -1.0
+	var k := mini(k_in, last)
+	var left := smoothstep(0.0, maxf(_arc[k], 0.001), total * u)
+	var right := smoothstep(0.0, maxf(total - _arc[last - k], 0.001), total * (1.0 - u))
+	return left * right * smoothstep(RETRACT_END_LEN, RETRACT_END_LEN + 0.07, fed_len)
+
+
+# section_weight 命中后调用。返回借用的截面，方向按递增 mesh_along。
+func sample_section(along: float) -> Dictionary:
+	var lo := 0
+	var hi := _p.size() - 1
+	var distance := inverse_lerp(along_a, along_b, along) * _arc[hi]
+	while hi - lo > 1:
+		var mid := (lo + hi) >> 1
+		if _arc[mid] <= distance:
+			lo = mid
+		else:
+			hi = mid
+	var f := clampf((distance - _arc[lo]) / maxf(_arc[hi] - _arc[lo], 1e-9), 0.0, 1.0)
+	var t := _frames[2 * lo]
+	var n := _frames[2 * lo + 1]
+	var next := _frames[2 * hi]
+	var turn := Quaternion(t, next) if t.dot(next) > -0.99999 else Quaternion(n, PI)
+	var rot := Quaternion.IDENTITY.slerp(turn, f)
+	t = (rot * t) * signf(along_b - along_a)
+	n = rot * n
+	_section.basis = Basis(n, t.cross(n), t)
+	_section.center = _p[lo].lerp(_p[hi], f)
+	_section.radius = lerpf(radius_at(lo), radius_at(hi), f)
+	return _section
 
 
 func segment_rest() -> float:
@@ -312,6 +403,9 @@ func _grow() -> void:
 
 ## 0.4.08：把所有质点（当前 + 上一帧）随载体刚体搬运，载具运动不再产生惯性 / 拉长。
 func carry(xf: Transform3D) -> void:
+	_sections_dirty = true
+	_seed_t = xf.basis * _seed_t
+	_seed_n = xf.basis * _seed_n
 	for i in _p.size():
 		_p[i] = xf * _p[i]
 	for i in _q.size():
@@ -880,6 +974,7 @@ func recycle_surfaces() -> void:
 
 
 func _build_mesh() -> void:
+	_sections_dirty = true
 	var n := _p.size()
 	if n < 2:
 		mesh = null
