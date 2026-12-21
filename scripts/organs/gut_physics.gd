@@ -36,8 +36,6 @@ const FATIGUE_BREAK := 1.35
 const EXTREME_PRESSURE := 400.0
 const LEAK_RATE := 80.0         # 穿孔/断裂泄压：内容物流失 ml/s
 const BULLET_HP := 35.0         # 子弹命中一段的生命值打击
-const INJECT_GAS := 40.0        # 充气 ml/s
-const INJECT_FLUID := 35.0      # 灌肠 ml/s
 const SUCTION_RATE := 60.0      # t183u 内窥镜「抽出」：固定吸取速度 ml/s（充气模式先抽气、灌肠模式先抽液，本段该介质抽空后再抽另一种）
 const BALLOON_BLOCK := 0.50     # 0.4.85 气球自身压力 ≥ 50% 最大压力 → 堵住该段（气体 / 液体不进不出）
 const BALLOON_MAX_OVER := 1.30  # 气球体积上限 = 段容量 × 1.3

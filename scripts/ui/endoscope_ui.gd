@@ -56,6 +56,14 @@ var volume_label: Label
 var voltage_box: PanelContainer
 var voltage_slider: HSlider
 var voltage_label: Label
+var flow_box: PanelContainer
+var flow_slider: HSlider
+var flow_label: Label
+var flow_pressure_label: Label
+var flow_presets: Array[Button] = []
+const FLOW_WARNING_TEXT := ["正常", "紧张", "危险 · 半速", "临界 · 停注"]
+const FLOW_WARNING_COLORS := [Color(0.7, 0.88, 1.0), Color(0.93, 0.88, 0.65),
+	Color(1.0, 0.73, 0.36), Color(1.0, 0.49, 0.46)]
 var tool_hint: Label
 ## t150u：双击 / 双触探头画面 = 全屏观察；全屏里拖动 = 转探头（不用开「探头视角」），右上「退出全屏」。
 var fullscreen := false
@@ -366,6 +374,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	voltage_slider.value_changed.connect(func(x: float): set_voltage(x))
 	vcol.add_child(voltage_slider)
 	root.add_child(voltage_box)
+	_build_flow_panel(root, vsb)
 	btn_exit_full = hud.call("_make_chrome_button", "退出全屏")
 	btn_exit_full.name = "EndoscopeExitFullscreen"
 	btn_exit_full.visible = false
@@ -373,6 +382,103 @@ func setup(p_hud: Node, root: Control) -> void:
 	root.add_child(btn_exit_full)
 	add_to_group("endoscope_ui")
 	set_process(true)
+
+
+func _build_flow_panel(root: Control, panel_style: StyleBoxFlat) -> void:
+	flow_box = PanelContainer.new()
+	flow_box.name = "EndoscopeFlowBox"
+	flow_box.hide()
+	flow_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow_box.add_theme_stylebox_override("panel", panel_style)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 2)
+	flow_box.add_child(column)
+	flow_label = Label.new()
+	flow_pressure_label = Label.new()
+	for label in [flow_label, flow_pressure_label]:
+		label.add_theme_font_size_override("font_size", 14)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(label)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow_slider = HSlider.new()
+	flow_slider.name = "EndoscopeFlowSlider"
+	flow_slider.max_value = 1.0
+	flow_slider.step = 0.0
+	flow_slider.custom_minimum_size = Vector2(156, 48)
+	flow_slider.focus_mode = Control.FOCUS_NONE
+	flow_slider.value_changed.connect(_set_flow_from_slider)
+	column.add_child(flow_slider)
+	column.add_child(row)
+	for i in 3:
+		var btn: Button = hud.call("_make_chrome_button", ["慢", "中", "快"][i])
+		btn.custom_minimum_size = Vector2(48, 48)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(_set_flow_preset.bind(i))
+		row.add_child(btn)
+		flow_presets.append(btn)
+	root.add_child(flow_box)
+
+
+func _flow_max(tool: String) -> float:
+	return EndoscopeModeScript.FLUID_FLOW_MAX if tool == "enema" else EndoscopeModeScript.GAS_FLOW_MAX
+
+
+static func flow_from_slider(u: float, maximum: float) -> float:
+	var minimum := EndoscopeModeScript.FLOW_MIN
+	return minimum * pow(maximum / minimum, clampf(u, 0.0, 1.0))
+
+
+static func slider_from_flow(rate: float, maximum: float) -> float:
+	var minimum := EndoscopeModeScript.FLOW_MIN
+	return log(clampf(rate, minimum, maximum) / minimum) / log(maximum / minimum)
+
+
+func _set_flow_from_slider(u: float) -> void:
+	var em := endoscope() as EndoscopeMode
+	if em:
+		_set_flow_rate(em, flow_from_slider(u, _flow_max(em.tool_id)))
+
+
+func _set_flow_preset(index: int) -> void:
+	var em := endoscope() as EndoscopeMode
+	if em:
+		var presets := [2.0, 6.0, 20.0] if em.tool_id == "enema" else [2.0, 8.0, 24.0]
+		_set_flow_rate(em, presets[index])
+
+
+func _set_flow_rate(em: EndoscopeMode, rate: float) -> void:
+	if not flow_box.visible or not em.active or em.extracting or not em.suction_available():
+		return
+	if em.tool_id == "enema":
+		em.set_fluid_flow_rate(rate)
+	else:
+		em.set_gas_flow_rate(rate)
+	_refresh_flow_panel(em)
+
+
+func _refresh_flow_panel(em: EndoscopeMode) -> void:
+	flow_box.visible = em != null and em.active and em.suction_available()
+	if not flow_box.visible:
+		return
+	var rate := em.get_fluid_flow_rate() if em.tool_id == "enema" else em.get_gas_flow_rate()
+	flow_slider.set_value_no_signal(slider_from_flow(rate, _flow_max(em.tool_id)))
+	flow_slider.editable = not em.extracting
+	for btn in flow_presets:
+		btn.disabled = em.extracting
+	var feedback := em.flow_feedback()
+	var level := int(feedback.y)
+	flow_label.text = "%.1f ml/s" % rate
+	if feedback.x >= 0.0 and not is_equal_approx(feedback.z, rate):
+		flow_label.text = "%.1f → %.1f ml/s" % [rate, feedback.z]
+	var status: String = FLOW_WARNING_TEXT[level]
+	if not em.flow_protection_enabled and level >= 2:
+		status = "临界" if level == 3 else "危险"
+	flow_pressure_label.text = "段压力 %.0f · %s" % [feedback.x, status] if feedback.x >= 0.0 else "段压力 —"
+	var color: Color = FLOW_WARNING_COLORS[level]
+	if flow_pressure_label.get_theme_color("font_color") != color:
+		flow_pressure_label.add_theme_color_override("font_color", color)
 
 
 func endoscope() -> Node:
@@ -396,6 +502,8 @@ func _bind() -> void:
 
 
 func _on_mode_changed() -> void:
+	if not is_active():
+		_hide_tool_extras()
 	if hud and hud.has_method("_refresh_surgery_ui"):
 		hud.call("_refresh_surgery_ui")
 
@@ -561,6 +669,7 @@ func _trigger(on: bool) -> void:
 
 func _refresh_tool_buttons() -> void:
 	var em := endoscope()
+	_refresh_flow_panel(em as EndoscopeMode)
 	var cur := str(em.get("tool_id")) if em else "inflate"
 	for tid in tool_buttons.keys():
 		var b: Button = tool_buttons[tid]
@@ -602,6 +711,8 @@ func _refresh_tool_buttons() -> void:
 
 ## t194u：退出内窥镜模式（含保持 / 取出 / 关机）后隐藏模式专属的抽气·抽液、气球 +/-，复位按住状态。
 func _hide_tool_extras() -> void:
+	if flow_box:
+		flow_box.hide()
 	if btn_suction:
 		btn_suction.visible = false
 	if voltage_box:
@@ -897,6 +1008,84 @@ func _layout_view_labels(vs: Vector2) -> void:
 	gate_overlay.footer_height = vs.y - info_label.position.y
 
 
+func _layout_flow_panel(v: Vector2, safe: Vector4, touch: bool) -> void:
+	if not flow_box.visible:
+		return
+	var area := _safe_rect(v, safe, 8.0)
+	var sz := flow_box.get_combined_minimum_size()
+	flow_box.size = sz
+	var blocked: Array[Rect2] = []
+	for c in [tool_box, btn_tool_trigger, btn_suction, btn_fwd, btn_back, btn_enter,
+			btn_extract, btn_view_ctl, btn_exit_full, tool_hint, hud.get("_hp_box"),
+			hud.get("_lift_debug_label"), hud.get("_btn_settings"), hud.get("_btn_xray")]:
+		if c and c.is_visible_in_tree():
+			blocked.append(c.get_global_rect().grow(8.0))
+	if fullscreen:
+		for label in [location_label, volume_label, info_label]:
+			blocked.append(label.get_global_rect().grow(4.0))
+	var badge := hud.get("_debug_status") as Control
+	if badge and badge.is_visible_in_tree():
+		blocked.append(badge.get_global_rect().grow(4.0))
+	var tc: Node = hud.get("_touch")
+	if touch and tc and tc.is_visible_in_tree():
+		for item in tc.call("buttons").values():
+			blocked.append(item[0].grow(8.0))
+	var preferred := Vector2(tool_box.position.x + tool_box.size.x - sz.x, tool_box.position.y - sz.y - 8.0)
+	preferred = _clamp_to(preferred, sz, area)
+	if not fullscreen:
+		blocked.append(view_frame.get_global_rect().grow(8.0))
+	var pos := _find_flow_position(preferred, sz, area, blocked)
+	if pos == Vector2.INF and not fullscreen:
+		# 极紧凑的 HUD 在探头窗下方留出一行，原有操作键位置保持。
+		blocked.pop_back()
+		var dock_area := area
+		dock_area.position.y = view_frame.position.y + 82.0
+		dock_area.end.y = area.end.y
+		pos = _find_flow_position(Vector2(view_frame.position.x, area.end.y - sz.y), sz, dock_area, blocked)
+		if pos != Vector2.INF and Rect2(pos, sz).intersects(view_frame.get_global_rect().grow(8.0)):
+			var height := pos.y - view_frame.position.y - 8.0
+			view.custom_minimum_size.y = height - 6.0
+			view_frame.size.y = height
+			_layout_view_labels(view_frame.size - Vector2(6, 6))
+	flow_box.visible = pos != Vector2.INF
+	if flow_box.visible:
+		flow_box.position = pos
+
+
+func _find_flow_position(preferred: Vector2, sz: Vector2, area: Rect2, blocked: Array[Rect2]) -> Vector2:
+	if _flow_panel_fits(Rect2(preferred, sz), area, blocked):
+		return preferred
+	if _flow_panel_fits(Rect2(flow_box.position, sz), area, blocked):
+		return flow_box.position
+	# 空位的边界由安全区和现有控件决定，缩放或拖窗时选离工具栏最近的可用位置。
+	var xs := [preferred.x, area.position.x, area.end.x - sz.x]
+	var ys := [preferred.y, area.position.y, area.end.y - sz.y]
+	for rect in blocked:
+		xs.append(rect.position.x - sz.x)
+		xs.append(rect.end.x)
+		ys.append(rect.position.y - sz.y)
+		ys.append(rect.end.y)
+	var nearest := INF
+	var best := Vector2.INF
+	for x in xs:
+		for y in ys:
+			var pos := Vector2(x, y)
+			var distance := pos.distance_squared_to(preferred)
+			if distance < nearest and _flow_panel_fits(Rect2(pos, sz), area, blocked):
+				nearest = distance
+				best = pos
+	return best
+
+
+func _flow_panel_fits(rect: Rect2, area: Rect2, blocked: Array[Rect2]) -> bool:
+	if not area.encloses(rect):
+		return false
+	for other in blocked:
+		if rect.intersects(other):
+			return false
+	return true
+
+
 func _process(_dt: float) -> void:
 	if hud == null:
 		return
@@ -1020,6 +1209,7 @@ func _process(_dt: float) -> void:
 		btn_view_ctl.position.x = btn_extract.position.x + ew + 8.0
 
 	_layout_view_labels(vs)
+	_layout_flow_panel(v, safe, touch)
 
 
 ## t152u：内窥镜模式里隐藏用不到的 HUD 按键防止重叠。保留：透视、设置（菜单）、内窥镜自己的按钮（入口 / 退出内窥镜、

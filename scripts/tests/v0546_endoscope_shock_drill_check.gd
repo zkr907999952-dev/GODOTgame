@@ -300,6 +300,10 @@ func _check_t208u(org: Node, gp, gs, em: Node) -> void:
 	if tsid >= 0:
 		gs.set_hp(tsid, 0.0)
 		gp.apply_bullet(tsid, 0.0)
+		gp.step(GPS.STEP)
+		em.set("flow_protection_enabled", false) # 单独验证断裂段的注入去向。
+		em.call("set_gas_flow_rate", EMS.GAS_FLOW_MAX)
+		em.call("set_fluid_flow_rate", EMS.FLUID_FLOW_MAX)
 		b0 = float(org.call("belly_contents")["total"])
 		em.call("set_tool", EMS.TOOL_INFLATE)
 		em.call("set_tool_trigger", true)
@@ -316,6 +320,7 @@ func _check_t208u(org: Node, gp, gs, em: Node) -> void:
 		var tc: Dictionary = gp.total_contents()
 		print("v0546: endoscope in ruptured seg belly total %.1f → %.1f (gas) → %.1f (fluid); cavity g=%.1f f=%.1f" % [b0, b1, b2, float(tc["cavity_gas"]), float(tc["cavity_fluid"])])
 		_ok(b1 > b0 + 30.0 and b2 > b1 + 25.0 and float(tc["cavity_gas"]) > 30.0 and float(tc["cavity_fluid"]) > 25.0, "endoscope inflate / enema inside ruptured segment raise belly total via cavity")
+		em.call("reset_flow_rates")
 	if bool(em.call("is_active")):
 		em.call("_shutdown")
 	gp.reset()

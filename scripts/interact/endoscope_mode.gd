@@ -179,6 +179,17 @@ var balloon_hold := 0
 var balloon_sel := -1            # 当前控制的气球所在肠段（尖端所在段有球时优先控制它）
 var tool_id := TOOL_INFLATE
 var tool_trigger := false
+const FLOW_MIN := 1.0
+const GAS_FLOW_MAX := 40.0
+const FLUID_FLOW_MAX := 35.0
+const GAS_FLOW_DEFAULT := 8.0
+const FLUID_FLOW_DEFAULT := 6.0
+const MAX_INJECTION_DELTA := 0.1
+const DANGER_FLOW_FACTOR := 0.5
+var _gas_flow_rate := GAS_FLOW_DEFAULT
+var _fluid_flow_rate := FLUID_FLOW_DEFAULT
+## 供需要直接验证极端注入的调试和测试使用。
+var flow_protection_enabled := true
 ## t183u：充气 / 灌肠模式的「抽出」（按住）：按 GutPhysics.SUCTION_RATE 吸当前段内容物，与触发相反。
 var suction := false
 var tool_flash := ""
@@ -487,6 +498,7 @@ func _shutdown() -> void:
 	ProbeFisheye.reset_optics()
 	var was_active := active
 	active = false
+	reset_flow_rates()
 	if _content_mi:
 		_content_mi.visible = false
 	_content_lf = 0.0
@@ -656,6 +668,8 @@ func set_tool(id: String) -> bool:
 		return false
 	if id != tool_id:
 		_reset_drill()
+		tool_trigger = false
+		suction = false
 	tool_id = id
 	if not bool(TOOL_READY.get(id, false)):
 		tool_flash = "开发中"
@@ -673,6 +687,8 @@ func cycle_tool(dir: int = 1) -> String:
 
 
 func set_tool_trigger(on: bool) -> void:
+	if on and (not active or extracting):
+		return
 	if tool_id == TOOL_BALLOON:
 		tool_trigger = false
 		if on:
@@ -693,11 +709,57 @@ func set_tool_trigger(on: bool) -> void:
 
 
 func set_suction(on: bool) -> void:
-	suction = on and (tool_id == TOOL_INFLATE or tool_id == TOOL_ENEMA)
+	suction = on and active and not extracting and suction_available()
 
 
 func suction_available() -> bool:
 	return tool_id == TOOL_INFLATE or tool_id == TOOL_ENEMA
+
+
+func set_gas_flow_rate(v: float) -> void:
+	if not is_nan(v):
+		_gas_flow_rate = clampf(v, FLOW_MIN, GAS_FLOW_MAX)
+
+
+func get_gas_flow_rate() -> float:
+	return _gas_flow_rate
+
+
+func set_fluid_flow_rate(v: float) -> void:
+	if not is_nan(v):
+		_fluid_flow_rate = clampf(v, FLOW_MIN, FLUID_FLOW_MAX)
+
+
+func get_fluid_flow_rate() -> float:
+	return _fluid_flow_rate
+
+
+func reset_flow_rates() -> void:
+	_gas_flow_rate = GAS_FLOW_DEFAULT
+	_fluid_flow_rate = FLUID_FLOW_DEFAULT
+	flow_protection_enabled = true
+	if suction_available():
+		set_tool_trigger(false)
+		suction = false
+
+
+func _protected_flow_rate(level: int) -> float:
+	var rate := _fluid_flow_rate if tool_id == TOOL_ENEMA else _gas_flow_rate
+	if not flow_protection_enabled:
+		return rate
+	if level >= 3:
+		return 0.0
+	return rate * DANGER_FLOW_FACTOR if level == 2 else rate
+
+
+## UI 读数依次为 0–100 显示压力（-1 表示镜尖不在消化道内）、预警级别、保护后的流量。
+func flow_feedback() -> Vector3:
+	var sid := tip_segment_id()
+	var gp = _gp()
+	if sid < 0 or gp == null:
+		return Vector3(-1.0, 0.0, 0.0)
+	var level: int = gp.warning_level(sid)
+	return Vector3(float(gp.segments.get_value(sid, "pressure")), level, _protected_flow_rate(level))
 
 
 ## 当前对象（自己 / 分身）的体内灌入量文本（内窥镜 UI 显示）。
@@ -792,6 +854,8 @@ func _tick_tool(delta: float) -> void:
 	tool_flash_t = maxf(tool_flash_t - delta, 0.0)
 	if tool_flash_t <= 0.0:
 		tool_flash = ""
+	if extracting:
+		return
 	if tool_id == TOOL_BALLOON and active and delta > 0.0:
 		var bd := clampi(balloon_hold + _balloon_key_dir(), -1, 1)
 		if bd != 0:
@@ -815,14 +879,17 @@ func _tick_tool(delta: float) -> void:
 	var sid := tip_segment_id()
 	if sid < 0:
 		return
-	var gp = _organs.call("gut_physics") if _organs.has_method("gut_physics") else null
-	if gp == null or not bool(gp.ok):
+	var gp = _gp()
+	if gp == null:
 		return
 	match tool_id:
-		TOOL_INFLATE:
-			gp.inject_gas(sid, float(gp.INJECT_GAS) * delta)
-		TOOL_ENEMA:
-			gp.inject_fluid(sid, float(gp.INJECT_FLUID) * delta)
+		TOOL_INFLATE, TOOL_ENEMA:
+			var ml := _protected_flow_rate(gp.warning_level(sid)) * clampf(delta, 0.0, MAX_INJECTION_DELTA)
+			if ml > 0.0:
+				if tool_id == TOOL_INFLATE:
+					gp.inject_gas(sid, ml)
+				else:
+					gp.inject_fluid(sid, ml)
 		TOOL_SHOCK:
 			_shock_cd -= delta
 			if _shock_cd <= 0.0:
@@ -2420,14 +2487,18 @@ func _build_content_overlay() -> void:
 ## t193u：当前这一帧是否在「正向喷射」：灌肠 → "water"，充气 → "air"，否则 ""。
 ## 抽气 / 抽液（suction）、气球工具、未就绪工具、探头不在肠段内都不喷。
 func spray_mode() -> String:
-	if not active or suction or not tool_trigger or not bool(TOOL_READY.get(tool_id, false)):
-		return ""
-	if tool_id != TOOL_ENEMA and tool_id != TOOL_INFLATE:
-		return ""
-	if tip_segment_id() < 0:
-		return ""
-	var gp = _gp()
-	if gp == null or not bool(gp.ok):
+	return _spray_mode_for_strength(_spray_strength())
+
+
+func _spray_strength() -> float:
+	if not active or extracting or suction or not tool_trigger or not suction_available():
+		return 0.0
+	var rate := flow_feedback().z
+	return rate / (FLUID_FLOW_MAX if tool_id == TOOL_ENEMA else GAS_FLOW_MAX)
+
+
+func _spray_mode_for_strength(strength: float) -> String:
+	if strength <= 0.0:
 		return ""
 	return "water" if tool_id == TOOL_ENEMA else "air"
 
@@ -2435,9 +2506,9 @@ func spray_mode() -> String:
 func _update_spray(delta: float, snap: bool = false) -> void:
 	if _spray_nozzle == null:
 		return
-	var m := spray_mode()
-	var tw := 1.0 if m == "water" else 0.0
-	var ta := 1.0 if m == "air" else 0.0
+	var strength := _spray_strength()
+	var tw := strength if tool_id == TOOL_ENEMA else 0.0
+	var ta := strength if tool_id == TOOL_INFLATE else 0.0
 	if snap:
 		spray_water = tw
 		spray_air = ta
@@ -2928,6 +2999,8 @@ func _detach() -> void:
 	if not active:
 		return
 	active = false
+	reset_flow_rates()
+	set_tool_trigger(false)
 	held = true
 	hold_dir = 0
 	_rotating = false
@@ -2964,6 +3037,8 @@ func extract() -> bool:
 	if not is_inserted() or extracting:
 		return false
 	extracting = true
+	reset_flow_rates()
+	set_tool_trigger(false)
 	hold_dir = 0
 	bursting = false
 	gate_charge = 0.0

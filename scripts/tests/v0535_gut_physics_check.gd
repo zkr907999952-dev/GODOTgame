@@ -181,7 +181,7 @@ func _check_overfill_fatigue(gs, gp) -> void:
 	var idle: float = gp.wall_fatigue(si)
 	_ok(idle > 0 and gs.get_value(si, "hp") == 100.0, "full segment buffers stress before HP loss")
 	for i in 20:
-		gp.inject_fluid(si, GutPhysicsScript.INJECT_FLUID * GutPhysicsScript.STEP)
+		gp.inject_fluid(si, 35.0 * GutPhysicsScript.STEP)
 		gp.step(GutPhysicsScript.STEP)
 	_ok(gp.wall_fatigue(si) > 2.0 * idle, "higher pressure accelerates fatigue")
 

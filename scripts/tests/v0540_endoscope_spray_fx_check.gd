@@ -86,6 +86,8 @@ func _check_spray(org: Node, gp) -> void:
 	_ok(sid >= 0, "tip in body (%d)" % sid)
 	if sid < 0:
 		return
+	em.call("set_gas_flow_rate", EMS.GAS_FLOW_MAX)
+	em.call("set_fluid_flow_rate", EMS.FLUID_FLOW_MAX)
 	# --- 节点 ---
 	var cam: Camera3D = em.call("probe_camera")
 	var wmi := em.get("_spray_water_mi") as MeshInstance3D
@@ -168,13 +170,16 @@ func _check_spray(org: Node, gp) -> void:
 	var bst: Dictionary = em.call("spray_state")
 	_ok(float(bst["water"]) == 0.0 and float(bst["air"]) == 0.0, "balloon tool: no spray")
 	em.call("set_tool_trigger", false)
-	# 切工具 / 实时中途换模式：灌肠 → 充气 平滑交接
+	# 切工具取消按住，旧喷雾淡出；重新按下才启动新工具。
 	em.call("set_tool", "enema")
 	em.call("set_tool_trigger", true)
 	_step(em, 8)
 	em.call("set_tool", "inflate")
+	var stopped: Dictionary = em.call("spray_state")
+	_ok(stopped["mode"] == "" and not bool(em.get("tool_trigger")), "switch stops injection with trigger previously held")
+	em.call("set_tool_trigger", true)
 	var sw: Array = _step(em, 12)
-	_ok(float(sw[11][0]) == 0.0 and float(sw[11][1]) > 0.99, "switch enema → inflate while held: water out, air in")
+	_ok(float(sw[11][0]) == 0.0 and float(sw[11][1]) > 0.99, "switch enema → inflate and press again: water out, air in")
 	# --- 无网格重建 ---
 	_ok(wmi.mesh == wmesh and wmesh.surface_get_array_len(0) == vcount and ami.mesh == wmesh, "cone mesh never rebuilt")
 	# --- 退出 / 关机复位 ---

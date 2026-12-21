@@ -2930,6 +2930,8 @@ func escape_mouse() -> void:
 func reset_view_and_belly() -> void:
 	_fp_pan = Vector3.ZERO
 	reset_camera()
+	if _endoscope:
+		_endoscope.call("reset_flow_rates")
 	# 本体 + 所有分身的腹部形变 / 工具 / 伤口一起复位
 	for r in get_tree().get_nodes_in_group("organ_rigs"):
 		r.call("reset_interaction")
