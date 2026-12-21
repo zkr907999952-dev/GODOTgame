@@ -104,6 +104,15 @@ var _route: TubeSurface
 var _inited := false
 var _grow_side := 0
 var _mat_is_organ := false
+const BLANCH_EPS := 0.002
+const PULSE_EPS := 0.001
+var _visual_organ: ShaderMaterial
+var _visual_standard: StandardMaterial3D
+var _visual_base := Color(0.86, 0.47, 0.45)
+var _blanch := 0.0
+var _visual_phase := 0.0
+var _written_blanch := -1.0
+var _written_pulse := -1.0
 var _grid: Dictionary = {}
 var capsule_pushes: int = 0
 var skin_pushes: int = 0
@@ -165,10 +174,11 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if material_override == null:
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.86, 0.47, 0.45)
+		m.albedo_color = _visual_base
 		m.roughness = 0.32
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		material_override = m
+		_visual_standard = m
 	add_to_group(HangGrab.GROUP)
 
 
@@ -256,13 +266,65 @@ func hang_release() -> void:
 	_hg_on = false
 
 
+## 传入已注册、仅供本绳使用的器官材质副本。
 func use_organ_material(mat: ShaderMaterial) -> void:
 	material_override = mat
 	_mat_is_organ = mat != null
+	_visual_organ = mat
+	_written_blanch = -1.0
+	_written_pulse = -1.0
+	if mat:
+		var base = mat.get_shader_parameter("base_color")
+		_visual_base = base if base is Color else Color(0.77, 0.47, 0.42)
 
 
 func uses_organ_material() -> bool:
 	return _mat_is_organ
+
+
+func _update_tissue_visual(dt: float) -> void:
+	var visual_material: Material = _visual_organ if _visual_organ else _visual_standard
+	if open_chain or visual_material == null or visual_material != material_override:
+		return
+	var strain := 0.0
+	if hold_index >= 0:
+		# 各体外段独立归一化，再求均值。出口内的固定段不参与。
+		var rest := segment_rest()
+		var end := _p.size() - 1 - k_in
+		if rest > 0.0 and end > k_in:
+			for i in range(k_in + 1, end + 1):
+				var ratio := _p[i].distance_to(_p[i - 1]) / rest
+				strain += clampf((ratio - 1.0) / (MAX_STRETCH - 1.0), 0.0, 1.0)
+			strain /= float(end - k_in)
+	var target := 0.75 * get_pull_tension() + 0.25 * strain
+	var tau := 0.12 if target > _blanch else 0.28
+	_blanch = lerpf(_blanch, target, 1.0 - exp(-dt / tau))
+	_visual_phase = fposmod(_visual_phase + TAU * 0.42 * dt, TAU)
+	var wave := sin(_visual_phase)
+	var colon := profile_id == "colon"
+	if _visual_organ:
+		if _written_pulse < 0.0:
+			_visual_organ.set_shader_parameter("wet", 0.44 if colon else 0.48)
+			_visual_organ.set_shader_parameter("roughness", 0.45 if colon else 0.43)
+		var vessel := 0.020 + 0.012 * wave
+		if absf(vessel - _written_pulse) >= PULSE_EPS:
+			_visual_organ.set_shader_parameter("vessel_amp", vessel)
+			_written_pulse = vessel
+		if absf(_blanch - _written_blanch) >= BLANCH_EPS:
+			# 贴图的基色可为白，适度提升 HDR 乘色以保留贴图细节并减弱红色主导。
+			var pale := _visual_base * Color(1.08, 1.24, 1.30)
+			_visual_organ.set_shader_parameter("base_color", _visual_base.lerp(pale, _blanch))
+			_written_blanch = _blanch
+	else:
+		if _written_pulse < 0.0:
+			_visual_standard.metallic_specular = 0.45
+		var rough := (0.40 if colon else 0.38) + 0.006 * wave
+		if absf(rough - _written_pulse) >= PULSE_EPS:
+			_visual_standard.roughness = rough
+			_written_pulse = rough
+		if absf(_blanch - _written_blanch) >= BLANCH_EPS:
+			_visual_standard.albedo_color = _visual_base.lerp(Color(0.96, 0.77, 0.76), 0.55 * _blanch)
+			_written_blanch = _blanch
 
 
 func point_count() -> int:
@@ -511,6 +573,7 @@ func step(dt: float) -> void:
 		_prev_anchor_b = anchor_b
 		if not anchor_moved and max_v2 < 4e-10:
 			if _asleep:
+				_update_tissue_visual(dt)
 				if perf_start >= 0:
 					PerfMetrics.finish_timing("gut_rope", perf_start)
 				return
@@ -518,6 +581,7 @@ func step(dt: float) -> void:
 			_grow()
 			_update_radii()
 			_build_mesh()
+			_update_tissue_visual(dt)
 			if perf_start >= 0:
 				PerfMetrics.finish_timing("gut_rope", perf_start)
 			return
@@ -588,6 +652,7 @@ func step(dt: float) -> void:
 		_p[hold_index] = hold_pos
 	_limit_stretch(rest)
 	_build_mesh()
+	_update_tissue_visual(dt)
 	if perf_start >= 0:
 		PerfMetrics.finish_timing("gut_rope", perf_start)
 

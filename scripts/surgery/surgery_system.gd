@@ -5034,7 +5034,7 @@ func _gut_organ_material() -> ShaderMaterial:
 	var src: ShaderMaterial = null
 	for m in mats:
 		var sm := m as ShaderMaterial
-		if sm == null or not bool(sm.get_shader_parameter("is_gut")):
+		if sm == null or sm.has_meta("exposed_gut") or not bool(sm.get_shader_parameter("is_gut")):
 			continue
 		var tex = sm.get_shader_parameter("albedo_tex")
 		if tex is Texture2D and str((tex as Texture2D).resource_path).find("small") >= 0:
@@ -6338,7 +6338,7 @@ func _hole_or_lip_ids() -> PackedInt32Array:
 	return ids
 
 
-func _new_gut_pull(hit: Vector3, ids_override: PackedInt32Array = PackedInt32Array()) -> Dictionary:
+func _new_gut_pull(hit: Vector3, ids_override: PackedInt32Array = PackedInt32Array(), colon := false) -> Dictionary:
 	var fr: Transform3D = _ab_frame()
 	# 参考顶点：最近的创缘内壁顶点（twin 同索引），锚点 = 它 + 腹局部偏移，跟着蒙皮 / 软体 / 拿取位移走。
 	# t201u：高压肠挤出指定出口破口的创缘顶点（ids_override）。
@@ -6379,7 +6379,7 @@ func _new_gut_pull(hit: Vector3, ids_override: PackedInt32Array = PackedInt32Arr
 	rope.name = "PulledGut%d" % _gut_pulls.size()
 	rope.add_to_group(CAMERA_IGNORE_GROUP)
 	add_child(rope)
-	var gm := _gut_organ_material()
+	var gm := _colon_organ_material() if colon else _gut_organ_material()
 	if gm:
 		rope.call("use_organ_material", gm)
 	rope.set("max_len", GUT_PULL_MAX)
@@ -6548,7 +6548,7 @@ func _colon_organ_material() -> ShaderMaterial:
 	var src: ShaderMaterial = null
 	for m in mats:
 		var sm := m as ShaderMaterial
-		if sm == null or not bool(sm.get_shader_parameter("is_gut")):
+		if sm == null or sm.has_meta("exposed_gut") or not bool(sm.get_shader_parameter("is_gut")):
 			continue
 		var tex = sm.get_shader_parameter("albedo_tex")
 		if tex is Texture2D and str((tex as Texture2D).resource_path).find("colon") >= 0:
@@ -6558,7 +6558,7 @@ func _colon_organ_material() -> ShaderMaterial:
 		# 回退：复制小肠材质再换贴图
 		for m2 in mats:
 			var sm2 := m2 as ShaderMaterial
-			if sm2 and bool(sm2.get_shader_parameter("is_gut")):
+			if sm2 and not sm2.has_meta("exposed_gut") and bool(sm2.get_shader_parameter("is_gut")):
 				src = sm2
 				break
 	if src == null:
@@ -6596,7 +6596,7 @@ func _start_colon_pull(hit: Vector3, dir: Vector3) -> bool:
 			_start_forceps_grip(i, dir)
 			return true
 		return false
-	var g := _new_gut_pull(hit)
+	var g := _new_gut_pull(hit, PackedInt32Array(), true)
 	if g.is_empty():
 		return false
 	var rope: Node = g["rope"]
@@ -6612,9 +6612,6 @@ func _start_colon_pull(hit: Vector3, dir: Vector3) -> bool:
 	})
 	rope.set("max_len", COLON_PULL_MAX)
 	rope.set("fed_len", 0.06)
-	var cm := _colon_organ_material()
-	if cm:
-		rope.call("use_organ_material", cm)
 	g["kind"] = "colon"
 	_gut_pulls.append(g)
 	gut_rope = rope
