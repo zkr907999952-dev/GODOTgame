@@ -1360,6 +1360,12 @@ func get_secondary() -> RefCounted:
 	return _loco.get("secondary")
 
 
+func get_face_expression() -> RefCounted:
+	if _loco == null:
+		return null
+	return _loco.get("face_expression")
+
+
 func reset_camera() -> void:
 	fp_fov = _default_fp_fov
 	tp_fov = _default_tp_fov
@@ -1725,6 +1731,7 @@ func _process(delta: float) -> void:
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
+		_clear_fp_neck_frustum()
 	if _touch_interact and _interact_held:
 		_update_interact_drag(get_viewport().get_visible_rect().size * 0.5)
 	if _organs and _organs.has_method("set_fp_clip"):
@@ -2056,6 +2063,9 @@ func _sync_fp_shadow_proxies() -> void:
 			src.get_parent().add_child(px)
 			px.skeleton = px.get_path_to(src.get_node(src.skeleton)) if src.skeleton != NodePath() else NodePath()
 			_fp_shadow_proxies.append(px)
+			var face := get_face_expression()
+			if face:
+				face.bind_mesh(px)
 	for px in _fp_shadow_proxies:
 		if is_instance_valid(px):
 			px.visible = first_person
@@ -2989,6 +2999,8 @@ func _apply_camera() -> void:
 		# 颈部近处由皮肤 shader 的第一人称近裁球处理（只对主相机生效，镜子里完整）。
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 		_camera.fov = fp_fov
+		if occupancy == "":
+			_clear_fp_neck_frustum()
 	else:
 		_update_tp_camera(0.0)
 
@@ -3148,6 +3160,32 @@ func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
 			need = maxf(need, want_ahead - ahead)
 	fp_neck_push = maxf(0.0, need)
 	return fwd * fp_neck_push
+
+
+## 眼点与骨骼的距离不能保证低头时看不到颈部。渲染帧使用已插值的身体和最终镜头
+## （含平移、台阶、实际 FOV）。让颈到头骨的胶囊整体落在同一个视锥面外。
+func _clear_fp_neck_frustum() -> void:
+	var skel := get_skeleton()
+	if skel == null:
+		return
+	var ni := skel.find_bone("C_Neck_a")
+	var hi := skel.find_bone("C_Head_a")
+	if ni < 0 or hi < 0:
+		return
+	var neck := skel.global_transform * skel.get_bone_global_pose(ni).origin
+	var head := skel.global_transform * skel.get_bone_global_pose(hi).origin
+	var forward := Basis(Vector3.UP, _yaw) * Vector3.FORWARD
+	var push := INF
+	for plane in _camera.get_frustum():
+		var gap := minf(plane.distance_to(neck), plane.distance_to(head))
+		if gap >= FP_HEAD_CLEAR:
+			return
+		var rate := -plane.normal.dot(forward)
+		if rate > 0.001:
+			push = minf(push, (FP_HEAD_CLEAR - gap) / rate)
+	if is_finite(push):
+		_pivot_off += forward * push
+		_sync_pivot()
 
 
 func _fp_eye_pivot_pos() -> Vector3:
@@ -3483,5 +3521,6 @@ func _physics_process(delta: float) -> void:
 		_pivot_rot = Vector3(_pitch, _yaw, 0.0)
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
+		_clear_fp_neck_frustum()
 
 	_update_corpse_drag_aim()

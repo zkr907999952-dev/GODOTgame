@@ -19,13 +19,13 @@ varying vec3 v_ab;
 
 
 void vertex() {
-	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 l = to_ab(wp);
+	highp vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	highp vec3 l = to_ab(wp);
 	v_ab = l;
-	vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + surgery_pull_offset(l);
+	highp vec3 off = strike_offset(l) + drag_offset(l) + dent_offset(l) + surgery_pull_offset(l);
 	off += belly_skin_offset(l, 1.0, 0.012);   // t183u：切口壁跟膨腹体表走（按体表内 1.2 cm 近似）
-	vec3 off_w = ab_dir_to_world(off);
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
+	highp vec3 off_w = ab_dir_to_world(off);
+	VERTEX += skin_basis_inverse(mat3(MODEL_MATRIX)) * off_w;
 }
 
 void fragment() {

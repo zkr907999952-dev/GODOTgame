@@ -19,17 +19,18 @@ const MAX_SUBSTEPS := 24
 ## 腹壁质点在肚脐前方的距离（m）。
 const LEVER := 0.16
 const FREQ := 2.2
-const DAMPING := 0.32
+const DAMPING := 0.34
+const OUTPUT_SPEED := 0.32  # m/s，腹部局部坐标
 ## 位移输出增益 / 椭球限幅（ab：x 侧、y 上下、z 前后，m，乘 k）。
-const GAIN := 0.55
-const LIM := Vector3(0.013, 0.016, 0.014)
+const GAIN := 1.15
+const LIM := Vector3(0.033, 0.036, 0.030)
 const MAX_REL_SPEED := 3.0
 const TELEPORT := 0.6
 ## 锚点跟随器角频率（≈14 Hz，临界阻尼）：滤阶梯，对 2 Hz 级的弹簧动力学几乎无相位影响。
 const FOLLOW_W := TAU * 14.0
 
-## 观察模式转视角带动（比乳摇克制）。0 = 关。
-var view_spin_gain: float = 0.8
+## 观察模式转视角带动。0 = 关。
+var view_spin_gain: float = 1.05
 var _yaw_vel := 0.0
 var _pitch_vel := 0.0
 var _yaw_f := 0.0
@@ -80,16 +81,17 @@ func impulse(v_ab: Vector3) -> void:
 		_pending_ab += v_ab   # 在下一次 step 里转世界系加入
 
 
-func _update_view_offset(dt: float) -> void:
+func _update_view_offset(dt: float, k: float) -> void:
 	var follow := 1.0 - exp(-7.0 * dt)
 	_yaw_f += (_yaw_vel - _yaw_f) * follow
 	_pitch_f += (_pitch_vel - _pitch_f) * follow
-	var j := view_spin_gain
+	# 大肚子加大环绕的切向驱动，补偿输出增益和低通；静止、移动惯性及最终限幅不变。
+	var j := view_spin_gain * (1.0 + smoothstep(0.3, 1.0, k))
 	var tx := -(_yaw_f * 0.007 + _yaw_vel * 0.0015) * j
 	var ty := -(_pitch_f * 0.004 + _pitch_vel * 0.001) * j - absf(tx) * 0.2
 	var tz := absf(_yaw_f) * 0.002 * j
 	# 软限幅（tanh），不会硬顶
-	_view_off_ab = Vector3(0.016 * tanh(tx / 0.016), 0.012 * tanh(ty / 0.012), 0.008 * tanh(tz / 0.008))
+	_view_off_ab = Vector3(0.036 * tanh(tx / 0.036), 0.030 * tanh(ty / 0.030), 0.008 * tanh(tz / 0.008))
 
 
 func debug_view_offset() -> Vector3:
@@ -107,11 +109,11 @@ func _reset_to(a: Vector3) -> void:
 ## frame：腹部坐标系世界变换（原点肚脐）；k：当前膨胀度 0..1；返回 ab 位移（m）。
 func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -> Vector3:
 	var o := frame.origin
-	if k <= 1e-4 or delta <= 0.0 or not is_finite(o.x + o.y + o.z):
-		if k <= 1e-4:
-			reset()
-		disp_ab = Vector3.ZERO
+	if not is_finite(k) or k <= 1e-4:
+		reset()
 		return Vector3.ZERO
+	if not is_finite(delta) or delta <= 0.0 or not frame.is_finite() or absf(frame.basis.determinant()) < 1e-8:
+		return disp_ab
 	var b := frame.basis.orthonormalized()
 	var anchor := o + b.z * LEVER
 	if not _inited:
@@ -141,7 +143,7 @@ func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -
 	# 传送 / 换场景 / 异常数值 → 复位，不产生冲击
 	if _a_prev.distance_to(anchor) > TELEPORT or not is_finite(p.x + p.y + p.z + v.x + v.y + v.z):
 		_reset_to(anchor)
-	_update_view_offset(dt)
+	_update_view_offset(dt, k)
 	_acc += dt
 	var steps := int(floor(_acc / SUBSTEP))
 	if steps > MAX_SUBSTEPS:
@@ -179,5 +181,9 @@ func step(frame: Transform3D, k: float, delta: float, carrier: Variant = null) -
 		d_ab *= (0.75 + 0.25 * tanh((nl - 0.75) / 0.25)) / nl
 	if d_ab.length() < 2e-5 and (v - _asv).length() < 1e-4:
 		d_ab = Vector3.ZERO
-	disp_ab = d_ab
-	return d_ab
+	# 世界系质点在急转时会瞬间投影到身体另一侧。先在 ab 系平滑，再限制每秒行程。
+	# 上帧输出也投到当前椭球内，收腹时两端的凸组合仍满足幅值约束。
+	var start := disp_ab / maxf(1.0, (disp_ab / lim).length())
+	var target := start.lerp(d_ab, 1.0 - exp(-24.0 * dt))
+	disp_ab = start.move_toward(target, OUTPUT_SPEED * dt)
+	return disp_ab

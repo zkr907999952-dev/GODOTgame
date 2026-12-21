@@ -1826,13 +1826,17 @@ func _place_panel() -> void:
 	var nviews := 3 if view_mode == MODE_BOTH else 1
 	var w := 188.0 if nviews == 1 else 546.0
 	var h := 210.0
-	_panel.position = Vector2(vis.x - w - 16.0, 16.0)
+	var hud := _hud()
+	var safe: Vector4 = hud.get("_safe") if hud else Vector4.ZERO
+	var right := vis.x - safe.z - 16.0
+	var top := safe.y + 124.0
+	_panel.position = Vector2(right - w, top)
 	_panel.size = Vector2(w, h)
 	if _btn_toggle:
 		_btn_toggle.visible = mode != null and bool(mode.call("is_active")) if mode and mode.has_method("is_active") else false
 		var tool := str(mode.call("current_tool")) if mode and mode.has_method("current_tool") else ""
 		# 只在阴道互动里显示入口；位置在小窗下方或工具栏右侧。
-		_btn_toggle.position = Vector2(vis.x - 88.0, (16.0 + h + 8.0) if visible_on else 16.0)
+		_btn_toggle.position = Vector2(right - _btn_toggle.size.x, top + (_panel.size.y + 8.0 if visible_on else 0.0))
 		_btn_toggle.visible = _btn_toggle.visible and (tool == "ball_rod" or visible_on)
 
 

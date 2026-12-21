@@ -1,14 +1,14 @@
 extends RefCounted
 ## t200u（0.4.96+）膨胀腹壁破腹喷水泄压：每个 OrganRig（主角 / 分身）各持一个，状态完全独立。
-## 前提：体内气 + 液总量（含腹腔游离量）> 1500 ml，且存在腹壁破口：
+## 前提：体内气 + 液总量（含腹腔游离量）> 500 ml，且存在腹壁破口：
 ##   · 弹孔（只认能在腹壁留孔的子弹），孔要么「弹道经过肠道」（前提 B），要么本分身消化道已穿孔 / 断裂 / 腹腔有游离量（前提 A）；
 ##   · 手术腹壁破损（切口 / 皮瓣）只认前提 A，按 SURGERY_MULT 倍单孔流速泄压。
-## 流速 = 权重（活跃弹孔数 + 手术 4）× HOLE_K × 富余量^0.75（富余量 = 总量 − 1500）：内容物越多越快，接近 1500 平滑归零，
-## 有限时间内停在 1500 ml（每步扣量不超过富余量，绝不低于 1500）。最多同时 5 个弹孔（再打新孔替换最旧的）。
+## 流速 = 权重（活跃弹孔数 + 手术 4）× HOLE_K × 富余量^0.75（富余量 = 总量 − 500）：内容物越多越快，接近 500 平滑归零，
+## 有限时间内停在 500 ml（每步扣量不超过富余量，绝不低于 500）。最多同时 5 个弹孔（再打新孔替换最旧的）。
 ## 视觉：6 个固定拓扑抛物线水流（5 弹孔 + 1 手术口）共用一个静态 ArrayMesh，只改 uniform / 位姿，不重建网格。
 const MAX_HOLES := 5
-const RESIDUAL_ML := 1500.0
-const HOLE_K := 0.30            # ml/s ÷ 富余量^LEAK_EXP（单孔：4000 ml 时 ≈ 106 ml/s，约 1.5 分钟泄回 1500）
+const RESIDUAL_ML := 500.0
+const HOLE_K := 0.30            # ml/s ÷ 富余量^LEAK_EXP（单孔：4000 ml 时 ≈ 136 ml/s，约 1.7 分钟泄回 500）
 const LEAK_EXP := 0.75
 const SURGERY_MULT := 4.0       # 手术破口 = 4 个弹孔的流速
 const FADE_ML := 120.0          # 富余量低于此值时水流强度随之淡出
@@ -116,7 +116,7 @@ func clear() -> void:
 func hole_active(i: int, gp) -> bool:
 	if i < 0 or i >= holes.size():
 		return false
-	return bool(holes[i]["via_gut"]) or bool(gp.has_digestive_leak())
+	return holes[i]["n_ab"].z > 0.0 and (bool(holes[i]["via_gut"]) or bool(gp.has_digestive_leak()))
 
 
 static func rate_for(total_ml: float, weight: float) -> float:
@@ -133,12 +133,12 @@ func step(dt: float, gp) -> float:
 	for i in holes.size():
 		if hole_active(i, gp):
 			active_holes += 1
-	surgery_active = surgery_open and bool(gp.has_digestive_leak())
+	surgery_active = surgery_open and surgery_n_ab.z > 0.0 and bool(gp.has_digestive_leak())
 	leak_weight = float(active_holes) + (SURGERY_MULT if surgery_active else 0.0)
 	var total := float((gp.total_contents() as Dictionary)["total"])
 	excess_ml = maxf(total - RESIDUAL_ML, 0.0)
 	if excess_ml < 0.01:
-		excess_ml = 0.0   # 浮点累加误差死区：视为已停在 1500
+		excess_ml = 0.0   # 浮点累加误差死区：视为已停在 500
 	leak_rate = rate_for(total, leak_weight) if excess_ml > 0.0 else 0.0
 	var out := 0.0
 	if dt > 0.0 and leak_rate > 0.0:
@@ -149,7 +149,7 @@ func step(dt: float, gp) -> float:
 		excess_ml = maxf(excess_ml - out, 0.0)
 		if excess_ml < 0.01:
 			excess_ml = 0.0
-			leak_rate = 0.0   # 已泄回 1500：本步之后不再流
+			leak_rate = 0.0   # 已泄回 500：本步之后不再流
 	# 显示强度：活跃且有富余 → 按富余淡入；否则淡出到 0
 	var fade := smoothstep(0.0, FADE_ML, excess_ml) if leak_weight > 0.0 else 0.0
 	var a := 1.0 if dt <= 0.0 else 1.0 - exp(-VIS_EASE * dt)
@@ -171,43 +171,49 @@ func ensure_nodes(parent: Node) -> void:
 		return
 	nodes.clear()
 	mats.clear()
-	var m := spray_mesh()
 	for i in MAX_HOLES + 1:
-		var mi := MeshInstance3D.new()
-		mi.name = "BellyLeakSpray_%d" % i if i < MAX_HOLES else "BellyLeakSpray_Surgery"
-		mi.mesh = m
-		mi.top_level = true
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.custom_aabb = AABB(Vector3(-2.5, -3.0, -2.5), Vector3(5.0, 5.0, 5.0))
-		mi.ignore_occlusion_culling = true
-		mi.visible = false
-		var mat := ShaderMaterial.new()
-		mat.shader = SPRAY_SHADER
-		mat.render_priority = 40
-		mat.set_shader_parameter("seed", float(i) * 1.37)
-		mi.material_override = mat
-		parent.add_child(mi)
+		var label := "BellyLeakSpray_%d" % i if i < MAX_HOLES else "BellyLeakSpray_Surgery"
+		var mi := make_spray(parent, label, float(i) * 1.37)
 		nodes.append(mi)
-		mats.append(mat)
+		mats.append(mi.material_override)
+
+
+static func make_spray(parent: Node, label: String, seed_value: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = label
+	mi.mesh = spray_mesh()
+	mi.top_level = true
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-2.5, -3.0, -2.5), Vector3(5.0, 5.0, 5.0))
+	mi.ignore_occlusion_culling = true
+	mi.visible = false
+	var mat := ShaderMaterial.new()
+	mat.shader = SPRAY_SHADER
+	mat.render_priority = 40
+	mat.set_shader_parameter("seed", seed_value)
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
 
 
 ## 摆放第 i 条水流：origin / dir 为世界坐标；surgery = 手术大口（更粗、更猛的涌流）。
 func place(i: int, origin: Vector3, dir: Vector3, surgery: bool) -> void:
 	if i < 0 or i >= nodes.size():
 		return
-	var mi: MeshInstance3D = nodes[i]
-	var v := vis[i]
+	update_spray(nodes[i], origin, dir, surgery, vis[i], strength(), time)
+
+
+static func update_spray(mi: MeshInstance3D, origin: Vector3, dir: Vector3, surgery: bool, v: float, s: float, phase: float) -> void:
+	var mat := mi.material_override as ShaderMaterial
 	if v <= 0.01 or not origin.is_finite():
 		if mi.visible:
 			mi.visible = false
-			(mats[i] as ShaderMaterial).set_shader_parameter("intensity", 0.0)
+			mat.set_shader_parameter("intensity", 0.0)
 		return
-	var s := strength()
-	var mat: ShaderMaterial = mats[i]
 	mi.global_transform = Transform3D(Basis.IDENTITY, origin)
 	mat.set_shader_parameter("intensity", v)
 	mat.set_shader_parameter("strength", s)
-	mat.set_shader_parameter("time_phase", time)
+	mat.set_shader_parameter("time_phase", phase)
 	mat.set_shader_parameter("dir_w", dir.normalized() if dir.length_squared() > 1e-8 else Vector3.FORWARD)
 	if surgery:
 		mat.set_shader_parameter("speed", lerpf(0.30, 1.9, s))

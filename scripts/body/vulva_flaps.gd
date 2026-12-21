@@ -13,6 +13,8 @@ extends RefCounted
 ##   spread() / side_vertices(side) / hinge(side) -> [point, axis] / gap_width() / canal_opening()
 ##   flaps_mi：可直接拿去做别的工具（例如以后的拨开工具）。
 
+# 保留骨骼动态 AABB。完整 / 挖空躯干共用实例，皮瓣和前庭继承同一余量。
+const SKIN_CULL_MARGIN := 0.6
 const REGION_HALF_X := 0.017
 const REGION_DY := 0.010
 const Z0 := 0.030
@@ -102,7 +104,7 @@ func build(dress: MeshInstance3D, vulva_point: Vector3, canal_opening: Vector3, 
 	if idx.is_empty() or src.get_blend_shape_count() > 0:
 		return false
 	_vcount = pos.size()
-	_flags = _fmt_flags(src, 0)
+	_flags = _fmt_flags(src, 0) | Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
 	var inside := func(p: Vector3) -> bool:
 		return absf(p.x) <= REGION_HALF_X and p.z >= Z0 and p.z <= Z1 and p.y <= vulva.y + REGION_DY and p.y >= vulva.y - 0.01
 	var keep := PackedInt32Array()
@@ -225,6 +227,8 @@ func build(dress: MeshInstance3D, vulva_point: Vector3, canal_opening: Vector3, 
 			a2 = arr.duplicate()
 			a2[Mesh.ARRAY_INDEX] = keep
 		var fl := _fmt_flags(src, sidx)
+		if sidx == 0:
+			fl |= Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
 		_body_flags.append(fl)
 		body.add_surface_from_arrays(src.surface_get_primitive_type(sidx), a2, [], {}, fl)
 		body.surface_set_material(sidx, src.surface_get_material(sidx))
@@ -232,6 +236,7 @@ func build(dress: MeshInstance3D, vulva_point: Vector3, canal_opening: Vector3, 
 	var ovr: Array = []
 	for sidx2 in dress.get_surface_override_material_count():
 		ovr.append(dress.get_surface_override_material(sidx2))
+	dress.extra_cull_margin = maxf(dress.extra_cull_margin, SKIN_CULL_MARGIN)
 	dress.mesh = body
 	_body_am = body
 	_dress_mi = dress
@@ -241,6 +246,7 @@ func build(dress: MeshInstance3D, vulva_point: Vector3, canal_opening: Vector3, 
 	flaps_mi.name = "VulvaFlaps"
 	_am = ArrayMesh.new()
 	flaps_mi.mesh = _am
+	flaps_mi.extra_cull_margin = dress.extra_cull_margin
 	flaps_mi.skin = dress.skin
 	flaps_mi.layers = dress.layers
 	flaps_mi.cast_shadow = dress.cast_shadow
@@ -567,6 +573,7 @@ func punch_other_skin(dress: MeshInstance3D) -> int:
 	var ovr: Array = []
 	for sidx2 in dress.get_surface_override_material_count():
 		ovr.append(dress.get_surface_override_material(sidx2))
+	dress.extra_cull_margin = maxf(dress.extra_cull_margin, SKIN_CULL_MARGIN)
 	dress.mesh = body
 	for sidx3 in ovr.size():
 		dress.set_surface_override_material(sidx3, ovr[sidx3])
@@ -701,12 +708,36 @@ func _ensure_f32(buf: PackedFloat32Array, n: int) -> PackedFloat32Array:
 	return buf
 
 
+# 非压缩 3D surface：位置为连续 float3，之后是每点交错的八面体法线 / 切线。
+# 只更新动态流，索引、骨骼权重、UV 和材质始终留在原 surface 上。
+func _update_soft_surface(mesh: ArrayMesh, si: int, a: Array) -> void:
+	var pos: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var data := pos.to_byte_array()
+	if a[Mesh.ARRAY_NORMAL] != null:
+		var normals: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		var tangents: PackedFloat32Array = a[Mesh.ARRAY_TANGENT] if a[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
+		var stride := 8 if mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_TANGENT else 4
+		var offset := data.size()
+		data.resize(offset + stride * pos.size())
+		for i in pos.size():
+			var n := normals[i].octahedron_encode()
+			data.encode_u16(offset, roundi(n.x * 65535.0))
+			data.encode_u16(offset + 2, roundi(n.y * 65535.0))
+			if stride == 8:
+				var j := 4 * i
+				var t := Vector3(tangents[j], tangents[j + 1], tangents[j + 2]).octahedron_encode()
+				t.y = 0.5 + 0.5 * maxf(t.y, 1.0 / 32767.0) * signf(tangents[j + 3])
+				data.encode_u16(offset + 4, roundi(t.x * 65535.0))
+				data.encode_u16(offset + 6, roundi(t.y * 65535.0))
+			offset += stride
+	mesh.surface_update_vertex_region(si, 0, data)
+
+
 func _commit() -> void:
 	var t_all := Time.get_ticks_usec()
 	_cache_intro_frame()
 	_step_soft()
 	_commit_dress_soft()
-	_am.clear_surfaces()
 	var ang := _spread * MAX_ANGLE
 	for si in 2:
 		var a: Array = (_arrays[si] as Array).duplicate()
@@ -737,6 +768,9 @@ func _commit() -> void:
 			a[Mesh.ARRAY_NORMAL] = N
 		if T.size() > 0:
 			a[Mesh.ARRAY_TANGENT] = T
+		if si < _am.get_surface_count():
+			_update_soft_surface(_am, si, a)
+			continue
 		_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, _flags)
 		_am.surface_set_name(si, "VulvaLeft" if si == 0 else "VulvaRight")
 		if _mat:
@@ -1056,6 +1090,7 @@ func _setup_vestibule(dress: MeshInstance3D) -> void:
 	vest_mi = MeshInstance3D.new()
 	vest_mi.name = "VulvaVestibule"
 	vest_mi.mesh = _vest_am
+	vest_mi.extra_cull_margin = dress.extra_cull_margin
 	vest_mi.skin = dress.skin
 	vest_mi.layers = dress.layers
 	vest_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1137,11 +1172,12 @@ func _commit_vestibule() -> void:
 			if fn.length_squared() < 1e-16 or ia >= N.size():
 				continue
 			acc += fn.dot(N[ia])
-		if acc < 0.0:
+		if acc < 0.0 and _vest_am.get_surface_count() == 0:
 			for t1 in idx.size() / 3:
 				var tmp := idx[t1 * 3 + 1]
 				idx[t1 * 3 + 1] = idx[t1 * 3 + 2]
 				idx[t1 * 3 + 2] = tmp
+			_vest_idx = idx
 		N.resize(P.size())
 		for i0 in N.size():
 			N[i0] = Vector3.ZERO
@@ -1171,8 +1207,10 @@ func _commit_vestibule() -> void:
 	arr[Mesh.ARRAY_BONES] = _vest_bones
 	arr[Mesh.ARRAY_WEIGHTS] = _vest_w
 	arr[Mesh.ARRAY_INDEX] = idx
-	_vest_am.clear_surfaces()
-	_vest_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if _vest_per == 8 else 0)
+	if _vest_am.get_surface_count() > 0:
+		_update_soft_surface(_vest_am, 0, arr)
+		return
+	_vest_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE | (Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if _vest_per == 8 else 0))
 	_vest_am.surface_set_name(0, "Vestibule")
 	vest_mi.set_surface_override_material(0, _vest_mat)
 
@@ -1865,23 +1903,11 @@ func _write_dress_verts(P: PackedVector3Array) -> void:
 	var arr: Array = _body_surf[0]["arr"]
 	arr[Mesh.ARRAY_VERTEX] = P
 	_body_surf[0]["arr"] = arr
-	_body_am.clear_surfaces()
-	for sidx in _body_surf.size():
-		var rec: Dictionary = _body_surf[sidx]
-		var fl := _body_flags[sidx] if sidx < _body_flags.size() else 0
-		_body_am.add_surface_from_arrays(rec["prim"], rec["arr"], [], {}, fl)
-		if rec["mat"]:
-			_body_am.surface_set_material(sidx, rec["mat"])
-		if rec["name"]:
-			_body_am.surface_set_name(sidx, rec["name"])
-	# 0.4.28：手术切开腹壁后 Dress 显示的是「挖掉腹部」的版本（同一套顶点、只换索引）。
-	# 以前这里直接把整块原网格 _body_am 挂回 Dress，钢球一撑开外口，腹部皮肤就把切口盖回去了。
-	# _body_am 仍保持完整（断面图拿它做封闭体表填充），主视图只挂挖空版。
+	# 手术挖空版只换索引，断面仍取完整版本。两个顶点流同步，避免重新挂载网格。
+	var data := P.to_byte_array()
+	_body_am.surface_update_vertex_region(0, 0, data)
 	if not _dress_mask_idx.is_empty():
-		_rebuild_masked_dress()
-		_assign_dress_mesh(_masked_am)
-	else:
-		_assign_dress_mesh(_body_am)
+		_masked_am.surface_update_vertex_region(0, 0, data)
 
 
 ## 0.4.28：surgery 接管腹部时调用。keep_idx = 原网格 surface 0 中保留的三角（原顶点编号）。

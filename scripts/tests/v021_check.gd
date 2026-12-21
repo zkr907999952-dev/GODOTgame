@@ -44,7 +44,7 @@ func _run() -> void:
 	_ok(skin_c.find("uniform float prof_y[24]") < 0, "no Mobile-unsafe prof_y[24] array")
 	_ok(skin_c.find("inverse(MODEL_MATRIX) * vec4(wp") < 0, "skin does not invert translated MODEL_MATRIX")
 	_ok(organ_src.find("inverse(MODEL_MATRIX) * vec4(wp") < 0, "organ does not invert translated MODEL_MATRIX")
-	_ok(skin_c.find("inverse(mat3(MODEL_MATRIX))") >= 0, "skin uses 3x3 inverse for offsets")
+	_ok(skin_c.contains("skin_basis_inverse(model_basis)") and skin_c.contains("VERTEX += inv_basis * off_w"), "skin uses 3x3 inverse for offsets")
 
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)

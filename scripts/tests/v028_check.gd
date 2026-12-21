@@ -82,9 +82,12 @@ func _run() -> void:
 		return
 
 	var presets := FileAccess.get_file_as_string("res://export_presets.cfg")
-	# version asserts filled after the bump; still require package id
-	_ok(presets.find("version/name=\"0.2.10\"") >= 0, "export version is 0.2.10")
-	_ok(presets.find("version/code=12") >= 0, "versionCode is 12")
+	# 校验当前项目与 Android 版本一致，避免锁死在 0.2.10。
+	var cfg := ConfigFile.new()
+	_ok(cfg.parse(presets) == OK, "export presets parse")
+	var version := str(ProjectSettings.get_setting("application/config/version", ""))
+	_ok(not version.is_empty() and cfg.get_value("preset.0.options", "version/name", "") == version, "export matches project version")
+	_ok(int(cfg.get_value("preset.0.options", "version/code", 0)) >= 12, "versionCode at least 12")
 	_ok(presets.find("package/unique_name=\"com.zkr907999952.rouchang\"") >= 0, "applicationId unchanged")
 	_ok(presets.find("assets/organs/*.bin") >= 0, "organs include_filter present")
 

@@ -37,6 +37,7 @@ var breath_chest: float = 0.0
 var breath_enabled: bool = false  # SoftSecondary owns breath now
 
 var secondary: RefCounted = null  # SoftSecondary
+var face_expression: RefCounted = null  # FaceExpression (0.4.111)
 var frozen: bool = false  # 死亡布娃娃期间停止写骨骼姿势
 
 var loco_was_moving: bool = false
@@ -54,6 +55,7 @@ var _qa := Quaternion.IDENTITY
 var _qb := Quaternion.IDENTITY
 
 const SoftSecondaryScript = preload("res://scripts/soft_secondary.gd")
+const FaceExpressionScript = preload("res://scripts/face_expression.gd")
 
 
 func setup(skel: Skeleton3D) -> bool:
@@ -112,6 +114,12 @@ func setup(skel: Skeleton3D) -> bool:
 	else:
 		push_warning("SoftLoco: SoftSecondary.setup failed")
 		secondary = null
+	face_expression = FaceExpressionScript.new()
+	if face_expression.setup(skeleton, secondary):
+		print("SoftLoco: FaceExpression attached")
+	else:
+		push_warning("SoftLoco: FaceExpression.setup failed")
+		face_expression = null
 	return true
 
 
@@ -330,10 +338,15 @@ func _soft_to_godot_pose(bone_name: String, soft_q: Quaternion) -> Quaternion:
 
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
+	if face_expression:
+		face_expression.restore_feet()
 	if frozen:
 		if secondary and secondary.has_method("update"):
 			secondary.set("corpse_mode", true)
 			secondary.update(delta, false)
+		if face_expression and face_expression.has_method("update"):
+			face_expression.set("hand_locked", true)
+			face_expression.update(delta)
 		return
 	if skeleton == null or clips.is_empty():
 		return
@@ -496,6 +509,11 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	# Secondary: hair Verlet + blink + full breath (after loco pose)
 	if secondary != null:
 		secondary.update(delta, sprint)
+	# FaceExpression after SoftSecondary; navel pose owns the right hand while active.
+	if face_expression != null and face_expression.has_method("update"):
+		face_expression.set("hand_locked", false)
+		face_expression.set("right_locked", navel_t >= 0.0)
+		face_expression.update(delta)
 
 
 # ------------------------------------------------------------------ 插肚脐（网页 pose "navelPoke"）

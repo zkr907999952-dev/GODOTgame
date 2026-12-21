@@ -82,6 +82,21 @@ var _precision_syncing := false
 var _btn_precision_reset: Button
 var _panel_settings: PanelContainer
 var _panel_interact: PanelContainer
+## 0.4.111 表情测试（互动面板）
+var _viseme_buttons := {}
+var _speech_gain: HSlider
+var _upper_lip: HSlider
+var _speech_play: Button
+var _speech_loop: CheckButton
+var _speech_status: Label
+var _expr_status: Label
+var _expr_mouth: HSlider
+var _expr_curve: HSlider
+var _expr_curl: HSlider
+var _expr_spread: HSlider
+var _expr_side: OptionButton
+var _expr_buttons: Dictionary = {}  # id -> Button
+var _hand_buttons: Dictionary = {}  # id -> Button
 var _panel_camera: PanelContainer
 var _status: Label
 var _help_label: Label
@@ -201,6 +216,11 @@ var _chk_bullet_hole: CheckButton
 var _chk_gut_spread_a: CheckButton
 var _chk_gut_spread_c: CheckButton
 var _chk_show_collision: CheckButton
+var _chk_debug_status: CheckButton
+var _debug_status: Label
+const DEBUG_STATUS_INTERVAL := 0.22
+var _debug_status_elapsed := DEBUG_STATUS_INTERVAL
+var _build_version := str(ProjectSettings.get_setting("application/config/version"))
 var _chk_lift_debug: CheckButton
 var _lift_debug_label: Label
 var _btn_restore_body: Button
@@ -381,6 +401,7 @@ func _build_ui() -> void:
 		_wui.call("build_into", interact_body)
 	_wui.call("build_ammo_hud", root)
 	_build_health_ui(root)
+	_build_debug_status(root)
 	_build_reticle(root)
 	_wrap_scroll(_panel_settings)
 	_wrap_scroll(_panel_map)
@@ -543,7 +564,7 @@ func _hp_color(ratio: float) -> Color:
 func _refresh_player_hp() -> void:
 	if _hp_box == null:
 		return
-	_hp_box.visible = not is_map_open()
+	_hp_box.visible = not is_map_open() and not is_endoscope_fullscreen()
 	if _player == null:
 		return
 	var hp := 100.0
@@ -1406,7 +1427,8 @@ func _refresh_vehicle_touch() -> void:
 	var near = vs.get("nearest") if vs else null
 	var kind := str(vs.call("kind_of", occ if occ else near)) if vs and (occ or near) and vs.has_method("kind_of") else ""
 	var v := get_viewport().get_visible_rect().size
-	var show_enter := occ != null or near != null
+	var show_vehicle_chrome := not is_surgery_active() and not is_vagina_active() and not is_endoscope_active()
+	var show_enter := show_vehicle_chrome and (occ != null or near != null)
 	# Exit + gear sit on the same top-right row, gear to the RIGHT of exit,
 	# no overlap. Leave room under the chrome bar.
 	var right := v.x - _safe.z - 16.0
@@ -1436,7 +1458,7 @@ func _refresh_vehicle_touch() -> void:
 		var show_place := false
 		if vs and vs.has_method("can_place_clone_on_bed"):
 			show_place = (occ == null) and near != null and bool(vs.call("can_place_clone_on_bed", near))
-		show_place = show_place and not (_touch and bool(_touch.get("layout_edit"))) and not is_map_open()
+		show_place = show_vehicle_chrome and show_place and not (_touch and bool(_touch.get("layout_edit"))) and not is_map_open()
 		_btn_place_clone.visible = show_place
 		_btn_place_clone.disabled = false
 		if show_place:
@@ -1624,6 +1646,13 @@ func _build_settings_panel() -> PanelContainer:
 	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	v.add_child(title)
+
+	_chk_debug_status = CheckButton.new()
+	_chk_debug_status.name = "DebugStatusToggle"
+	_chk_debug_status.text = "调试状态角标（FPS）"
+	_chk_debug_status.button_pressed = true
+	_chk_debug_status.toggled.connect(_on_debug_status_toggled)
+	v.add_child(_chk_debug_status)
 
 	_chk_touch = CheckButton.new()
 	_chk_touch.text = "触屏操作（摇杆 / 手势）"
@@ -2033,12 +2062,286 @@ func _build_interact_panel() -> PanelContainer:
 	_interact_status.add_theme_font_size_override("font_size", 13)
 	_interact_status.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
 	v.add_child(_interact_status)
+	_build_expression_test_box(v)
 	_build_tool_boxes(v)
 	_build_clone_box(v)
 	_build_gut_seg_box(v)
 	_build_interact_action_bar(v)
 	_refresh_interact_status()
 	return p
+
+
+
+func _face_expr():
+	if _player == null or not _player.has_method("get_face_expression"):
+		return null
+	return _player.call("get_face_expression")
+
+
+func _build_expression_test_box(v: VBoxContainer) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	v.add_child(box)
+	var title := Label.new()
+	title.text = "表情测试"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
+	box.add_child(title)
+	var tabs := TabContainer.new()
+	tabs.use_hidden_tabs_for_min_size = false
+	tabs.get_tab_bar().add_theme_font_size_override("font_size", 15)
+	tabs.get_tab_bar().custom_minimum_size.y = 44
+	box.add_child(tabs)
+	var pages: Array[VBoxContainer] = []
+	for label in ["表情", "口型", "手部", "脚部"]:
+		var page := VBoxContainer.new()
+		page.name = label
+		tabs.add_child(page)
+		pages.append(page)
+	_expr_grid(pages[0], FaceExpression.PRESET_LABELS, _expr_buttons, _on_expr_preset)
+	_expr_mouth = _expr_slider(pages[0], "张嘴", _on_expr_mouth)
+	_expr_curve = _expr_slider(pages[0], "撇嘴 ↔ 笑", _on_curve, -1)
+	_build_speech_page(pages[1])
+	_expr_side = OptionButton.new()
+	for label in ["双手", "左手", "右手"]:
+		_expr_side.add_item(label)
+	_expr_side.custom_minimum_size.y = 40
+	_expr_side.item_selected.connect(func(_i): _sync_hand_controls())
+	pages[2].add_child(_expr_side)
+	_expr_grid(pages[2], FaceExpression.HAND_LABELS, _hand_buttons, _on_hand_pose)
+	_expr_grid(pages[3], FaceExpression.FOOT_LABELS, _foot_buttons, _on_foot_pose)
+	pages[3].visibility_changed.connect(func():
+		if not pages[3].is_visible_in_tree():
+			_on_foot_pose("relax"))
+	_expr_curl = _expr_slider(pages[2], "握紧", _on_hand_detail)
+	_expr_curl.set_value_no_signal(0.13)
+	_expr_spread = _expr_slider(pages[2], "张指", _on_hand_detail)
+	var reset := Button.new()
+	reset.text = "重置表情和手脚"
+	reset.custom_minimum_size.y = 40
+	reset.pressed.connect(func():
+		_expr_side.select(0)
+		_on_expr_preset("neutral")
+		_on_hand_pose("relax")
+		_on_foot_pose("relax"))
+	box.add_child(reset)
+	_expr_status = Label.new()
+	_expr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_expr_status.custom_minimum_size = Vector2(210, 0)
+	_expr_status.add_theme_font_size_override("font_size", 12)
+	_expr_status.add_theme_color_override("font_color", Color(0.8, 0.86, 0.92))
+	_expr_status.text = "当前：平静"
+	box.add_child(_expr_status)
+
+
+var _foot_buttons := {}
+
+
+func _build_speech_page(page: VBoxContainer) -> void:
+	var labels := {}
+	for id in FaceExpression.VISEMES:
+		labels[id] = id
+	labels[""] = "自然"
+	_expr_grid(page, labels, _viseme_buttons, _on_viseme, 4)
+	_speech_gain = _expr_slider(page, "口型强度", func(value):
+		var fe = _face_expr()
+		if fe:
+			fe.set_speech_gain(value))
+	_speech_gain.set_value_no_signal(1)
+	_upper_lip = _expr_slider(page, "上唇微调", func(value):
+		var fe = _face_expr()
+		if fe:
+			fe.set_upper_lip(value))
+	var sentence := Label.new()
+	sentence.text = FaceExpression.SENTENCE
+	sentence.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sentence.add_theme_font_size_override("font_size",14)
+	page.add_child(sentence)
+	_speech_status = Label.new()
+	_speech_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_speech_status.add_theme_font_size_override("font_size",15)
+	_speech_status.add_theme_color_override("font_color", Color(0.62,0.84,1))
+	page.add_child(_speech_status)
+	var row := HBoxContainer.new()
+	page.add_child(row)
+	_speech_play = Button.new()
+	_speech_play.text = "播放例句"
+	_speech_play.custom_minimum_size.y = 44
+	_speech_play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(_speech_play,false)
+	_speech_play.pressed.connect(func():
+		var fe = _face_expr()
+		if fe:
+			if fe.speech_ms >= 0:
+				fe.clear_visemes()
+			else:
+				fe.play_sentence()
+			_refresh_speech())
+	row.add_child(_speech_play)
+	_speech_loop = CheckButton.new()
+	_speech_loop.text = "循环"
+	_speech_loop.toggled.connect(func(on):
+		var fe = _face_expr()
+		if fe:
+			fe.speech_loop = on)
+	row.add_child(_speech_loop)
+	page.visibility_changed.connect(func():
+		if page.is_visible_in_tree():
+			_refresh_speech()
+		elif is_inside_tree():
+			_on_viseme(""))
+
+
+func _on_viseme(id: String) -> void:
+	var fe = _face_expr()
+	if not fe:
+		return
+	if id == "":
+		_speech_gain.set_value_no_signal(1)
+		_upper_lip.set_value_no_signal(0)
+		fe.set_speech_gain(1)
+		fe.set_upper_lip(0)
+		fe.clear_visemes()
+	else:
+		fe.set_viseme(id)
+	_refresh_speech()
+
+
+func _refresh_speech() -> void:
+	var fe = _face_expr()
+	if not fe:
+		return
+	if _speech_status.text == fe.speech_label:
+		return
+	var playing: bool = fe.speech_ms >= 0
+	_speech_status.text = fe.speech_label
+	_speech_play.text = "停止" if playing else "播放例句"
+	_style_button(_speech_play,playing)
+	for id in _viseme_buttons:
+		_style_button(_viseme_buttons[id], not playing and fe.speech_label == _viseme_buttons[id].text)
+
+
+func _expr_grid(page: VBoxContainer, labels: Dictionary, buttons: Dictionary, callback: Callable, columns := 2) -> void:
+	buttons.clear()
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 4 if columns == 4 else 8)
+	grid.add_theme_constant_override("v_separation", 6)
+	page.add_child(grid)
+	for id in labels:
+		var button := Button.new()
+		button.text = labels[id]
+		button.custom_minimum_size = Vector2(46 if columns == 4 else 100, 44)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 14)
+		_style_button(button, false)
+		button.pressed.connect(callback.bind(id))
+		grid.add_child(button)
+		buttons[id] = button
+
+
+func _on_foot_pose(id: String) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_foot_pose(id)
+		_refresh_expr_status()
+
+
+func _expr_slider(box: VBoxContainer, title: String, callback: Callable, minimum := 0.0) -> HSlider:
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 74
+	label.add_theme_font_size_override("font_size", 13)
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = 1
+	slider.step = 0.01
+	slider.custom_minimum_size.y = 40
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(callback)
+	row.add_child(slider)
+	return slider
+
+
+func _on_curve(value: float) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_lip_curve(value)
+
+
+func _selected_hand() -> String:
+	return ["both", "L", "R"][_expr_side.selected]
+
+
+func _sync_hand_controls() -> void:
+	var fe = _face_expr()
+	if fe:
+		var values: Vector2 = fe.hand_values(_selected_hand())
+		_expr_curl.set_value_no_signal(values.x)
+		_expr_spread.set_value_no_signal(values.y)
+		_refresh_expr_status()
+
+
+func _on_hand_detail(_value: float) -> void:
+	var fe = _face_expr()
+	if fe:
+		fe.set_hand_controls(_expr_curl.value, _expr_spread.value, _selected_hand())
+		_refresh_expr_status()
+
+
+func _on_expr_preset(pid: String) -> void:
+	var fe = _face_expr()
+	if fe == null:
+		if _expr_status:
+			_expr_status.text = "表情层未就绪"
+		return
+	if pid == "neutral":
+		fe.call("clear_expression")
+		_speech_loop.button_pressed = false
+		_on_viseme("")
+		if _expr_mouth:
+			_expr_mouth.set_value_no_signal(0.0)
+		_expr_curve.set_value_no_signal(0)
+	else:
+		fe.call("set_expression", pid, 1.0)
+	_refresh_expr_status()
+
+
+func _on_expr_mouth(v: float) -> void:
+	var fe = _face_expr()
+	if fe and fe.has_method("set_mouth_open"):
+		fe.call("set_mouth_open", v)
+	_refresh_expr_status()
+
+
+func _on_hand_pose(hid: String) -> void:
+	var fe = _face_expr()
+	if fe == null:
+		return
+	fe.set_hand_pose(hid, 1.0, _selected_hand())
+	_sync_hand_controls()
+
+
+func _refresh_expr_status() -> void:
+	var fe = _face_expr()
+	if _expr_status == null:
+		return
+	if fe == null:
+		_expr_status.text = "表情层未就绪"
+		return
+	var st: Dictionary = fe.call("debug_state") if fe.has_method("debug_state") else {}
+	var label := str(fe.call("preset_label", str(st.get("preset", "neutral")))) if fe.has_method("preset_label") else str(st.get("preset", ""))
+	var hand: String = fe.pose_for_side(_selected_hand())
+	_expr_status.text = "%s · 张嘴 %.0f%% · %s" % [label, _expr_mouth.value * 100, fe.hand_label(hand)]
+	for k in _foot_buttons:
+		_style_button(_foot_buttons[k], k == st.get("foot", "relax"))
+	for k in _expr_buttons.keys():
+		_style_button(_expr_buttons[k], str(k) == str(st.get("preset", "neutral")))
+	for k in _hand_buttons.keys():
+		_style_button(_hand_buttons[k], str(k) == hand)
 
 
 ## 0.4.48 肠段状态：小肠 / 大肠各一个方块矩阵（按小肠入口 → 肛管顺序），方块带名称，颜色 = 生命值（绿 100 → 黄 → 橙 → 红 0）。
@@ -2984,6 +3287,8 @@ func _sync_from_systems() -> void:
 		_chk_ads_toggle.set_pressed_no_signal(tog)
 		_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）" if tog else "举枪瞄准：长按（开=切换）"
 	var st := _settings()
+	if st and _chk_debug_status:
+		_chk_debug_status.set_pressed_no_signal(bool(st.get("debug_status_overlay")))
 	if st and _chk_infinite_reserve:
 		_chk_infinite_reserve.set_pressed_no_signal(bool(st.get("infinite_reserve")))
 	if st and _chk_no_reload:
@@ -3331,7 +3636,11 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _speech_status and _speech_status.is_visible_in_tree():
+		_refresh_speech()
+	_tick_debug_status(_delta)
 	_tick_lift_debug()
+	_layout_status_hint()
 	if not _gut_seg_dirty.is_empty():
 		_flush_gut_seg_dirty()
 	if _ub_box and _ub_box.visible:
@@ -3825,6 +4134,9 @@ func _apply_layout() -> void:
 			content_h = (sc.get_child(0) as Control).get_combined_minimum_size().y
 		var right_side := panel == _panel_interact or panel == _panel_camera or panel == _panel_weapon
 		var base_h := 540.0 if panel == _panel_interact else (520.0 if panel == _panel_camera or panel == _panel_weapon else content_h)
+		var panel_top := top
+		if panel == _panel_settings and _btn_surgery_enter and _btn_surgery_enter.visible:
+			panel_top = maxf(top, _btn_surgery_enter.get_global_rect().end.y + 8.0)
 		if compact:
 			var h := clampf(content_h + 24.0, 160.0, v.y * 0.5)
 			panel.anchor_left = 0.0
@@ -3839,7 +4151,7 @@ func _apply_layout() -> void:
 			if sc:
 				sc.custom_minimum_size = Vector2(0, h - 24.0)
 		else:
-			var h2 := minf(base_h, maxf(160.0, v.y - top - sb))
+			var h2 := minf(base_h, maxf(160.0, v.y - panel_top - sb))
 			panel.grow_vertical = Control.GROW_DIRECTION_END
 			if right_side:
 				panel.anchor_left = 1.0
@@ -3848,17 +4160,17 @@ func _apply_layout() -> void:
 				panel.anchor_bottom = 0.0
 				panel.offset_left = -sr - 264.0
 				panel.offset_right = -sr
-				panel.offset_top = top
-				panel.offset_bottom = top
+				panel.offset_top = panel_top
+				panel.offset_bottom = panel_top
 			else:
 				panel.anchor_left = 0.0
 				panel.anchor_right = 0.0
 				panel.anchor_top = 0.0
 				panel.anchor_bottom = 0.0
 				panel.offset_left = sl
-				panel.offset_top = top
+				panel.offset_top = panel_top
 				panel.offset_right = sl
-				panel.offset_bottom = top
+				panel.offset_bottom = panel_top
 			if sc:
 				sc.custom_minimum_size = Vector2(250 if right_side else 0, h2)
 	if _wui:
@@ -4118,6 +4430,85 @@ func _on_show_collision_toggled(on: bool) -> void:
 		g.call("set_show_collision", on)
 
 
+func is_settings_open() -> bool:
+	return _open == PanelId.SETTINGS
+
+
+func _build_debug_status(root: Control) -> void:
+	_debug_status = Label.new()
+	_debug_status.name = "DebugStatusBadge"
+	_debug_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_debug_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_debug_status.add_theme_font_size_override("font_size", 13)
+	_debug_status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_debug_status.add_theme_constant_override("outline_size", 5)
+	root.add_child(_debug_status)
+	_debug_status.visible = _chk_debug_status.button_pressed
+
+
+func _on_debug_status_toggled(on: bool) -> void:
+	var settings := _settings()
+	if settings:
+		settings.call("set_debug_status_overlay", on)
+	_debug_status_elapsed = DEBUG_STATUS_INTERVAL
+	_tick_debug_status(0.0)
+
+
+func _tick_debug_status(delta: float) -> void:
+	if _debug_status == null or not _chk_debug_status.button_pressed:
+		if _debug_status:
+			_debug_status.hide()
+		return
+	_debug_status_elapsed += delta
+	if _debug_status_elapsed >= DEBUG_STATUS_INTERVAL:
+		_debug_status_elapsed = 0.0
+		var fps := Engine.get_frames_per_second()
+		var mode := "观察" if _player and _player.call("is_display_mode") else "控制"
+		if is_endoscope_active():
+			mode = "内窥镜"
+		elif is_surgery_active():
+			mode = "手术"
+		elif is_vagina_active():
+			mode = "阴道互动"
+		elif is_map_open():
+			mode = "地图"
+		var org := _org()
+		var rig := ""
+		if org:
+			rig = " · OrganRig %.1f ms" % (float(org.get("last_step_usec")) * 0.001)
+		var xray := _btn_xray.button_pressed
+		_debug_status.text = "%d FPS · %.1f ms%s\n%s · %s · 透视%s" % [
+			fps, 1000.0 / maxf(fps, 1.0), rig, _build_version, mode, "开" if xray else "关",
+		]
+		_debug_status.size = Vector2.ZERO
+	_place_debug_status()
+
+
+func _layout_status_hint() -> void:
+	if not _status.visible:
+		return
+	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	var entry := _btn_vagina_enter if _btn_vagina_enter.visible else _btn_surgery_enter
+	if entry.visible:
+		top = maxf(top, entry.get_global_rect().end.y + 8.0)
+	_status.position.y = top
+	# The settings panel occupies this area while it is open.
+	_status.modulate.a = 0.0 if is_settings_open() else 1.0
+
+
+func _place_debug_status() -> void:
+	var right := get_viewport().get_visible_rect().size.x - _safe.z - 16.0
+	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	if _btn_enter_exit.visible:
+		top = maxf(top, _btn_enter_exit.get_global_rect().end.y + 8.0)
+	if _btn_place_clone.visible:
+		top = maxf(top, _btn_place_clone.get_global_rect().end.y + 8.0)
+	_debug_status.position = Vector2(right - _debug_status.size.x, top)
+	var monitor := endoscope_ui.get("view_frame") as Control if endoscope_ui else null
+	var covered := monitor != null and monitor.visible and monitor.get_global_rect().intersects(_debug_status.get_global_rect())
+	_debug_status.visible = not covered and _open != PanelId.INTERACT and _open != PanelId.CAMERA and _open != PanelId.WEAPON
+
+
 func _on_lift_debug_toggled(on: bool) -> void:
 	var s := _settings()
 	if s and s.has_method("set_debug_lift_overlay"):
@@ -4137,9 +4528,8 @@ func _ensure_lift_debug_label() -> void:
 	lab.add_theme_color_override("font_color", Color(0.95, 0.98, 0.7, 1.0))
 	lab.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	lab.add_theme_constant_override("outline_size", 4)
-	lab.position = Vector2(12, 80)
 	lab.z_index = 80
-	add_child(lab)
+	_root_ui.add_child(lab)
 	_lift_debug_label = lab
 
 
@@ -4176,6 +4566,23 @@ func _tick_lift_debug() -> void:
 				str(d.get("clamp", "无")),
 			]
 	_lift_debug_label.text = txt
+	_lift_debug_label.size = Vector2.ZERO
+	var v := get_viewport().get_visible_rect().size
+	var top := _safe.y + (120.0 if touch_ui else 104.0)
+	if _debug_status.visible:
+		top = maxf(top, _debug_status.get_global_rect().end.y + 8.0)
+	elif _btn_enter_exit.visible:
+		top = maxf(top, _btn_enter_exit.get_global_rect().end.y + 8.0)
+	if is_vagina_active():
+		# 断面小窗和开关在右侧，插入调试接在它们下方。
+		top = maxf(top, _safe.y + 380.0)
+	_lift_debug_label.position = Vector2(v.x - _safe.z - 16.0 - _lift_debug_label.size.x, top)
+	if is_endoscope_active():
+		var monitor: Control = endoscope_ui.get("view_frame")
+		var tools: Control = endoscope_ui.get("tool_box")
+		var rect := _lift_debug_label.get_global_rect()
+		_lift_debug_label.visible = not (monitor.visible and rect.intersects(monitor.get_global_rect())) \
+			and not (tools.visible and rect.intersects(tools.get_global_rect()))
 
 
 func _on_restore_body_pressed() -> void:
@@ -5284,6 +5691,10 @@ func _vagina() -> Node:
 
 func is_endoscope_active() -> bool:
 	return _player != null and _player.has_method("endoscope_active") and bool(_player.call("endoscope_active"))
+
+
+func is_endoscope_fullscreen() -> bool:
+	return is_endoscope_active() and bool(endoscope_ui.get("fullscreen")) and not is_settings_open()
 
 
 func is_vagina_active() -> bool:

@@ -32,6 +32,7 @@ const ORGAN_LIGHT_LAYER := 1 << 19
 const STRIKE_LIFE := 3.6
 const InsertTools := preload("res://scripts/organs/insert_tools.gd")
 const PropMeshes := preload("res://scripts/organs/prop_meshes.gd")
+const SKIN_CULL_MARGIN := VulvaSystem.SKIN_CULL_MARGIN
 const SKIN_DECAL_LAYER := 1 << 14  # 伤口贴花只投到躯干皮肤（Decal.cull_mask）
 const CHAR_LIGHT_LAYER := 1 << 17  # 只照角色的补光层（= lighting_rig.CHAR_LIGHT_LAYER，CameraFill）
 ## 网页 findCrotch / findAnus 在本模型上的结果（骨架静止空间）
@@ -45,6 +46,7 @@ var xray_enabled: bool = true
 var xray_independent: bool = false
 var xray_amount: float = XRAY_DEFAULT
 var _xray_sphere_ab: Vector3 = Vector3.ZERO
+var _sphere_needs_xray := false
 var _xray_sphere_r: float = 0.0
 var _xray_sphere_k: float = 1.0
 var show_organs: bool = true
@@ -83,6 +85,10 @@ var _skel: Skeleton3D
 var _spine_i: int = -1
 var _navel_rest: Vector3 = Vector3(0.0, 1.06, 0.114)
 var _prof_tex: ImageTexture
+var _pending_widths: Array[ShaderMaterial] = []
+var _skin_widths: Dictionary = {}
+var _skin_fades: Dictionary[ShaderMaterial, ShaderMaterial] = {}
+var _sphere_dirty := false
 var _skin_mats: Array[ShaderMaterial] = []
 var last_step_usec: int = 0
 var _organ_mats: Array[ShaderMaterial] = []
@@ -3769,6 +3775,8 @@ func _ensure_flush_node() -> void:
 
 
 func flush_uniforms() -> void:
+	if _sphere_dirty:
+		_sync_xray_windows()
 	if _dilate_dirty or _link_dirty:
 		_link_dirty = false
 		_update_vagina_cervix_link_now()
@@ -6597,7 +6605,7 @@ func effective_xray() -> float:
 
 
 ## 手术断面 / 涂鸦等后加的 ShaderMaterial，跟上腹部柔体位移的同一套 uniform。
-func register_deform_material(mat: ShaderMaterial, as_skin: bool = false) -> void:
+func register_deform_material(mat: ShaderMaterial, as_skin: bool = false, source: ShaderMaterial = null) -> void:
 	if mat == null:
 		return
 	if mat in _all_mats:
@@ -6607,7 +6615,34 @@ func register_deform_material(mat: ShaderMaterial, as_skin: bool = false) -> voi
 	_all_mats.append(mat)
 	if as_skin:
 		_skin_mats.append(mat)
+		# 手术腹网可在透视关闭时复制，此时 source.next_pass 为空。
+		if source and _skin_fades.has(source):
+			_skin_fades[mat] = _skin_fades[source]
 	_push_uniforms()
+	_push_belly_uniforms()
+
+
+func unregister_surgical_skin(mat: ShaderMaterial) -> void:
+	_skin_fades.erase(mat)
+	_skin_mats.erase(mat)
+	_all_mats.erase(mat)
+
+
+func _sync_xray_windows() -> void:
+	_sphere_dirty = false
+	var xr := effective_xray()
+	var radius := xray_sphere_radius_ab()
+	# fade 是同一网格的第二遍绘制。解绑后连透明队列和深度测试都不会进入。
+	var show_fade := xr > 0.001 or radius > 0.001
+	for base in _skin_fades:
+		var target: ShaderMaterial = _skin_fades[base] if show_fade else null
+		if base.next_pass != target:
+			base.next_pass = target
+	for m in _all_mats:
+		m.set_shader_parameter("xray", xr)
+		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
+		m.set_shader_parameter("xray_sphere_r", radius)
+		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 
 
 ## 第一人称近裁球（世界坐标 + 半径，0 = 关闭）：皮肤 shader 只对隐藏头部图层的相机（第一人称主相机）丢弃。
@@ -6618,13 +6653,15 @@ func set_fp_clip(eye_w: Vector3, radius: float) -> void:
 
 
 ## 弹道特写局部透视球（世界坐标）。radius<=0 关闭。不改动腹部透视开关。
-func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.0) -> void:
+func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.0, needs_xray := false) -> void:
 	if radius <= 0.001:
 		clear_xray_sphere()
 		return
 	_xray_sphere_ab = _frame.affine_inverse() * world_pos
+	_sphere_needs_xray = needs_xray
 	_xray_sphere_r = radius
 	_xray_sphere_k = clampf(amount, 0.0, 1.0)
+	_sphere_dirty = true
 
 
 func xray_sphere_amount() -> float:
@@ -6632,7 +6669,7 @@ func xray_sphere_amount() -> float:
 
 
 func xray_sphere_radius_ab() -> float:
-	return _xray_sphere_r
+	return 0.0 if _sphere_needs_xray and not xray_enabled else _xray_sphere_r
 
 
 func debug_xray_skin_alpha_center() -> float:
@@ -6654,10 +6691,11 @@ func clear_xray_sphere() -> void:
 	_xray_sphere_ab = Vector3.ZERO
 	_xray_sphere_r = 0.0
 	_xray_sphere_k = 1.0
+	_sphere_dirty = true
 
 
 func has_xray_sphere() -> bool:
-	return _xray_sphere_r > 0.001
+	return xray_sphere_radius_ab() > 0.001
 
 
 func set_show_organs(on: bool) -> void:
@@ -7226,6 +7264,9 @@ func reset_interaction() -> void:
 	clear_uterus_straighten()
 	clear_speculum_deform()
 	clear_belly_leaks()
+	if _rectal_jet:
+		_rectal_jet.hide()
+		_rectal_jet.material_override.set_shader_parameter("intensity", 0.0)
 	clear_belly_hernia()
 
 
@@ -7505,7 +7546,7 @@ func step(delta: float) -> void:
 		_update_props()
 		_update_skin_bullet_marks()
 		_update_frame()
-		_step_belly(dt)
+		_step_belly(dt, delta)
 		_sync_belly_leak_fx()
 		_tick_gut_route()
 		_sync_gut_balloons()
@@ -7529,7 +7570,7 @@ func step(delta: float) -> void:
 	_push_gut_spasm(dt)
 	_step_belly_leak(dt)
 	_update_frame()   # t195u：颤动用本帧最新的躯干参考系（和皮肤同帧），不再读上一帧
-	_step_belly(dt)
+	_step_belly(dt, delta)
 	_sync_belly_leak_fx()
 	_step_belly_hernia(dt)
 	_sync_gut_balloons()
@@ -7835,13 +7876,7 @@ func fist_deform_debug() -> Dictionary:
 
 
 func _skel_world_xf() -> Transform3D:
-	# 真机上 get_global_transform_interpolated() 偶发停在旧位置或接近单位矩阵，
-	# 透视窗口就会钉在世界某个固定点、不跟人物走。离当前变换过远时改用即时变换。
-	var live := _skel.global_transform
-	var itp := _skel.get_global_transform_interpolated()
-	if itp.origin.distance_squared_to(live.origin) > 0.25:
-		return live
-	return itp
+	return GutRouteScript.interp_xf(_skel)
 
 
 func _spine_world_from_ragdoll() -> Variant:
@@ -7894,6 +7929,7 @@ func _push_uniforms() -> void:
 			sp.append(Vector4(0, 0, 0, -1))
 			spar.append(Vector4(0, 0, 0, 0))
 	var xr := effective_xray()
+	_sync_xray_windows()
 	var g := _gut_exc
 	var ba: Array = []
 	var bb: Array = []
@@ -7969,10 +8005,6 @@ func _push_uniforms() -> void:
 	var fb := tools.fist_bulge_params()
 	var fpar := Vector4(tools.fist_bulge, tools.fist_spread, tools.fist_rise, tools.fist_lever)
 	for m in _skin_mats:
-		m.set_shader_parameter("xray", xr)
-		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
-		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 		m.set_shader_parameter("hole_center", _hole_c)
 		m.set_shader_parameter("hole_radius", _hole_r)
 		m.set_shader_parameter("fist_bulge", fb[0])
@@ -7985,14 +8017,6 @@ func _push_uniforms() -> void:
 	var fist_on := tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01
 	if not fist_on:
 		_push_uterus_belly_to_skin()
-	# 手术腹腔内壁 / 断面壁等后注册材质也要带透视开关，重建后不会漏掉。
-	for m in _all_mats:
-		if m in _skin_mats:
-			continue
-		m.set_shader_parameter("xray", xr)
-		m.set_shader_parameter("xray_sphere_ab", _xray_sphere_ab)
-		m.set_shader_parameter("xray_sphere_r", _xray_sphere_r)
-		m.set_shader_parameter("xray_sphere_k", _xray_sphere_k)
 	for m in _organ_mats:
 		# 0.4.38：拳交也去掉体腔约束（隐形墙压平）。
 		m.set_shader_parameter("organ_contain", 0)
@@ -8098,7 +8122,7 @@ func _is_torso_skin(mi: MeshInstance3D) -> bool:
 	var low := mi.name.to_lower()
 	if "hair" in low or "_007_" in mi.name or "_eye" in low or "mouth" in low or "head" in low or "charm" in low:
 		return false
-	return "dress" in low or "skin" in low
+	return "dress" in low or "skin" in low or low == "body"
 
 
 ## 0.4.69（t115u）：Mobile 渲染器 FP16 光照 NaN（上游 godot#124969）→ 光源在表面背后时屏幕上出现纯黑小方块，随相机旋转移动。
@@ -8129,7 +8153,35 @@ func harden_mobile_materials(force: bool = false) -> int:
 	return done.size()
 
 
+## 和 skin_deform.gdshaderinc 对应。当前原表恰好 20 点等距，换模型时仍按实际高度范围重采样。
+func _build_skin_widths() -> void:
+	var ys: Array = meta.get("profile", {}).get("y", [])
+	if ys.size() < 2:
+		return
+	var y0 := float(ys.front()) - _navel_rest.y
+	var dy := maxf((float(ys.back()) - float(ys.front())) / 19.0, 1e-5)
+	_skin_widths["skin_grid"] = Vector2(y0, 1.0 / dy)
+	for i in 5:
+		var hx := Vector4.ZERO
+		for j in 4:
+			hx[j] = _profile_at(y0 + (i * 4 + j) * dy).x
+		_skin_widths["skin_hx%d" % i] = hx
+	for mat in _pending_widths:
+		bind_skin_widths(mat)
+	_pending_widths.clear()
+
+
+func bind_skin_widths(mat: ShaderMaterial) -> void:
+	if _skin_widths.is_empty():
+		if mat not in _pending_widths:
+			_pending_widths.append(mat)
+		return
+	for key in _skin_widths:
+		mat.set_shader_parameter(key, _skin_widths[key])
+
+
 func _install_skin_xray() -> void:
+	_build_skin_widths()
 	var xr: Dictionary = meta.get("xray", {})
 	for n in _skel.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
@@ -8147,14 +8199,17 @@ func _install_skin_xray() -> void:
 			m.set_shader_parameter("xray_xmax", float(xr.get("x_max", 0.12)))
 			m.set_shader_parameter("xray_zfront", float(xr.get("z_front", -0.01)))
 			_set_profile_params(m)
+			bind_skin_widths(m)
 			_skin_mats.append(m)
 			_all_mats.append(m)
-		base.next_pass = fade
+		_skin_fades[base] = fade
 		mi.set_surface_override_material(0, base)
 		mi.layers |= SKIN_DECAL_LAYER
 		# t172u：躯干皮肤离开第 1 层，只留补光层（CameraFill 仍照）+ 贴花层；房间吸顶灯 / 台灯的 cull_mask
 		# 排除这两层（lighting_rig.SKIN_NO_ROOM_LAMP_MASK）→ 室内皮肤配对全向灯 0 盏，与室外一致。外阴皮瓣 / 前庭建在其后，直接复制 dress.layers。
 		mi.layers = (mi.layers & ~1) | CHAR_LIGHT_LAYER
+		# t223u：膨腹 / 鼓包在着色器里把腹壁前推最多约 25 cm，超出网格（骨骼）包围盒；加剔除余量，避免机位贴近时整块皮肤被视锥 / 阴影剔掉。
+		mi.extra_cull_margin = maxf(mi.extra_cull_margin, SKIN_CULL_MARGIN)
 		skin_meshes.append(mi)
 
 
@@ -8854,7 +8909,7 @@ func belly_contents_text() -> String:
 	return t
 
 
-func _step_belly(dt: float) -> void:
+func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	var c := belly_contents()
 	belly_sources["gut"] = float(c["gas"]) + float(c["fluid"]) + float(c["balloon"])
 	belly_target = maxf(clampf(belly_test_ratio, 0.0, 1.0), belly_physical_ratio())
@@ -8870,10 +8925,14 @@ func _step_belly(dt: float) -> void:
 		belly_ratio += (belly_target - belly_ratio) * (1.0 - exp(-BELLY_EASE * dt))
 		if absf(belly_target - belly_ratio) < 1e-4:
 			belly_ratio = belly_target
-	_step_belly_jiggle(dt)
-	_step_uterus_inflate()
+	_step_belly_jiggle(motion_dt if motion_dt > 0.0 else dt)
+	_ub_env_age = _ub_env_age + dt if dt > 0.0 else 1e9
 	_push_belly_uniforms()
+	_step_uterus_inflate()
 	_step_gut_spread(dt)
+	# 输入和消化道物理可能在本帧姿态定稿前查询过世界路线。
+	if _gut_route != null:
+		_gut_route.invalidate_pose()
 	_sync_belly_fx()
 
 
@@ -8962,7 +9021,7 @@ func belly_gut_offset_ab(l: Vector3) -> Vector3:
 
 
 ## CPU 复刻 organ_common_extra.belly_skin_offset（ab 坐标，depth = 体表内侧深度）。
-func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> Vector3:
+func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0, with_jig := true) -> Vector3:
 	if not belly_active():
 		return Vector3.ZERO
 	var p := _belly_params
@@ -8983,7 +9042,7 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0) -> V
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
 	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
 	var sag := 0.3 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
-	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
+	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + (belly_jig if with_jig else Vector3.ZERO) * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
 
 ## t202u：世界坐标版皮肤膨腹位移（手术切割预览 / 射线拾取用，与 belly_skin_offset 着色器同一公式，含 jiggle）。
@@ -8998,11 +9057,15 @@ func belly_skin_offset_world(p_world: Vector3, hx: float = -1.0, depth: float = 
 ## 批量版：posed 世界点 → 位移后的世界点（膨腹不开时原样返回）。公式与 belly_skin_offset_ab 逐项一致，
 ## 但把参数提到循环外、腹部高度区间外的点直接跳过、躯干半宽限幅只在 |x| 大时才查剖面，手术悬停拾取每帧也够快。
 func belly_skin_displace_world(pts: PackedVector3Array) -> PackedVector3Array:
+	return _displace_skin(pts, _frame, belly_jig)
+
+
+func _displace_skin(pts: PackedVector3Array, frame: Transform3D, jig: Vector3) -> PackedVector3Array:
 	if not belly_active():
 		return pts
 	var out := pts.duplicate()
-	var inv: Transform3D = _frame.affine_inverse()
-	var bas: Basis = _frame.basis
+	var inv: Transform3D = frame.affine_inverse()
+	var bas: Basis = frame.basis
 	var p := _belly_params
 	var cy := float(p["cy"])
 	var ry_up := float(p["ry_up"])
@@ -9013,7 +9076,6 @@ func belly_skin_displace_world(pts: PackedVector3Array) -> PackedVector3Array:
 	var rzb := float(p["rz_b"])
 	var rd := float(p.get("round", 0.0))
 	var skin_on := float(p["skin_on"])
-	var jig := belly_jig
 	var e_up := lerpf(0.85, 0.56, rd)
 	var e_lo := lerpf(0.7, 0.5, rd)
 	var lm_a := -0.19 - 0.025 * rd
@@ -9107,7 +9169,7 @@ func _sync_belly_fx() -> void:
 
 ## ======================= t190u / t195u（0.4.92）膨腹惯性颤动 =======================
 ## 稳定管线对齐乳摇（见 belly_jiggle.gd）：腹壁质点弹簧阻尼（世界系，240Hz 固定子步，锚点帧内插值）+ 转身 / 转视角切向惯性，
-## 不再对肚脐位置做逐帧二阶差分。结果 belly_jig（ab 位移，上限约 1.6 cm × k，平腹 0）按鼓起量叠加到皮肤 / 肠子，
+## 不再对肚脐位置做逐帧二阶差分。结果 belly_jig（ab 位移，上限约 3.6 cm × k，平腹 0）按鼓起量叠加到皮肤 / 肠子，
 ## 且每帧只算一次、同一帧内一次写到所有共享腹部形变的材质（第一 / 第三人称、皮肤、手术壁、断面、肠管）。
 const BellyJiggleScript = preload("res://scripts/organs/belly_jiggle.gd")
 var belly_jig := Vector3.ZERO
@@ -9240,7 +9302,10 @@ static func ub_vis_radius(ml: float) -> float:
 func _step_uterus_inflate() -> void:
 	var p := {}
 	if not _ub.is_empty() and float(_ub["ml"]) > UB_STAGE_A_ML:
-		p = _uterus_ellipsoid()
+		if bool(_ub["prolapse"]):
+			p = _uterus_ellipsoid()
+		else:
+			p = _ub_internal_fit()
 	_uinf = p
 	var targets: Array = []
 	var a := Vector4.ZERO
@@ -9291,6 +9356,23 @@ func _step_uterus_inflate() -> void:
 
 
 ## 椭球：c0 源中心、c1 椭球中心、E 半轴、anchor 锚点、w 重映射强度、gut 挤肠强度。
+# 只缓存体内腹壁拟合。工具的体积、宫颈和源中心保持原精度。
+func _ub_internal_fit() -> Dictionary:
+	_ub_skin_samples()
+	var key := [_ub["ml"], _ub["c0"], _ub["anchor"], ub_skin_builds]
+	if key != _ub_fit_key:
+		_ub_fit_cache = _uterus_ellipsoid()
+		_ub_fit_key = key
+	if not belly_active() or belly_jig.is_zero_approx():
+		return _ub_fit_cache
+	var p := _ub_fit_cache.duplicate()
+	var center: Vector3 = p["c1"]
+	var front := Vector3(0.0, center.y, _profile_at(center.y).y)
+	var dz := belly_skin_offset_ab(front, -1.0, 0.0, false).z
+	p["c1"] = center + belly_jig * clampf(dz / 0.06, 0.0, 1.0)
+	return p
+
+
 func _uterus_ellipsoid() -> Dictionary:
 	var ml := float(_ub["ml"])
 	var w := smoothstep(UB_STAGE_A_ML, UB_STAGE_B_ML, ml)
@@ -9316,7 +9398,7 @@ func _uterus_ellipsoid() -> Dictionary:
 	var c1 := A + dirc * (0.92 / maxf(q.length(), 1e-4))
 	# 腹壁约束：前 / 侧 / 上离当前（平滑后的）膨胀腹壁至少 3 cm；后不过脊柱前 3 cm。
 	var pr := _profile_at(c1.y)
-	var fz: float = float(belly_front_z(c1.y)["now"]) - 0.03
+	var fz: float = pr.y + belly_skin_offset_ab(Vector3(0, c1.y, pr.y), pr.x, 0.0, false).z - 0.03
 	var bz := pr.z + 0.03
 	var zmin := maxf(c1.z - E.z, bz)
 	var zmax := minf(c1.z + E.z, fz)
@@ -9347,19 +9429,40 @@ var _ub_skin_cache: Dictionary = {}      # 变形后皮肤采样（ab），按�
 var _ub_skin_key := ""
 var _ub_uter_cache: PackedVector3Array = PackedVector3Array()   # 休息子宫外表面采样（ab）
 var _ub_fit_cache := {}
+var _ub_fit_key: Array = []
 
 
-func _ub_skin_samples() -> Dictionary:
-	var key := "%.4f|%.4f|%.4f|%d" % [belly_ratio, belly_bias_dy, belly_jig.length(), skin_meshes.size()]
-	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
-		return _ub_skin_cache
-	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
-	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+## t223u（0.4.105）：拟合用的皮肤包络。以前每次膨腹状态变化（键里还含每帧都在变的颤动 belly_jig）都对两块皮肤整网 CPU 蒙皮 +
+## 每三角 7 点（约 20 万点）逐点查剖面 / 字典 ≈ 1.1 s；子宫气球巨胀时每帧重采样 → 叠加膨腹 / 颤动时卡成幻灯片。
+## 现在：静止皮肤只在躯干姿态变化时采一次（与 _ensure_belly_hf 同一签名判定），并压成外壳——按（高度 5 mm × 绕躯干截面中心角 2.9°）
+## 每格只留最外一点（膨腹位移沿截面径向单调外推，最外点推完仍是最外点）；之后每次只把这几千点走一遍解析膨腹位移。
+const UB_SHELL_DY := 0.005
+const UB_SHELL_DA := 0.05
+var _ub_rest_pts := PackedVector3Array()
+var _ub_rest_hx := PackedFloat32Array()     # 每点所在高度的躯干剖面 (半宽, 前 z, 后 z)，拆成三组
+var _ub_rest_zf := PackedFloat32Array()
+var _ub_rest_zb := PackedFloat32Array()
+var _ub_rest_sig := Transform3D()
+var _ub_rest_n := -1
+var ub_rest_builds := 0
+var ub_skin_builds := 0
+const UB_ENV_PERIOD := 0.1
+var _ub_env_age := 1e9
+var _ub_env_ratio := 0.0
+
+
+func _ub_rest_samples() -> PackedVector3Array:
+	var sig := _belly_hf_signature()
+	if not _ub_rest_pts.is_empty() and _ub_rest_n == skin_meshes.size() and sig.origin.distance_to(_ub_rest_sig.origin) < 0.004 and sig.basis.x.normalized().dot(_ub_rest_sig.basis.x.normalized()) > 0.9995:
+		return _ub_rest_pts
+	_ub_rest_sig = sig
+	_ub_rest_n = skin_meshes.size()
+	var best := {}    # Vector2i(高度格, 角度格) -> [半径, 点]
 	var inv := _frame.affine_inverse()
+	var prow := {}
 	for mi in skin_meshes:
 		if mi == null or mi.mesh == null:
 			continue
-		var P := PackedVector3Array()
 		for surf in posed_surfaces_world(mi):
 			var sv: PackedVector3Array = (surf as Dictionary)["verts"]
 			var si: PackedInt32Array = (surf as Dictionary)["idx"]
@@ -9367,30 +9470,78 @@ func _ub_skin_samples() -> Dictionary:
 				var a := sv[si[t]]
 				var b := sv[si[t + 1]]
 				var c := sv[si[t + 2]]
-				P.append(a)
-				P.append(b)
-				P.append(c)
-				P.append((a + b) * 0.5)
-				P.append((b + c) * 0.5)
-				P.append((c + a) * 0.5)
-				P.append((a + b + c) / 3.0)
-		for i in P.size():
-			var l: Vector3 = inv * P[i]
-			if l.y < -0.2 or l.y > 0.17:
-				continue
-			l += belly_skin_offset_ab(l)
-			var pr := _profile_at(l.y)
-			if absf(l.x) > pr.x + 0.035:
-				continue   # 手臂
-			var ky := int(floor(l.y / UB_FIT_CELL))
-			if l.z > pr.z + 0.5 * (pr.y - pr.z):
-				var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
-				front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
-			if absf(l.x) > 0.5 * pr.x:
-				var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
-				side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
+				for q in [a, b, c, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5, (a + b + c) / 3.0]:
+					var l: Vector3 = inv * (q as Vector3)
+					if l.y < -0.2 or l.y > 0.17:
+						continue
+					var ky := floori(l.y / UB_SHELL_DY)
+					var pr: Vector3
+					if prow.has(ky):
+						pr = prow[ky]
+					else:
+						pr = _profile_at((float(ky) + 0.5) * UB_SHELL_DY)
+						prow[ky] = pr
+					if absf(l.x) > pr.x + 0.035:
+						continue   # 手臂
+					var zc := 0.5 * (pr.y + pr.z)
+					var dz := l.z - zc
+					var ang := atan2(l.x, dz)
+					if absf(ang) > 2.3:
+						continue   # 背侧：前壁 / 侧壁包络都用不到
+					var rr := l.x * l.x + dz * dz
+					var key := Vector2i(ky, floori(ang / UB_SHELL_DA))
+					var cur = best.get(key)
+					if cur == null or rr > float((cur as Array)[0]):
+						best[key] = [rr, l]
+	_ub_rest_pts = PackedVector3Array()
+	_ub_rest_hx = PackedFloat32Array()
+	_ub_rest_zf = PackedFloat32Array()
+	_ub_rest_zb = PackedFloat32Array()
+	for k in best:
+		var l2: Vector3 = (best[k] as Array)[1]
+		var pr2: Vector3 = prow[(k as Vector2i).x]
+		_ub_rest_pts.append(l2)
+		_ub_rest_hx.append(pr2.x)
+		_ub_rest_zf.append(pr2.y)
+		_ub_rest_zb.append(pr2.z)
+	ub_rest_builds += 1
+	_ub_skin_key = ""
+	_ub_skin_cache.clear()
+	_ub_uter_cache.clear()
+	return _ub_rest_pts
+
+
+func _ub_skin_samples() -> Dictionary:
+	var rest := _ub_rest_samples()
+	# 颤动（belly_jig）是瞬时晃动，不进键：拟合按不晃的膨胀腹壁算，再整体跟随颤动。
+	# 膨腹比例按 0.004 取整进键（前壁差约 1 mm，远小于 16 mm 余量），渐变过程中不必每帧重算。
+	var key := "%d|%d|%d|%d" % [roundi(belly_ratio * 250.0), roundi(belly_bias_dy * 2000.0), rest.size(), ub_rest_builds]
+	if key == _ub_skin_key and not _ub_skin_cache.is_empty():
+		return _ub_skin_cache
+	# 膨大时最多 10 Hz。回缩时立即收紧包络，避免按旧腹壁尺寸拟合。
+	if not _ub_skin_cache.is_empty() and _ub_env_age < UB_ENV_PERIOD and belly_ratio >= _ub_env_ratio:
+		return _ub_skin_cache
+	_ub_env_ratio = belly_ratio
+	_ub_env_age = 0.0
+	var front := {}    # Vector2i(x, y) -> 最大 z（前腹壁）
+	var side := {}     # Vector2i(z, y) -> 最大 |x|（侧腹壁，只取躯干）
+	var disp := _displace_skin(rest, Transform3D.IDENTITY, Vector3.ZERO)
+	for i in disp.size():
+		var l: Vector3 = disp[i]
+		var hx := _ub_rest_hx[i]
+		if absf(l.x) > hx + 0.035:
+			continue   # 推宽后超出剖面的点（与旧版同一判定）
+		var ky := int(floor(l.y / UB_FIT_CELL))
+		var zb := _ub_rest_zb[i]
+		if l.z > zb + 0.5 * (_ub_rest_zf[i] - zb):
+			var kf := Vector2i(int(floor(l.x / UB_FIT_CELL)), ky)
+			front[kf] = maxf(float(front.get(kf, -1e9)), l.z)
+		if absf(l.x) > 0.5 * hx:
+			var ks := Vector2i(int(floor(l.z / UB_FIT_CELL)), ky)
+			side[ks] = maxf(float(side.get(ks, -1e9)), absf(l.x))
 	_ub_skin_cache = {"front": front, "side": side}
 	_ub_skin_key = key
+	ub_skin_builds += 1
 	return _ub_skin_cache
 
 
@@ -10598,11 +10749,10 @@ const BellyLeakScript := preload("res://scripts/organs/belly_leak.gd")
 const BELLY_LEAK_SURG_POLL := 0.25
 var belly_leak = BellyLeakScript.new()
 var _leak_surg_t := 0.0
-var _leak_surg_center_t := 0.0
 
 
 ## 弹道命中腹部后登记腹壁弹孔（apply_ballistic_hit 调用）。只认能在腹壁留孔的子弹；
-## 弹道经过肠道（命中段非空）= 前提 B；膨腹高压（> 1500 ml）下命中段同时直接穿孔。
+## 弹道经过肠道（命中段非空）= 前提 B；膨腹高压（> 500 ml）下命中段同时直接穿孔。
 func _register_ballistic_leak(info: Dictionary, par: Dictionary, hit_segs: Dictionary) -> void:
 	if not bool(info.get("hit", false)) or not BellyLeakScript.ammo_leaves_wall_hole(par):
 		return
@@ -10672,16 +10822,16 @@ func _poll_surgical_breach(dt: float) -> void:
 	_leak_surg_t = BELLY_LEAK_SURG_POLL
 	var surg := _surgery()
 	var open := surg != null and surg.has_method("has_surgical_breach") and bool(surg.call("has_surgical_breach"))
-	if open and (not belly_leak.surgery_open or Time.get_ticks_msec() * 0.001 - _leak_surg_center_t > 1.0):
-		_leak_surg_center_t = Time.get_ticks_msec() * 0.001
-		var ab := Vector3(0.0, -0.02, _profile_at(-0.02).y)
-		if surg.has_method("surgical_breach_world"):
-			var w: Vector3 = surg.call("surgical_breach_world")
-			var l: Vector3 = _frame.affine_inverse() * w
-			if l.is_finite() and Vector2(l.x, l.y).length() < 0.2 and l.z > -0.05:
-				ab = Vector3(l.x, l.y, maxf(l.z, _profile_at(l.y).y - 0.01))
+	if open:
+		var ab: Vector3 = _frame.affine_inverse() * surg.call("surgical_breach_world")
+		# 未烘焙时没有创缘。已知位置必须先判前后，不能把背部投到前壁。
+		if not ab.is_finite():
+			ab = Vector3(0.0, -0.02, _profile_at(-0.02).y)
 		belly_leak.surgery_ab = ab
 		belly_leak.surgery_n_ab = _ellipsoid_normal(ab)
+		open = belly_leak.surgery_n_ab.z > 0.0
+		if not open:
+			belly_leak.vis[BellyLeakScript.MAX_HOLES] = 0.0
 	belly_leak.surgery_open = open
 
 
@@ -10721,12 +10871,39 @@ func belly_leak_emitter(i: int) -> Dictionary:
 		n0 = belly_leak.holes[i]["n_ab"]
 	else:
 		return {}
+	if n0.z <= 0.0:
+		return {}
 	var n := _belly_wall_normal_ab(l, n0)
 	var p := _belly_wall_ab(l) + n * 0.003
 	return {"origin": _frame * p, "dir": (_frame.basis * n).normalized(), "ab": p, "n_ab": n}
 
 
+var _rectal_jet: MeshInstance3D
+var _rectal_id := -1
+
+
+func _sync_rectal_jet() -> void:
+	var gp = gut_physics()
+	var power := 0.0
+	if gp != null and gp.ok:
+		if _rectal_id < 0:
+			var ids: Array = gp.segments.ids_of_route_seg("rectum")
+			if not ids.is_empty():
+				_rectal_id = int(ids.back())
+		if _rectal_id >= 0:
+			var ratio: float = float(gp.segments.get_value(_rectal_id, "pressure")) / gp.P_MAX
+			power = smoothstep(0.85, 1.0, ratio)
+	if power <= 0.0 and _rectal_jet == null:
+		return
+	if _rectal_jet == null:
+		_rectal_jet = BellyLeakScript.make_spray(self, "RectalJet", 9.0)
+		_rectal_jet.material_override.set_shader_parameter("tint", Color(0.42, 0.23, 0.09))
+	if power > 0.0 or _rectal_jet.visible:
+		BellyLeakScript.update_spray(_rectal_jet, anus_world(), -(_frame.basis * anus_axis_ab()), true, power, power, _time)
+
+
 func _sync_belly_leak_fx() -> void:
+	_sync_rectal_jet()
 	var bl = belly_leak
 	var need: bool = float(bl.leak_weight) > 0.0
 	if not need:

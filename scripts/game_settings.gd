@@ -49,6 +49,7 @@ const FLIGHT_MODE_STICK := "stick"
 const FLIGHT_MODE_BUTTONS := "buttons"
 var flight_control_mode: String = FLIGHT_MODE_SLIDER
 ## 钢球插入调试叠层（默认关）：显示状态分支、深度、触壁、顶升，方便截图排查。
+var debug_status_overlay := true
 var debug_lift_overlay: bool = false
 ## 0.4.60（GB-32.2）小肠模式：realistic（真实，默认）/ classic（经典，0.4.46 前原模型）。
 const SI_MODE_REALISTIC := "realistic"
@@ -95,6 +96,7 @@ func load_cfg() -> void:
 		flight_control_mode = fm
 	else:
 		flight_control_mode = FLIGHT_MODE_SLIDER
+	debug_status_overlay = bool(c.get_value("debug", "status_overlay", true))
 	debug_lift_overlay = bool(c.get_value("debug", "lift_overlay", false))
 
 
@@ -119,6 +121,7 @@ func save_cfg() -> void:
 	c.set_value("combat", "pull_force", pull_force)
 	c.set_value("combat", "bullet_hole_penetrate", bullet_hole_penetrate)
 	c.set_value("controls", "flight_mode", flight_control_mode)
+	c.set_value("debug", "status_overlay", debug_status_overlay)
 	c.set_value("debug", "lift_overlay", debug_lift_overlay)
 	c.set_value("organs", "si_mode", si_mode)
 	c.save(PATH)
@@ -303,6 +306,13 @@ func set_section_cap_scale(v: float) -> void:
 	section_cap_scale = v
 	save_cfg()
 
+
+
+func set_debug_status_overlay(on: bool) -> void:
+	if debug_status_overlay == on:
+		return
+	debug_status_overlay = on
+	save_cfg()
 
 
 func set_debug_lift_overlay(on: bool) -> void:

@@ -9,7 +9,7 @@ render_mode unshaded, blend_mix, cull_disabled, shadows_disabled;
 #include "res://shaders/incision_surface.gdshaderinc"
 
 uniform vec4 albedo_color : source_color = vec4(0.95, 0.15, 0.12, 0.92);
-// 虚线网格自带体表法线，抬 2 mm；手柄是八面体（法线是面法线），lift = 0 只做位移。
+// 虚线网格自带体表法线，抬 2 mm；手柄沿同一体表法线抬起。
 uniform float surface_lift = 0.0020;
 
 void vertex() {

@@ -271,6 +271,7 @@ const VIEW_SIZE_FULL := Vector2i(640, 480)   # 全屏时探头视口分辨率（
 var held := false
 var extracting := false
 var fullscreen := false          # 由 endoscope_ui 设置（全屏观察）
+var _abdomen_anchor_local := Vector3.ZERO
 var _owns_camera := false        # 进入时角色是否处于「观察站立 / 检查床」：只有这时内窥镜接管环绕锚点 / 播放模式
 var _since_rotate := 0.0
 var recentering := false          # 自回正进行中（退出视角控制 / 全屏停手 / 退出模式 / 取出时触发；开始拖动即停）
@@ -498,7 +499,7 @@ func _shutdown() -> void:
 	view_control = false
 	var o := _organs if is_instance_valid(_organs) else null
 	mouth_open = 0.0
-	_apply_mouth(0.0)
+	_update_mouth(0.0)
 	_reset_fx()
 	if o:
 		if o.has_method("clear_anus_insert"):
@@ -1253,6 +1254,8 @@ func _process(delta: float) -> void:
 	if not _session_ok():
 		_shutdown()
 		return
+	# 同帧输入 / HUD 可能先于 Player(-10) 和 OrganRig(0) 采样；入口、管线、探头和相机统一重取。
+	path.invalidate_pose()
 	_update(delta)
 	_update_feed()
 
@@ -1333,7 +1336,8 @@ func _update(delta: float) -> void:
 	_push_deform(tip)
 	_update_mouth(delta)
 	if active and _owns_camera and player and player.has_method("set_orbit_anchor_world") and _organs:
-		player.call("set_orbit_anchor_world", path.position_at(path.entry_s))
+		var frame: Transform3D = _organs.get("_frame")
+		player.call("set_orbit_anchor_world", frame * _abdomen_anchor_local)
 	last_step_usec = int(Time.get_ticks_usec() - t0)
 	# t144u：取出时等入口（肛门 / 阴道口）按 DILATE_CLOSE_TIME 慢慢合上再关机（关机会直接清掉撑开）
 	if extracting and depth <= 1e-4 and (_open_f <= 0.02 or not (site == "anus" or site == "vagina")):
@@ -1986,22 +1990,14 @@ func _line_points(s_lo: float, radius: float) -> Array:
 func _frame_camera() -> void:
 	if player == null or _organs == null or not player.has_method("apply_orbit_pose"):
 		return
-	var fr: Transform3D = _organs.get("_frame")
-	if site == "vagina":
-		var vo := path.position_at(path.entry_s)
-		var vax: Vector3 = path.axis_fn.call()
-		var from_v := (fr.basis.z * 0.6 - vax * 0.5 + fr.basis.x * 0.4).normalized()
-		player.call("apply_orbit_pose", vo, from_v, 0.75, false)
+	var vm: Node = player.call("get_vagina_mode")
+	if vm == null:
 		return
-	if site == "mouth":
-		var m := path.position_at(path.entry_s)
-		var from_m := (fr.basis.z * 0.8 + fr.basis.x * 0.45 + fr.basis.y * 0.2).normalized()
-		player.call("apply_orbit_pose", m, from_m, 0.7, false)
-		return
-	var a: Vector3 = _organs.call("anus_world")
-	var ax: Vector3 = _organs.call("anus_axis_world")
-	var from := (-fr.basis.z * 0.75 - ax * 0.35 + fr.basis.x * 0.45).normalized()
-	player.call("apply_orbit_pose", a, from, 0.8, false)
+	var frame: Transform3D = _organs.get("_frame")
+	var target: Vector3 = vm.call("organ_group_center")
+	var from: Vector3 = vm.call("canal_up_world")
+	_abdomen_anchor_local = frame.affine_inverse() * target
+	player.call("apply_orbit_pose", target, from, 0.46, true)
 
 
 # ------------------------------------------------------------------ 张嘴（t121u）
@@ -2035,7 +2031,18 @@ func _update_mouth(delta: float) -> void:
 		mouth_open = move_toward(mouth_open, want, MOUTH_SPEED * delta)
 	else:
 		mouth_open = want
+	# 0.4.111：有 FaceExpression 时把张嘴需求交给表情层（与测试滑条/预设取 max），避免互抢唇骨。
+	var fe := _face_expression()
+	if fe != null and fe.has_method("set_external_mouth"):
+		fe.call("set_external_mouth", mouth_open)
+		return
 	_apply_mouth(mouth_open)
+
+
+func _face_expression() -> RefCounted:
+	if player != null and player.has_method("get_face_expression"):
+		return player.call("get_face_expression")
+	return null
 
 
 func _mouth_setup() -> bool:
@@ -2121,7 +2128,7 @@ func _ensure_rig() -> void:
 	_rig = Node3D.new()
 	_rig.name = "EndoscopeRig"
 	_rig.top_level = true
-	_rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u：每帧 _process 里按插值后的路线摆放，不再被二次插值（滞后 / 抖）
+	_rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF   # t158u：每帧 _process 里按本帧蒙皮路线摆放，不再被二次插值（滞后 / 抖）
 	add_child(_rig)
 	# 插入管
 	_tube = MeshInstance3D.new()

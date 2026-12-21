@@ -6,17 +6,17 @@
 // y 不动，所以不会在上缘挤出褶。肠子：前后线性拉伸（脊柱前 3.5 cm 不动 → 前腹壁处前移 T）+ 侧向按截面宽度放大。
 #ifndef BELLY_COMMON_INC
 #define BELLY_COMMON_INC
-uniform vec4 belly_a = vec4(0.0);
-uniform vec4 belly_b = vec4(0.0);
-uniform vec4 belly_g = vec4(0.0);
+uniform highp vec4 belly_a = vec4(0.0);
+uniform highp vec4 belly_b = vec4(0.0);
+uniform highp vec4 belly_g = vec4(0.0);
 // t190u（0.4.89）：膨腹轻微惯性颤动（ab 位移，OrganRig 弹簧阻尼，最大约 1.6 cm × k）；按鼓起量叠加到皮肤 / 肠子
-uniform vec3 belly_jig = vec3(0.0);
+uniform highp vec3 belly_jig = vec3(0.0);
 
 float belly_f(float y) {
-	float u = (y - belly_a.y) / max(y > belly_a.y ? belly_a.z : belly_a.w, 1e-3);
+	highp float u = (y - belly_a.y) / max(y > belly_a.y ? belly_a.z : belly_a.w, 1e-3);
 	// 上半 1.1 次方：在肋弓下缘切线连续地并回胸廓（无台阶）；下半 0.7：圆润垂到耻骨上方
 	// t186u–t188u：圆润度 r → 上下都趋近球面 sqrt(1-u²)（0.5 次方），侧面是饱满圆弧而不是前冲尖峰
-	return u * u >= 1.0 ? 0.0 : pow(1.0 - u * u, y > belly_a.y ? mix(0.85, 0.56, belly_g.z) : mix(0.7, 0.5, belly_g.z));
+	return pow(max(1.0 - u * u, 0.0), y > belly_a.y ? mix(0.85, 0.56, belly_g.z) : mix(0.7, 0.5, belly_g.z));
 }
 
 // 下缘遮罩：圆润时下缘下移（-0.215 → -0.165），下腹向下圆润兜起，不在耻骨上方平切出折痕

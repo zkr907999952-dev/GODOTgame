@@ -14,7 +14,7 @@ void fragment() {
 	if (hole < 0.012) discard;
 	if (anus_hole_cut(v_ab)) discard;
 	float f = smoothstep(0.012, 1.0, hole);
-	skin_surface(UV, true, ALBEDO, METALLIC, ROUGHNESS, SPECULAR, AO, NORMAL_MAP, NORMAL_MAP_DEPTH);
+	skin_surface(UV, ALBEDO, METALLIC, ROUGHNESS, SPECULAR, AO, NORMAL_MAP, NORMAL_MAP_DEPTH);
 	ALBEDO *= mix(1.0, 0.5, f);
 	// 底层不透明皮肤在 hole<0.07 时还在：覆盖层在 0.012→0.06 之间渐入，
 	// 避免透明管线与不透明管线的细微光照差异在窗口边缘形成一圈硬边「方框」。

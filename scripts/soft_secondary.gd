@@ -19,7 +19,7 @@ var hair_gravity: float = -3.0
 var hair_wind: float = 0.0
 
 var blink_enabled: bool = true
-var blink_rate: float = 38.0
+var blink_rate: float = 21.0
 var blink_speed: float = 1.0
 var eye_open_l: float = 1.0
 var eye_open_r: float = 1.0
@@ -54,11 +54,19 @@ var pitch_f: float = 0.0
 var _yaw_vel: float = 0.0
 var _pitch_vel: float = 0.0
 
+var lid_base := {} # 当前帧眨眼后的局部位置，供表情层无累积叠加
+var idle_eye_yaw := 0.0
 var lid_names: PackedStringArray = []
 var lid_w: Dictionary = {}
 var lid_kind: Dictionary = {}
 var blink_t: float = -1.0
-var blink_dur: float = 0.28
+var blink_dur := 0.22
+var _closing := 0.075
+var _lag := 0.006
+var _depth := 1.0
+var _double := false
+var _blink_pair := Vector2.ZERO
+var morph_lids := false
 var next_blink: float = 1.5
 var blink_amt: float = 0.0
 var close_l: float = 0.0
@@ -94,6 +102,19 @@ var gaze_head_pitch: float = 0.0
 var gaze_eye_yaw: float = 0.0
 var gaze_eye_pitch: float = 0.0
 
+# FaceExpression 给出点头和侧倾的目标弧度，和注视合成后只写一次头骨。
+var speech_active := false
+var speech_head := Vector2.ZERO
+var _speech_offset := Vector2.ZERO
+var _head_velocity := Vector2.ZERO
+var _neck_velocity := Vector2.ZERO
+var _fixation := Vector2.ZERO
+var _next_fixation := 0.0
+var _aversion := Vector2.ZERO
+var _next_aversion := 5.0
+var _gaze_clock := 0.0
+var _shift_origin := Vector2.INF
+var _blink_cooldown := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -293,13 +314,39 @@ func clear_gaze_intent() -> void:
 	gaze_head_pitch = 0.0
 	gaze_eye_yaw = 0.0
 	gaze_eye_pitch = 0.0
+	_head_velocity = Vector2.ZERO
+	_neck_velocity = Vector2.ZERO
+	_shift_origin = Vector2.INF
+	_aversion = Vector2.ZERO
+	_next_aversion = 5.0
+	_next_fixation = 0.0
 
 
 func blink_now() -> void:
 	debug_blink = -1.0
+	_start_blink(true)
+
+
+func speech_pause_blink() -> void:
+	if blink_enabled and not corpse_mode and debug_blink < 0 and blink_t < 0 and _blink_cooldown <= 0:
+		_start_blink(true)
+		_depth = 0.86
+
+
+func _start_blink(forced: bool) -> void:
 	blink_t = 0.0
-	blink_dur = 0.28
-	next_blink = 0.0
+	_blink_cooldown = 0.85
+	if forced:
+		_double = false
+	var scale := lerpf(2.2, 1.0, clampf(blink_speed, 0, 1))
+	_closing = _rng.randf_range(0.065, 0.085) * scale
+	blink_dur = _closing + 0.022 + _rng.randf_range(0.13, 0.18) * scale
+	_lag = _rng.randf_range(0.004, 0.009) * (-1 if _rng.randf() < 0.5 else 1)
+	_depth = 1.0
+	if not forced and not _double and _rng.randf() < 0.12:
+		_depth = _rng.randf_range(0.18, 0.36)
+		_closing *= 0.55
+		blink_dur *= 0.55
 
 
 func update(delta: float, sprint: bool = false) -> void:
@@ -329,12 +376,23 @@ func update(delta: float, sprint: bool = false) -> void:
 
 	_update_breath(d)
 	_apply_breath()
+	var had_offset := not _speech_offset.is_zero_approx()
+	if body_look_on or cheek_weld > 0.01:
+		_speech_offset = Vector2.ZERO
+	else:
+		_speech_offset = _speech_offset.lerp(speech_head, 1 - exp(-24 * d))
+		if _speech_offset.is_zero_approx():
+			_speech_offset = Vector2.ZERO
+	var speech_motion := had_offset or not _speech_offset.is_zero_approx()
 	_update_gaze(d)
+	if not corpse_mode and not body_look_on and not gaze_want and gaze_eye_blend <= 0.01:
+		_nudge_look_bone(eye_l, 0.0, idle_eye_yaw)
+		_nudge_look_bone(eye_r, 0.0, idle_eye_yaw)
 	# FP body-look takes priority over display gaze.
 	if body_look_on:
 		_apply_body_look()
-	elif gaze_blend > 0.01 or gaze_eye_blend > 0.01 or gaze_neck_blend > 0.01:
-		_apply_gaze()
+	elif gaze_blend > 0.01 or gaze_eye_blend > 0.01 or gaze_neck_blend > 0.01 or speech_motion:
+		_apply_gaze(speech_motion)
 	elif cheek_weld > 0.01:
 		_apply_cheek_weld_only()
 
@@ -343,8 +401,8 @@ func update(delta: float, sprint: bool = false) -> void:
 	_apply_fire_recoil()
 
 	_update_blink(d)
-	close_l = clampf(1.0 - eye_open_l * (1.0 - blink_amt), 0.0, 1.0)
-	close_r = clampf(1.0 - eye_open_r * (1.0 - blink_amt), 0.0, 1.0)
+	close_l = clampf(maxf(1.0 - eye_open_l, _blink_pair.x), 0.0, 1.0)
+	close_r = clampf(maxf(1.0 - eye_open_r, _blink_pair.y), 0.0, 1.0)
 	_apply_blink()
 
 	if hair_enabled and hair_names.size() >= 2:
@@ -455,6 +513,47 @@ func _bone_world_xform(bone_name: String) -> Transform3D:
 	return skeleton.global_transform * skeleton.get_bone_global_pose(i)
 
 
+# Exact critically damped spring over one frame. X is yaw and Y is pitch.
+func _follow_look(current: Vector2, target: Vector2, d: float, neck: bool) -> Vector2:
+	var omega := 11.0 if neck else 16.0
+	var offset := current - target
+	var slope := (_neck_velocity if neck else _head_velocity) + omega * offset
+	var decay := exp(-omega*d)
+	var velocity := (slope*(1-omega*d) - omega*offset)*decay
+	if neck:
+		_neck_velocity = velocity
+	else:
+		_head_velocity = velocity
+	return target + (offset + slope*d)*decay
+
+
+func _fixate(target: Vector2, d: float) -> Vector2:
+	_gaze_clock += d
+	_next_fixation -= d
+	_next_aversion -= d
+	if _next_fixation <= 0:
+		_next_fixation = _rng.randf_range(0.22,0.71)
+		_fixation = Vector2(_rng.randf_range(-0.009,0.009),_rng.randf_range(-0.005,0.005))
+	if _next_aversion <= 0:
+		if _aversion.is_zero_approx():
+			_aversion = Vector2(_rng.randf_range(0.055,0.105) * (-1 if _rng.randf() < 0.5 else 1),
+				_rng.randf_range(0.015,0.06))
+			_next_aversion = _rng.randf_range(0.21,0.42)
+		else:
+			_aversion = Vector2.ZERO
+			_next_aversion = _rng.randf_range(4.5,9.5)
+	# Compare with a short trailing baseline so a quick pan can trigger one blink.
+	if not _shift_origin.is_finite():
+		_shift_origin = target
+	elif _shift_origin.distance_to(target) > 0.38:
+		_shift_origin = target
+		if not speech_active and blink_enabled and debug_blink < 0 and blink_t < 0 and _blink_cooldown <= 0 and _rng.randf() < 0.55:
+			_start_blink(false)
+	else:
+		_shift_origin = _shift_origin.lerp(target,1-exp(-7*d))
+	return target + _fixation + _aversion
+
+
 func _update_gaze(d: float) -> void:
 	if skeleton == null or not bone_i.has("C_Head_a") or not bone_i.has("C_Spine_c"):
 		gaze_blend += (0.0 - gaze_blend) * (1.0 - exp(-8.0 * d))
@@ -472,7 +571,7 @@ func _update_gaze(d: float) -> void:
 		look_origin = neck_xf.origin + spine_xf.basis.y.normalized() * 0.12
 	var to := gaze_target - look_origin
 	var dist := to.length()
-	if dist < 0.02 or not gaze_want:
+	if dist < 0.02 or not gaze_want or body_look_on:
 		gaze_blend += (0.0 - gaze_blend) * (1.0 - exp(-8.0 * d))
 		gaze_eye_blend += (0.0 - gaze_eye_blend) * (1.0 - exp(-8.0 * d))
 		gaze_neck_blend += (0.0 - gaze_neck_blend) * (1.0 - exp(-8.0 * d))
@@ -492,7 +591,7 @@ func _update_gaze(d: float) -> void:
 	var in_range := absf(yaw) < 1.78 and pitch > -1.32 and pitch < 1.12
 	var want := 1.0 if (gaze_want and in_range) else 0.0
 	gaze_blend += (want - gaze_blend) * (1.0 - exp(-6.5 * d))
-	gaze_eye_blend += (want - gaze_eye_blend) * (1.0 - exp(-16.0 * d))
+	gaze_eye_blend += (want - gaze_eye_blend) * (1.0 - exp(-38.0 * d))
 	gaze_neck_blend += (want - gaze_neck_blend) * (1.0 - exp(-3.4 * d))
 	if gaze_blend < 0.002:
 		gaze_blend = 0.0
@@ -500,32 +599,37 @@ func _update_gaze(d: float) -> void:
 		gaze_eye_blend = 0.0
 	if gaze_neck_blend < 0.002:
 		gaze_neck_blend = 0.0
-	var neck_yaw := clampf(yaw * 0.64, -1.22, 1.22)
-	var rest_yaw := yaw - neck_yaw
-	var head_yaw := clampf(rest_yaw * 0.55, -0.55, 0.55)
-	var eye_yaw := clampf(rest_yaw - head_yaw, -0.52, 0.52)
-	var neck_pitch := clampf(pitch * 0.72, -0.88, 1.18)
-	var rest_pitch := pitch - neck_pitch
-	var head_pitch := clampf(rest_pitch * 0.55, -0.45, 0.55)
-	var eye_pitch := clampf(rest_pitch - head_pitch, -0.42, 0.48)
-	# Smooth absolute targets (web slerps bone q toward target; we blend Euler).
-	var follow := 1.0 - exp(-14.0 * d)
-	gaze_neck_yaw = lerpf(gaze_neck_yaw, neck_yaw, follow)
-	gaze_neck_pitch = lerpf(gaze_neck_pitch, neck_pitch, follow)
-	gaze_head_yaw = lerpf(gaze_head_yaw, head_yaw, follow)
-	gaze_head_pitch = lerpf(gaze_head_pitch, head_pitch, follow)
-	gaze_eye_yaw = lerpf(gaze_eye_yaw, eye_yaw, follow)
-	gaze_eye_pitch = lerpf(gaze_eye_pitch, eye_pitch, follow)
+	if not in_range:
+		_shift_origin = Vector2.INF
+		return
+	var aim := _fixate(Vector2(yaw,pitch), d)
+	var neck_goal := Vector2(yaw*0.64,clampf(pitch*0.72,-0.88,1.18))
+	var head_goal := (Vector2(yaw,pitch)-neck_goal)*0.55
+	head_goal += Vector2(0.008*sin(_gaze_clock*1.19),0.006*sin(_gaze_clock*1.63) + 0.012*(breath_in-0.5))
+	var neck := _follow_look(Vector2(gaze_neck_yaw,gaze_neck_pitch),neck_goal,d,true)
+	var head := _follow_look(Vector2(gaze_head_yaw,gaze_head_pitch),head_goal,d,false)
+	gaze_neck_yaw = neck.x
+	gaze_neck_pitch = neck.y
+	gaze_head_yaw = head.x
+	gaze_head_pitch = head.y
+	# Eyes cover the remaining angle while the head is still catching up.
+	var residual := aim - neck*gaze_neck_blend - head*gaze_blend
+	residual.y -= _speech_offset.x
+	var follow := 1.0 - exp(-48*d)
+	gaze_eye_yaw = lerpf(gaze_eye_yaw,clampf(residual.x,-0.52,0.52),follow)
+	gaze_eye_pitch = lerpf(gaze_eye_pitch,clampf(residual.y,-0.42,0.48),follow)
 
 
-func _apply_gaze() -> void:
+func _apply_gaze(speech_motion := false) -> void:
 	if skeleton == null:
 		return
 	var weld := cheek_weld * 0.22
 	if gaze_neck_blend > 0.01 or weld > 0.002:
-		_nudge_look_bone("C_Neck_a", gaze_neck_pitch * gaze_neck_blend + weld * 0.55, gaze_neck_yaw * gaze_neck_blend)
-	if gaze_blend > 0.01 or weld > 0.002:
-		_nudge_look_bone("C_Head_a", gaze_head_pitch * gaze_blend + weld * 0.45, gaze_head_yaw * gaze_blend)
+		_nudge_look_bone("C_Neck_a", gaze_neck_pitch * gaze_neck_blend + weld * 0.55, gaze_neck_yaw * gaze_neck_blend,
+			-0.035 * gaze_neck_yaw * gaze_neck_blend)
+	if gaze_blend > 0.01 or weld > 0.002 or speech_motion:
+		_nudge_look_bone("C_Head_a", gaze_head_pitch * gaze_blend + weld * 0.45 + _speech_offset.x,
+			gaze_head_yaw * gaze_blend, -0.10 * gaze_head_yaw * gaze_blend + _speech_offset.y)
 	if gaze_eye_blend > 0.01:
 		_nudge_look_bone(eye_l, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
 		_nudge_look_bone(eye_r, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
@@ -600,66 +704,49 @@ func _apply_cheek_weld_only() -> void:
 	_nudge_look_bone("C_Head_a", weld * 0.45, 0.0)
 
 
-func _nudge_look_bone(name: String, pitch: float, yaw: float, from_rest: bool = false) -> void:
+func _nudge_look_bone(name: String, pitch: float, yaw: float, roll := 0.0) -> void:
 	if not bone_i.has(name):
-		return
-	if absf(pitch) < 1e-6 and absf(yaw) < 1e-6:
 		return
 	var i: int = bone_i[name]
 	# C_Head_a / eyes are NOT SoftLoco bones — multiplying onto last frame's pose
 	# accumulates and the head spins. Always apply look as an absolute delta from
 	# rest (or from this frame's loco pose for neck, which SoftLoco resets).
 	var base_q: Quaternion
-	if (
-		from_rest
-		or name == "C_Head_a"
-		or name == eye_l
-		or name == eye_r
-	):
+	if name == "C_Head_a" or name == eye_l or name == eye_r:
 		base_q = rest_local_q.get(name, Quaternion.IDENTITY)
 	else:
 		base_q = skeleton.get_bone_pose_rotation(i)
-	var soft_q := _quat_euler_yxz(pitch, yaw, 0.0)
+	var soft_q := _quat_euler_yxz(pitch, yaw, roll)
 	skeleton.set_bone_pose_rotation(i, (_soft_delta(name, soft_q) * base_q).normalized())
 
 
+func _blink_curve(t: float) -> float:
+	var opening := clampf((t - _closing - 0.022) / (blink_dur - _closing - 0.022),0,1)
+	return _depth * smoothstep(0, _closing, t) * (1-opening) * (1-opening)
+
+
 func _update_blink(d: float) -> void:
-	if debug_blink >= 0.0:
-		blink_amt = clampf(debug_blink, 0.0, 1.0)
-		return
-	if not blink_enabled:
-		blink_amt = maxf(0.0, blink_amt - d * 14.0)
-		blink_t = -1.0
-		return
-	if blink_t < 0.0:
-		next_blink -= d
-		if blink_amt > 0.0:
-			blink_amt = maxf(0.0, blink_amt - d * 18.0)
-		if next_blink > 0.0:
-			return
-		blink_t = 0.0
-		var dur := lerpf(0.48, 0.14, clampf(blink_speed, 0.0, 1.0))
-		blink_dur = dur * (0.92 + _rng.randf() * 0.16)
-		return
-	blink_t += d
-	var u := blink_t / maxf(0.12, blink_dur)
-	if u >= 1.0:
-		blink_t = -1.0
-		blink_amt = 0.0
-		var gap := 60.0 / maxf(4.0, blink_rate)
-		if _rng.randf() < 0.13:
-			next_blink = 0.12 + _rng.randf() * 0.12
-		else:
-			next_blink = gap * (0.7 + _rng.randf() * 0.6)
-		return
-	if u < 0.22:
-		var x := u / 0.22
-		blink_amt = x * x * (3.0 - 2.0 * x)
-	elif u < 0.34:
-		blink_amt = 1.0
+	_blink_cooldown = maxf(0,_blink_cooldown-d)
+	if debug_blink >= 0:
+		_blink_pair = Vector2.ONE * clampf(debug_blink, 0, 1)
+	elif not blink_enabled:
+		_blink_pair = _blink_pair.move_toward(Vector2.ZERO, d * 14)
+		blink_t = -1
 	else:
-		var x2 := (u - 0.34) / 0.66
-		blink_amt = 1.0 - x2 * x2 * (3.0 - 2.0 * x2)
+		if blink_t < 0:
+			_blink_pair = Vector2.ZERO
+			if not speech_active:
+				next_blink -= d
+				if next_blink <= 0:
+					_start_blink(false)
+		if blink_t >= 0:
+			blink_t += d
+			_blink_pair = Vector2(_blink_curve(blink_t - maxf(_lag, 0)), _blink_curve(blink_t + minf(_lag, 0)))
+			if blink_t >= blink_dur + absf(_lag):
+				blink_t = -1
+				_double = not _double and _depth == 1 and _rng.randf() < 0.11
+				next_blink = _rng.randf_range(0.12, 0.23) if _double else 60 / maxf(4, blink_rate) * _rng.randf_range(0.52, 1.55)
+	blink_amt = maxf(_blink_pair.x, _blink_pair.y)
 
 
 func _close_lid_pos(x: float, y: float, z: float, upper: bool, t: float) -> Vector3:
@@ -691,6 +778,7 @@ func _apply_blink() -> void:
 			var i: int = bone_i[nm]
 			skeleton.set_bone_pose_rotation(i, rest_local_q[nm])
 			skeleton.set_bone_pose_position(i, rest_origin[nm])
+			lid_base[i] = rest_origin[nm]
 		return
 	for nm2 in lid_names:
 		var i2: int = bone_i[nm2]
@@ -699,10 +787,13 @@ func _apply_blink() -> void:
 		var w: float = lid_w[nm2]
 		var close := (close_l if rp.x >= 0.0 else close_r) * w
 		var closed := _close_lid_pos(rp.x, rp.y, rp.z, kind > 0, close)
+		# 形态键已走完整闭合弧，骨骼只向前托起眼睑，避免重复下压。
+		if morph_lids:
+			closed = rp + Vector3(0, 0, 0.00008 * close)
 		var soft_off := closed - rp
 		var soft_q := Quaternion.IDENTITY
 		var ei_name := eye_l if rp.x >= 0.0 else eye_r
-		if rest_pos.has(ei_name):
+		if not morph_lids and rest_pos.has(ei_name):
 			var er: Vector3 = rest_pos[ei_name]
 			var phi0 := atan2(rp.y - er.y, rp.z - er.z)
 			var phi1 := atan2(closed.y - er.y, closed.z - er.z)
@@ -713,6 +804,7 @@ func _apply_blink() -> void:
 		if parent != "" and rest_world_q.has(parent):
 			local_pos = rest_origin[nm2] + (rest_world_q[parent] as Quaternion).inverse() * soft_off
 		skeleton.set_bone_pose_position(i2, local_pos)
+		lid_base[i2] = local_pos
 
 
 func _soft_pose(name: String) -> Array:
