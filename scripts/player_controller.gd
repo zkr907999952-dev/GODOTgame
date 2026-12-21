@@ -251,6 +251,7 @@ func _ready() -> void:
 	if skel == null or not _organs.setup(skel):
 		push_warning("player: organs failed to init")
 	_organs.set("secondary", _loco.get("secondary"))
+	_organs.set("face_expression", _loco.get("face_expression"))
 	_surgery = SurgerySystemScript.new()
 	_surgery.name = "SurgerySystem"
 	add_child(_surgery)

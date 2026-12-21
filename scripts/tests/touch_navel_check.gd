@@ -197,8 +197,9 @@ func _check_drawer() -> void:
 func _check_fp() -> void:
 	var btns: Dictionary = tc.call("buttons")
 	var mp: Vector2 = (btns["mode"][0] as Rect2).get_center()
-	await _touch(3, mp, true)
-	await _touch(3, mp, false)
+	# Standalone taps use the primary finger, also used by the mouse emulation fallback.
+	await _touch(0, mp, true)
+	await _touch(0, mp, false)
 	await _frames(30)
 	_ok(bool(player.get("first_person")), "切换 button → control / first person")
 	# 摇杆前推 + 同时右侧拖视角（多指）
@@ -222,25 +223,28 @@ func _check_fp() -> void:
 	# 下蹲：点按 = 蹲，长按 = 匍匐
 	btns = tc.call("buttons")
 	var cpos: Vector2 = (btns.get("crouch", [Rect2()])[0] as Rect2).get_center()
-	await _touch(2, cpos, true)
-	await _touch(2, cpos, false)
+	await _touch(0, cpos, true)
+	await _touch(0, cpos, false)
 	await _phys(5)
 	_ok(str(player.call("get_stance")) == "crouch", "crouch tap → crouch")
-	await _touch(2, cpos, true)
-	await create_timer(0.65).timeout
-	await _touch(2, cpos, false)
+	await _touch(0, cpos, true)
+	# The touch controller measures a long press against the monotonic clock.
+	var release_at := Time.get_ticks_msec() + 650
+	while Time.get_ticks_msec() < release_at:
+		await process_frame
+	await _touch(0, cpos, false)
 	await _phys(5)
 	_ok(str(player.call("get_stance")) == "prone", "crouch long-press → prone")
-	await _touch(2, cpos, true)
-	await _touch(2, cpos, false)
+	await _touch(0, cpos, true)
+	await _touch(0, cpos, false)
 	await _phys(30)
 	# 跳跃
 	btns = tc.call("buttons")
 	var jp: Vector2 = (btns.get("jump", [Rect2()])[0] as Rect2).get_center()
 	await _phys(30)
 	var y0: float = player.global_position.y
-	await _touch(2, jp, true)
-	await _touch(2, jp, false)
+	await _touch(0, jp, true)
+	await _touch(0, jp, false)
 	var ymax := y0
 	for i in 20:
 		await physics_frame
@@ -253,16 +257,16 @@ func _check_fp() -> void:
 	var fov0: float = player.get("fp_fov")
 	var zr: Rect2 = tc.call("zoom_rect")
 	_ok(zr.size.y > 80.0, "FOV bar shown with camera panel")
-	await _touch(2, zr.position + Vector2(18, 4), true)
-	await _touch(2, zr.position + Vector2(18, 4), false)
+	await _touch(0, zr.position + Vector2(18, 4), true)
+	await _touch(0, zr.position + Vector2(18, 4), false)
 	_ok(float(player.get("fp_fov")) < fov0 - 5.0, "FP zoom bar narrows FOV")
 	hud.call("_close_all_panels")
 	await _frames(1)
 	_ok((tc.call("zoom_rect") as Rect2).size.y < 1.0, "FOV bar hides when camera panel closes")
 	btns = tc.call("buttons")
 	mp = (btns["mode"][0] as Rect2).get_center()
-	await _touch(3, mp, true)
-	await _touch(3, mp, false)
+	await _touch(0, mp, true)
+	await _touch(0, mp, false)
 	await _frames(30)
 	_ok(not bool(player.get("first_person")), "切换 back to observe")
 

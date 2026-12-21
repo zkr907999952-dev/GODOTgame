@@ -207,11 +207,21 @@ var _uter_press: float = 0.0
 var _fist_depth_prev: float = 0.0
 var _fist_depth_vel: float = 0.0
 var last_ballistic: Dictionary = {}
+const DRAG_LIMIT := 0.08
 var _drag_active: bool = false
 var _drag_grab: Vector3 = Vector3.ZERO
 var _drag_target: Vector3 = Vector3.ZERO
 var _drag_off: Vector3 = Vector3.ZERO
 var _drag_vel: Vector3 = Vector3.ZERO
+var _drag_prev_target := Vector3.ZERO
+var _drag_depth := 0.0
+var _drag_speed := 0.0
+var _drag_hold := 0.0
+var _drag_load := 0.0
+var _drag_cue := 0.0
+var _drag_recoil_rate := 22.0
+var _drag_stiffness := 0.0
+var _drag_damping := 0.0
 var _frame: Transform3D = Transform3D.IDENTITY  # ab-local → world (orthonormal)
 var _ellipsoid_c: Vector3 = Vector3(0.0, -0.03, -0.1)
 ## 透视窗口椭球（腹前壁，肚脐空间）。与拖拽碰撞体分开，保证开孔在看得见的腹部。
@@ -239,6 +249,7 @@ var _colon_end_rest: Variant = null
 var gut_health: float = 0.0
 ## 拳交兴奋 → 呼吸加深（网页 arousal → breath boost）；由本体 / 分身设置
 var secondary: RefCounted = null
+var face_expression: RefCounted = null
 ## 由分身 / 本体按 RefCounted 共享的已解析脏器网格缓存
 static var _organ_cache: Array = []
 static var _organ_bones: Array = []
@@ -6994,6 +7005,11 @@ func begin_drag(world_p: Vector3) -> void:
 	_drag_target = _drag_grab
 	_drag_off = Vector3.ZERO
 	_drag_vel = Vector3.ZERO
+	_drag_prev_target = Vector3.ZERO
+	_drag_depth = 0.0
+	_drag_speed = 0.0
+	_drag_hold = 0.0
+	_drag_load = 0.0
 
 
 func update_drag(world_target: Vector3) -> void:
@@ -7003,7 +7019,19 @@ func update_drag(world_target: Vector3) -> void:
 
 
 func end_drag() -> void:
+	if not _drag_active:
+		return
 	_drag_active = false
+	if _drag_hold == 0.0:
+		# A press and release can arrive between two simulation steps.
+		_drag_cue = maxf(_drag_cue, 0.009)
+	_drag_recoil_rate = lerpf(22.0, 12.0, _drag_load)
+	var radius_sq := _drag_off.length_squared()
+	if radius_sq > 0.0:
+		# Keep incoming velocity while preventing the critical spring from crossing rest.
+		_drag_recoil_rate = maxf(_drag_recoil_rate, -_drag_vel.dot(_drag_off) / radius_sq)
+	else:
+		_drag_vel = Vector3.ZERO
 
 
 ## R 键：清掉拖拽 / 打击形变（网页 resetSim 的腹部部分）。
@@ -7236,6 +7264,9 @@ func reset_interaction() -> void:
 	_drag_active = false
 	_drag_off = Vector3.ZERO
 	_drag_vel = Vector3.ZERO
+	if _drag_cue > 0.0 and face_expression:
+		face_expression.react_hit(0.0, true)
+	_drag_cue = 0.0
 	_waves.clear()
 	_tool_grab = false
 	tools.fist_reset()
@@ -7708,27 +7739,50 @@ func _step_tools(dt: float) -> void:
 
 
 func _step_drag(dt: float) -> void:
-	var target := Vector3.ZERO
-	var k := 140.0
-	var zeta := 0.32
+	if dt <= 0.0:
+		return
+	var want_cue := 0.0
 	if _drag_active:
-		target = _drag_target - _drag_grab
-		if target.length() > 0.08:
-			target = target.normalized() * 0.08
-		k = 260.0
-		zeta = 0.8
-	var c := 2.0 * sqrt(k) * zeta
-	# semi-implicit Euler, substeps for stability
-	var n := 4
-	var h := dt / float(n)
-	for _i in n:
-		var acc := (target - _drag_off) * k - _drag_vel * c
-		_drag_vel += acc * h
-		_drag_off += _drag_vel * h
-	if not _drag_active and _drag_off.length() < 1e-5 and _drag_vel.length() < 1e-4:
-		_drag_off = Vector3.ZERO
-		_drag_vel = Vector3.ZERO
-
+		var target := (_drag_target - _drag_grab).limit_length(DRAG_LIMIT)
+		_drag_depth = clampf(target.length() / DRAG_LIMIT, 0.0, 1.0)
+		_drag_speed = lerpf(_drag_speed, target.distance_to(_drag_prev_target) / dt, 1.0 - exp(-18.0 * dt))
+		_drag_prev_target = target
+		_drag_hold += dt
+		var held := smoothstep(0.12, 0.9, _drag_hold)
+		var fast := smoothstep(0.10, 0.65, _drag_speed)
+		_drag_load = lerpf(_drag_load, _drag_depth * lerpf(0.38, 1.0, held), 1.0 - exp(-8.0 * dt))
+		_drag_stiffness = 195.0 + 185.0 * _drag_depth * _drag_depth + 55.0 * held * _drag_depth
+		var zeta := 1.0 + 0.22 * _drag_depth + 0.36 * fast
+		_drag_damping = 2.0 * sqrt(_drag_stiffness) * zeta
+		var h := dt * 0.25
+		for _i in 4:
+			_drag_vel += ((target - _drag_off) * _drag_stiffness - _drag_vel * _drag_damping) * h
+			_drag_off += _drag_vel * h
+		want_cue = 0.035 + _drag_depth * (0.30 + 0.37 * held + 0.25 * fast)
+	elif _drag_off != Vector3.ZERO:
+		# Exact critically damped step, including the velocity at the moment of release.
+		var rate := _drag_recoil_rate
+		var transient := (_drag_vel + rate * _drag_off) * dt
+		var decay := exp(-rate * dt)
+		_drag_off = (_drag_off + transient) * decay
+		_drag_vel = (_drag_vel - rate * transient) * decay
+		if _drag_off.length_squared() < 1e-10 and _drag_vel.length_squared() < 1e-8:
+			_drag_off = Vector3.ZERO
+			_drag_vel = Vector3.ZERO
+	if _drag_off.length_squared() > DRAG_LIMIT * DRAG_LIMIT:
+		var outward := _drag_off.normalized()
+		_drag_off = outward * DRAG_LIMIT
+		_drag_vel -= outward * maxf(0.0, _drag_vel.dot(outward))
+	if want_cue > 0.0 or _drag_cue > 0.0:
+		var cue_rate := 15.0 if want_cue > _drag_cue else lerpf(12.0, 5.0, _drag_load)
+		_drag_cue = lerpf(_drag_cue, want_cue, 1.0 - exp(-cue_rate * dt))
+		if want_cue == 0.0 and _drag_cue < 0.0001:
+			_drag_cue = 0.0
+		var boost := _drag_cue * 0.48
+		if secondary and boost > secondary.breath_boost:
+			secondary.set_breath_boost(boost)
+		if face_expression:
+			face_expression.react_hit(_drag_cue, true)
 
 
 func _reset_fist_soft(snap: bool = true) -> void:

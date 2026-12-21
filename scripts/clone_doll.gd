@@ -74,6 +74,7 @@ func _ready() -> void:
 	if skeleton == null or not organs.setup(skeleton):
 		push_warning("clone: organs failed")
 	organs.set("secondary", loco.get("secondary"))
+	organs.set("face_expression", loco.get("face_expression"))
 	# 特写弹孔走与本体相同的手术腹网冲压，分身也要挂 SurgerySystem。
 	surgery = SurgerySystemScript.new()
 	surgery.name = "SurgerySystem"

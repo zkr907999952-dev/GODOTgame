@@ -132,6 +132,7 @@ var curiosity := 0.0
 var tension := 0.0
 var fatigue := 0.0
 var soreness := 0.0
+var _contact_reaction := 0.0
 var _startle_age := 10.0
 var _touch := 0.0
 var _touch_left := false
@@ -326,7 +327,11 @@ func automatic() -> bool:
 		and _curve == 0 and _upper_lip == 0 and (not secondary or not secondary.corpse_mode)
 
 
-func react_hit(amount: float) -> void:
+func react_hit(amount: float, continuous_contact: bool = false) -> void:
+	if continuous_contact:
+		# The contact spring supplies a smoothed envelope for the automatic recovery expression.
+		_contact_reaction = clampf(amount, 0.0, 1.0)
+		return
 	if not automatic():
 		return
 	soreness = maxf(soreness, clampf(amount,0,1))
@@ -403,6 +408,8 @@ func _update_reactions(d: float, sprint: bool, life: float, breath: float) -> vo
 		_touch = 0
 	var alarm := tension * (1-smoothstep(0.28,1.8,_startle_age))
 	var recovery := maxf(soreness,tension)*smoothstep(0.14,0.65,_startle_age)
+	if active:
+		recovery = maxf(recovery, _contact_reaction)
 	if secondary:
 		secondary.face_focus = attention if _distance>=0 else 0.0
 		# Camera alignment can fail for a single frame at the focus cone edge.
