@@ -1555,6 +1555,7 @@ func _apply_organ_parity(rec: Dictionary) -> void:
 		if not last.has(k) or last[k] != v:
 			last[k] = v
 			cap.set_shader_parameter(k, v)
+			(rec["cut"] as ShaderMaterial).set_shader_parameter(k, v)
 	rec["par_last"] = last
 
 

@@ -152,6 +152,7 @@ uniform vec4 scope_dil = vec4(0.0);
 // 默认全关 = 旧行为；OrganRig._step_gut_spread 按 OrganRig.gut_spread_center / gut_spread_clamp 写入。
 uniform vec4 gut_spread = vec4(0.0, 0.0, 0.04, 0.0);
 // C：每种肠管 1024×1，r = 该 along 允许的最大扩张 / 1.5（OrganRig.refresh_gut_clamp；白 = 不夹紧）
+uniform sampler2D gut_unfold_tex : hint_default_black, filter_linear, repeat_disable;
 uniform sampler2D gut_clear_tex : hint_default_white, filter_linear, repeat_disable;
 // t124u 生殖道（宫体 / 宫腔 / 输卵管 / 卵巢，rigid 分支）：scope_line = 探头尖端后方的插入管折线（ab，w = 撑开半径，w ≤ 0 = 该点不用），
 // 按到折线的距离把壁推到半径外（宫颈管 / 输卵管被插入管撑开）；scope_wall = 该网格额外壁厚（子宫外膜 = 壁厚，内膜 / 输卵管 = 0）。
@@ -435,7 +436,9 @@ float uter_cap_dist(vec3 p) {
 }
 
 // lc = 肠管截面中心（ab；非肠 / 不用 A 时传 l）
-vec3 organ_offsets(vec3 l, vec3 lc, inout vec3 nrm) {
+// CUSTOM0 只在 vertex 作用域可读。主视图、路线、切片共用调用点。
+#define organ_offsets(point,center,normal) organ_offsets_along(point,center,normal,CUSTOM0.x)
+vec3 organ_offsets_along(vec3 l, vec3 lc, inout vec3 nrm, float along) {
 	// t170u：阴道材质的 scope_wall > 0.5 = 阴道内窥镜开着（organ_rig.set_scope_state 写入；阴道不用壁厚）→ 宫颈口附近（scope_os_w）
 	// 的阴道顶点不吃通道扩张 / 杆净空 / 通道弯曲，改和宫腔一样只被插入管折线推开，os 环不裂。金属球 / 窥器不受影响。
 	float os_w = (!is_gut && !is_uterus && !rigid_follow && scope_wall > 0.5) ? scope_os_w(l) : 0.0;
@@ -463,6 +466,9 @@ vec3 organ_offsets(vec3 l, vec3 lc, inout vec3 nrm) {
 		// t183u（0.4.89）：子宫气球巨胀时肠子被挤出椭球（向两侧 / 后上）
 		if (uinf_e.w > 0.0) {
 			off += uterus_gut_push(l + off);
+		}
+		if (belly_g.w > 0.0) {
+			off += texture(gut_unfold_tex, vec2((clamp(along, 0.0, 1.0) * 1023.0 + 0.5) / 1024.0, 0.5)).rgb;
 		}
 		off += rod_offset(l + off);
 		off += anus_dilate_offset(l + off, 0.0015);

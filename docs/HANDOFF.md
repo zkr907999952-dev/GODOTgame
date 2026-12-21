@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.139 = vc182，见 §11.73）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.140 = vc183，见 §11.74）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1008,3 +1008,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 前移量由膨腹比例、所在高度前扇区余隙、原始深度和局部有效扩径决定，后排也有基础前移。侧移随原始 x 向外，按静息弧长 S 加周期 32 cm 的三轴错层。空回肠活动度 1，横结肠和乙状结肠 0.55，直肠 0.05，其余固定段 0.16，跨段渐变。静息偏移为零。
 - 固定 8 轮相邻平滑、按活动度分摊 `_gc_pairs` 分离量（预留 3 mm）、系膜限长（膨腹比例 × (12 + 125 × 活动度) mm）和 E1 投影。安全投影优先于限长。原始直肠在脊柱保护线后，沿乙状结肠向 +x 绕开子宫并压缩末端纵向跨度，再按上下界、脊柱线和内壁收回。
 - 遥测 `builds`、`front_gap`（五层正前扇区非负余隙均值）、`overlap`（既有有向邻居对穿透量之和）、`max_violation`（最大负 clearance 的绝对值），长度单位米。聚焦测试 `v0580_belly_loop_unfold_check`。旧邻居表不覆盖展开后新接近的远邻。静息保留原线，E3 需处理开始膨腹时保护线修正的过渡、骨盆界外节点衔接、重复 A 和切口边缘，检查极端压力下残差。连续颤动也会改变 E1 快照，E3 调用方需控制采样频率。
+
+### 11.74 模块 E 第 3 批 沿程纹理及附件统一接入（0.4.140，vc183）
+
+- `_step_belly` 在子宫推移和扩径净空之后同步 E1/E2。膨腹期间通常每 0.1 秒采样，比例累计变化 0.025 即提前更新，前 5% 渐入区阈值为 0.001。切换路线、进出膨腹和 `belly_snap()` 立即同步。逐帧基础形变、蒙皮与姿态失效流程保留。
+- `rig.gut_unfold_solver()` 返回的 `s.strips[kind]` 对胃、小肠、结肠各持有 1024×1 RGBAH 的 `image` 和 `texture`。RGB 直接存脐相对 ab 米，食管无展开。切换路线时预计算每纹素左右节点和权重。仅 E2 builds 变化后评估候选，与上次上传的半浮点图逐纹素比较，最大向量差达到 0.2 mm 才整行更新，回静息强制清零。`s.uploads` 按实际更新的行数累计。材质初建绑定，更新沿用原纹理对象。
+- `organ_vertex.gdshaderinc` 用宏在 vertex 调用点传入 CUSTOM0.x，在膨腹和子宫推移后按 (clamp(A,0,1) × 1023 + 0.5) / 1024 线性采样。路线显示管和断面 cut/cap 同步源材质参数。GutRope 副本清空采样器，默认黑色，避免在 Verlet 世界中心上再次展开。主着色器预算 1276/1315，varying 9/9。
+- CPU 的 `belly_gut_offset_world(p,kind,A)` 将 `s.baked_offset(kind,A)` 加入 ab 位移后转世界。GutRoute 全路线供标签和气球，skin_indices 用原节点下标供 EndoscopePath、相机和 wall_aim。GutAnchor 对两端点应用同一函数后插值，保留 C3 绳交接。结肠入口 778–782 的共享 A 取首点，覆盖该 A 的两纹素都取首点。逐节点原解仍可用 `offset_at` 检查。
+- 保护线投影在前 5% 膨腹内 smoothstep 渐入，骨盆下界外向固定肛端衰减。渐入期间允许保留静息线的保护线偏差。离散采样、重复 A、低频更新和 E2 原邻居表仍可能在快速膨胀、极端压力或切口附近产生残差。聚焦测试 `v0581_belly_unfold_hookup_check` 用 CPU Image 复核公式。PM 需在沙箱外检查 OpenGL 编译，Mobile 半浮点采样和手术表现待真机确认。

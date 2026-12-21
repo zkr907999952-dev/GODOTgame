@@ -186,15 +186,16 @@ func posed_points() -> PackedVector3Array:
 	if f == _posed_frame and _posed.size() == P.size():
 		return _posed
 	_posed_frame = f
-	_posed = _apply_belly(_skin_points())
+	_posed = _apply_belly(_skin_points(), null)
 	return _posed
 
 
-func _apply_belly(pts: PackedVector3Array) -> PackedVector3Array:
+func _apply_belly(pts: PackedVector3Array, indices: Variant) -> PackedVector3Array:
 	if deform_rig == null or not is_instance_valid(deform_rig) or not bool(deform_rig.call("gut_deform_active")):
 		return pts
 	for i in pts.size():
-		pts[i] += deform_rig.call("belly_gut_offset_world", pts[i])
+		var j: int = i if indices == null else indices[i]
+		pts[i] += deform_rig.call("belly_gut_offset_world", pts[i], K[j], A[j])
 	return pts
 
 
@@ -279,7 +280,7 @@ func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 		for k in idx.size():
 			var i := idx[k]
 			out[k] = P[i] if mi == null else interp_xf(mi) * P[i]
-		return out
+		return _apply_belly(out, idx)
 	var skin: Skin = mi.skin
 	var skel_xf := interp_xf(_skel)
 	var xfs: Array = []
@@ -300,7 +301,7 @@ func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 			acc += ((xfs[b] as Transform3D) * P[i]) * w
 			ws += w
 		out[k] = acc / ws if ws > 1e-6 else skel_xf * P[i]
-	return _apply_belly(out)
+	return _apply_belly(out, idx)
 
 
 # ---------------------------------------------------------------- 显示

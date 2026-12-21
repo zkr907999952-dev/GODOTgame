@@ -90,8 +90,8 @@ func sample(rig, route: Route, dt: float, include_wall_deform: bool) -> Dictiona
 		_sample_radius(rig, route)
 	# 对应 organ.gdshader 的 kpc。先拉直，再在混合后的采样位置求一次膨腹。
 	var shift := delta * (float(_out.pull) if rig.gut_spread_center else 1.0)
-	a += rig.belly_gut_offset_world(a + shift)
-	b += rig.belly_gut_offset_world(b + shift)
+	a += rig.belly_gut_offset_world(a + shift, route.K[_i], route.A[_i])
+	b += rig.belly_gut_offset_world(b + shift, route.K[_i+1], route.A[_i+1])
 	var center := a.lerp(b, _t) + delta
 	var tangent := (b - a).normalized()
 	if tangent.is_zero_approx():

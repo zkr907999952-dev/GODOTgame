@@ -274,6 +274,8 @@ func use_organ_material(mat: ShaderMaterial) -> void:
 	_written_blanch = -1.0
 	_written_pulse = -1.0
 	if mat:
+		# 体外中心已由 Verlet 给出，保留 along 高亮，展开采样退回默认黑。
+		mat.set_shader_parameter("gut_unfold_tex", null)
 		var base = mat.get_shader_parameter("base_color")
 		_visual_base = base if base is Color else Color(0.77, 0.47, 0.42)
 

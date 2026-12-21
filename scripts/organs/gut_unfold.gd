@@ -61,6 +61,7 @@ func sync(rig, env: Envelope) -> void:
 		return
 	_revision = env.builds
 	builds += 1
+	var rebind: bool = _route != rig._gut_route
 	_route = rig._gut_route
 	var n := env._radii.size()
 	if n != _offset.size():
@@ -106,7 +107,31 @@ func sync(rig, env: Envelope) -> void:
 	if b > 0:
 		for step in PASSES:
 			_relax(env, pairs, b)
+		# 腹腔下界外的直肠继续衰减到固定肛端，避免投影量一步归零。
+		for i in range(n-1, 0, -1):
+			if _route.SEG[i] != "rectum" and _route.SEG[i] != "anus":
+				break
+			if _radius[i] > 0:
+				for j in range(i+1, n):
+					if _route.P[j].y - rig._navel_rest.y >= env.FLOOR_Y:
+						break
+					_offset[j] = _offset[i] * (1.0 - smoothstep(_route.S[i], _route.S[n-1], _route.S[j]))
+				break
+		# 保护线投影在静息时不成立，前 5% 渐入，避免直肠瞬移。
+		if b < 0.05:
+			var fade := smoothstep(0.0, 0.05, b)
+			for i in n:
+				_offset[i] *= fade
 	_measure(env, pairs)
+	if n == 0:
+		return
+	for kind in strips:
+		var strip: Strip = strips[kind]
+		if rebind:
+			strip.bind(_route, kind)
+		if strip.bake(_offset, b <= 0.0001):
+			uploads += 1
+			_route.invalidate_pose()
 
 
 func _relax(env: Envelope, pairs: PackedInt32Array, b: float) -> void:
@@ -166,3 +191,80 @@ func _measure(env: Envelope, pairs: PackedInt32Array) -> void:
 		var j := pairs[q+1]
 		if _radius[i] > 0 and _radius[j] > 0:
 			overlap += maxf(0, _radius[i] + _radius[j] - (_base[i]+_offset[i]).distance_to(_base[j]+_offset[j]))
+
+
+# E3。每管一行，RGB = ab 米。只在切换路线时重建 texel → 节点映射。
+class Strip:
+	const WIDTH := 1024
+	const EPS := 0.0002
+	var image := Image.create(WIDTH, 1, false, Image.FORMAT_RGBAH)
+	var texture := ImageTexture.create_from_image(image)
+	var left := PackedInt32Array()
+	var right := PackedInt32Array()
+	var weight := PackedFloat32Array()
+	var pending := PackedVector3Array()
+	var nonzero := false
+
+	func _init() -> void:
+		left.resize(WIDTH)
+		right.resize(WIDTH)
+		weight.resize(WIDTH)
+		pending.resize(WIDTH)
+
+	func bind(route, kind: String) -> void:
+		var i: int = route.K.find(kind)
+		var j := i
+		for x in WIDTH:
+			var u := float(x) / (WIDTH - 1)
+			# 重复 A 的整组都取首点，包括从右侧逼近的线段。
+			while j >= 0 and route.A[j] < u:
+				i = j
+				while j + 1 < route.A.size() and route.K[j+1] == kind and route.A[j+1] == route.A[i]:
+					j += 1
+				if j + 1 >= route.A.size() or route.K[j+1] != kind:
+					j = i
+					break
+				j += 1
+			# 入口共享 A 跨两个纹素，右纹素也钉在首点，避免过滤混入下一截面。
+			if j > i+1 and u - route.A[i] < 1.0 / (WIDTH-1):
+				left[x] = i
+				right[x] = i
+				weight[x] = 0.0
+				continue
+			left[x] = i
+			right[x] = j
+			weight[x] = clampf((u - route.A[i]) / (route.A[j] - route.A[i]), 0, 1) if i != j else 0.0
+
+	func bake(offset: PackedVector3Array, rest: bool) -> bool:
+		if rest and not nonzero:
+			return false
+		var dirty := rest
+		for x in WIDTH:
+			var d := offset[left[x]].lerp(offset[right[x]], weight[x]) if not rest and left[x] >= 0 else Vector3.ZERO
+			pending[x] = d
+			if not dirty:
+				var c := image.get_pixel(x, 0)
+				dirty = d.distance_squared_to(Vector3(c.r, c.g, c.b)) >= EPS * EPS
+		if not dirty:
+			return false
+		for x in WIDTH:
+			var d := pending[x]
+			image.set_pixel(x, 0, Color(d.x, d.y, d.z))
+		texture.update(image)
+		nonzero = not rest
+		return true
+
+	func sample(along: float) -> Vector3:
+		var x := clampf(along, 0, 1) * (WIDTH - 1)
+		var i := floori(x)
+		var c := image.get_pixel(i, 0).lerp(image.get_pixel(mini(i+1, WIDTH-1), 0), x-i)
+		return Vector3(c.r, c.g, c.b)
+
+
+var strips := {"stomach": Strip.new(), "small_intestine": Strip.new(), "colon": Strip.new()}
+var uploads := 0
+
+
+func baked_offset(kind: String, along: float) -> Vector3:
+	var strip: Strip = strips.get(kind)
+	return strip.sample(along) if strip != null and strip.nonzero else Vector3.ZERO

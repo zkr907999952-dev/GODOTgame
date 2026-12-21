@@ -213,7 +213,7 @@ func _check_gut_follow(org: Node) -> void:
 		if str(route.K[i]) == "small_intestine":
 			i0 = i
 			break
-	var expect: Vector3 = rest[i0] + org.call("belly_gut_offset_world", rest[i0])
+	var expect: Vector3 = rest[i0] + org.call("belly_gut_offset_world", rest[i0], route.K[i0], route.A[i0])
 	_ok((now[i0] - expect).length() < 1e-4, "route offset == belly_gut_offset_world")
 	OrganRigScript.belly_test_ratio = 0.0
 	org.call("belly_snap")

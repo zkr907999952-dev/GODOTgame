@@ -8717,6 +8717,8 @@ func _build_organs() -> bool:
 		mi.set_meta("is_cavity", (str(matname) + " " + str(mname)).to_lower().find("endometr") >= 0)
 		var kind := _classify_organ(matname, mname, is_gut, tex_id, is_uter, bool(mi.get_meta("is_cavity")))
 		mi.set_meta("organ_kind", kind)
+		if _unfold.strips.has(kind):
+			mat.set_shader_parameter("gut_unfold_tex", _unfold.strips[kind].texture)
 		if kind == "small_intestine":
 			_si_mi = mi
 			if _si_mesh_realistic == null:
@@ -9057,6 +9059,12 @@ func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	_push_belly_uniforms()
 	_step_uterus_inflate()
 	_step_gut_spread(dt)
+	# E1/E2 低频采样，快速膨胀和回静息立即跟进。逐帧蒙皮和基础形变照常执行。
+	_unfold_age += dt
+	if _gut_route != null and _gut_route.ok and (dt <= 0.0 or _unfold._route != _gut_route or
+			absf(belly_ratio - _unfold_ratio) >= (0.001 if minf(belly_ratio, _unfold_ratio) < 0.05 else 0.025) or
+			(belly_active() != (_unfold_ratio > 0.0001)) or (belly_active() and _unfold_age >= GUT_CLAMP_PERIOD)):
+		gut_unfold_solver()
 	# 输入和消化道物理可能在本帧姿态定稿前查询过世界路线。
 	if _gut_route != null:
 		_gut_route.invalidate_pose()
@@ -9244,12 +9252,13 @@ func _displace_skin(pts: PackedVector3Array, frame: Transform3D, jig: Vector3) -
 
 
 ## 世界坐标版（GutRoute 蒙皮后调用：内窥镜路径 / 气球 / 路线标签跟着位移后的肠管）。
-func belly_gut_offset_world(p_world: Vector3) -> Vector3:
+func belly_gut_offset_world(p_world: Vector3, kind := "", along := 0.0) -> Vector3:
 	if not gut_deform_active():
 		return Vector3.ZERO
 	var l: Vector3 = _frame.affine_inverse() * p_world
 	var o := belly_gut_offset_ab(l)
 	o += uterus_gut_push_ab(l + o)
+	o += _unfold.baked_offset(kind, along)
 	return _frame.basis * o
 
 
@@ -10061,12 +10070,15 @@ var gut_clamp_last_usec := 0
 var gut_clamp_builds := 0
 
 
-# E1 只读快照。每批查询前取一次，未使用时不在逐帧流程里求解。
+var _unfold_age := 0.0
+var _unfold_ratio := 0.0
 var _envelope := preload("res://scripts/organs/belly_envelope.gd").new()
 var _unfold := preload("res://scripts/organs/gut_unfold.gd").new()
 
 
 func gut_unfold_solver():
+	_unfold_age = 0.0
+	_unfold_ratio = belly_ratio
 	_unfold.sync(self, belly_envelope())
 	return _unfold
 
