@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.141 = vc184，见 §11.75）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.142 = vc185，见 §11.76）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1023,3 +1023,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 取最强刺激，乘 (1 − sedation) × (1 − unconscious)。0 平静、1 不适、2 中痛、3 重痛、4 临界的升档边界依次为 0.12、0.38、0.65、0.90。直接按目标值升档，低于当前档 0.07、0.30、0.55、0.80 对应边界连续 0.35 秒才降一级。死亡或 corpse_mode 立即清痛与急性反应，布娃娃另记标志。
 - 肠道读取 raw_pressure 峰值、最高预警、壁疲劳、分段 HP、痉挛及穿孔与断裂。膨腹取物理比例、活动时显示比例及压力归一值的最大值。切口、抽出、夹取、器官拖动和 D1 各绳最大张力通过手术实例读取，直接遍历已有容器。另采集接触弹簧、冲击、穿刺、扩张、脱垂、泄漏、紧张、酸痛、疲劳、运动负荷、角色 HP。存活且 HP ≤ 10% 进入临界。镇静与昏迷仅有外部 set_suppression 接口，默认 0。肠段 blood 标签不表示实时出血。
 - pain_value 指数上升/回落时间常数 0.06/0.32 秒，distension、sedation、unconscious 为 0.15 秒，fatigue 为 0.5 秒，acute_spike 即时起峰、0.28 秒衰减。snapshot() 按需覆写同一份遥测字典，跨帧留存请自行复制。has_state(flag) 读 active_special_states 位掩码，reset() 清空输出、滞回计时和外部输入，保留已消费事件的位置以免重放，下一步重新采样。聚焦测试 v0582_character_sensation_tiers_check。
+
+### 11.76 角色感觉第 2 批 全特殊状态表情编排（0.4.142，vc185）
+
+- 每个 FaceExpression 只读所属 OrganRig 的 sensation。自动表情在 neutral / idle_micro 生效，手动预设、口型与形态键保留优先级。内窥镜占用张口时仍可响应眉眼，外部开口量作为下限。没有感觉引用时沿用原有表情逻辑。
+- PAIN_POSES 按 pain_tier 给出眉压、眯眼、抿唇和喘息目标，pain_value 在档内细调。0 放松，1 轻皱眉，2 抿紧，3 抬唇眯眼，4 加深眉压与喘息。眉眼、嘴唇、下颌分别按每秒 17、9、8 的速率指数跟随。复用实例目标字典和既有眼睑余量，不新增头颈运动或网格重建。
+- _sense_pose 按接触、肠压、痉挛、穿孔断裂、内窥镜操作、手术、冲击、穿刺、扩张、脱垂和损伤调整紧绷、眯眼与吸气。持续按压沿用接触弹簧和感觉滞回。acute_spike 叠加紧眨眼与短促吸气。第 1 批 WOUND / PULL 仅有持续位，因此在切开与起拉上升沿补一次 0.55 强度、0.28 秒时间常数的局部反应。保持不重复触发。
+- distension 随呼吸微张嘴唇，fatigue 减慢、减弱微动作并加重眼睑。镇静与昏迷以剩余清醒度削弱面部反应并放松下颌。death ≥ 0.5、DEAD、RAGDOLL 或 corpse_mode 均从最后实际权重向半闭眼 0.58、下颌 0.10 和其余面部通道归零收敛，保留外部开口约束。
+- 聚焦测试 v0583_expression_special_states_check 在主场景创建分身，读取实际表情通道，验证分档、帧率、尖峰、特殊状态、抑制、死亡与隔离。回归 v0582_character_sensation_tiers_check、v0564_check、v0568_interact_press_release_check、surgery_check。

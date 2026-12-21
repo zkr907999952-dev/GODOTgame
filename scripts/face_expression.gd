@@ -129,7 +129,19 @@ var _ready := false
 var reactions_enabled := true
 var attention := 0.0
 var curiosity := 0.0
-var sensation: RefCounted = null  # Read-only intent source for future automatic reactions.
+var sensation: RefCounted = null
+const State := preload("res://scripts/character/character_sensation.gd").State
+# 眉压、眯眼、抿唇、喘息。中痛抿紧，重痛转为抬唇张口。
+const PAIN_POSES := [
+	Vector4.ZERO, Vector4(0.18, 0.06, 0.08, 0),
+	Vector4(0.39, 0.26, 0.43, 0.04), Vector4(0.62, 0.49, 0.24, 0.55),
+	Vector4(0.83, 0.68, 0.12, 1.0),
+]
+var _face_targets := {}
+var _lifeless := false
+var _alertness := 1.0
+var _surgical_flags := 0
+var _surgical_spike := 0.0
 var tension := 0.0
 var fatigue := 0.0
 var soreness := 0.0
@@ -323,8 +335,12 @@ func debug_state() -> Dictionary:
 
 
 func automatic() -> bool:
-	return enabled and reactions_enabled and _preset_id in ["neutral","idle_micro"] and _manual.is_empty() \
-		and speech_ms < 0 and _speech_weights.is_empty() and _mouth_external <= 0 and _mouth_user <= 0 \
+	return _mouth_external <= 0 and _can_react()
+
+
+func _can_react() -> bool:
+	return enabled and reactions_enabled and (_preset_id == "neutral" or _preset_id == "idle_micro") and _manual.is_empty() \
+		and speech_ms < 0 and _speech_weights.is_empty() and _mouth_user <= 0 \
 		and _curve == 0 and _upper_lip == 0 and (not secondary or not secondary.corpse_mode)
 
 
@@ -449,22 +465,103 @@ func update_face_only(delta: float, seated := false) -> void:
 	_face_only = false
 
 
+# 只写本实例的形态键目标，沿用 update 的指数滤波，不触发骨骼惊跳或重复眨眼。
+func _sense_pose(t: Dictionary, breath: float) -> float:
+	var s := sensation
+	var pose: Vector4 = PAIN_POSES[s.pain_tier]
+	var pain: float = s.pain_value
+	var spike := maxf(s.acute_spike, _surgical_spike)
+	var full: float = s.distension
+	var tired: float = s.fatigue
+	var brace := 0.0
+	var wince := 0.0
+	var gasp := 0.0
+	if s.has_state(State.CONTACT):
+		brace += 0.20 * pain
+	if s.has_state(State.AROUSAL):
+		gasp += 0.035
+	if s.has_state(State.SCOPE):
+		brace += 0.04
+	if s.has_state(State.GAS | State.PRESSURE):
+		gasp += 0.06
+	if s.has_state(State.FLUID | State.STRETCH):
+		brace += 0.08
+	if s.has_state(State.SPASM):
+		brace += 0.14
+		wince += 0.08
+	if s.has_state(State.WOUND | State.PUNCTURE):
+		wince += 0.07
+	if s.has_state(State.EXTRACTED | State.PROLAPSE | State.LEAK):
+		gasp += 0.08
+	if s.has_state(State.PULL):
+		brace += 0.26 * pain
+		wince += 0.15 * pain
+	if s.has_state(State.PERFORATION | State.RUPTURE):
+		gasp += 0.17 if s.has_state(State.RUPTURE) else 0.12
+		wince += 0.11
+	if s.has_state(State.LASER):
+		wince += 0.12
+	if s.has_state(State.DRILL):
+		brace += 0.18
+	if s.has_state(State.SHOCK | State.IMPACT):
+		gasp += 0.13
+	if s.has_state(State.INJURED):
+		tired = maxf(tired, pain * 0.32)
+	if s.has_state(State.CRITICAL):
+		tired = maxf(tired, 0.72)
+		gasp += 0.12
+	# FULL / EXERTION 和 TENSE / SORE 分别已计入连续量和旧自动反应。
+	var gain := _alertness
+	var slack := 1.0 - gain
+	var strain := minf(1, pose.x + pain * 0.12)
+	var pant := pose.w * (0.18 + 0.13 * breath)
+	t.browDown = gain * minf(1, strain + brace * 0.35)
+	t.browInnerUp += gain * minf(0.92, strain * 0.68 + gasp + spike * 0.19)
+	t.eyeSquint = gain * minf(0.88, pose.y + wince + full * 0.12)
+	t.cheekSquint = t.get("cheekSquint", 0.0) + gain * (strain * 0.29 + wince * 0.25)
+	t.eyeBlink = minf(1, gain * (0.72 * spike + 0.30 * tired) + slack * (0.65 + 0.35 * s.unconscious))
+	t.mouthPress = gain * minf(0.75, pose.z + brace)
+	t.mouthUpperUp = gain * minf(0.75, pose.w * 0.40 + wince + 0.11 * spike)
+	t.mouthFrown = gain * (strain * 0.38 + tired * 0.12)
+	t.mouthFunnel = gain * minf(0.48, full * 0.14 + pant * 0.55 + gasp * 0.4)
+	t.mouthSmile *= 1.0 - strain
+	return slack * 0.10 + gain * minf(0.68, pant + gasp + spike * 0.17
+		+ full * (0.055 + 0.065 * breath) + tired * 0.06)
+
+
 func update(delta: float, sprint := false) -> void:
 	if not enabled or not _ready or not is_instance_valid(skeleton):
 		return
 	var d := clampf(delta, 0, 0.1)
 	_face_frame = Engine.get_physics_frames()
-	_time += d
+	_lifeless = sensation != null and (sensation.death >= 0.5 or sensation.has_state(State.DEAD | State.RAGDOLL)
+		or (secondary and secondary.corpse_mode))
+	var sensing := sensation != null and not _lifeless and _can_react()
+	_alertness = 0.0 if _lifeless else 1.0
+	# 第 1 批手术信号只有持续位，切开和起拉仅在上升沿补一次短促反应。
+	var flags: int = sensation.active_special_states & (State.WOUND | State.PULL) if sensation else 0
+	_surgical_spike *= exp(-d / 0.28)
+	if not sensing:
+		_surgical_spike = 0.0
+	elif flags & ~_surgical_flags:
+		_surgical_spike = maxf(_surgical_spike, 0.55)
+	_surgical_flags = flags
+	var micro_rate := 1.0
+	if sensing:
+		_alertness = (1.0 - sensation.sedation) * (1.0 - sensation.unconscious)
+		micro_rate = _alertness * (1.0 - 0.65 * sensation.fatigue)
+	_time += d * micro_rate
 	if speech_ms >= 0:
 		_advance_speech(delta * 1000)
-	_next -= d
+	_next -= d * micro_rate
 	if _next <= 0:
 		_next = _rng.randf_range(0.65, 2.5)
 		_aim = _rng.randf_range(-1, 1)
-	_micro = lerpf(_micro, _aim, 1 - exp(-5 * d))
+	_micro = lerpf(_micro, _aim, 1 - exp(-5 * d * micro_rate))
 	var life := 0.0
 	if micro_enabled and automatic():
 		life = 0.28 if _preset_id == "neutral" else (_strength if _preset_id == "idle_micro" else 0.0)
+	life *= micro_rate
 	var breath: float = secondary.breath_in if secondary and secondary.breath_enabled else 0.5 + 0.5 * sin(_time * 2.8)
 	_update_reactions(d,sprint,life,breath)
 	var pant := _strength if _preset_id == "pant" else 0.0
@@ -482,31 +579,39 @@ func update(delta: float, sprint := false) -> void:
 		opening = (0.38 + breath * 0.17) * _strength
 	elif _preset_id == "smile":
 		opening = SMILE_JAW * _strength
-	var want := maxf(_mouth_user, maxf(opening, _mouth_external))
-	_mouth_applied = lerpf(_mouth_applied, want, 1 - exp(-8 * d))
 	var curve := _curve
 	match _preset_id:
 		"smile": curve += SMILE_CURVE * _strength
 		"frown": curve -= 0.46 * _strength
 		"pain": curve -= 0.35 * _strength
-	var targets: Dictionary = EXPRESSIONS.get(_preset_id, {}).duplicate()
-	for key in targets:
-		targets[key] *= _strength
+	var targets := _face_targets
+	targets.clear()
+	if EXPRESSIONS.has(_preset_id):
+		for key in EXPRESSIONS[_preset_id]:
+			targets[key] = EXPRESSIONS[_preset_id][key] * _strength
 	targets.mouthSmile = clampf(curve + life * _micro * 0.12, 0, 1)
 	targets.mouthFrown = clampf(-curve, 0, 1)
 	targets.cheekPuff = cadence * 0.12
 	targets.browInnerUp = targets.get("browInnerUp", 0.0) + life * absf(_micro) * 0.16
 	if secondary and not secondary.corpse_mode and secondary.debug_blink < 0:
 		var blink: float = secondary.blink_amt
-		targets.browInnerUp += 0.045 * blink
-		targets.cheekSquint = targets.get("cheekSquint", 0.0) + 0.08 * blink
+		targets.browInnerUp += 0.045 * blink * _alertness
+		targets.cheekSquint = targets.get("cheekSquint", 0.0) + 0.08 * blink * _alertness
+	if sensing:
+		opening = _sense_pose(targets, breath)
+	var want := maxf(_mouth_user, maxf(opening, _mouth_external))
+	if _lifeless:
+		targets.clear()
+		targets.eyeBlink = 0.58
+		want = 0.10
+	_mouth_applied = lerpf(_mouth_applied, want, 1 - exp(-8 * d))
 	for key in targets:
 		if not _weights.has(key):
 			_weights[key] = 0.0
 	for key in _weights:
 		var speed := 17 if key.begins_with("eye") or key.begins_with("brow") else 9
 		_weights[key] = lerpf(_weights[key], targets.get(key, 0.0), 1 - exp(-speed * d))
-	_apply_face()
+	_apply_face(d)
 	hand_wave = Vector2.ZERO
 	if _face_only:
 		return
@@ -671,7 +776,7 @@ func set_viseme(id: String, amount := 1.0) -> void:
 		_apply_face()
 
 
-func _apply_face() -> void:
+func _apply_face(d := 0.0) -> void:
 	var values := _manual.duplicate()
 	# 每个音素已含下颌弧，按剩余权重混入基础开口。
 	var speech := 0.0
@@ -712,7 +817,7 @@ func _apply_face() -> void:
 	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
 	if automatic():
 		var inhale: float = secondary.breath_in if secondary else 0.5
-		base_jaw = maxf(base_jaw, smoothstep(0.35, 0.95, fatigue) * (0.045 + 0.035 * inhale))
+		base_jaw = maxf(base_jaw, smoothstep(0.35, 0.95, fatigue) * _alertness * (0.045 + 0.035 * inhale))
 	values.jawOpen = maxf(_mouth_external, minf(remaining, base_jaw * room + follow))
 	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
 	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)
@@ -722,7 +827,7 @@ func _apply_face() -> void:
 	# 单侧通道只写一次，随后双眼各自按剩余开度限幅。
 	if automatic():
 		for key in _auto:
-			var weight: float = _auto[key]
+			var weight: float = _auto[key] * _alertness
 			if key.begins_with("mouth"):
 				weight *= room * lip_room
 			if _bindings.has(key):
@@ -735,6 +840,7 @@ func _apply_face() -> void:
 		var close := float(values.get("eyeBlink" + side, 0.0))
 		if secondary:
 			close = maxf(close, secondary.close_l if side == "Left" else secondary.close_r)
+		close = maxf(close, _weights.get("eyeBlink", 0.0))
 		values["eyeBlink" + side] = close
 		for key in _weights:
 			var channel: String = key if _bindings.has(key) else key + side
@@ -772,6 +878,19 @@ func _apply_face() -> void:
 	if total_lip > remaining:
 		for key in ["mouthSmileLeft","mouthSmileRight","mouthFunnel","mouthPucker"]:
 			values[key] = values.get(key,0.0) * remaining / total_lip
+	# 死亡时只从上次实际输出向固定静息姿态收敛，隔离旧眨眼、预设和急性输入。
+	if _lifeless:
+		var blend := 1.0 - exp(-8.0 * d)
+		for key in _bindings:
+			if key.begins_with("foot"):
+				continue
+			var rest := 0.0
+			if key.begins_with("eyeBlink"):
+				rest = 0.58
+			elif key == "jawOpen":
+				rest = maxf(0.10, _mouth_external)
+			var next := lerpf(get_blend_shape(key), rest, blend)
+			values[key] = rest if absf(next - rest) < 0.00001 else next
 	for b in _brows:
 		var lift: float = values.get("browInnerUp", 0.0) + values.get("browOuterUp" + b[3], 0.0) - values.get("browDown" + b[3], 0.0)
 		skeleton.set_bone_pose_position(b[0], b[1] + b[2] * (0.00006 * lift))
@@ -779,7 +898,7 @@ func _apply_face() -> void:
 		if _face_only and key.begins_with("foot"):
 			continue
 		var value := clampf(values.get(key, 0.0), 0, 1)
-		if is_equal_approx(value, get_blend_shape(key)):
+		if value == get_blend_shape(key) or (not _lifeless and is_equal_approx(value, get_blend_shape(key))):
 			continue
 		_applied[key] = value
 		for binding in _bindings[key]:
