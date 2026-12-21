@@ -3,6 +3,8 @@ extends RefCounted
 ## 固定截面在登记时二分定位。每次查询只蒙皮相邻点，无需触发整条路线缓存。
 const Route := preload("res://scripts/organs/gut_route.gd")
 
+var overlay: MeshInstance3D
+var last_fx := Vector2(-1.0, -1.0)
 var kind: String
 var tube: String
 var along: float
@@ -54,13 +56,8 @@ func sample(rig, route: Route, dt: float, include_wall_deform: bool) -> Dictiona
 	var y := route.point_skin_transform(_i + 1)
 	var a := x * route.P[_i]
 	var b := y * route.P[_i + 1]
-	a += rig.belly_gut_offset_world(a)
-	b += rig.belly_gut_offset_world(b)
-	var center := a.lerp(b, _t)
-	var tangent := (b - a).normalized()
-	if tangent.is_zero_approx():
-		tangent = Vector3.FORWARD
-	var ref := (x.basis * _reference).lerp(y.basis * _reference, _t)
+	var delta := Vector3.ZERO
+	var direction := Vector3.ZERO
 	_out.pull = 0.0
 	_out.pulse = 0.0
 	_out.spasm = 0.0
@@ -75,12 +72,23 @@ func sample(rig, route: Route, dt: float, include_wall_deform: bool) -> Dictiona
 				var d := ((p.d_m if minus else p.d_p) as Vector3).normalized()
 				var origin: Vector3 = p.a_m if minus else p.a_p
 				if k > 0.0 and not d.is_zero_approx():
-					center = center.lerp(origin + d * dist * float(p.get("plen", 1.0)), k)
-					var rot := Quaternion.IDENTITY.slerp(Quaternion(tangent, -d if minus else d), k)
-					tangent = (rot * tangent).normalized()
-					ref = rot * ref
+					delta = (origin + d * dist * float(p.get("plen", 1.0)) - a.lerp(b, _t)) * k
+					direction = -d if minus else d
 					_out.pull = k
 		_sample_radius(rig, route)
+	# 对应 organ.gdshader 的 kpc。先拉直，再在混合后的采样位置求一次膨腹。
+	var shift := delta * (float(_out.pull) if rig.gut_spread_center else 1.0)
+	a += rig.belly_gut_offset_world(a + shift)
+	b += rig.belly_gut_offset_world(b + shift)
+	var center := a.lerp(b, _t) + delta
+	var tangent := (b - a).normalized()
+	if tangent.is_zero_approx():
+		tangent = Vector3.FORWARD
+	var ref := (x.basis * _reference).lerp(y.basis * _reference, _t)
+	if _out.pull > 0.0:
+		var rot := Quaternion.IDENTITY.slerp(Quaternion(tangent, direction), _out.pull)
+		tangent = (rot * tangent).normalized()
+		ref = rot * ref
 	var b1 := ref.slide(tangent).normalized()
 	if b1.is_zero_approx():
 		b1 = rig._gut_perf_dir(tangent)

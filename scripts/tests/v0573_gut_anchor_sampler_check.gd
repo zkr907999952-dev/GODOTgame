@@ -46,9 +46,7 @@ func _exercise(org) -> void:
 	var id: int = rim.get_meta("gut_anchor_id")
 	var anchor = org.gut_anchors[id]
 	_ok(absf(anchor.theta - 0.73) < 0.0001 and anchor.tube == "small_intestine", "rim angle and tube")
-	var transforms := []
 	for node in nodes:
-		transforms.append(node.global_transform)
 		var aid: int = node.get_meta("gut_anchor_id")
 		var entry = org.gut_anchors[aid]
 		_ok(entry.kind == ("rim" if node == rim else "stump") and entry.along == node.get_meta("belly_s"), "overlay registration")
@@ -95,10 +93,9 @@ func _exercise(org) -> void:
 	for i in nodes.size():
 		var node: MeshInstance3D = nodes[i]
 		var pw: Vector3 = route.sample(node.get_meta("belly_s"), true).pos
-		var off: Vector3 = org.belly_gut_offset_world(pw - org.belly_gut_offset_world(pw))
 		var sm: Dictionary = org.sample_gut_anchor(node.get_meta("gut_anchor_id"), DT)
 		_ok(sm.center.distance_to(pw) < 0.00001, "belly follows route once")
-		_ok(node.global_transform == transforms[i] and node.material_override.get_shader_parameter("fx_off").is_equal_approx(off), "legacy transform and fx_off")
+		_ok(node.global_position.distance_to(sm.center) < 0.00001, "overlay uses anchor center")
 	gs.reset()
 	org._refresh_gut_damage_visuals()
 	_ok(org.gut_anchors.is_empty() and org.sample_gut_anchor(id, DT) == null, "unregister on removal")

@@ -10,6 +10,7 @@ func _ready() -> void:
 	set_process(true)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if rig != null and is_instance_valid(rig):
 		rig.call("flush_uniforms")
+		rig.call("_sync_belly_fx", delta)

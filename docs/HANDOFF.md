@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.132 = vc175，见 §11.66）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.133 = vc176，见 §11.67）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -956,3 +956,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `OrganRig.sample_gut_anchor(id: int, dt: float, include_wall_deform := true) -> Variant` 返回该锚点复用的 Dictionary，无效时返回 null。跨调用保留数据需自行复制。center、tangent、b1、b2、point 均在世界空间。radius 为有效半径，point = center + (b1 × cos θ + b2 × sin θ) × radius × radial_scale + tangent × axial_offset。velocity 为相邻 process 帧中心差除以 dt（秒），首帧、断帧或非正 dt 为零。同帧重采沿用上一帧基准，两种模式历史独立。
 - 基础模式只蒙皮相邻两点，复用 GutRoute 骨骼变换并逐点叠加 belly_gut_offset_world。默认模式另返回并应用 pull（拉直混合权重）、pulse 和 spasm（收缩比例）、expansion（扩径比例）。读拉直状态、蠕动时钟与同批 uniform 振幅、痉挛窗口、压力和邻管限幅的 CPU Image 第 0 行，含 scope_dil。无 GPU 读回或逐帧网格生成。
 - CPU 截面近似不保证逐顶点一致。拉直按世界空间中心插值和四元数旋转，膨腹位移顺序、斜切面、非均匀蒙皮、器械逐点挤压、抽出隐藏和体外绳链仍可能产生差异。C2 再接体内附件显示，C3 再接 GutRope。当前保留原蒙皮、belly_s 和 fx_off，未修断口浮空。聚焦测试 `v0573_gut_anchor_sampler_check`。
+
+### 11.67 模块 C 第 2 批 体内断端和孔缘形变（0.4.133，vc176）
+
+- GutStump 和 GutPerforation 在建网时把绑定空间顶点和法线转入静止截面基。VERTEX.xy 是沿 b1、b2 的径向米数，z 是沿正切线的轴向米数。齿尖、孔缘、血条、半透明喷气锥共用该映射。未发现独立肠道喷漏粒子源，腹壁漏点保持原逻辑。
+- 节点 meta gut_anchor_id 对应 C1 登记项，登记项缓存节点及上次写入的参数。uniform_flush.gd 帧末调用 _sync_belly_fx，直接遍历登记表，复用 sample_gut_anchor 的结果。节点采用 top_level，关闭节点物理插值，用已插值蒙皮的世界截面设置 global_transform。移除附件 Skin、骨骼权重和 fx_off，膨腹只在 C1 计算。拉直时按主着色器 kpc 混合膨腹采样位置。
+- gut_fx.gdshader 的 fx_section.x 为有效半径与静止半径之比减去 gut_eat 收缩量（最低为零），y 为 1 减收缩量。仅参数变化时写入，顶点只缩放 xy，法线按逆转置方向修正。固定拓扑，无 GPU 读回。organ.gdshader 及其 include 未改。
+- 每个附件使用单一截面。强弯曲、非均匀蒙皮、局部器械挤压和拉直过渡区的旋转插值仍可能与肠壁逐顶点结果有差异。抽出时仅收缩淡隐，GutRope 交接留给 C3。
+- v0574_gut_stump_sync_check 复算附件顶点世界坐标，对照 C1 极坐标采样、旧静止蒙皮、网格与锚点生命周期。v0573 改验截面世界中心。PM 需在沙箱外跑 OpenGL fix_check，Android Mobile 待真机确认。

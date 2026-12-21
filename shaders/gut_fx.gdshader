@@ -1,18 +1,18 @@
-// t183u（0.4.88）：肠管穿孔唇缘 / 断端网格（GutPerforation / GutStump）。原来是 StandardMaterial3D（顶点色），
-// 换成这个小着色器只为了一个整体平移 fx_off（世界坐标）：膨腹时肠子被推开，这些独立的小网格跟着同一位移（OrganRig 按所在路线点算）。
 shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
 #define SAFE_LIGHT_F0 0.04
 #include "res://shaders/safe_light.gdshaderinc"
 
-uniform vec3 fx_off = vec3(0.0);
+// 截面局部空间。x 为有效径比，y 为体内可见度。MODEL_MATRIX 由 C1 世界帧提供。
+uniform vec2 fx_section = vec2(1.0);
 
 void vertex() {
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * fx_off;
+	VERTEX.xy *= fx_section.x;
+	NORMAL = normalize(vec3(NORMAL.xy, NORMAL.z * max(fx_section.x, 0.0001)));
 }
 
 void fragment() {
 	ALBEDO = COLOR.rgb;
-	ALPHA = COLOR.a;
+	ALPHA = COLOR.a * fx_section.y;
 	ROUGHNESS = 0.35;
 }

@@ -6081,9 +6081,13 @@ func gut_hide_amount(kind: String, steps: int = 48) -> float:
 func is_gut_along_hidden(kind: String, along: float, thresh: float = 0.50) -> bool:
 	if kind != "small_intestine" and kind != "colon":
 		return false
-	var wins: PackedVector4Array = gut_eaten_windows(kind)
-	if wins.is_empty():
-		return false
+	return _gut_eat_at(kind, along) >= thresh
+
+
+func _gut_eat_at(kind: String, along: float) -> float:
+	if not _gut_eat.has(kind):
+		return 0.0
+	var wins: PackedVector4Array = _gut_eat[kind]
 	var eat := 0.0
 	for w in wins:
 		if w.z <= 0.0 or w.y - w.x <= 1e-6:
@@ -6092,7 +6096,7 @@ func is_gut_along_hidden(kind: String, along: float, thresh: float = 0.50) -> bo
 		var k_lo := 1.0 if w.x <= 0.001 else smoothstep(w.x, w.x + fade, along)
 		var k_hi := 1.0 if w.y >= 0.999 else (1.0 - smoothstep(w.y - fade, w.y, along))
 		eat = maxf(eat, k_lo * k_hi * clampf(w.z, 0.0, 1.0))
-	return eat >= thresh
+	return eat
 
 
 func _sample_along_hidden(kind: String, sample_along: PackedFloat32Array, i: int) -> bool:
@@ -8795,10 +8799,16 @@ func sample_gut_anchor(id: int, dt: float, include_wall_deform := true) -> Varia
 	return anchor.sample(self, _gut_route, dt, include_wall_deform)
 
 
-func _register_overlay_anchor(node: Node, kind: String, theta := 0.0) -> void:
-	var id := register_gut_anchor(kind, node.get_meta("belly_s"), theta)
+func _bind_gut_overlay(node: MeshInstance3D, kind: String, along: float, theta := 0.0) -> void:
+	node.top_level = true
+	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	(_skel if is_instance_valid(_skel) else self).add_child(node)
+	node.set_meta("belly_s", along)
+	var id := register_gut_anchor(kind, along, theta)
 	node.set_meta("gut_anchor_id", id)
+	gut_anchors[id].overlay = node
 	node.tree_exiting.connect(unregister_gut_anchor.bind(id), CONNECT_ONE_SHOT)
+	_ensure_flush_node()
 
 
 func _remove_gut_overlay(node: Node) -> void:
@@ -9046,7 +9056,6 @@ func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	# 输入和消化道物理可能在本帧姿态定稿前查询过世界路线。
 	if _gut_route != null:
 		_gut_route.invalidate_pose()
-	_sync_belly_fx()
 
 
 ## 立即跳到目标（测试用）。
@@ -9252,32 +9261,25 @@ func belly_front_z(y: float = 0.0) -> Dictionary:
 	return {"rest": pr.y, "now": pr.y + belly_skin_offset_ab(l).z}
 
 
-## 穿孔唇缘 / 断端小网格整体平移（它们不走 organ 着色器）：取所在路线点（已含位移）反推位移。
-func _sync_belly_fx() -> void:
-	var nodes: Array = []
-	for rec in _gut_hp_overlays.values():
-		if rec is Dictionary and rec.get("node") and is_instance_valid(rec["node"]):
-			nodes.append(rec["node"])
-	for t in _gut_tears:
-		if t is Dictionary:
-			for nd in (t.get("nodes", []) as Array):
-				if nd and is_instance_valid(nd):
-					nodes.append(nd)
-	for n in nodes:
-		var mi := n as MeshInstance3D
-		if mi == null or not mi.has_meta("belly_s"):
+## 帧末读取本帧最终姿态和压力。直接遍历登记表，避免临时节点列表。
+func _sync_belly_fx(dt := 0.0) -> void:
+	for id in gut_anchors:
+		var anchor: GutAnchor = gut_anchors[id]
+		var mi := anchor.overlay
+		if not is_instance_valid(mi):
 			continue
-		var mat := mi.material_override as ShaderMaterial
-		if mat == null:
+		var wall = sample_gut_anchor(id, dt)
+		if wall == null:
 			continue
-		var off := Vector3.ZERO
-		if gut_deform_active() and _gut_route != null and bool(_gut_route.ok):
-			var sm: Dictionary = _gut_route.sample(float(mi.get_meta("belly_s")), true)
-			if not sm.is_empty():
-				var pw: Vector3 = sm.get("pos", Vector3.ZERO)
-				off = belly_gut_offset_world(pw)
-				off = belly_gut_offset_world(pw - off)
-		mat.set_shader_parameter("fx_off", off)
+		# C1 已包含蒙皮和膨腹。局部 XY 是截面，Z 是轴向米数。
+		var frame := Transform3D(Basis(wall.b1, wall.b2, wall.tangent), wall.center)
+		if mi.global_transform != frame:
+			mi.global_transform = frame
+		var eat := _gut_eat_at(anchor.tube, anchor.mesh_along)
+		var fx := Vector2(maxf(0.0, wall.radius / maxf(anchor._radius, 1e-8) - eat), 1.0 - eat)
+		if fx != anchor.last_fx:
+			anchor.last_fx = fx
+			mi.material_override.set_shader_parameter(&"fx_section", fx)
 
 
 ## ======================= t190u / t195u（0.4.92）膨腹惯性颤动 =======================
@@ -10388,9 +10390,7 @@ func _refresh_gut_damage_visuals() -> void:
 			continue
 		var tn := (sm.get("tangent", Vector3.FORWARD) as Vector3).normalized()
 		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, gut_perf_dir_of(rec, tn), float(sm.get("radius", 0.012)), int(id2))
-		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
-		node.set_meta("belly_s", ps2)
-		_register_overlay_anchor(node, "rim", _gut_perf_dir(tn).signed_angle_to(gut_perf_dir_of(rec, tn), tn))
+		_bind_gut_overlay(node, "rim", ps2, _gut_perf_dir(tn).signed_angle_to(gut_perf_dir_of(rec, tn), tn))
 		_gut_hp_overlays[int(id2)] = {"node": node}
 	_sync_gut_tears()
 
@@ -10455,7 +10455,7 @@ func _make_gut_perf_rim_mesh(pos: Vector3, tn: Vector3, d: Vector3, radius: floa
 		var t0 := tip + (tn * cos(a0) + e * sin(a0)) * 0.014
 		var t1 := tip + (tn * cos(a1) + e * sin(a1)) * 0.014
 		_gut_quad(st, p0, p1, t0, t1, cone_c, cone_t)
-	return _finish_gut_fx_mesh(st, "GutPerforation")
+	return _finish_gut_fx_mesh(st, "GutPerforation", pos, tn)
 
 
 func _gut_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, c_ab: Color, c_cd: Color) -> void:
@@ -10473,13 +10473,26 @@ func _gut_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, 
 	st.add_vertex(d)
 
 
-func _finish_gut_fx_mesh(st: SurfaceTool, node_name: String) -> MeshInstance3D:
+func _finish_gut_fx_mesh(st: SurfaceTool, node_name: String, pos: Vector3, tn: Vector3) -> MeshInstance3D:
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.name = node_name
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.mesh = st.commit()
-	# t183u：原 StandardMaterial3D（顶点色 / 透明 / 粗糙 0.35 / 双面）换成同效果的小着色器，多一个整体平移 fx_off（膨腹位移）
+	# 一次性从绑定空间转到 C1 静止截面。保留齿尖、血条和雾锥的真实轴向长度。
+	var ref := _gut_perf_dir(tn)
+	var local := Basis(ref, tn.cross(ref).normalized(), tn).transposed()
+	var arrays := st.commit_to_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for i in verts.size():
+		verts[i] = local * (verts[i] - pos)
+		normals[i] = local * normals[i]
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mi.mesh = mesh
+	mi.extra_cull_margin = 0.1
 	var mat := ShaderMaterial.new()
 	mat.shader = GUT_FX_SHADER
 	mi.material_override = mat
@@ -10527,9 +10540,7 @@ func _sync_gut_tears() -> void:
 			if sm.is_empty():
 				continue
 			var node := _make_gut_stump_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)), float(away), (hash(key2) & 255) + away)
-			_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
-			node.set_meta("belly_s", s + float(away) * edge)
-			_register_overlay_anchor(node, "stump")
+			_bind_gut_overlay(node, "stump", s + float(away) * edge)
 			nodes.append(node)
 		_gut_tears.append({"key": key2, "nodes": nodes})
 
@@ -10567,65 +10578,7 @@ func _make_gut_stump_mesh(pos: Vector3, tangent: Vector3, radius: float, away: f
 		var i3 := (i2 + 1) % n
 		_gut_quad(st, rin[i2], rin[i3], rcut[i2], rcut[i3], c_in, c_cut)
 		_gut_quad(st, rcut[i2], rcut[i3], rlip[i2], rlip[i3], c_lip, c_lip_o)
-	return _finish_gut_fx_mesh(st, "GutStump")
-
-
-## 叠层网格顶点在绑定空间，挂到骨骼并共用肠壁 Skin，角色移动 / 转身 / 蒙皮时跟着肠管走。
-func _bind_gut_overlay(mi: MeshInstance3D, kind: String, route_index: int = -1) -> void:
-	if mi == null:
-		return
-	if _skel == null or not is_instance_valid(_skel):
-		add_child(mi)
-		return
-	var src: MeshInstance3D = null
-	var arr: Array = viscera_meshes(kind)
-	if not arr.is_empty():
-		src = arr[0]
-	if src == null:
-		var any: Array = viscera_meshes("colon")
-		if not any.is_empty():
-			src = any[0]
-	_skel.add_child(mi)
-	if src != null and src.skin != null:
-		mi.skin = src.skin
-		mi.skeleton = mi.get_path_to(_skel)
-	_skin_overlay_mesh(mi, route_index)
-
-
-func _skin_overlay_mesh(mi: MeshInstance3D, route_index: int) -> void:
-	if mi.mesh == null or _gut_route == null:
-		return
-	var mesh := mi.mesh as ArrayMesh
-	if mesh == null or mesh.get_surface_count() < 1:
-		return
-	var arrays: Array = mesh.surface_get_arrays(0)
-	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var bones := PackedInt32Array()
-	var weights := PackedFloat32Array()
-	bones.resize(verts.size() * 4)
-	weights.resize(verts.size() * 4)
-	var P: PackedVector3Array = _gut_route.P
-	var B: PackedInt32Array = _gut_route.B
-	var W: PackedFloat32Array = _gut_route.W
-	if P.is_empty() or B.size() < P.size() * 4:
-		return
-	for i in verts.size():
-		var best := route_index if route_index >= 0 and route_index < P.size() else 0
-		if route_index < 0:
-			var bd := 1e9
-			for k in P.size():
-				var d := P[k].distance_squared_to(verts[i])
-				if d < bd:
-					bd = d
-					best = k
-		for j in 4:
-			bones[i * 4 + j] = B[best * 4 + j]
-			weights[i * 4 + j] = W[best * 4 + j]
-	arrays[Mesh.ARRAY_BONES] = bones
-	arrays[Mesh.ARRAY_WEIGHTS] = weights
-	var rebuilt := ArrayMesh.new()
-	rebuilt.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mi.mesh = rebuilt
+	return _finish_gut_fx_mesh(st, "GutStump", pos, tn)
 
 
 func set_gut_route_enabled(on: bool) -> void:
