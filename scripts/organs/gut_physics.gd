@@ -11,6 +11,16 @@ const CAP_SI := 100.0
 const CAP_COLON := 400.0
 const CAP_STOMACH_POOL := 1500.0
 const CAP_ESO := 50.0
+const INJECT_LIMIT := 1.15
+const GAS_WEIGHT := 0.85
+const RELAX_GAIN := 0.15
+const RELAX_TAU := 6.0
+const RATE_TAU := 0.15
+const RATE_LIMIT := 2.0
+const WALL_A := 24.0
+const WALL_B := 608.0
+const WALL_KNEE := 0.5
+const WALL_ETA := 2.0
 const P_MAX := 100.0
 const HP_MAX := 100.0
 const RUPTURE_HP := 20.0
@@ -48,6 +58,15 @@ const GATE_ROUTE := {
 }
 
 var segments = null              # GutSegments
+# 只在 bind 时分配，独立于 GutSegments 的序列化记录。
+var _stomach_ids: Array = []
+var _relax := PackedFloat64Array()
+var _strain := PackedFloat64Array()
+var _strain_rate := PackedFloat64Array()
+var _d_gas := PackedFloat64Array()
+var _d_fluid := PackedFloat64Array()
+var _relax_alpha := 1.0 - exp(-STEP / RELAX_TAU)
+var _rate_alpha := 1.0 - exp(-STEP / RATE_TAU)
 var _acc := 0.0
 var balloons := {}                # 0.4.85 seg_id -> {"ml": 体积, "s": 路线弧长}
 var _injecting := {}             # id -> {"gas": ml/s, "fluid": ml/s} 本步加压标记
@@ -69,12 +88,18 @@ func bind(gs) -> bool:
 	balloons.clear()
 	_acc = 0.0
 	if ok:
+		_stomach_ids = segments.ids("stomach")
+		for buffer in [_relax, _strain, _strain_rate, _d_gas, _d_fluid]:
+			buffer.resize(segments.count())
 		_ensure_fields()
 		_recompute_all_pressure()
 	return ok
 
 
 func _ensure_fields() -> void:
+	_relax.fill(0.0)
+	_strain.fill(0.0)
+	_strain_rate.fill(0.0)
 	for r in segments.segs:
 		if not r.has("gas_ml"):
 			r["gas_ml"] = 0.0
@@ -100,7 +125,7 @@ func capacity_of(id: int) -> float:
 			return CAP_COLON
 		"stomach":
 			# 胃整体共享：单段「名义」容量 = 池 / 胃段数（注入/显示用段容量，扩散用池约束）
-			var n := maxi(segments.count("stomach"), 1)
+			var n := maxi(_stomach_ids.size(), 1)
 			return CAP_STOMACH_POOL / float(n)
 		"esophagus":
 			return CAP_ESO
@@ -110,9 +135,8 @@ func capacity_of(id: int) -> float:
 
 func stomach_pool_fill() -> float:
 	var t := 0.0
-	for r in segments.segs:
-		if r["kind"] == "stomach":
-			t += float(r.get("gas_ml", 0.0)) + float(r.get("fluid_ml", 0.0)) + balloon_ml(int(r["id"]))
+	for id in _stomach_ids:
+		t += fill_ml(id)
 	return t
 
 
@@ -137,21 +161,73 @@ func pressure_from_fill(ratio: float) -> float:
 	return clampf(ratio * P_MAX, 0.0, P_MAX)
 
 
+func _effective_fill(id: int) -> float:
+	var r: Dictionary = segments.segs[id]
+	return GAS_WEIGHT * float(r["gas_ml"]) + float(r["fluid_ml"]) + balloon_ml(id)
+
+
+func _pool_expansion() -> float:
+	var total := 0.0
+	for id in _stomach_ids:
+		total += _effective_fill(id)
+	return total / CAP_STOMACH_POOL
+
+
+func _slope(id: int, strain: float) -> float:
+	return clampf((strain - _strain[id]) / STEP, -RATE_LIMIT, RATE_LIMIT)
+
+
+func _pressure_factor(r: Dictionary) -> float:
+	if r["ruptured"]:
+		return 0.0
+	return 0.35 if r["perforated"] else 1.0
+
+
+## 真实过载不截顶。子步间的注入/抽吸只预览速率，不重复推进时间。
+func raw_pressure(id: int) -> float:
+	if not ok or id < 0 or id >= segments.count():
+		return 0.0
+	var r: Dictionary = segments.segs[id]
+	var x := _pool_expansion() if r["kind"] == "stomach" else _effective_fill(id) / capacity_of(id)
+	var strain := x / (1.0 + RELAX_GAIN * _relax[id])
+	var rate := clampf(_strain_rate[id] + _rate_alpha * _slope(id, strain), -RATE_LIMIT, RATE_LIMIT)
+	var stiff := maxf(strain - WALL_KNEE, 0.0)
+	var p := WALL_A * strain + WALL_B * stiff * stiff * stiff + WALL_ETA * rate
+	return maxf(p, 0.0) * _pressure_factor(r) if x > 0.0 else 0.0
+
+
+func transmural_pressure(id: int) -> float:
+	return raw_pressure(id)
+
+
+func _set_display(id: int, ratio: float) -> void:
+	segments.set_value(id, "pressure", pressure_from_fill(ratio) * _pressure_factor(segments.segs[id]))
+
+
 func _recompute_pressure(id: int) -> void:
-	var r: Dictionary = segments.record(id)
-	if r.is_empty() or bool(r["ruptured"]):
-		segments.set_value(id, "pressure", 0.0)
-		return
-	if bool(r["perforated"]):
-		# 穿孔泄压后压力跟残存容量走，但上限压低
-		segments.set_value(id, "pressure", pressure_from_fill(fill_ratio(id)) * 0.35)
-		return
-	segments.set_value(id, "pressure", pressure_from_fill(fill_ratio(id)))
+	var ratio := fill_ratio(id)
+	if segments.segs[id]["kind"] == "stomach":
+		for sid in _stomach_ids:
+			_set_display(sid, ratio)
+	else:
+		_set_display(id, ratio)
 
 
-func _recompute_all_pressure() -> void:
+func _recompute_all_pressure(advance: bool = false) -> void:
+	# 所有扩散增量写完后统一采样，胃池只汇总一次。
+	var pool_ratio := stomach_pool_fill() / CAP_STOMACH_POOL
+	var pool_x := _pool_expansion()
 	for r in segments.segs:
-		_recompute_pressure(int(r["id"]))
+		var id := int(r["id"])
+		var stomach: bool = r["kind"] == "stomach"
+		var cap := CAP_STOMACH_POOL if stomach else capacity_of(id)
+		_set_display(id, pool_ratio if stomach else fill_ml(id) / cap)
+		if advance:
+			var x := pool_x if stomach else _effective_fill(id) / cap
+			_relax[id] = lerpf(_relax[id], x, _relax_alpha)
+			var strain := x / (1.0 + RELAX_GAIN * _relax[id])
+			_strain_rate[id] = lerpf(_strain_rate[id], _slope(id, strain), _rate_alpha)
+			_strain[id] = strain
 
 
 func _sync_content_label(id: int) -> void:
@@ -171,37 +247,34 @@ func _sync_content_label(id: int) -> void:
 		segments.set_value(id, "content", label)
 
 
+## gas/fluid 包含其中立即流入腹腔的 cavity_*，各自加 rejected_* 等于非负请求量。
 ## 向指定段注入；返回实际注入量（受容量钳制）。mark_pressurize = 本步算「继续加压」。
 func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = true) -> Dictionary:
+	var cg := maxf(gas_ml, 0.0)
+	var cf := maxf(fluid_ml, 0.0)
 	if not ok or id < 0 or id >= segments.count():
-		return {"gas": 0.0, "fluid": 0.0}
+		return {"gas": 0.0, "fluid": 0.0, "cavity_gas": 0.0, "cavity_fluid": 0.0,
+			"rejected_gas": cg, "rejected_fluid": cf}
 	var r: Dictionary = segments.record(id)
 	if bool(r["ruptured"]):
-		# t208u：断裂段管腔直通腹腔——注入的气 / 液全部漏进腹腔游离池（段内不留）
-		var cg := maxf(gas_ml, 0.0)
-		var cf := maxf(fluid_ml, 0.0)
+		# 断裂段直通腹腔。
 		if cg + cf > 0.0:
 			cavity_gas_ml += cg
 			cavity_fluid_ml += cf
 			gut_breached_ever = true
 			segments.revision += 1
 			segments.changed.emit(id)
-		return {"gas": cg, "fluid": cf, "cavity_gas": cg, "cavity_fluid": cf}
+		return {"gas": cg, "fluid": cf, "cavity_gas": cg, "cavity_fluid": cf, "rejected_gas": 0.0, "rejected_fluid": 0.0}
 	var g0 := float(r.get("gas_ml", 0.0))
 	var f0 := float(r.get("fluid_ml", 0.0))
-	var room: float
-	if str(r["kind"]) == "stomach":
-		room = maxf(CAP_STOMACH_POOL - stomach_pool_fill(), 0.0)
-	else:
-		room = maxf(capacity_of(id) - (g0 + f0 + balloon_ml(id)), 0.0)
-	# 允许少量超注（用来触发超限掉血 / 继续加压），最多超额 15%
-	var hard := room + capacity_of(id) * 0.15
-	if str(r["kind"]) == "stomach":
-		hard = maxf(CAP_STOMACH_POOL - stomach_pool_fill(), 0.0) + CAP_STOMACH_POOL * 0.15
-	var want := maxf(gas_ml, 0.0) + maxf(fluid_ml, 0.0)
-	var scale := 1.0 if want <= hard or want <= 1e-9 else hard / want
-	var dg := maxf(gas_ml, 0.0) * scale
-	var df := maxf(fluid_ml, 0.0) * scale
+	var stomach: bool = r["kind"] == "stomach"
+	var cap := CAP_STOMACH_POOL if stomach else capacity_of(id)
+	var used := stomach_pool_fill() if stomach else fill_ml(id)
+	var room := maxf(INJECT_LIMIT * cap - used, 0.0)
+	var want := cg + cf
+	var scale := room / want if want > room else 1.0
+	var dg := cg * scale
+	var df := cf * scale
 	r["gas_ml"] = g0 + dg
 	r["fluid_ml"] = f0 + df
 	_sync_content_label(id)
@@ -227,7 +300,8 @@ func inject(id: int, gas_ml: float, fluid_ml: float, mark_pressurize: bool = tru
 		gut_breached_ever = true
 		_sync_content_label(id)
 		_recompute_pressure(id)
-	return {"gas": dg, "fluid": df, "cavity_gas": cav_g, "cavity_fluid": cav_f}
+	return {"gas": dg, "fluid": df, "cavity_gas": cav_g, "cavity_fluid": cav_f,
+		"rejected_gas": cg - dg, "rejected_fluid": cf - df}
 
 
 ## t183u：从指定段吸出内容物（与 inject 相反）。prefer = "gas" / "fluid"：先抽该介质，余量再抽另一种。返回实际吸出量。
@@ -426,13 +500,15 @@ func _substep(h: float) -> void:
 				cavity_gas_ml += g - float(r["gas_ml"])
 				cavity_fluid_ml += f - float(r["fluid_ml"])
 				_sync_content_label(id)
-			_recompute_pressure(id)
+			if r["kind"] != "stomach":
+				_recompute_pressure(id)
+	var pool_ratio := stomach_pool_fill() / CAP_STOMACH_POOL
 	# 2) 超限掉血 / 继续加压（在扩散前结算，满容当步即掉血）
 	for id3 in n:
 		var r3: Dictionary = segments.segs[id3]
 		if bool(r3["ruptured"]):
 			continue
-		var ratio := fill_ratio(id3)
+		var ratio := pool_ratio if r3["kind"] == "stomach" else fill_ratio(id3)
 		var over := ratio >= 1.0 - 1e-4
 		if not over:
 			continue
@@ -441,13 +517,14 @@ func _substep(h: float) -> void:
 			dps += OVERPRESS_DPS
 		var hp := float(r3["hp"]) - dps * h
 		segments.set_hp(id3, hp)
-		_apply_damage_thresholds(id3)
+		# 同一批胃段受损后一起刷新共享池，避免逐段重复求和。
+		_apply_damage_thresholds(id3, r3["kind"] == "stomach")
+	pool_ratio = stomach_pool_fill() / CAP_STOMACH_POOL
+	for sid in _stomach_ids:
+		_set_display(sid, pool_ratio)
 	# 3) 扩散（显式对称交换，守恒；只允许压力够过关口的方向）
-	var d_gas := PackedFloat32Array(); d_gas.resize(n)
-	var d_fluid := PackedFloat32Array(); d_fluid.resize(n)
-	for id in n:
-		d_gas[id] = 0.0
-		d_fluid[id] = 0.0
+	_d_gas.fill(0.0)
+	_d_fluid.fill(0.0)
 	for a in n - 1:
 		var b := a + 1
 		if _blocked(a) or _blocked(b) or balloon_blocks(a) or balloon_blocks(b):
@@ -462,26 +539,26 @@ func _substep(h: float) -> void:
 		var scale_f := 0.5 * FLUID_DIFF * h / 10.0
 		if ga >= gb:
 			var gflow := 0.0 if not can_cross(a, b) else minf((ga - gb) * scale_g, ga)
-			d_gas[a] -= gflow
-			d_gas[b] += gflow
+			_d_gas[a] -= gflow
+			_d_gas[b] += gflow
 		else:
 			var gflow2 := 0.0 if not can_cross(b, a) else minf((gb - ga) * scale_g, gb)
-			d_gas[b] -= gflow2
-			d_gas[a] += gflow2
+			_d_gas[b] -= gflow2
+			_d_gas[a] += gflow2
 		if fa >= fb:
 			var fflow := 0.0 if not can_cross(a, b) else minf((fa - fb) * scale_f, fa)
-			d_fluid[a] -= fflow
-			d_fluid[b] += fflow
+			_d_fluid[a] -= fflow
+			_d_fluid[b] += fflow
 		else:
 			var fflow2 := 0.0 if not can_cross(b, a) else minf((fb - fa) * scale_f, fb)
-			d_fluid[b] -= fflow2
-			d_fluid[a] += fflow2
+			_d_fluid[b] -= fflow2
+			_d_fluid[a] += fflow2
 	for id2 in n:
 		var r2: Dictionary = segments.segs[id2]
-		r2["gas_ml"] = maxf(float(r2.get("gas_ml", 0.0)) + d_gas[id2], 0.0)
-		r2["fluid_ml"] = maxf(float(r2.get("fluid_ml", 0.0)) + d_fluid[id2], 0.0)
+		r2["gas_ml"] = maxf(float(r2.get("gas_ml", 0.0)) + _d_gas[id2], 0.0)
+		r2["fluid_ml"] = maxf(float(r2.get("fluid_ml", 0.0)) + _d_fluid[id2], 0.0)
 		_sync_content_label(id2)
-		_recompute_pressure(id2)
+	_recompute_all_pressure(true)
 	# 4) 蠕动参数：压力越大幅度越弱；t206u 生命值越低越强、电击后增强（指数衰减），痉挛强度衰减
 	var k_sp := exp(-h / SPASM_TAU)
 	var k_bo := exp(-h / SHOCK_BOOST_TAU)
@@ -495,13 +572,13 @@ func _substep(h: float) -> void:
 		r4["peri_amp"] = pa.x
 		r4["peri_speed"] = pa.y
 	_injecting.clear()
-	for bid in balloons.keys():
+	for bid in balloons:
 		_sync_balloon_extra(int(bid))
 	segments.revision += 1
 	segments.changed.emit(-1)
 
 
-func _apply_damage_thresholds(id: int) -> void:
+func _apply_damage_thresholds(id: int, defer_pressure: bool = false) -> void:
 	var r: Dictionary = segments.record(id)
 	if r.is_empty():
 		return
@@ -520,12 +597,14 @@ func _apply_damage_thresholds(id: int) -> void:
 			r["fluid_ml"] = f_r * 0.15
 			cavity_gas_ml += g_r * 0.85
 			cavity_fluid_ml += f_r * 0.85
-			_recompute_pressure(id)
+			if not defer_pressure:
+				_recompute_pressure(id)
 			_sync_content_label(id)
 	elif hp < RUPTURE_HP:
 		if not bool(r["perforated"]):
 			segments.set_value(id, "perforated", true)
-			_recompute_pressure(id)
+			if not defer_pressure:
+				_recompute_pressure(id)
 
 
 ## 子弹命中：按世界命中点找最近肠段 along，大幅降 hp。
@@ -597,7 +676,7 @@ func drain_external(ml: float) -> Dictionary:
 				dg += g * k
 				df += f * k
 				_sync_content_label(int(r2["id"]))
-				_recompute_pressure(int(r2["id"]))
+			_recompute_all_pressure()
 			segments.revision += 1
 			segments.changed.emit(-1)
 	drained_external_ml += dg + df
