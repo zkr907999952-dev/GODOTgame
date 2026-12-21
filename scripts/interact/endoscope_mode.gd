@@ -109,7 +109,9 @@ const VIEW_SIZE := Vector2i(320, 240)
 const TUBE_LAYER := 1 << 11      # 插入管 / 先端部：探头摄像机不渲染
 const ORGAN_LIGHT_LAYER := 1 << 19
 const PROBE_FX_LAYER := 1 << 20     # 探头专用特效层（内容物全屏层），主相机默认掩码不含
-const SECTION_BITS := (1 << 13) | (1 << 15) | (1 << 16)
+# Default geometry/FX, viscera-mode body, decal receivers, lit body, and
+# first-person head (including mouth meshes). The organ bit also carries the mirror.
+const PROBE_CULL_MASK := 1 | (1 << 2) | (1 << 14) | (1 << 17) | (1 << 18) | ORGAN_LIGHT_LAYER | PROBE_FX_LAYER
 const NPTS := 256                # 与 endoscope_tube.gdshader 的 NPTS 一致
 const NPTS_PATH := 232           # 路径段（尖端 → 体外起点）点数，其余给体外悬垂段
 const NPTS_BEND := 28            # 其中尖端最后 BEND_LEN + 2 cm 的加密点数（弯曲部）
@@ -1251,15 +1253,24 @@ func reset_view_dir() -> void:
 
 # ------------------------------------------------------------------ 每帧
 func _process(delta: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if not active and not held:
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("endoscope", perf_start)
 		return
 	if not _session_ok():
 		_shutdown()
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("endoscope", perf_start)
 		return
 	# 同帧输入 / HUD 可能先于 Player(-10) 和 OrganRig(0) 采样；入口、管线、探头和相机统一重取。
 	path.invalidate_pose()
 	_update(delta)
 	_update_feed()
+	if PerfMetrics.enabled:
+		PerfMetrics.sample_viewport("endoscope_mode", _viewport)
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("endoscope", perf_start)
 
 
 func _session_ok() -> bool:
@@ -2205,7 +2216,7 @@ func _ensure_rig() -> void:
 	_cam.fov = PROBE_FOV
 	_cam.near = 0.002
 	_cam.far = 3.0
-	_cam.cull_mask = (0xFFFFF & ~(TUBE_LAYER | SECTION_BITS)) | PROBE_FX_LAYER
+	_cam.cull_mask = PROBE_CULL_MASK
 	# 腔内画面整体压暗一点（肠壁本身也受场景灯光照着，不靠这一点就会像开着灯），探头灯仍是主要的近处照明
 	var attrs := CameraAttributesPractical.new()
 	attrs.exposure_multiplier = PROBE_EXPOSURE

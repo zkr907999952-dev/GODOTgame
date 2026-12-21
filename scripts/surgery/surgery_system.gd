@@ -4234,6 +4234,7 @@ func _navel_world() -> Vector3:
 
 
 func _process(dt: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if active and not body_mode_ok():
 		# 阴道互动进行中，或已经有创面 / 切割动画时，不能按「模式不合法」退出并丢掉切口。
 		if _vagina_mode_on() or should_keep_for_other_mode() or _cut_anim:
@@ -4249,6 +4250,8 @@ func _process(dt: float) -> void:
 		if str(speculum.state) != st0:
 			speculum_changed.emit()
 	if not active and not persist:
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("surgery", perf_start)
 		return
 	if (active or persist) and not pose_locked:
 		_posed_dirty = true
@@ -4274,6 +4277,8 @@ func _process(dt: float) -> void:
 			_move_flap_by(step)
 	if _drag_pending:
 		_flush_pending_drag()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("surgery", perf_start)
 
 
 func _parent_trail(mi: MeshInstance3D) -> void:

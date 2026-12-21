@@ -7521,16 +7521,22 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	# 物理步之后再刷新一次，保证尸体透视窗跟上布娃娃骨骼。
 	if ready_ok and frozen:
 		_update_frame()
 		_push_uniforms()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("organ_rig", perf_start)
 
 
 func step(delta: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	var t0 := Time.get_ticks_usec()
 	if not ready_ok:
 		last_step_usec = 0
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("organ_rig", perf_start)
 		return
 	var dt := minf(delta, 0.05)
 	if _warm_stage < 3:
@@ -7553,6 +7559,8 @@ func step(delta: float) -> void:
 		if viscera_only:
 			_sync_viscera_only()
 		last_step_usec = int(Time.get_ticks_usec() - t0)
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("organ_rig", perf_start)
 		return
 	_time += dt
 	if not _waves.is_empty():
@@ -7587,6 +7595,8 @@ func step(delta: float) -> void:
 	if viscera_only:
 		_sync_viscera_only()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("organ_rig", perf_start)
 
 
 ## t205u 首枪预热：皮肤网格的顶点 / 权重 / 索引缓存（surface_get_arrays 整网读取）和 16 个弹孔贴图节点 + 材质 + 贴图，

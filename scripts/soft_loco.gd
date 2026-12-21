@@ -426,6 +426,7 @@ var _hold_x := 0.0
 
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if face_expression:
 		face_expression.restore_feet()
 	if frozen:
@@ -435,8 +436,12 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		if face_expression and face_expression.has_method("update"):
 			face_expression.set("hand_locked", true)
 			face_expression.update(delta)
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("soft_loco", perf_start)
 		return
 	if skeleton == null or clips.is_empty():
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("soft_loco", perf_start)
 		return
 	var clip_name := pick_clip(fwd, side, mag, airborne, sprint)
 	var clip: Dictionary = clips.get(clip_name, {})
@@ -639,6 +644,8 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 				var i: int = bone_idx.L_Hand_a if hand_index == 0 else bone_idx.R_Hand_a
 				var angle: float = 0.005 * face_expression.hand_wave[hand_index] + 0.003 * (secondary.breath_in - 0.5)
 				skeleton.set_bone_pose_rotation(i, skeleton.get_bone_pose_rotation(i) * Quaternion(Vector3.RIGHT, angle))
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("soft_loco", perf_start)
 
 
 # ------------------------------------------------------------------ 插肚脐（网页 pose "navelPoke"）

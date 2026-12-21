@@ -152,6 +152,8 @@ func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_am = ArrayMesh.new()
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("gut_rope", "new_meshes")
 	mesh = _am
 	if material_override == null:
 		var m := StandardMaterial3D.new()
@@ -321,7 +323,10 @@ func carry(xf: Transform3D) -> void:
 
 
 func step(dt: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if dt <= 0.0:
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("gut_rope", perf_start)
 		return
 	dt = minf(dt, 1.0 / 30.0)
 	if not _inited:
@@ -342,11 +347,15 @@ func step(dt: float) -> void:
 		_prev_anchor_b = anchor_b
 		if not anchor_moved and max_v2 < 4e-10:
 			if _asleep:
+				if perf_start >= 0:
+					PerfMetrics.finish_timing("gut_rope", perf_start)
 				return
 			_asleep = true
 			_grow()
 			_update_radii()
 			_build_mesh()
+			if perf_start >= 0:
+				PerfMetrics.finish_timing("gut_rope", perf_start)
 			return
 	_asleep = false
 	_prev_anchor_a = anchor_a
@@ -407,6 +416,8 @@ func step(dt: float) -> void:
 		_p[hold_index] = hold_pos
 	_limit_stretch(rest)
 	_build_mesh()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("gut_rope", perf_start)
 
 
 ## 0.4.05：硬性限制每节长度 ≤ MAX_STRETCH × rest（来回多遍直到满足），并记录最大拉伸比。
@@ -739,23 +750,29 @@ func _collide() -> void:
 		_p[i] = p
 
 
+var _tube_verts := PackedVector3Array()
+var _tube_nrms := PackedVector3Array()
+var _tube_tans := PackedFloat32Array()
+var _tube_uvs := PackedVector2Array()
+var _tube_cust := PackedFloat32Array()
+var _tube_idx := PackedInt32Array()
+var _tube_cols := PackedColorArray()
+
+
 func _build_mesh() -> void:
 	_am.clear_surfaces()
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("gut_rope", "clears")
 	_build_route_line()
 	var n := _p.size()
 	if n < 2:
 		return
 	var nv := n * (SIDES + 1)
-	var verts := PackedVector3Array()
-	var nrms := PackedVector3Array()
-	var tans := PackedFloat32Array()
-	var uvs := PackedVector2Array()
-	var cust := PackedFloat32Array()
-	verts.resize(nv)
-	nrms.resize(nv)
-	tans.resize(nv * 4)
-	uvs.resize(nv)
-	cust.resize(nv * 4)
+	_tube_verts.resize(nv)
+	_tube_nrms.resize(nv)
+	_tube_tans.resize(nv * 4)
+	_tube_uvs.resize(nv)
+	_tube_cust.resize(nv * 4)
 	var prev_n := Vector3.ZERO
 	var s := 0.0
 	var circ := TAU * radius
@@ -782,38 +799,41 @@ func _build_mesh() -> void:
 			var ang := TAU * float(k) / float(SIDES)
 			var dir := nn * cos(ang) + bn * sin(ang)
 			var vi := i * (SIDES + 1) + k
-			verts[vi] = _p[i] + dir * rad_v
-			nrms[vi] = dir
-			tans[vi * 4] = t.x
-			tans[vi * 4 + 1] = t.y
-			tans[vi * 4 + 2] = t.z
-			tans[vi * 4 + 3] = 1.0
+			_tube_verts[vi] = _p[i] + dir * rad_v
+			_tube_nrms[vi] = dir
+			_tube_tans[vi * 4] = t.x
+			_tube_tans[vi * 4 + 1] = t.y
+			_tube_tans[vi * 4 + 2] = t.z
+			_tube_tans[vi * 4 + 3] = 1.0
 			# 无缝平铺：绕管一周 = 贴图 1 个周期；沿管按周长等比例（方形纹素），连续弧长。
-			uvs[vi] = Vector2(s / circ, float(k) / float(SIDES))
-			cust[vi * 4] = _along_at(s, total_s)
-			cust[vi * 4 + 1] = dir.x * rad_c
-			cust[vi * 4 + 2] = dir.y * rad_c
-			cust[vi * 4 + 3] = dir.z * rad_c
-	var idx := PackedInt32Array()
-	for i in n - 1:
-		for k in SIDES:
-			var a := i * (SIDES + 1) + k
-			var b := a + SIDES + 1
-			idx.append_array([a, b, b + 1, a, b + 1, a + 1])
+			_tube_uvs[vi] = Vector2(s / circ, float(k) / float(SIDES))
+			_tube_cust[vi * 4] = _along_at(s, total_s)
+			_tube_cust[vi * 4 + 1] = dir.x * rad_c
+			_tube_cust[vi * 4 + 2] = dir.y * rad_c
+			_tube_cust[vi * 4 + 3] = dir.z * rad_c
+	if _tube_idx.size() != (n - 1) * SIDES * 6:
+		_tube_idx = PackedInt32Array()
+		for i in n - 1:
+			for k in SIDES:
+				var a := i * (SIDES + 1) + k
+				var b := a + SIDES + 1
+				_tube_idx.append_array([a, b, b + 1, a, b + 1, a + 1])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = nrms
-	arrays[Mesh.ARRAY_TANGENT] = tans
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_CUSTOM0] = cust
-	var cols := PackedColorArray()
-	cols.resize(verts.size())
-	cols.fill(Color(1.0, 1.0, 0.0, 1.0))
-	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_INDEX] = idx
+	arrays[Mesh.ARRAY_VERTEX] = _tube_verts
+	arrays[Mesh.ARRAY_NORMAL] = _tube_nrms
+	arrays[Mesh.ARRAY_TANGENT] = _tube_tans
+	arrays[Mesh.ARRAY_TEX_UV] = _tube_uvs
+	arrays[Mesh.ARRAY_CUSTOM0] = _tube_cust
+	if _tube_cols.size() != nv:
+		_tube_cols.resize(nv)
+		_tube_cols.fill(Color(1.0, 1.0, 0.0, 1.0))
+	arrays[Mesh.ARRAY_COLOR] = _tube_cols
+	arrays[Mesh.ARRAY_INDEX] = _tube_idx
 	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("gut_rope", "surface_adds")
 
 
 func hang_depth() -> float:
@@ -868,6 +888,11 @@ func ray_pick(origin: Vector3, dir: Vector3) -> Array:
 	return [bi, best]
 
 
+var _route_v := PackedVector3Array()
+var _route_c := PackedColorArray()
+var _route_idx := PackedInt32Array()
+
+
 func _build_route_line() -> void:
 	if not route_show or _p.size() < 2:
 		if _route_mi != null and _route_mi.visible:
@@ -877,6 +902,8 @@ func _build_route_line() -> void:
 		_route_mi = MeshInstance3D.new()
 		_route_mi.name = "RouteLine"
 		_route_am = ArrayMesh.new()
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("gut_rope", "new_meshes")
 		_route_mi.mesh = _route_am
 		_route_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_route_mi.extra_cull_margin = 1.0
@@ -890,12 +917,11 @@ func _build_route_line() -> void:
 		add_child(_route_mi)
 	_route_mi.visible = true
 	_route_am.clear_surfaces()
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("gut_rope", "clears")
 	var n := _p.size()
-	var V := PackedVector3Array()
-	var C := PackedColorArray()
-	var idx := PackedInt32Array()
-	V.resize(n * ROUTE_SIDES)
-	C.resize(n * ROUTE_SIDES)
+	_route_v.resize(n * ROUTE_SIDES)
+	_route_c.resize(n * ROUTE_SIDES)
 	var prev_n := Vector3.ZERO
 	for i in n:
 		var t := _p[mini(i + 1, n - 1)] - _p[maxi(i - 1, 0)]
@@ -909,19 +935,23 @@ func _build_route_line() -> void:
 		var bn := t.cross(nn)
 		for k in ROUTE_SIDES:
 			var ang := TAU * float(k) / float(ROUTE_SIDES)
-			V[i * ROUTE_SIDES + k] = _p[i] + (nn * cos(ang) + bn * sin(ang)) * ROUTE_R
-			C[i * ROUTE_SIDES + k] = route_color
-	for i in n - 1:
-		for k in ROUTE_SIDES:
-			var k2 := (k + 1) % ROUTE_SIDES
-			var a0 := i * ROUTE_SIDES + k
-			var a1 := i * ROUTE_SIDES + k2
-			var b0 := a0 + ROUTE_SIDES
-			var b1 := a1 + ROUTE_SIDES
-			idx.append_array([a0, b0, a1, a1, b0, b1])
+			_route_v[i * ROUTE_SIDES + k] = _p[i] + (nn * cos(ang) + bn * sin(ang)) * ROUTE_R
+			_route_c[i * ROUTE_SIDES + k] = route_color
+	if _route_idx.size() != (n - 1) * ROUTE_SIDES * 6:
+		_route_idx = PackedInt32Array()
+		for i in n - 1:
+			for k in ROUTE_SIDES:
+				var k2 := (k + 1) % ROUTE_SIDES
+				var a0 := i * ROUTE_SIDES + k
+				var a1 := i * ROUTE_SIDES + k2
+				var b0 := a0 + ROUTE_SIDES
+				var b1 := a1 + ROUTE_SIDES
+				_route_idx.append_array([a0, b0, a1, a1, b0, b1])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = V
-	arrays[Mesh.ARRAY_COLOR] = C
-	arrays[Mesh.ARRAY_INDEX] = idx
+	arrays[Mesh.ARRAY_VERTEX] = _route_v
+	arrays[Mesh.ARRAY_COLOR] = _route_c
+	arrays[Mesh.ARRAY_INDEX] = _route_idx
 	_route_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("gut_rope", "surface_adds")

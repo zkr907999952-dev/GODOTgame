@@ -32,6 +32,8 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if _am == null:
 		_am = ArrayMesh.new()
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("adnexa_chain", "new_meshes")
 		mesh = _am
 
 
@@ -57,6 +59,7 @@ var mesh_rebuilds: int = 0
 
 
 func apply_points(pts: PackedVector3Array, prev: PackedVector3Array, dir: Vector3) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	_p = pts.duplicate()
 	_q = prev.duplicate() if prev.size() == pts.size() else pts.duplicate()
 	if dir.length_squared() > 1e-10:
@@ -71,8 +74,12 @@ func apply_points(pts: PackedVector3Array, prev: PackedVector3Array, dir: Vector
 				same = false
 				break
 		if same:
+			if perf_start >= 0:
+				PerfMetrics.finish_timing("adnexa_chain", perf_start)
 			return
 	_rebuild_mesh()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("adnexa_chain", perf_start)
 
 
 func point_count() -> int:
@@ -94,6 +101,8 @@ func head() -> Vector3:
 func setup_line(horn: Vector3, ovary: Vector3, npts: int = 7) -> void:
 	if _am == null:
 		_am = ArrayMesh.new()
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("adnexa_chain", "new_meshes")
 		mesh = _am
 	npts = maxi(npts, 4)
 	var d := ovary - horn
@@ -181,7 +190,10 @@ func ray_pick(origin: Vector3, dir: Vector3) -> Array:
 
 
 func step(dt: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if _p.size() < 2:
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("adnexa_chain", perf_start)
 		return
 	dt = minf(maxf(dt, 0.0), 1.0 / 30.0)
 	var n := _p.size()
@@ -209,6 +221,8 @@ func step(dt: float) -> void:
 	if hold_index >= 0 and hold_index < n:
 		_p[hold_index] = hold_pos
 	_rebuild_mesh()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("adnexa_chain", perf_start)
 
 
 func _solve_dist(n: int) -> void:
@@ -234,25 +248,39 @@ func _solve_dist(n: int) -> void:
 			_p[i + 1] -= d * corr * 0.5
 
 
+var _surface_verts := PackedVector3Array()
+var _surface_nrms := PackedVector3Array()
+var _surface_uvs := PackedVector2Array()
+var _surface_tans := PackedFloat32Array()
+var _surface_idx := PackedInt32Array()
+var _surface_rads := PackedFloat32Array()
+var _frame_tangents := PackedVector3Array()
+var _frame_normals := PackedVector3Array()
+
+
 func _rebuild_mesh() -> void:
 	_mesh_pts = _p.duplicate()
 	_mesh_radii = radii.duplicate()
 	mesh_rebuilds += 1
 	if _am == null:
 		_am = ArrayMesh.new()
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("adnexa_chain", "new_meshes")
 		mesh = _am
 	var n := _p.size()
 	if n < 2:
 		_am.clear_surfaces()
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("adnexa_chain", "clears")
 		return
 	# 轴 + 两端极点，封闭截面，不露出管子直径。
-	var rings := n
-	var verts := PackedVector3Array()
-	var nrms := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var tans := PackedFloat32Array()
-	var idx := PackedInt32Array()
-	var frames: Array = []
+	var vertex_count := n * (SIDES + 1) + 2
+	_surface_verts.resize(vertex_count)
+	_surface_nrms.resize(vertex_count)
+	_surface_uvs.resize(vertex_count)
+	_surface_tans.resize(vertex_count * 4)
+	_frame_tangents.resize(n)
+	_frame_normals.resize(n)
 	var prev_nn := Vector3.ZERO
 	for i in n:
 		var t := (_p[mini(i + 1, n - 1)] - _p[maxi(i - 1, 0)])
@@ -267,87 +295,93 @@ func _rebuild_mesh() -> void:
 				nn = t.cross(Vector3.UP)
 		nn = nn.normalized()
 		prev_nn = nn
-		var bn := t.cross(nn)
-		frames.append([t, nn, bn])
+		_frame_tangents[i] = t
+		_frame_normals[i] = nn
 	# 半径：首环埋在宫角内保持全径；尾环收进卵巢。
-	var rads := PackedFloat32Array()
-	rads.resize(n)
+	_surface_rads.resize(n)
 	for i in n:
 		var u := float(i) / float(n - 1)
 		var rad := radius
 		if taper and u > 0.72:
 			var s := (u - 0.72) / 0.28
 			rad = radius * (1.0 - s * 0.92)
-		rads[i] = maxf(rad, radius * 0.08)
+		_surface_rads[i] = maxf(rad, radius * 0.08)
 		if radii.size() == n:
-			rads[i] = maxf(radii[i], 0.0004)
+			_surface_rads[i] = maxf(radii[i], 0.0004)
 	# 极点
-	var t0: Vector3 = frames[0][0]
-	var t1: Vector3 = frames[n - 1][0]
-	var pole_a: Vector3 = _p[0] - t0 * rads[0] * 0.55
-	var pole_b: Vector3 = _p[n - 1] + t1 * maxf(rads[n - 1] * 0.4, 0.0004)
+	var t0: Vector3 = _frame_tangents[0]
+	var t1: Vector3 = _frame_tangents[n - 1]
+	var pole_a: Vector3 = _p[0] - t0 * _surface_rads[0] * 0.55
+	var pole_b: Vector3 = _p[n - 1] + t1 * maxf(_surface_rads[n - 1] * 0.4, 0.0004)
 	var ia_pole := 0
-	verts.append(pole_a)
-	nrms.append(-t0)
-	uvs.append(Vector2(0.0, 0.5))
-	_push_tan(tans, -t0)
+	_surface_verts[ia_pole] = pole_a
+	_surface_nrms[ia_pole] = -t0
+	_surface_uvs[ia_pole] = Vector2(0.0, 0.5)
+	_write_tangent(ia_pole, -t0)
 	var ring0 := 1
 	for i in n:
-		var fr: Array = frames[i]
-		var nn: Vector3 = fr[1]
-		var bn: Vector3 = fr[2]
-		var tan: Vector3 = fr[0]
-		var rad: float = rads[i]
+		var tan := _frame_tangents[i]
+		var nn := _frame_normals[i]
+		var bn := tan.cross(nn)
+		var rad: float = _surface_rads[i]
 		var u := float(i) / float(n - 1)
 		for k in SIDES + 1:
 			var ang := TAU * float(k) / float(SIDES)
 			var dir := nn * cos(ang) + bn * sin(ang)
-			verts.append(_p[i] + dir * rad)
-			nrms.append(dir)
-			uvs.append(Vector2(u, float(k) / float(SIDES)))
-			_push_tan(tans, tan)
-	var ib_pole := verts.size()
-	verts.append(pole_b)
-	nrms.append(t1)
-	uvs.append(Vector2(1.0, 0.5))
-	_push_tan(tans, t1)
-	# 头帽
-	for k in SIDES:
-		var a := ring0 + k
-		var b := ring0 + k + 1
-		idx.append_array([ia_pole, a, b])  # t82u：端帽朝外（与解析法线一致）
-	# 管身
-	for i in n - 1:
-		var ra := ring0 + i * (SIDES + 1)
-		var rb := ring0 + (i + 1) * (SIDES + 1)
+			var vertex := ring0 + i * (SIDES + 1) + k
+			_surface_verts[vertex] = _p[i] + dir * rad
+			_surface_nrms[vertex] = dir
+			_surface_uvs[vertex] = Vector2(u, float(k) / float(SIDES))
+			_write_tangent(vertex, tan)
+	var ib_pole := vertex_count - 1
+	_surface_verts[ib_pole] = pole_b
+	_surface_nrms[ib_pole] = t1
+	_surface_uvs[ib_pole] = Vector2(1.0, 0.5)
+	_write_tangent(ib_pole, t1)
+	if _surface_idx.size() != n * SIDES * 6:
+		_surface_idx = PackedInt32Array()
+		# 头帽
 		for k in SIDES:
-			var a := ra + k
-			var b := rb + k
-			idx.append_array([a, b, b + 1, a, b + 1, a + 1])
-	# 尾帽
-	var last := ring0 + (n - 1) * (SIDES + 1)
-	for k in SIDES:
-		var a := last + k
-		var b := last + k + 1
-		idx.append_array([b, a, ib_pole])
+			var a := ring0 + k
+			var b := ring0 + k + 1
+			_surface_idx.append_array([ia_pole, a, b])  # t82u：端帽朝外（与解析法线一致）
+		# 管身
+		for i in n - 1:
+			var ra := ring0 + i * (SIDES + 1)
+			var rb := ring0 + (i + 1) * (SIDES + 1)
+			for k in SIDES:
+				var a := ra + k
+				var b := rb + k
+				_surface_idx.append_array([a, b, b + 1, a, b + 1, a + 1])
+		# 尾帽
+		var last := ring0 + (n - 1) * (SIDES + 1)
+		for k in SIDES:
+			var a := last + k
+			var b := last + k + 1
+			_surface_idx.append_array([b, a, ib_pole])
 	# t82u：直接提交带索引的数组（解析法线 / 切线），不再逐顶点过 SurfaceTool 再 generate_normals / generate_tangents
 	# （后者每次约 0.1 ms，体外悬挂摆动时每帧三根管子）。法线改为圆管的平滑径向法线。
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = nrms
-	arr[Mesh.ARRAY_TANGENT] = tans
-	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_INDEX] = idx
+	arr[Mesh.ARRAY_VERTEX] = _surface_verts
+	arr[Mesh.ARRAY_NORMAL] = _surface_nrms
+	arr[Mesh.ARRAY_TANGENT] = _surface_tans
+	arr[Mesh.ARRAY_TEX_UV] = _surface_uvs
+	arr[Mesh.ARRAY_INDEX] = _surface_idx
 	var mat := _am.surface_get_material(0) if _am.get_surface_count() > 0 else null
 	_am.clear_surfaces()
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("adnexa_chain", "clears")
 	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("adnexa_chain", "surface_adds")
 	if mat:
 		_am.surface_set_material(0, mat)
 
 
-func _push_tan(tans: PackedFloat32Array, t: Vector3) -> void:
-	tans.append(t.x)
-	tans.append(t.y)
-	tans.append(t.z)
-	tans.append(1.0)
+func _write_tangent(vertex: int, tangent: Vector3) -> void:
+	var offset := vertex * 4
+	_surface_tans[offset] = tangent.x
+	_surface_tans[offset + 1] = tangent.y
+	_surface_tans[offset + 2] = tangent.z
+	_surface_tans[offset + 3] = 1.0

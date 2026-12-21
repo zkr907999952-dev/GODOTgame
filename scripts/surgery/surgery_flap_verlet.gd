@@ -47,7 +47,10 @@ func _add_edge(a: int, b: int, seen: Dictionary) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if points.is_empty():
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("surgery_flap_verlet", perf_start)
 		return
 	var dt2 := dt * dt
 	for i in points.size():
@@ -89,6 +92,11 @@ func _physics_process(dt: float) -> void:
 			points[a] = pa + corr
 			points[b] = pb - corr
 	_rebuild_mesh()
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("surgery_flap_verlet", perf_start)
+
+
+var _mesh_nrm := PackedVector3Array()
 
 
 func _rebuild_mesh() -> void:
@@ -97,8 +105,8 @@ func _rebuild_mesh() -> void:
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = points
-	var nrm := PackedVector3Array()
-	nrm.resize(points.size())
+	_mesh_nrm.resize(points.size())
+	_mesh_nrm.fill(Vector3.ZERO)
 	for f in range(0, idx.size(), 3):
 		var a := idx[f]
 		var b := idx[f + 1]
@@ -106,18 +114,22 @@ func _rebuild_mesh() -> void:
 		var n := (points[b] - points[a]).cross(points[c] - points[a])
 		if n.length_squared() > 1e-12:
 			n = n.normalized()
-			nrm[a] += n
-			nrm[b] += n
-			nrm[c] += n
-	for i in nrm.size():
-		if nrm[i].length_squared() > 1e-12:
-			nrm[i] = nrm[i].normalized()
+			_mesh_nrm[a] += n
+			_mesh_nrm[b] += n
+			_mesh_nrm[c] += n
+	for i in _mesh_nrm.size():
+		if _mesh_nrm[i].length_squared() > 1e-12:
+			_mesh_nrm[i] = _mesh_nrm[i].normalized()
 		else:
-			nrm[i] = Vector3.UP
-	arrays[Mesh.ARRAY_NORMAL] = nrm
+			_mesh_nrm[i] = Vector3.UP
+	arrays[Mesh.ARRAY_NORMAL] = _mesh_nrm
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var am := ArrayMesh.new()
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("surgery_flap_verlet", "new_meshes")
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if PerfMetrics.enabled:
+		PerfMetrics.count_mesh("surgery_flap_verlet", "surface_adds")
 	_mi.mesh = am
 
 

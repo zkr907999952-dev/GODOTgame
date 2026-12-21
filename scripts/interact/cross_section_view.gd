@@ -1064,6 +1064,10 @@ func _process(_delta: float) -> void:
 		_set_live(false)
 	_place_panel()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
+	if PerfMetrics.enabled:
+		PerfMetrics.sample_viewport("cross_section_view", _long_vp, _long_box)
+		PerfMetrics.sample_viewport("cross_section_view", _trans_vp, _trans_box)
+		PerfMetrics.sample_viewport("cross_section_view", _coronal_vp, _coronal_box)
 
 
 func _section_sync_fingerprint(pl: Dictionary) -> String:

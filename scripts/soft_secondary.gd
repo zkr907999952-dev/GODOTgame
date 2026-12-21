@@ -364,7 +364,10 @@ func _start_blink(forced: bool) -> void:
 
 
 func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed := false) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if skeleton == null:
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("soft_secondary", perf_start)
 		return
 	var d := minf(delta, 0.04)
 	shoulder_lift = 0
@@ -384,6 +387,8 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 			hair_inertia = old_in
 		if breasts != null:
 			breasts.update(delta)
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("soft_secondary", perf_start)
 		return
 	_corpse_hair_snapped = false
 	update_exertion(delta, sprint)
@@ -430,6 +435,8 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 	# 乳摇用原始 delta（内部 240Hz 固定子步），低帧率不发散。
 	if breasts != null:
 		breasts.update(delta)
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("soft_secondary", perf_start)
 
 
 func update_lids(d: float) -> void:
@@ -953,8 +960,11 @@ var bed_snaps := 0
 
 
 func update_bed_hair(delta: float, bed: Node3D, support: Plane) -> void:
+	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if not hair_enabled or hair_names.size() < 2:
 		_bed_id = 0
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("soft_secondary", perf_start)
 		return
 	var root := skeleton.global_transform * skeleton.get_bone_global_pose(bone_i[hair_names[0]])
 	var turn := root.basis.get_rotation_quaternion().angle_to(_bed_root.basis.get_rotation_quaternion())
@@ -969,6 +979,8 @@ func update_bed_hair(delta: float, bed: Node3D, support: Plane) -> void:
 	_bed_root = root
 	_bed_plane = skeleton.global_transform.affine_inverse() * support
 	_step_hair(minf(delta, 0.04))
+	if perf_start >= 0:
+		PerfMetrics.finish_timing("soft_secondary", perf_start)
 
 
 func snap_hair_to_pose() -> void:

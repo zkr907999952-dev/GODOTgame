@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.123 = vc166）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.124 = vc167）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -880,3 +880,16 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **原地转身长帧**。第 505 帧 dt 增至 0.08 s，偏航增量仍接近前帧，导致 omega = Δyaw / dt 骤降，躯干带着头颈回摆，下一帧又弹回。visual_motion.gd 仅对扭转目标取最近三帧角速度的中值，退出原地转身或手动接管时清空历史。迈步仍累计实际偏航增量，移动侧倾仍使用当帧角速度。走跑、急停、落地和转身组合场景的最大相邻帧反转 0.665°→0.301°，低于原断言 0.5°。
 - **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0564_check、v0563_check、v0562_check、v0560_check、v0559_check、v028_check、surgery_check、v0447_check，全部 exit=0、fails=0。v0564_check 分别记录头、颈的世界与局部单帧转角、角加速度及相邻帧反转，覆盖追视、移动、八段舞蹈接缝和上下床车。部分场景退出时仍有 RID 和 ObjectDB 泄漏提示。
 - **待真机确认**。近距离绕镜换边、床上视线淡出、换重心起步、跳跃落地，以及低帧率下连续转身和反向迈步时的头颈表现。
+
+
+### 11.58 GB-91 性能基线（0.4.124，vc167）
+
+- `scripts/perf_metrics.gd` 提供静态 API `PerfMetrics.set_enabled(bool)`、`is_enabled()`、`snapshot() -> Dictionary` 和 `reset()`。默认关闭。关闭时冻结计数和最后一次角色采样。重置清零并保留启用状态。快照返回独立字典。
+- `timings[module]` 含 `usec`、`calls`、`frames`。模块键为 `endoscope`、`surgery`、`gut_rope`、`adnexa_chain`、`surgery_flap_verlet`、`organ_rig`、`soft_secondary`、`soft_loco`。耗时包含下级调用，各模块不可直接求和。帧数按发生调用的 process 帧去重，多实例和同一帧内的物理步都计入调用次数。
+- `mesh[module]` 含 `rebuilds`、`new_meshes`、`clears`、`surface_adds`，模块键为 `gut_rope`、`adnexa_chain`、`surgery_flap_verlet`。一次表面提交计一次重建，并分别记录新建、清空和提交操作，肠袢路线也计入。
+- `viewport_refreshes` 含 `endoscope_mode`、`cross_section_view`，按本帧的更新模式及断面容器可见性计数，断面三个小窗分别计入。无头结果统计请求刷新的视口帧数。`characters` 含 `active`、`visible`，启用时快照通过玩家和分身的 `health_body` 组采样，`visible` 为节点树可见性。
+- 肠袢及路线管复用顶点、法线、切线、UV、自定义数据、颜色与索引数组中各自使用的项。输卵管复用表面数据、局部标架和半径。Verlet 皮瓣复用每次归零的法线。每次提交的局部参数数组在函数返回时释放对工作缓冲区的引用，ArrayMesh 保存打包后的表面数据。输卵管的已提交状态快照和外部传入点位仍保留独立副本。碰撞网格、探头和 OrganRig 的临时数组沿用原实现。
+- 探头 `cull_mask = 0x1E4005`。以下均为从 0 起算的位号。位 0 保留默认几何、掉落物和血液／流体等通用效果。位 2 保留纯内脏模式改层后的身体。位 14 和 17 保留躯干贴花接收面、皮肤和分身网格。位 18 也承载口腔网格。位 19 保留脏器和相关黏膜，镜面与脏器共用这一位。位 20 保留探头工具效果、冲洗喷雾与内容物。位 11 的插入管和位 13、15、16 的断面副本继续排除。另排除在项目场景及运行时可视对象赋值中无用途的位 1、3–10、12。
+- `v0565_perf_baseline_check` 输出 `PERF_BASELINE` JSON，覆盖单人、双人、探头推进和手术钳实际扯肠，并验证快照、重置及关闭计数。日志位于 `/workspace/notes/wip/gb91/`。
+- 五个指定无头测试均 exit=0、fails=0。v0472 的探头屏蔽插入管图层断言通过，窗口位置仍触发 §11.46 记录的一条已知旧失败。
+- 探头画面待真机确认。OpenGL 像素检查由 PM 在沙箱外运行。
