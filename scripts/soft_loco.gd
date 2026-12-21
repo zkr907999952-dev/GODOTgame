@@ -215,6 +215,10 @@ func sample_clip(clip: Dictionary, u: float, loop: bool) -> Dictionary:
 	var t: float = x - floor(x)
 	var hip_arr: Array = clip["hipY"]
 	var hip_y: float = float(hip_arr[i]) + (float(hip_arr[j]) - float(hip_arr[i])) * t
+	var prev := (i + n - 1) % n
+	var following := (j + 1) % n
+	if loop:
+		hip_y = cubic_interpolate(hip_arr[i], hip_arr[j], hip_arr[prev], hip_arr[following], t)
 	var pose_q: Dictionary = {}
 	var bones: Dictionary = clip["bones"]
 	for name in bones.keys():
@@ -225,7 +229,11 @@ func sample_clip(clip: Dictionary, u: float, loop: bool) -> Dictionary:
 		var qb := _frame_to_quat(b)
 		if qa.dot(qb) < 0.0:
 			qb = Quaternion(-qb.x, -qb.y, -qb.z, -qb.w)
-		pose_q[name] = qa.slerp(qb, t)
+		if loop:
+			# Wrapped neighbours give the seam the same tangent on both sides.
+			pose_q[name] = qa.spherical_cubic_interpolate(qb, _frame_to_quat(frames[prev]), _frame_to_quat(frames[following]), t).normalized()
+		else:
+			pose_q[name] = qa.slerp(qb, t)
 	return {"hipY": hip_y, "poseQ": pose_q}
 
 
@@ -385,12 +393,12 @@ func _update_balance(delta: float, available: bool) -> void:
 
 
 
-func _apply_balance() -> void:
+func _apply_balance(gait_shift := 0.0) -> void:
 	# Save the animated ankle frames. Swing each leg toward its anchor and
 	# correct the small remaining length error without rotating the sole.
 	var feet := [skeleton.get_bone_global_pose(bone_idx.L_Foot_a), skeleton.get_bone_global_pose(bone_idx.R_Foot_a)]
 	var hip := skeleton.get_bone_global_pose(bone_idx.C_Hip_a)
-	hip.origin.x += HIP_SHIFT * balance
+	hip.origin.x += HIP_SHIFT * balance + gait_shift
 	hip.basis = Basis(Vector3.BACK, -0.006 * balance) * hip.basis
 	skeleton.set_bone_global_pose(bone_idx.C_Hip_a, hip)
 	var spine := skeleton.get_bone_global_pose(bone_idx.C_Spine_b)
@@ -406,6 +414,13 @@ func _apply_balance() -> void:
 		thigh.basis = Basis(Quaternion(axis.normalized(), target.normalized())) * thigh.basis
 		skeleton.set_bone_global_pose(leg, thigh)
 		skeleton.set_bone_global_pose(foot, feet[k])
+
+
+# First harmonic of left-minus-right ankle height in the source cycles.
+const SWING_PHASE := {"walk": 0.400, "walkBack": -0.009, "walkLeft": 0.294, "walkRight": 0.291,
+	"run": 0.540, "runBack": -0.856, "runLeft": 0.297, "runRight": 0.143}
+var _hip_x := 0.0
+var _hold_x := 0.0
 
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
@@ -533,6 +548,17 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	if airborne or clip_name == "jump":
 		hip_y *= 0.18
 
+	var free_limbs: bool = not weapon_ik and not idle_locked and navel_t < 0 and not dance and (not face_expression or not face_expression.gesture_preview)
+	var shift := 0.0
+	if free_limbs and SWING_PHASE.has(clip_name):
+		var swing := TAU * u + float(SWING_PHASE[clip_name])
+		shift = -cos(swing) * (0.008 if clip_name.begins_with("run") else 0.013) * k
+	if free_limbs and not clip.get("bones", {}).has("L_Hand_a") and (not face_expression or face_expression.pose_for_side("both") == "relax"):
+		for prefix in ["L_", "R_"]:
+			var wrist := Quaternion(Vector3.RIGHT, 0.036 if mode == "prone" else 0.067)
+			var base: Quaternion = final_q.get(prefix + "Hand_a", wrist)
+			final_q[prefix + "Hand_a"] = base.slerp(wrist, k)
+
 	# Crossfade last evaluated pose → target (loco→idle 0.5s; other clip changes 0.5s).
 	var blend_u := 1.0
 	if clip_blend < 1.0:
@@ -543,6 +569,8 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		blend_u = loco_settle * loco_settle * (3.0 - 2.0 * loco_settle)
 	if blend_u < 1.0 and not hold_q.is_empty():
 		hip_y = _apply_loco_settle(final_q, hip_y, blend_u)
+
+	_hip_x = lerpf(_hold_x, shift, blend_u) if free_limbs else 0.0
 
 	# Reset loco bones to rest (incl. scale), then apply — prevents dirty scale from breath.
 	# 持枪时也先写完整走跑姿势（含肩/臂），再由 player_controller 在同一物理帧
@@ -582,8 +610,14 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		var free: bool = IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
 		var idle := free and mode == "stand" and clip_name == "standIdle" and not airborne and mag < 0.01 and not sprint
 		_update_balance(delta, idle)
-		if balance != 0:
-			_apply_balance()
+		if balance != 0 or _hip_x != 0:
+			_apply_balance(_hip_x)
+		# Keep breathing out of hold_q so the last exhale cannot mask an inhale.
+		if free and free_limbs and secondary.breath_enabled:
+			var release: float = 0.016 * (1.0 - secondary.breath_in)
+			for shoulder in ["L_Shoulder_a", "R_Shoulder_a"]:
+				var q := Quaternion(Vector3.BACK, -release if shoulder == "L_Shoulder_a" else release)
+				skeleton.set_bone_pose_rotation(bone_idx[shoulder], _soft_to_godot_pose(shoulder, q))
 		secondary.update(delta, sprint, free)
 		motion.apply(skeleton, bone_idx, delta, face_expression != null and face_expression._foot != "relax")
 		if face_expression:
@@ -748,6 +782,7 @@ func _capture_loco_hold() -> void:
 	for name in last_soft_q.keys():
 		hold_q[name] = last_soft_q[name]
 	hold_hip_y = last_hip_y
+	_hold_x = _hip_x
 
 
 func _apply_loco_settle(pose_q: Dictionary, hip_y: float, u: float) -> float:

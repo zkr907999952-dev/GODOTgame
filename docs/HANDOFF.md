@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.121 = vc164）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.122 = vc165）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -337,7 +337,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 10. 待办与可能的后续
 
-- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。0.4.119 已做 P0-5、P0-6、P1-1 和 P1-8 动态部分，见 §11.53。0.4.120 已做 P1-6、P1-7 和 P1-8 光泽材质，见 §11.54。0.4.121 已做 P1-2 至 P1-5，见 §11.55。待真机复核室内外效果、坡面鞋底与快速上下床车。
+- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。0.4.119 已做 P0-5、P0-6、P1-1 和 P1-8 动态部分，见 §11.53。0.4.120 已做 P1-6、P1-7 和 P1-8 光泽材质，见 §11.54。0.4.121 已做 P1-2 至 P1-5，见 §11.55。0.4.122 已完成第五批 26 段动作审计与精修，见 §11.56。仍需复核跑跳与舞蹈贴身穿插。待真机复核室内外效果、坡面鞋底与快速上下床车。
 
 - **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部、阴道插入（宫颈 / 宫腔 / 输卵管 / 卵巢，t124u）已做，见第 11 节；待办：真实模型、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
@@ -854,3 +854,18 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **P1-5**。scripts/vehicles/vehicle_system.gd 的 try_enter 和 _finish_exit 在原定位流程前调用 scripts/vehicles/pose_transition.gd 的 begin，汽车仍等待 try_exit 的车门逻辑结束再离座。GetupBlend.capture_world 记录骨骼，render 混合局部姿态和世界髋部，render_camera 在载具相机之后混合视点，smoothstep 时长 BED_TIME 0.62 s、SEAT_TIME 0.48 s。玩家每次物理和渲染更新前 restore 回写原求解值，避免把过渡写回下一次站姿、床姿、驾驶姿态求解。碰撞、Body 变换、退出落点仍由原流程决定。finish_pose_transition 在手术烘焙、腹部互动、阴道模式、内窥镜和床上动作前清除覆盖。切地图释放座位不启动退出混合。
 - **无头验收**。Godot 4.7.2，固定 60 fps，串行运行 v0562_check、v0560_check、v0559_check、v028_check、surgery_check、v0447_check，最终各 fails=0。surgery_check 改为等待上床混合结束后记录基准，保留全部原对位容差，增加混合前原求解目标和混合结束后髋骨世界位置差 < 1 mm。v0562_check 另验证过渡中途进入手术、双脚斜坡和膝向、实际蹲爬和步枪 ADS 门控。XDG_DATA_HOME=/workspace/notes/wip/gb85/userdata 在沙箱内只读，日志写入失败，按标准输出及退出码验收，退出时有 RID 泄漏提示。
 - **待真机确认**。观察急停回弹、连续转身左右换脚和鞋底滑动、台阶边缘与坡面、低帧率落地和第一人称开镜。检查快速上下床车、移动中上下车、飞机座位、床侧遮挡及过渡中立即互动。当前仅做视觉插值，未规划绕过车门、床沿的手脚路径。
+
+### 11.56 第五批全动画审计与真实化、女性化精修（0.4.122，vc165）
+
+- **复现**。在仓库根目录执行下列命令。只读取 gb86/loco-clips.backup.json（0.4.121，校验 SHA-256）。在内存中导入 Tifa_Web_Skinned.glb，重写 assets/characters/tifa/loco-clips.json 和 docs/anim_audit.md，目录可写时另存 /workspace/notes/wip/gb86/anim_audit.md。保留每段 n、dur、stride、fmt、骨骼集合和原数组布局。Godot 的内禀 XYZ 对应 Blender 的外禀 ZYX，四元数由 xyzw 换为 wxyz。fk 沿父骨累积角色空间旋转，再作用于静息父子向量。
+
+```bash
+/workspace/notes/wip/gb72/blender/blender -b --factory-startup --python-exit-code 1 -P tools/refine_tifa_animations.py
+```
+
+- **离线处理**。工具 edit 用相邻旋转的球面中点调整当前帧，常规权重 0.12，jump 0.24 且端点不回绕。站姿髋侧倾增加 0.009 rad，Spine_b 绕 Z、X 分别修正 −0.014、−0.018 rad，膝屈增加 0.041 rad，腕向中性回收 54%。步行和跑步用左右踝高差基频定相，髋侧倾振幅 0.021、0.014 rad，偏航 0.046、0.034 rad。三段脊柱各抵消新增偏航的 57%，上臂向周期参考姿态收 8%、4.5%。蹲伏和爬行每侧大腿内收上限 0.018 rad。correct 按相交帧向前后各三帧衰减避让，允许侧走膝距和跳跃肘距适当放宽。舞蹈首尾旋转平滑权重 0.52，髋高只处理两端各两帧，dance8 做三轮，末首高差 64.59→15.79 cm。
+- **运行时**。scripts/soft_loco.gd 的 sample_clip 对循环轨使用回绕邻点做球面三次插值及髋高三次插值，jump 保持非循环。apply_pose 通过 SWING_PHASE 对齐支撑侧，走跑分别横移 ±13、±8 mm，_apply_balance 保持踝变换后再交给 visual_motion 的地形 IK。呼气沉肩上限 0.016 rad，在片段混合后写入，避免跨片段缓存干扰吸气。自由手缺轨时腕屈 0.067 rad，俯卧 0.036 rad。持枪、手势预览、占用锁定等排除新增修正。沿用 pick_clip 的侧移选走路、俯卧移动选 proneWalk 规则，保留原速度、步幅和相位推进。
+- **驾驶和床位**。scripts/vehicles/seat_pose.gd 的 CAR、PLANE 双大腿局部 Z 绝对值从 0.07、0.10 调至 0.009、0.012 rad。实测原膝距偏窄，汽车 9.77→14.54 cm、飞机 7.51→14.38 cm。保留肩臂 IK 和握点。visual_motion.gd 已读取修正后的踝位置，exam_pose.gd 独立清理后写入床位 FK 与脚托、扶手 IK，两者均无需改动。
+- **审计**。见 [26 段对照表](anim_audit.md)。站立脚距 25.62→21.52 cm、肘距 37.94→35.18 cm、腕角 30.09→13.80°。正走脚距 14.35→12.64 cm、髋侧倾极差 9.74→11.72°。contacts 对 884 个关键帧按真实网格权重蒙皮，BVH 相交三角形对数量按片段、类别检查不增加。腿腿 10842→6683，臂身 20928→15960，臂腿 4465→3182。17 段三类均为零。run、jump、dance1/2/4/5/6/7/8 仍有相交。检测不覆盖分区边界、插值帧、姿态叠加及全部衣物。
+- **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0563_check、v0562_check、v0560_check、v028_check、surgery_check、v0447_check，最终各 fails=0。v0563_check 检查片段名、归一化、周期接缝两侧速度、脚踝锚点、髋胸反向、自由手和持枪门控、驾驶握点及床位髋锚。v0560_check 曾发现沉肩进入过渡缓存后干扰吸气，已移至混合后，旧断言未改。XDG_DATA_HOME=/workspace/notes/wip/gb86/userdata 在本沙箱只读，Godot 启动时报用户目录和日志创建失败，场景测试退出有资源泄漏提示。
+- **待真机确认**。近看换重心时肩腕与裙侧，检查低帧率连续横移、转身上坡与急停鞋底，跑跳时肘部、dance5 贴身动作与 dance8 循环落差，驾驶膝距、方向盘握点、开镜和上下床车。留意多人同屏球面三次采样的帧耗。
