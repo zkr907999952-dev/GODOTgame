@@ -5488,6 +5488,16 @@ func _hover_forceps(origin: Vector3, dir: Vector3) -> void:
 	_set_hovered_organ(kind)
 
 
+## Read D1 directly, including colon and hernia ropes. Avoid gut_ropes()'s array copy.
+func sensation_pull() -> float:
+	var peak := 0.1 if _fc_active or organ_grab_kind != "" or _pull_off.length_squared() > 0.000001 else 0.0
+	for entry in _gut_pulls:
+		var rope = entry.get("rope")
+		if is_instance_valid(rope) and rope.has_method(&"get_pull_tension"):
+			peak = maxf(peak, rope.get_pull_tension())
+	return peak
+
+
 func gut_pull_count() -> int:
 	return _gut_pulls.size()
 
@@ -7090,7 +7100,7 @@ func _update_soft_organs(dt: float) -> void:
 func has_extracted_organs() -> bool:
 	if colon_pull_count() > 0:
 		return true
-	for k in _soft_organs.keys():
+	for k in _soft_organs:
 		var so: Node = _soft_organs[k]
 		if so and is_instance_valid(so) and bool(so.call("is_extracted")):
 			return true

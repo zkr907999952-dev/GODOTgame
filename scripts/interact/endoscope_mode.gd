@@ -164,6 +164,8 @@ var shock_voltage := GutPhysics.SHOCK_V_DEFAULT
 var _shock_cd := 0.0
 var last_shock_result := {}
 var zap := 0.0                   # 放电特效强度 0..1
+var sensation_flow := 0  # Accepted injection this tick (+gas / -fluid).
+var sensation_laser_hit := false
 var drill_t := 0.0               # 当前目标段已连续钻孔秒数
 var drill_sid := -1
 var drill_done := false
@@ -437,6 +439,10 @@ func enter(p_site: String = "anus") -> bool:
 	if pth == null:
 		return false
 	_organs = o
+	sensation_flow = 0
+	sensation_laser_hit = false
+	if o.has_method(&"bind_sensation_scope"):
+		o.bind_sensation_scope(self)
 	path = pth
 	site = p_site
 	phase = "canal" if p_site == "vagina" else ""
@@ -548,6 +554,8 @@ func _shutdown() -> void:
 	phase = ""
 	_inserter = null
 	_uball_on = false
+	if is_instance_valid(_organs) and _organs.has_method(&"bind_sensation_scope"):
+		_organs.bind_sensation_scope(null)
 	_organs = null
 	target = null   # t170u：取出关机后回到「对自己使用」
 	site = ""
@@ -851,6 +859,8 @@ func _balloon_key_dir() -> int:
 
 
 func _tick_tool(delta: float) -> void:
+	sensation_flow = 0
+	sensation_laser_hit = false
 	tool_flash_t = maxf(tool_flash_t - delta, 0.0)
 	if tool_flash_t <= 0.0:
 		tool_flash = ""
@@ -887,9 +897,9 @@ func _tick_tool(delta: float) -> void:
 			var ml := _protected_flow_rate(gp.warning_level(sid)) * clampf(delta, 0.0, MAX_INJECTION_DELTA)
 			if ml > 0.0:
 				if tool_id == TOOL_INFLATE:
-					gp.inject_gas(sid, ml)
+					sensation_flow = 1 if gp.inject_gas(sid, ml) > 0.0 else 0
 				else:
-					gp.inject_fluid(sid, ml)
+					sensation_flow = -1 if gp.inject_fluid(sid, ml) > 0.0 else 0
 		TOOL_SHOCK:
 			_shock_cd -= delta
 			if _shock_cd <= 0.0:
@@ -1094,6 +1104,7 @@ func _tick_drill(delta: float) -> void:
 	var sid := int(aim["sid"])
 	if gp == null or sid < 0:
 		return
+	sensation_laser_hit = true
 	if sid != drill_sid:
 		drill_sid = sid
 		drill_t = 0.0

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.140 = vc183，见 §11.74）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.141 = vc184，见 §11.75）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1016,3 +1016,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `organ_vertex.gdshaderinc` 用宏在 vertex 调用点传入 CUSTOM0.x，在膨腹和子宫推移后按 (clamp(A,0,1) × 1023 + 0.5) / 1024 线性采样。路线显示管和断面 cut/cap 同步源材质参数。GutRope 副本清空采样器，默认黑色，避免在 Verlet 世界中心上再次展开。主着色器预算 1276/1315，varying 9/9。
 - CPU 的 `belly_gut_offset_world(p,kind,A)` 将 `s.baked_offset(kind,A)` 加入 ab 位移后转世界。GutRoute 全路线供标签和气球，skin_indices 用原节点下标供 EndoscopePath、相机和 wall_aim。GutAnchor 对两端点应用同一函数后插值，保留 C3 绳交接。结肠入口 778–782 的共享 A 取首点，覆盖该 A 的两纹素都取首点。逐节点原解仍可用 `offset_at` 检查。
 - 保护线投影在前 5% 膨腹内 smoothstep 渐入，骨盆下界外向固定肛端衰减。渐入期间允许保留静息线的保护线偏差。离散采样、重复 A、低频更新和 E2 原邻居表仍可能在快速膨胀、极端压力或切口附近产生残差。聚焦测试 `v0581_belly_unfold_hookup_check` 用 CPU Image 复核公式。PM 需在沙箱外检查 OpenGL 编译，Mobile 半浮点采样和手术表现待真机确认。
+
+### 11.75 角色感觉第 1 批 统一感觉与疼痛分级引擎（0.4.141，vc184）
+
+- 每个 OrganRig 各持有一个 `scripts/character/character_sensation.gd` RefCounted，复用现有 step(delta) 的正常与冻结分支，不另设处理节点。FaceExpression.sensation 只接引用，下一批再编排表情。内窥镜在 enter 时绑定实际目标，关机解绑。有效注入按实际接收量区分气液，钻孔激光按有效壁命中判断，电击读目标肠道的 shock_count 增量。
+- 取最强刺激，乘 (1 − sedation) × (1 − unconscious)。0 平静、1 不适、2 中痛、3 重痛、4 临界的升档边界依次为 0.12、0.38、0.65、0.90。直接按目标值升档，低于当前档 0.07、0.30、0.55、0.80 对应边界连续 0.35 秒才降一级。死亡或 corpse_mode 立即清痛与急性反应，布娃娃另记标志。
+- 肠道读取 raw_pressure 峰值、最高预警、壁疲劳、分段 HP、痉挛及穿孔与断裂。膨腹取物理比例、活动时显示比例及压力归一值的最大值。切口、抽出、夹取、器官拖动和 D1 各绳最大张力通过手术实例读取，直接遍历已有容器。另采集接触弹簧、冲击、穿刺、扩张、脱垂、泄漏、紧张、酸痛、疲劳、运动负荷、角色 HP。存活且 HP ≤ 10% 进入临界。镇静与昏迷仅有外部 set_suppression 接口，默认 0。肠段 blood 标签不表示实时出血。
+- pain_value 指数上升/回落时间常数 0.06/0.32 秒，distension、sedation、unconscious 为 0.15 秒，fatigue 为 0.5 秒，acute_spike 即时起峰、0.28 秒衰减。snapshot() 按需覆写同一份遥测字典，跨帧留存请自行复制。has_state(flag) 读 active_special_states 位掩码，reset() 清空输出、滞回计时和外部输入，保留已消费事件的位置以免重放，下一步重新采样。聚焦测试 v0582_character_sensation_tiers_check。

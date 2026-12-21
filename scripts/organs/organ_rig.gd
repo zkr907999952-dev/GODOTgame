@@ -250,7 +250,18 @@ var _colon_end_rest: Variant = null
 var gut_health: float = 0.0
 ## 拳交兴奋 → 呼吸加深（网页 arousal → breath boost）；由本体 / 分身设置
 var secondary: RefCounted = null
-var face_expression: RefCounted = null
+var sensation := preload("res://scripts/character/character_sensation.gd").new()
+var sensation_scope: Node = null
+var face_expression: RefCounted = null:
+	set(value):
+		face_expression = value
+		if value:
+			value.sensation = sensation
+
+
+func bind_sensation_scope(scope: Node) -> void:
+	sensation_scope = scope
+
 ## 由分身 / 本体按 RefCounted 共享的已解析脏器网格缓存
 static var _organ_cache: Array = []
 static var _organ_bones: Array = []
@@ -7591,6 +7602,7 @@ func step(delta: float) -> void:
 		_update_skin_bullet_marks()
 		_update_frame()
 		_step_belly(dt, delta)
+		sensation.step(delta, self)
 		_sync_belly_leak_fx()
 		_tick_gut_route()
 		_sync_gut_balloons()
@@ -7623,6 +7635,7 @@ func step(delta: float) -> void:
 	_step_drag(dt)
 	_step_tools(dt)
 	_step_navel(dt)
+	sensation.step(delta, self)
 	_apply_organ_visibility()
 	_update_frame()
 	_push_uniforms()
@@ -9000,7 +9013,7 @@ func set_belly_source(src: String, ml: float) -> void:
 
 func belly_volume_ml() -> float:
 	var t := 0.0
-	for k in belly_sources.keys():
+	for k in belly_sources:
 		t += float(belly_sources[k])
 	return t
 

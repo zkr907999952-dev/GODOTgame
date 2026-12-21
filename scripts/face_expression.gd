@@ -129,6 +129,7 @@ var _ready := false
 var reactions_enabled := true
 var attention := 0.0
 var curiosity := 0.0
+var sensation: RefCounted = null  # Read-only intent source for future automatic reactions.
 var tension := 0.0
 var fatigue := 0.0
 var soreness := 0.0
