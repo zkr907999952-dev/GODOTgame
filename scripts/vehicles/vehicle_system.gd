@@ -913,12 +913,14 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	# Re-apply occupancy cameras after the player script writes its own camera.
-	if occupied == null or not is_instance_valid(occupied) or player == null:
+	if player == null:
 		return
-	if kind_of(occupied) == "exam_bed":
-		_exam_camera(delta)
-	else:
-		_vehicle_camera(delta)
+	if is_instance_valid(occupied):
+		if kind_of(occupied) == "exam_bed":
+			_exam_camera(delta)
+		else:
+			_vehicle_camera(delta)
+	player.pose_transition.render_camera()
 
 
 func _update_nearest() -> void:
@@ -1074,6 +1076,7 @@ func try_enter() -> bool:
 	if kind_of(nearest) == "endo_monitor":
 		return use_endo_monitor(nearest) != ""
 	var v := nearest
+	player.pose_transition.begin(player, kind_of(v) == "exam_bed")
 	occupied = v
 	var body: Node3D = player.get_node_or_null("Body")
 	_saved_player = {
@@ -1152,6 +1155,10 @@ func release_occupancy() -> void:
 
 func _finish_exit(dest: Vector3, restore_collision: bool) -> bool:
 	var v := occupied
+	if restore_collision and not player.is_dead():
+		player.pose_transition.begin(player, kind_of(v) == "exam_bed")
+	else:
+		player.finish_pose_transition()
 	if bed_actions.busy() and player:
 		bed_actions.reset(player.call("get_organs") if player.has_method("get_organs") else null)
 	if v and v.has_method("on_exit"):
@@ -1940,6 +1947,7 @@ func bed_action_list() -> Array:
 func toggle_bed_action(id: String) -> bool:
 	if not bed_actions_available():
 		return false
+	player.finish_pose_transition()
 	if bed_actions.has_method("toggle_on"):
 		return bool(bed_actions.call("toggle_on", player, id))
 	return bed_actions.toggle(id)

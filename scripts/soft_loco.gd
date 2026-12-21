@@ -38,8 +38,12 @@ var breath_enabled: bool = false  # SoftSecondary owns breath now
 
 var secondary: RefCounted = null  # SoftSecondary
 var face_expression: RefCounted = null  # FaceExpression (0.4.111)
+const Motion = preload("res://scripts/visual_motion.gd")
+var motion := Motion.new()
 var frozen: bool = false:
 	set(value):
+		if value and not frozen:
+			motion = Motion.new()
 		frozen = value
 		if value:
 			_update_balance(0, false)
@@ -581,6 +585,7 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		if balance != 0:
 			_apply_balance()
 		secondary.update(delta, sprint, free)
+		motion.apply(skeleton, bone_idx, delta, face_expression != null and face_expression._foot != "relax")
 		if face_expression:
 			face_expression.relaxed_motion = idle
 	# FaceExpression after SoftSecondary; navel pose owns the right hand while active.

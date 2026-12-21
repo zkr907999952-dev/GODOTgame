@@ -123,6 +123,11 @@ var occupier: Node = null
 ## CameraPivot 是 top_level：每帧用「插值后的」角色位置 + 偏移摆放（物理插值下相机不抖）
 var _pivot_off: Vector3 = Vector3(0.0, 1.4, 0.0)
 var _pivot_rot: Vector3 = Vector3.ZERO
+var pose_transition := preload("res://scripts/vehicles/pose_transition.gd").new()
+
+func finish_pose_transition() -> void:
+	pose_transition.finish()
+
 var _loco: Node
 ## 体内脏器 + 腹部透视 + 拖拽/击腹互动（scripts/organs/organ_rig.gd）
 var _organs: Node
@@ -1143,6 +1148,7 @@ func pick_interact_rig(origin: Vector3, dir: Vector3) -> Node:
 ## 左键按下：拖拽=抓住腹壁 / 击腹=释放冲击 / 拳交=抓住拳头 / 刺刀=选入口或推拉刀柄。
 ## 目标可以是本体或任意分身（第一人称下用准星射线）。
 func _try_begin_interact(screen: Vector2) -> bool:
+	finish_pose_transition()
 	_refresh_pointer_space()
 	_last_interact_via_navel = false
 	if endoscope_active():
@@ -1747,6 +1753,9 @@ func debug_tp_state() -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	pose_transition.restore()
+	if not pose_transition.source.is_empty() and (is_dead() or is_ragdoll() or _interact_held or _vagina_drag or weapon_drawn()):
+		finish_pose_transition()
 	_body_interp_apply()
 	if occupancy != "":
 		# Exam bed in observation mode: keep the orbit camera. Everything else
@@ -1761,6 +1770,7 @@ func _process(delta: float) -> void:
 			var vs0: Node = get_parent().get("vehicle_system") if get_parent() else null
 			if vs0 and vs0.has_method("seat_process"):
 				vs0.call("seat_process", delta)
+		pose_transition.render(delta)
 		_hover_surgery_tool()
 		return
 	# 在面板上松开按键时收不到 release → 以实际按键状态为准。
@@ -1785,6 +1795,7 @@ func _process(delta: float) -> void:
 		_sync_pivot()
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 		_clear_fp_neck_frustum()
+	pose_transition.render(delta)
 	if _touch_interact and _interact_held:
 		_update_interact_drag(get_viewport().get_visible_rect().size * 0.5)
 	if _organs and _organs.has_method("set_fp_clip"):
@@ -3372,6 +3383,7 @@ func debug_ledge_supported() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	pose_transition.restore()
 	_body_interp_reset()
 	if is_dead():
 		velocity = Vector3.ZERO
@@ -3578,6 +3590,11 @@ func _physics_process(delta: float) -> void:
 			or _prol_hand_rig != null or _hang_organ != null or (surgery and surgery.is_active()) \
 			or (_hit_react and _hit_react.is_covering()) or (_corpse_drag and _corpse_drag.is_dragging()) \
 			or (actions and actions.busy()) or (_organs and _organs.is_dragging())
+		var measured := (global_position - _pos_before) / delta
+		measured.y = velocity.y
+		var enabled: bool = not _loco.idle_locked and not _loco.weapon_ik and _stance == "stand" \
+			and not is_ragdoll() and not _getup and _loco.navel_t < 0 and _loco.dance_override == ""
+		_loco.motion.sample(self, measured, _body.rotation.y, _was_grounded, delta, enabled)
 		_loco.call("apply_pose", fwd, side, mag, airborne, sprinting, delta, actual_spd)
 		if _weapons and _weapons.has_method("is_armed"):
 			_loco.set("weapon_ik", bool(_weapons.call("is_armed")) and float(_weapons.get("_ik_w")) > 0.2)

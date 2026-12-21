@@ -173,6 +173,8 @@ func _on_bed() -> bool:
 
 
 func enter() -> bool:
+	if player and player.has_method("finish_pose_transition"):
+		player.finish_pose_transition()
 	if active:
 		return true
 	if not _mode_ok():

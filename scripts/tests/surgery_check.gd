@@ -309,7 +309,14 @@ func _check_enter_exit_and_t_key() -> void:
 		vs.call("_update_nearest")
 	var entered := bool(vs.call("try_enter"))
 	_ok(entered, "can enter the exam bed")
-	await _frames(8)
+	# Record the solved bed pose, then wait for the visual overlay to finish.
+	var target_hip: Vector3 = _pose_snapshot().hip
+	for i in 50:
+		if player.pose_transition.source.is_empty():
+			break
+		await process_frame
+	_ok(player.pose_transition.source.is_empty(), "bed transition completed")
+	_ok(target_hip.distance_to(_pose_snapshot().hip) < 0.001, "exact bed hip after transition")
 	await _phys(4)
 	_ok(str(player.get("occupancy")) == "exam_bed", "player occupancy is exam_bed")
 	_bed_pose = _pose_snapshot()

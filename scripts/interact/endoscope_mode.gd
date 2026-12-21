@@ -405,6 +405,8 @@ func can_enter_classic() -> bool:
 
 
 func enter(p_site: String = "anus") -> bool:
+	if player and player.has_method("finish_pose_transition"):
+		player.finish_pose_transition()
 	if active:
 		return site == p_site
 	if held:

@@ -1081,6 +1081,8 @@ var _resume_play_mode := -1
 
 
 func enter_surgery() -> bool:
+	if player and player.has_method("finish_pose_transition"):
+		player.finish_pose_transition()
 	if active:
 		return true
 	if not body_mode_ok():

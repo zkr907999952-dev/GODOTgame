@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.120 = vc163）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.121 = vc164）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -337,7 +337,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 10. 待办与可能的后续
 
-- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。0.4.119 已做 P0-5、P0-6、P1-1 和 P1-8 动态部分，见 §11.53。0.4.120 已做 P1-6、P1-7 和 P1-8 光泽材质，见 §11.54。待真机复核室内外效果，再继续其余 P1。
+- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。0.4.119 已做 P0-5、P0-6、P1-1 和 P1-8 动态部分，见 §11.53。0.4.120 已做 P1-6、P1-7 和 P1-8 光泽材质，见 §11.54。0.4.121 已做 P1-2 至 P1-5，见 §11.55。待真机复核室内外效果、坡面鞋底与快速上下床车。
 
 - **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部、阴道插入（宫颈 / 宫腔 / 输卵管 / 卵巢，t124u）已做，见第 11 节；待办：真实模型、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
@@ -844,3 +844,13 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **_polish_hair / hair_lifelike.gdshader**。发片底图 alpha 相邻像素平均绝对差沿 U 为 22.90、沿 V 为 1.97（0–255），发丝顺 V。用 BINORMAL 与视线点积调制内置镜面带，粗糙度 0.48–0.52，边缘镜面最多加 0.025。保留 HAIR_ALPHA_CUT 0.38、Alpha-to-Coverage 边缘 0.3、双面、不透明深度写入、半透明不写深度 next_pass 和关闭投影。
 - **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0561_check、mobile_xray_check（mobile）、v0560_check、v028_check、surgery_check、v0447_check，均 fails=0。日志见 /workspace/notes/wip/gb84/，XDG_DATA_HOME 为同目录 userdata。玩家和分身各检出三种独立材质及 3 个 skin_xray 表面。实测上述四个遮罩中心附近符合高度范围的顶点数依次为 647、122、69、17。主场景退出有既有 ObjectDB / RID 提示。
 - **待真机确认**。仅无头解析，未测 GPU 编译或像素。室内与城市分别看眼球转动和眨眼时湿润带、头颈接缝、表情拉伸后的唇缝与眼窝、深色头皮、MSAA 开关前后发丝闪烁和发梢排序。PM 可在沙箱外补跑 OpenGL fix_check。
+
+### 11.55 第四批移动惯性、原地转身、双脚接地和上下床车（0.4.121，vc164）
+
+- **P1-2**。scripts/player_controller.gd 的 _physics_process 在 move_and_slide、台阶支撑与站姿锁定后按水平位移取样，另传垂直速度、Body yaw 和接地状态。scripts/visual_motion.gd 的 sample 先求世界速度差，再投影到角色局部（+Z 向前）。起步骨盆前移上限 0.017 m，躯干前倾 0.066 rad，分别以 28、12 /s 跟随。刹停用带符号速度差驱动阻尼回弹（衰减 7 /s，角频率 14 rad/s）。转弯内倾限 0.072 rad。落地前下落速度 1–6 m/s 映射冲击，骨盆下沉系数 0.078 m，躯干、颈部系数 0.09、0.075 rad，缓冲跟随 24 /s，头部跟随 9 /s。
+- **P1-3**。水平速度低于 0.18 m/s、身体角速度超过 0.18 rad/s 时累计转角。达到 0.15 rad 后交替抬脚，STEP_TIME 0.24 s，STEP_HEIGHT 0.032 m，sin² 曲线。扭转限 0.14 rad，骨盆反向滞后 40%，胸椎和颈骨分别加 100% 和 35%。支撑脚反向抵消部分旋转，摆动脚随抬高转向。自由观察死区、第一人称眼高和控制代码不变。
+- **P1-4**。visual_motion.apply 在每个踝骨的水平位置向下探测，从角色原点高度 +0.26 到 −0.28 m，排除自身，沿用角色碰撞掩码。命中法线 Y > 0.65，高差限 −0.105 至 +0.14 m，高度和法线以 15 /s 平滑。按动画踝高 0.13–0.22 m 降低摆动脚权重。MAX_DROP 0.085 m，MAX_TILT 0.34 rad。_leg 保持两段骨长，用动画膝面和向前极向量保护，目标超出可达范围时限长。检查床腿部求解器保持原样。
+- **门控**。scripts/soft_loco.gd 的 apply_pose 在 secondary.update 之后、手动脚姿之前消费一次采样。沿用 idle_locked，另排除持枪 IK、非站姿、布娃娃、起身、肚脐动作和舞蹈。全局权重 22 /s、接地权重 24 /s。腾空停止射线和迈步，手动脚姿直接接管下肢。冻结时清空运动状态，尸体走原有冻结分支。
+- **P1-5**。scripts/vehicles/vehicle_system.gd 的 try_enter 和 _finish_exit 在原定位流程前调用 scripts/vehicles/pose_transition.gd 的 begin，汽车仍等待 try_exit 的车门逻辑结束再离座。GetupBlend.capture_world 记录骨骼，render 混合局部姿态和世界髋部，render_camera 在载具相机之后混合视点，smoothstep 时长 BED_TIME 0.62 s、SEAT_TIME 0.48 s。玩家每次物理和渲染更新前 restore 回写原求解值，避免把过渡写回下一次站姿、床姿、驾驶姿态求解。碰撞、Body 变换、退出落点仍由原流程决定。finish_pose_transition 在手术烘焙、腹部互动、阴道模式、内窥镜和床上动作前清除覆盖。切地图释放座位不启动退出混合。
+- **无头验收**。Godot 4.7.2，固定 60 fps，串行运行 v0562_check、v0560_check、v0559_check、v028_check、surgery_check、v0447_check，最终各 fails=0。surgery_check 改为等待上床混合结束后记录基准，保留全部原对位容差，增加混合前原求解目标和混合结束后髋骨世界位置差 < 1 mm。v0562_check 另验证过渡中途进入手术、双脚斜坡和膝向、实际蹲爬和步枪 ADS 门控。XDG_DATA_HOME=/workspace/notes/wip/gb85/userdata 在沙箱内只读，日志写入失败，按标准输出及退出码验收，退出时有 RID 泄漏提示。
+- **待真机确认**。观察急停回弹、连续转身左右换脚和鞋底滑动、台阶边缘与坡面、低帧率落地和第一人称开镜。检查快速上下床车、移动中上下车、飞机座位、床侧遮挡及过渡中立即互动。当前仅做视觉插值，未规划绕过车门、床沿的手脚路径。
