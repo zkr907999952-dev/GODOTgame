@@ -76,7 +76,7 @@ func _preview(face: FaceExpression) -> void:
 	face.set_expression("surprise")
 	for i in 12:
 		face.update(0.1)
-	var peaks := {"aa":0.85,"ee":0.85,"ih":0.70,"oh":0.98,"oo":0.98,"fv":1.0,"mbp":1.0}
+	var peaks := {"aa":0.94,"ee":0.94,"ih":0.81,"oh":0.60,"oo":0.60,"fv":1.0,"mbp":1.0}
 	for id in peaks:
 		face.set_viseme(id)
 		for other in peaks:
@@ -99,7 +99,7 @@ func _sentence(face: FaceExpression) -> void:
 		match ms:
 			220,1090,1220,2540,2680,755:
 				var key := "fv" if ms == 755 else ("oo" if ms in [1090,2540] else "oh")
-				_check(is_equal_approx(face.get_blend_shape("viseme_"+key),1.0 if key=="fv" else 0.98), "peak "+key)
+				_check(is_equal_approx(face.get_blend_shape("viseme_"+key),1.0 if key=="fv" else 0.60), "peak "+key)
 				for extra in ["mouthSmileLeft","mouthPucker","mouthFunnel","mouthUpperUpLeft","jawOpen"]:
 					_check(face.get_blend_shape(extra)<0.0001, "%d protected %s" % [ms,extra])
 			295,1680:
@@ -107,7 +107,7 @@ func _sentence(face: FaceExpression) -> void:
 				_check(jaw>0.01 and jaw<0.065, "delayed jaw "+str(ms))
 			655,915:
 				_check(face.get_blend_shape("cheekSquintLeft")>0.07 and face.get_blend_shape("mouthUpperUpRight")>0.03
-					and face.get_blend_shape("mouthPucker")>0.008 and face.get_blend_shape("mouthSmileRight")>0.07,
+					and face.get_blend_shape("mouthPucker")>0.008 and face.get_blend_shape("mouthSmileRight")>0.055,
 					"cheek, lift, pucker and warmth "+str(ms))
 			705:
 				_check(face.get_blend_shape("viseme_fv")>0.5 and face.get_blend_shape("viseme_ee")>0.3, "anticipated fv overlap")

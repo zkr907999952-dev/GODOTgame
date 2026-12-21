@@ -51,6 +51,6 @@ func _weights_on_meshes(head: MeshInstance3D, mouth: MeshInstance3D) -> Dictiona
 	var corners := maxf(weights.mouthSmileLeft,weights.mouthSmileRight)
 	var extras: float = corners + weights.mouthFunnel + weights.mouthPucker
 	_check(speech+extras<=1.0001 and speech+weights.jawOpen<=1.0001,"Overlapping lip weights")
-	if weights.viseme_oh+weights.viseme_oo>=.8:
+	if weights.viseme_oh+weights.viseme_oo>=.49:
 		_check(extras+weights.mouthUpperUpLeft+weights.mouthUpperUpRight+weights.jawOpen<.0001,"Round lip protection")
 	return weights

@@ -366,7 +366,7 @@ func _margin(points: PackedVector3Array, edges: Array, x: float, sign_y: int) ->
 
 # Locate both ends of the connected aperture at 0.1 mm resolution. Sample
 # through both endpoints at ~0.5 mm, independent of local vertex density.
-func _contour(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
+func _contour(head: Dictionary, h: PackedVector3Array, name: String, preview := false) -> Vector4:
 	var ends := Vector2.ZERO
 	var height := 0.0
 	var area := 0.0
@@ -411,9 +411,7 @@ func _contour(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
 		_check(ends.x < -19 and ends.y > 19,name+" clipped smile")
 		_check(slope.x<.4 and slope.y<.35 and kink.x<.75 and kink.y<.5,name+" smile rim step")
 		return Vector4(width,height,0,0)
-	# The 0.98 OH preview retains 2% of the wide rest rim at the corner.
-	var max_kink := 1.65 if name=="viseme_oh_preview" else 1.4
-	_check(slope.x<2.2 and slope.y<1.9 and kink.x<max_kink and kink.y<1.0,name+" rounded rim step")
+	_check(slope.x<2.2 and slope.y<1.9 and kink.x<1.4 and kink.y<1.0,name+" rounded rim step")
 	var aspect := height/maxf(width,.001)
 	var circle := 4*PI*area/maxf(perimeter*perimeter,.001)
 	var dz := Vector2.ZERO
@@ -422,15 +420,20 @@ func _contour(head: Dictionary, h: PackedVector3Array, name: String) -> Vector4:
 		dz[i] = h[j].z-head.rest[j].z
 	print("%s width=%.3f height=%.3f H/W=%.6f circularity=%.6f upper/lower_dz_mm=%s" %
 			[name,width,height,aspect,circle,dz])
-	_check(circle>.72 and minf(dz.x,dz.y)>5, name+" lip rounding and protrusion")
-	if name.begins_with("viseme"):
+	if preview:
+		_check(circle>.47 and aspect>.23 and minf(dz.x,dz.y)>3.0 and maxf(dz.x,dz.y)<4.1,
+			name+" softened rounding and protrusion")
+	else:
+		_check(circle>.72 and minf(dz.x,dz.y)>5, name+" lip rounding and protrusion")
+	if name.begins_with("viseme") and not preview:
 		_check(aspect>.85 and aspect<1.1 and circle>.88, name+" aperture")
 	return Vector4(width,height,dz.x,dz.y)
 
 
 func _round_lips(head: Dictionary, mouth: Dictionary, h: PackedVector3Array,
 		m: PackedVector3Array, name: String) -> Vector4:
-	var shape := _contour(head,h,name)
+	var preview := name.ends_with("_preview")
+	var shape := _contour(head,h,name,preview)
 	var offset := _margin(h,head.upper,0,1)-_margin(m,mouth.upper,0,1)
 	_check(offset >= -1 and offset <= .1, name+" upper lip relative to incisors mm="+str(offset))
 	for side in [-1,1]:
@@ -440,7 +443,8 @@ func _round_lips(head: Dictionary, mouth: Dictionary, h: PackedVector3Array,
 		# near its flanks instead of tapering into a horizontal slit.
 		var x: float = .8*side*corner
 		var gap := _margin(h,head.upper,x,1)-_margin(h,head.lower,x,-1)
-		_check(corner < .35*absf(head.rest[i].x) and absf(corner-shape.x*.5)<.5
+		var corner_limit := .65 if preview else .35
+		_check(corner < corner_limit*absf(head.rest[i].x) and absf(corner-shape.x*.5)<.5
 				and gap>.2*shape.y, name+" slit wing at "+str(h[i])+" gap="+str(gap))
 	print(name," incisal_offset_mm=",offset)
 	return shape

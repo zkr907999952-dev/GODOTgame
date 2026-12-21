@@ -35,12 +35,13 @@ const GESTURES := {
 const FOOT_LABELS := {"relax":"自然", "point":"踮脚", "flex":"勾脚", "curl":"脚趾蜷缩",
 	"spread":"脚趾张开", "invert":"内翻", "evert":"外翻"}
 const VISEMES := ["aa","ee","ih","oh","oo","fv","mbp"]
-const VISEME_PEAK := {"aa":0.85, "ee":0.85, "ih":0.70, "oh":0.98, "oo":0.98, "fv":1.0, "mbp":1.0}
-# 连读附加量（提颊、抬上唇、收唇）。圆唇、唇齿接触与闭唇由原形态键完成。
+const ROUND_PEAK := 0.60
+const VISEME_PEAK := {"aa":0.94, "ee":0.94, "ih":0.81, "oh":ROUND_PEAK, "oo":ROUND_PEAK, "fv":1.0, "mbp":1.0}
+# 附加量（提颊、抬上唇、收唇）。唇齿音和闭唇预览只取提颊。
 const SPEECH_DETAIL := {
 	"aa":Vector3(0.10,0.045,0.012), "ee":Vector3(0.17,0.078,0.018),
-	"ih":Vector3(0.12,0.052,0.040), "oh":Vector3(0.055,0,0),
-	"oo":Vector3(0.045,0,0), "fv":Vector3(0.09,0,0), "mbp":Vector3(0.06,0,0),
+	"ih":Vector3(0.12,0.052,0.040), "oh":Vector3(0.025,0,0),
+	"oo":Vector3(0.020,0,0), "fv":Vector3(0.14,0,0), "mbp":Vector3(0.11,0,0),
 }
 # 下颌和嘴角走独立平滑通道，其余键由预设表驱动。
 const SMILE_JAW := 0.045
@@ -58,20 +59,20 @@ const SENTENCE := "我是蒂法·洛克哈特，请多指教"
 # 毫秒、字序、字音、形态键、峰值。相邻峰之间交叉淡化，逗号和句末回到自然。
 const SPEECH := [
 	[0,0,"","","",0.0],
-	[85,1,"我","wǒ","oo",0.87], [220,1,"我","wǒ","oh",0.98],
-	[330,2,"是","shì","ih",0.63], [435,2,"是","shì","ee",0.47],
-	[545,3,"蒂","dì","ih",0.54], [655,3,"蒂","dì","ee",0.84],
-	[755,4,"法","fǎ","fv",1.0], [915,4,"法","fǎ","aa",0.81],
-	[1090,5,"洛","luò","oo",0.98], [1220,5,"洛","luò","oh",0.98],
-	[1330,6,"克","kè","ih",0.43], [1435,6,"克","kè","aa",0.48],
-	[1610,7,"哈","hā","aa",0.85],
-	[1750,8,"特","tè","ih",0.62], [1855,8,"特","tè","ee",0.42],
+	[85,1,"我","wǒ","oo",0.5327], [220,1,"我","wǒ","oh",0.6000],
+	[330,2,"是","shì","ih",0.7290], [435,2,"是","shì","ee",0.5198],
+	[545,3,"蒂","dì","ih",0.6249], [655,3,"蒂","dì","ee",0.9289],
+	[755,4,"法","fǎ","fv",1.0], [915,4,"法","fǎ","aa",0.8958],
+	[1090,5,"洛","luò","oo",0.6000], [1220,5,"洛","luò","oh",0.6000],
+	[1330,6,"克","kè","ih",0.4976], [1435,6,"克","kè","aa",0.5308],
+	[1610,7,"哈","hā","aa",0.9400],
+	[1750,8,"特","tè","ih",0.7174], [1855,8,"特","tè","ee",0.4645],
 	[1970,8,"，","停顿","",0.0], [2140,8,"，","停顿","",0.0],
-	[2250,9,"请","qǐng","ee",0.82], [2410,9,"请","qǐng","ih",0.62],
-	[2540,10,"多","duō","oo",0.98], [2680,10,"多","duō","oh",0.98],
-	[2800,11,"指","zhǐ","ih",0.67],
-	[2940,12,"教","jiào","ee",0.77], [3070,12,"教","jiào","aa",0.84],
-	[3230,12,"教","jiào","oo",0.69], [3390,12,"","","",0.0],
+	[2250,9,"请","qǐng","ee",0.9068], [2410,9,"请","qǐng","ih",0.7174],
+	[2540,10,"多","duō","oo",0.6000], [2680,10,"多","duō","oh",0.6000],
+	[2800,11,"指","zhǐ","ih",0.7753],
+	[2940,12,"教","jiào","ee",0.8515], [3070,12,"教","jiào","aa",0.9289],
+	[3230,12,"教","jiào","oo",0.4224], [3390,12,"","","",0.0],
 ]
 
 var speech_loop := false
@@ -515,7 +516,9 @@ func _apply_face() -> void:
 	# 预览按标定峰值独立取样，不能把 1 - 峰值误当作允许叠加的开口。
 	var preview := speech_ms < 0 and not _speech_weights.is_empty()
 	var rounded: float = values.viseme_oo + values.viseme_oh
-	var protected_weight: float = rounded + values.viseme_fv + values.viseme_mbp
+	# 圆唇降权后，按峰值占比保留原来的嘴角与上唇保护。
+	var round_protection := rounded * (0.98 / ROUND_PEAK)
+	var protected_weight: float = round_protection + values.viseme_fv + values.viseme_mbp
 	var lip_freedom := 1 - smoothstep(0.08, 0.80, protected_weight)
 	var remaining := maxf(0,1 - speech)
 	var room := 0.0 if preview else remaining * lip_freedom
@@ -533,12 +536,14 @@ func _apply_face() -> void:
 		follow = _jaw_follow * _speech_gain * lip_freedom
 		values.mouthPucker = maxf(values.get("mouthPucker",0.0), detail.z * lip_freedom)
 		values.browInnerUp = maxf(values.get("browInnerUp",0.0), 0.55 * _accent)
+	elif preview:
+		detail.x = SPEECH_DETAIL.fv.x * values.viseme_fv + SPEECH_DETAIL.mbp.x * values.viseme_mbp
 	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
 	values.jawOpen = maxf(_mouth_external, minf(remaining, base_jaw * room + follow))
 	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
 	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)
 	# 圆唇峰值已包含上唇轮廓，滑条随圆唇淡出。
-	var upper_lift := _upper_lip * (1 - smoothstep(0.08, 0.80, rounded))
+	var upper_lift := _upper_lip * (1 - smoothstep(0.08, 0.80, round_protection))
 	upper_lift *= (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw))
 	var pitch: float = secondary.gaze_eye_pitch * secondary.gaze_eye_blend if secondary and not secondary.body_look_on else 0.0
 	for side in ["Left","Right"]:
@@ -554,9 +559,9 @@ func _apply_face() -> void:
 			values[channel] = maxf(values.get(channel, 0.0), weight)
 		if speech_ms >= 0:
 			values["mouthSmile"+side] = maxf(values.get("mouthSmile"+side,0.0), warmth)
-			values["cheekSquint"+side] = maxf(values.get("cheekSquint"+side,0.0), detail.x)
 			values["browOuterUp"+side] = maxf(values.get("browOuterUp"+side,0.0), _accent)
 			values["mouthUpperUp"+side] = maxf(values.get("mouthUpperUp"+side,0.0), detail.y * lip_freedom)
+		values["cheekSquint"+side] = maxf(values.get("cheekSquint"+side,0.0), detail.x)
 		var upper: String = "mouthUpperUp" + side
 		values[upper] = maxf(values.get(upper,0.0), upper_lift)
 		# 同侧眼睑形态在剩余开度内做凸组合，避免注视、挤眼和抬颊重复推挤。
