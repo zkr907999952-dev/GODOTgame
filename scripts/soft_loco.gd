@@ -47,6 +47,7 @@ var frozen: bool = false:
 		frozen = value
 		if value:
 			_update_balance(0, false)
+			_visual_balance = 0.0
 			if face_expression:
 				face_expression.relaxed_motion = false
 				face_expression.hand_wave = Vector2.ZERO
@@ -362,6 +363,7 @@ const IDLE_BODY := true
 const HIP_SHIFT := 0.009
 var idle_locked := false
 var balance := 0.0
+var _visual_balance := 0.0
 var _elapsed_shift := 0.0
 var _hold := 0.0
 var _transition := 0.0
@@ -393,16 +395,16 @@ func _update_balance(delta: float, available: bool) -> void:
 
 
 
-func _apply_balance(gait_shift := 0.0) -> void:
+func _apply_balance(gait_shift := 0.0, lean: float = balance) -> void:
 	# Save the animated ankle frames. Swing each leg toward its anchor and
 	# correct the small remaining length error without rotating the sole.
 	var feet := [skeleton.get_bone_global_pose(bone_idx.L_Foot_a), skeleton.get_bone_global_pose(bone_idx.R_Foot_a)]
 	var hip := skeleton.get_bone_global_pose(bone_idx.C_Hip_a)
-	hip.origin.x += HIP_SHIFT * balance + gait_shift
-	hip.basis = Basis(Vector3.BACK, -0.006 * balance) * hip.basis
+	hip.origin.x += HIP_SHIFT * lean + gait_shift
+	hip.basis = Basis(Vector3.BACK, -0.006 * lean) * hip.basis
 	skeleton.set_bone_global_pose(bone_idx.C_Hip_a, hip)
 	var spine := skeleton.get_bone_global_pose(bone_idx.C_Spine_b)
-	spine.basis = Basis(Vector3.BACK, 0.025 * balance) * spine.basis
+	spine.basis = Basis(Vector3.BACK, 0.025 * lean) * spine.basis
 	skeleton.set_bone_global_pose(bone_idx.C_Spine_b, spine)
 	for k in 2:
 		var side := "L" if k == 0 else "R"
@@ -536,6 +538,9 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		elif q_rest != null:
 			final_q[name] = q_rest
 
+	# Jump has no neck track. Blend both ways through soft-rig rest.
+	if not final_q.has("C_Neck_a"):
+		final_q["C_Neck_a"] = Quaternion.IDENTITY
 	if clip_name == "standIdle":
 		_nudge_idle_upright(final_q)
 		_nudge_idle_arms_back(final_q)
@@ -610,8 +615,10 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		var free: bool = IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
 		var idle := free and mode == "stand" and clip_name == "standIdle" and not airborne and mag < 0.01 and not sprint
 		_update_balance(delta, idle)
-		if balance != 0 or _hip_x != 0:
-			_apply_balance(_hip_x)
+		# Release the visible lean across clip changes even when idle ownership ends.
+		_visual_balance = move_toward(_visual_balance, balance, 5.0*delta) if free else 0.0
+		if _visual_balance != 0 or _hip_x != 0:
+			_apply_balance(_hip_x, _visual_balance)
 		# Keep breathing out of hold_q so the last exhale cannot mask an inhale.
 		if free and free_limbs and secondary.breath_enabled:
 			var release: float = 0.016 * (1.0 - secondary.breath_in)

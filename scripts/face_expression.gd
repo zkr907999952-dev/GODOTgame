@@ -405,7 +405,9 @@ func _update_reactions(d: float, sprint: bool, life: float, breath: float) -> vo
 	var recovery := maxf(soreness,tension)*smoothstep(0.14,0.65,_startle_age)
 	if secondary:
 		secondary.face_focus = attention if _distance>=0 else 0.0
-		secondary.face_tilt = curiosity*0.047 if _distance>=0 else 0.0
+		# Camera alignment can fail for a single frame at the focus cone edge.
+		var tilt := curiosity*0.047 if _distance >= 0 else 0.0
+		secondary.face_tilt = move_toward(secondary.face_tilt, tilt, 0.08*d)
 		secondary.face_aversion = sin(PI*_shy/0.7)*0.14
 		secondary.face_breath = recovery*0.28 + fatigue*0.16
 	for n in _nose:

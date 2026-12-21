@@ -19,6 +19,7 @@ var impact := 0.0
 var compression := 0.0
 var head := 0.0
 var twist := 0.0
+var _pivot_rates := Vector2.ZERO
 var turn := 0.0
 var side := 1
 var phase := 1.0
@@ -69,7 +70,12 @@ func sample(body: CharacterBody3D, velocity: Vector3, yaw: float, floor_now: boo
 	weight = lerpf(weight, float(enabled), 1-exp(-22*dt))
 	contact = lerpf(contact, float(active), 1-exp(-24*dt))
 	var pivot := active and speed < 0.18
-	twist = lerpf(twist, clampf(omega*0.045,-0.14,0.14) if pivot else 0.0, 1-exp(-15*dt))
+	# Median of three rejects a single hitch in either direction. Keep
+	# the actual yaw delta for stepping and the current rate for banking.
+	var rate := omega if pivot else 0.0
+	var filtered := clampf(rate, minf(_pivot_rates.x, _pivot_rates.y), maxf(_pivot_rates.x, _pivot_rates.y))
+	_pivot_rates = Vector2(_pivot_rates.y, rate) if pivot else Vector2.ZERO
+	twist = lerpf(twist, clampf(filtered*0.045,-0.14,0.14) if pivot else 0.0, 1-exp(-15*dt))
 	if pivot and absf(omega) > 0.18:
 		turn = clampf(turn + omega*dt,-0.32,0.32)
 	else:
@@ -123,6 +129,7 @@ func apply(sk: Skeleton3D, ids: Dictionary, dt: float, manual: bool) -> void:
 		lift = 0
 		turn = 0
 		twist = 0
+		_pivot_rates = Vector2.ZERO
 	drop = clampf(-minf(offsets.x,offsets.y),0,MAX_DROP) if not manual else 0.0
 	var hip := sk.get_bone_global_pose(ids.C_Hip_a)
 	var yaw := twist*weight
