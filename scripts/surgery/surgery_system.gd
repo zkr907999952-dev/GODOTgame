@@ -6421,35 +6421,9 @@ func _drag_forceps(origin: Vector3, dir: Vector3) -> void:
 	_forceps_hold(rope, tip)
 
 
-## 把钳尖移到 tip：被扯得更远就从创口里再拉出几节（fed_len 增加），超过上限则钳尖被肠管拽住。
+## 手动抽拉只提交目标，供给由绳链按模拟时间推进。T-11 立即限距。
 func _forceps_hold(rope: Node, tip: Vector3, no_feed: bool = false, reach_min: float = 0.0) -> void:
-	var n := int(rope.call("point_count"))
-	var hi := int(rope.get("hold_index"))
-	if n < 3 or hi <= 0 or hi >= n - 1:
-		return
-	var ea: Vector3 = rope.get("exit_a")
-	var eb: Vector3 = rope.get("exit_b")
-	var aa: Vector3 = rope.get("anchor_a")
-	var ab: Vector3 = rope.get("anchor_b")
-	var fa := float(hi) / float(n - 1)
-	var fb := 1.0 - fa
-	var need := maxf((aa.distance_to(ea) * 1.0 + ea.distance_to(tip)) / maxf(fa, 0.05), (ab.distance_to(eb) + eb.distance_to(tip)) / maxf(fb, 0.05)) * 1.03
-	var cap := float(rope.get("max_len"))
-	if cap <= 1e-6:
-		cap = GUT_PULL_MAX
-	var fed := float(rope.get("fed_len"))
-	if no_feed:
-		# T-11 拿取工具：只拖动已扯出的这段，不再从创口里多拉（上限 = 当前扯出长度）。
-		cap = fed
-	elif need > fed:
-		fed = minf(need, cap)
-		rope.set("fed_len", fed)
-	if need > cap:
-		var em := (ea + eb) * 0.5
-		var reach := maxf(minf(cap * fa - aa.distance_to(ea), cap * fb - ab.distance_to(eb)) / 1.03, maxf(0.01, reach_min))
-		if tip.distance_to(em) > reach:
-			tip = em + (tip - em).normalized() * reach
-	rope.set("hold_pos", tip)
+	rope.call("forceps_target", tip, no_feed, reach_min)
 
 
 func _end_forceps() -> void:
@@ -10252,7 +10226,7 @@ func _hernia_drive(g: Dictionary, rope: Node, dt: float, out_w: Vector3, held: b
 	var want := em + dirv * reach
 	var tip: Vector3 = g["h_tip"] if (g["h_tip"] as Vector3).is_finite() else em
 	tip = tip.lerp(want, 1.0 - exp(-5.0 * dt))
-	_forceps_hold(rope, tip)
+	_forceps_hold(rope, tip, true)  # 疝出已按 HERNIA_FEED_SPEED 供给
 	g["h_tip"] = rope.get("hold_pos")
 	if hf >= target - 1e-4:
 		rope.set("hold_index", -1)

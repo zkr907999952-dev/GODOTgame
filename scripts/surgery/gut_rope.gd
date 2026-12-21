@@ -85,7 +85,14 @@ var capsules: Array = []
 var skin_p: PackedVector3Array = PackedVector3Array()
 var skin_n: PackedVector3Array = PackedVector3Array()
 ## 被钳子夹住的质点（-1 = 没夹）与目标位置
-var hold_index: int = -1
+var _pull_target := Vector3.INF
+var _pull_tension := 0.0
+var hold_index: int = -1:
+	set(value):
+		hold_index = value
+		if value < 0:
+			_pull_target = Vector3.INF
+			_pull_tension = 0.0
 var hold_pos: Vector3 = Vector3.ZERO
 
 var _p: PackedVector3Array = PackedVector3Array()
@@ -108,7 +115,6 @@ var others: Array = []
 var gut_pushes: int = 0
 var _rad: PackedFloat32Array = PackedFloat32Array()
 var _kk: PackedFloat32Array = PackedFloat32Array()
-var _mes_ai: Dictionary = {}
 ## 0.4.05：放回——一节一节缩回腹腔
 var retracting := false
 var _retract_rate := 0.0
@@ -191,19 +197,55 @@ func hang_grab(hit: Dictionary, _origin: Vector3, _dir: Vector3) -> bool:
 	return true
 
 
-func hang_drag(target: Vector3) -> void:
-	if not _hg_on or hold_index <= 0 or hold_index >= _p.size() - 1:
+const FEED_SPEED := 1.2  # 米 / 秒
+const RATE_C := 0.08
+
+
+func get_pull_tension() -> float:
+	return _pull_tension
+
+
+## x 为受拉长度占上限的比例，xdot 为正向伸长速率（每秒）。
+func pull_force(x: float, xdot: float) -> float:
+	var k3 := 1.25 if profile_id == "colon" else 0.8
+	return 0.2 * x + k3 * x * x * x + RATE_C * maxf(xdot, 0.0)
+
+
+func forceps_target(target: Vector3, no_feed := false, reach_min := 0.0) -> void:
+	if hold_index <= 0 or hold_index >= _p.size() - 1:
 		return
-	var n := _p.size()
-	var fa := float(hold_index) / float(n - 1)
+	if no_feed:
+		_pull_target = Vector3.INF
+		_pull_tension = 0.0
+		_follow_tip(target, 0.0, reach_min)
+	else:
+		_pull_target = target
+
+
+func _follow_tip(target: Vector3, dt: float, reach_min: float) -> void:
+	var fa := float(hold_index) / float(_p.size() - 1)
 	var fb := 1.0 - fa
-	var need := maxf((anchor_a.distance_to(exit_a) + exit_a.distance_to(target)) / maxf(fa, 0.05), (anchor_b.distance_to(exit_b) + exit_b.distance_to(target)) / maxf(fb, 0.05)) * 1.03
+	var da := anchor_a.distance_to(exit_a)
+	var db := anchor_b.distance_to(exit_b)
+	var need := maxf((da + exit_a.distance_to(target)) / maxf(fa, 0.05), (db + exit_b.distance_to(target)) / maxf(fb, 0.05)) * 1.03
+	if dt > 0.0 and max_len > 0.0:
+		# 解 v = FEED_SPEED / (1 + 2 F(x, v/max_len))，避免上一帧速度反馈引发振荡。
+		var b := 1.0 + 2.0 * pull_force(fed_len / max_len, 0.0)
+		var speed := 2.0 * FEED_SPEED / (b + sqrt(b * b + 8.0 * RATE_C * FEED_SPEED / max_len))
+		var old := fed_len
+		fed_len = minf(max_len, minf(maxf(need, old), old + speed * dt))
+		_pull_tension = clampf(pull_force(minf(need, fed_len) / max_len, (fed_len - old) / (dt * max_len)), 0.0, 1.0)
 	if need > fed_len:
 		var em := (exit_a + exit_b) * 0.5
-		var reach := maxf(minf(fed_len * fa - anchor_a.distance_to(exit_a), fed_len * fb - anchor_b.distance_to(exit_b)) / 1.03, 0.01)
+		var reach := maxf(minf(fed_len * fa - da, fed_len * fb - db) / 1.03, maxf(0.01, reach_min))
 		if target.distance_to(em) > reach:
 			target = em + (target - em).normalized() * reach
 	hold_pos = target
+
+
+func hang_drag(target: Vector3) -> void:
+	if _hg_on:
+		forceps_target(target, true)
 
 
 func hang_release() -> void:
@@ -386,7 +428,6 @@ func _grow() -> void:
 			var ext := tip * 2.0 - prev
 			_p.append(ext)
 			_q.append(ext)
-			_mes_ai.clear()
 			continue
 		var side := _grow_side
 		var n := _p.size()
@@ -395,7 +436,6 @@ func _grow() -> void:
 		var src: Vector3 = (_p[at - 1] + _p[at]) * 0.5
 		_p.insert(at, src)
 		_q.insert(at, src)
-		_mes_ai.clear()
 		if hold_index >= at:
 			hold_index += 1
 		_grow_side = 1 - side
@@ -412,6 +452,8 @@ func carry(xf: Transform3D) -> void:
 		_q[i] = xf * _q[i]
 	if hold_index >= 0:
 		hold_pos = xf * hold_pos
+		if _pull_target.is_finite():
+			_pull_target = xf * _pull_target
 
 
 func step(dt: float) -> void:
@@ -429,6 +471,8 @@ func step(dt: float) -> void:
 		fed_len = maxf(RETRACT_END_LEN, fed_len - _retract_rate * dt)
 		_shrink()
 		_asleep = false
+	elif _pull_target.is_finite() and hold_index > 0 and hold_index < _p.size() - 1:
+		_follow_tip(_pull_target, dt, 0.0)
 	elif hold_index < 0 and _p.size() >= 2:
 		var max_v2 := 0.0
 		for i0 in _p.size():
@@ -498,7 +542,7 @@ func step(dt: float) -> void:
 			var dm := _p[im] - root
 			var lm := dm.length()
 			if lm > mes_len:
-				_p[im] -= dm / lm * (lm - mes_len) * MES_K
+				_p[im] -= dm / lm * mesentery_correction(lm - mes_len)
 		mesentery_count = cnt
 		_collide_guts()
 		if _it % 2 == 1:
@@ -574,33 +618,32 @@ func _shrink() -> void:
 		at = clampi(at, 1, n - 2)
 		_p.remove_at(at)
 		_q.remove_at(at)
-		_mes_ai.clear()
 		_shrink_side = 1 - _shrink_side
 
 
 ## 系膜松弛长度：随扯出长度增加，但封顶——肠袢挂在创口周围。
 func mesentery_length() -> float:
-	return minf(0.03 + fed_len * 0.14, 0.11)
+	var slack := minf(0.03 + fed_len * 0.14, 0.11)
+	return slack * 0.75 if profile_id == "colon" else slack
 
 
-## 第 im 个质点的系膜锚点：创缘锚点里离它最近的那个（粘住不跳：第一次分配后保持，除非锚点数变化）。
+func mesentery_correction(excess: float) -> float:
+	if excess <= 0.0:
+		return 0.0
+	if open_chain:
+		return excess * MES_K
+	var u := minf(excess / (0.055 if profile_id == "colon" else 0.09), 1.0)
+	return excess * MES_K * (0.2 + 1.2 * u * u)
+
+
+## 按体外段相对位置沿创缘分布，连续插值，避免最近点聚集及逐帧建表。
 func mesentery_anchor(im: int) -> Vector3:
+	var t := clampf(float(im - k_in) / maxi(1, _p.size() - 1 - 2 * k_in), 0.0, 1.0)
 	if mes_anchors.is_empty():
-		return mes_root
-	var ai: int = int(_mes_ai.get(im, -1))
-	if ai < 0 or ai >= mes_anchors.size() or int(_mes_ai.get(-1, -1)) != mes_anchors.size():
-		if int(_mes_ai.get(-1, -1)) != mes_anchors.size():
-			_mes_ai.clear()
-			_mes_ai[-1] = mes_anchors.size()
-		var bd := 1e9
-		ai = 0
-		for j in mes_anchors.size():
-			var d := _p[im].distance_squared_to(mes_anchors[j])
-			if d < bd:
-				bd = d
-				ai = j
-		_mes_ai[im] = ai
-	return mes_anchors[ai]
+		return mes_root + (anchor_b - anchor_a) * (t - 0.5)
+	var f := t * (mes_anchors.size() - 1)
+	var i := int(f)
+	return mes_anchors[i].lerp(mes_anchors[mini(i + 1, mes_anchors.size() - 1)], f - i)
 
 
 ## 每个质点的蠕动收缩量（与 organ.gdshader 的 pulse() 同一公式）和对应的碰撞半径。
