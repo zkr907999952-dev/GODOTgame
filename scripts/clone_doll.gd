@@ -529,6 +529,8 @@ func _physics_process(delta: float) -> void:
 		else:
 			sec.call("set_gaze_target", cam.global_position)
 	if loco:
+		loco.idle_locked = (surgery and surgery.is_active()) or (actions and actions.busy()) \
+			or (hit_react and hit_react.is_covering()) or (organs and organs.is_dragging())
 		loco.set("navel_t", navel_t)
 		loco.set("navel_stir", organs.get("navel_stir_off") if organs else Vector2.ZERO)
 		loco.call("apply_pose", 0.0, 0.0, 0.0, false, false, delta, 1.65)

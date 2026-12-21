@@ -2108,6 +2108,10 @@ func _build_expression_test_box(v: VBoxContainer) -> void:
 	_expr_side.custom_minimum_size.y = 40
 	_expr_side.item_selected.connect(func(_i): _sync_hand_controls())
 	pages[2].add_child(_expr_side)
+	pages[2].visibility_changed.connect(func():
+		var face = _face_expr()
+		if face:
+			face.gesture_preview = pages[2].is_visible_in_tree())
 	_expr_grid(pages[2], FaceExpression.HAND_LABELS, _hand_buttons, _on_hand_pose)
 	_expr_grid(pages[3], FaceExpression.FOOT_LABELS, _foot_buttons, _on_foot_pose)
 	pages[3].visibility_changed.connect(func():

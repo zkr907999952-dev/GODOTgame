@@ -3573,6 +3573,11 @@ func _physics_process(delta: float) -> void:
 			_loco.set("phase", 0.28)
 		_loco.call("set_mode", _stance)
 		var actual_spd := Vector2(velocity.x, velocity.z).length()
+		var surgery := active_surgery()
+		_loco.idle_locked = aiming or weapon_drawn() or occupancy != "" or _interact_held or _vagina_drag \
+			or _prol_hand_rig != null or _hang_organ != null or (surgery and surgery.is_active()) \
+			or (_hit_react and _hit_react.is_covering()) or (_corpse_drag and _corpse_drag.is_dragging()) \
+			or (actions and actions.busy()) or (_organs and _organs.is_dragging())
 		_loco.call("apply_pose", fwd, side, mag, airborne, sprinting, delta, actual_spd)
 		if _weapons and _weapons.has_method("is_armed"):
 			_loco.set("weapon_ik", bool(_weapons.call("is_armed")) and float(_weapons.get("_ik_w")) > 0.2)

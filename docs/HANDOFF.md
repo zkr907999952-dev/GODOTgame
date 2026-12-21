@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.118 = vc161）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.119 = vc162）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -337,7 +337,7 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 
 ## 10. 待办与可能的后续
 
-- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。后续为 P0-5 呼吸与运动恢复、P0-6 手指手腕微动和 P1。
+- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。0.4.119 已做 P0-5、P0-6、P1-1 和 P1-8 动态部分，见 §11.53。后续继续其余 P1，P1-8 头发光泽材质留到第三批。
 
 - **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部、阴道插入（宫颈 / 宫腔 / 输卵管 / 卵巢，t124u）已做，见第 11 节；待办：真实模型、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
@@ -827,3 +827,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - **占用**。改前检查床和汽车驾驶座都复现例句时钟 6 个物理帧推进 0 ms。VehicleSystem._process_occupied 在姿态之后经 _update_occupied_face 调用 FaceExpression.update_face_only，以物理帧号去重。检查床沿用原有 SoftSecondary，驾驶座单独推进 update_lids。跳过手脚写入，不调用冻结的 SoftLoco.apply_pose。改后 60 Hz 下两处均逐帧推进，共 100 ms。
 - **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0555_check、v0556_check、v0557_check、v0559_check、v028_check、surgery_check、v0447_check、verify_tifa_rig，均 fails=0。v0556_check 增加 10 个恢复期采样，保留七个单音和 231 个连读采样，唇、牙、舌相交为 0。v0559_check 还验证同帧重复调用不推进、闭眼时自动层不再叠加挤眼和提颊。本次回归修复后，v0559_check 新增尸体状态下微笑渐入、自动层清空和鼻翼复位检查。串行复测 v0559_check、v0555_check、v0556_check、v0557_check 均 fails=0，日志见 /workspace/notes/wip/gb82/<name>.log。
 - **待真机确认**。双指快速拉近与平移切换、点按脸颊和额头及 UI 边界、近景双眼落点和鼻翼幅度、手动表情与例句交替、检查床外部张嘴释放及驾驶握持。未跑渲染检查。
+
+### 11.53 第二批身体待机与检查床头发惯性（0.4.119，vc162）
+
+- **呼吸和嘴唇**。scripts/soft_secondary.gd 的 update_exertion 在冲刺 4 秒后达到满值，满值恢复需 9 秒，坐姿也继续恢复。_update_breath 的 VARIABLE_BREATH 控制逐周期变速与深度，每九轮一次深吸气。update 按吸气量后半段抬肩 0.32°–0.55°。scripts/face_expression.gd 的 _apply_face 用第一批 fatigue 驱动 jawOpen，峰值 0.08，受 automatic()、口型余量和外部开口限制。
+- **放松站姿**。scripts/soft_loco.gd 的 IDLE_BODY 控制肩、手与重心。_update_balance 每 6–18 秒换一次目标，smoothstep 过渡 1–3 秒。_apply_balance 按 HIP_SHIFT 横移最多 9 mm，C_Hip_a 与 C_Spine_b 反向倾斜，大腿转向原脚踝并恢复双脚的动画变换。player_controller.gd 和 clone_doll.gd 在姿势采样前设置 idle_locked，另检查 weapon_ik、贴腮和肚脐动作。FaceExpression.update 对自然手势的拇指、无名指和小指叠加小幅异步弯曲，SoftLoco.apply_pose 同步腕部。hud.gd 按手势页可见性设置 gesture_preview。
+- **床上头发**。scripts/vehicles/vehicle_system.gd 原 1061 行分身、1701 行观察、1708 行其他玩家视角都重置发链。apply_patient_pose 和 _apply_exam_pose 改为推迟头发计算，在头部跟随完成后调用 _update_bed_hair。SoftSecondary.update_bed_hair 按实例记录床和发根世界变换，首次进入、换床、单帧位移超过 BED_SNAP_DISTANCE（0.22 m）或旋转超过 BED_SNAP_ANGLE（0.78 rad）才 snap。_step_hair 保留发根偏移和固定段，降低自由段旋转跟随，床上身体碰撞使用骨架空间。床面按座位至头枕的平面向外 65 mm 估算，约束自由段粒子和实际骨骼。无网格或材质改动。
+- **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0560_check、v0559_check、v0556_check、v028_check、surgery_check、v0447_check，均 fails=0。v0560_check 复用 verify_tifa_rig 检查 7 个冲刺疲劳采样，唇、牙、舌相交为 0。另测双脚定位、头部反向平衡、自由发段相反扰动、第一人称小幅转头、瞬移、大角度跳变与分身独立历史。日志在 /workspace/notes/wip/gb83/<测试名前缀>.log，XDG_DATA_HOME 指向该目录下的 userdata。加载主场景的测试退出时有 ObjectDB 和 RID 回收提示。
+- **待真机确认**。观察冲刺急停后的呼吸和嘴唇、原地换重心时鞋底和头部、手势页与握枪切换、腹部拖动和手术对位。检查玩家及分身上床、第一人称和观察视角切换、连续转头时发梢贴床与肩背间隙。无头检查覆盖骨骼和粒子，未验证全部蒙皮顶点与床垫的可见间隙。

@@ -90,6 +90,9 @@ var secondary: RefCounted = null ## SoftSecondary（可选，用于 blink_now / 
 
 var enabled: bool = true
 var micro_enabled: bool = true
+var gesture_preview := false
+var relaxed_motion := false
+var hand_wave := Vector2.ZERO
 var hand_locked: bool = false ## 肚脐/专用动作占用手时为 true
 
 var _preset_id: String = "neutral"
@@ -430,6 +433,7 @@ func update_face_only(delta: float, seated := false) -> void:
 		return
 	if seated and secondary:
 		secondary.update_lids(delta)
+		secondary.update_exertion(delta, false)
 	_face_only = true
 	update(delta)
 	_face_only = false
@@ -493,8 +497,11 @@ func update(delta: float, sprint := false) -> void:
 		var speed := 17 if key.begins_with("eye") or key.begins_with("brow") else 9
 		_weights[key] = lerpf(_weights[key], targets.get(key, 0.0), 1 - exp(-speed * d))
 	_apply_face()
+	hand_wave = Vector2.ZERO
 	if _face_only:
 		return
+	if relaxed_motion and micro_enabled and not hand_locked and not right_locked and not gesture_preview and pose_for_side("both") == "relax":
+		hand_wave = Vector2(sin(_time * 1.13), sin(_time * 0.87 + 1.9))
 	restore_feet()
 	_apply_feet()
 	for side in _fingers:
@@ -507,6 +514,9 @@ func update(delta: float, sprint := false) -> void:
 		if hand_locked or (j.side == "R" and right_locked):
 			continue
 		var v: Vector2 = _fingers[j.side][j.digit].value
+		if j.digit in [0, 3, 4]:
+			var wave := hand_wave.x if j.side == "L" else hand_wave.y
+			v.x = clampf(v.x + wave * (0.006 if j.digit == 0 else 0.012), 0, 1)
 		# 拳与捏合的指腹落点在食指两侧。切换时先松开食指和中指，绕过指节。
 		var pinch: float = _pinch[j.side]
 		if j.digit <= 2:
@@ -690,6 +700,9 @@ func _apply_face() -> void:
 	elif preview:
 		detail.x = SPEECH_DETAIL.fv.x * values.viseme_fv + SPEECH_DETAIL.mbp.x * values.viseme_mbp
 	var base_jaw := maxf(_mouth_applied, values.get("jawOpen", 0.0))
+	if automatic():
+		var inhale: float = secondary.breath_in if secondary else 0.5
+		base_jaw = maxf(base_jaw, smoothstep(0.35, 0.95, fatigue) * (0.045 + 0.035 * inhale))
 	values.jawOpen = maxf(_mouth_external, minf(remaining, base_jaw * room + follow))
 	# 接近完全张口时，下颌弧已占满嘴角的拉伸余量。
 	var lip_room := 1 - smoothstep(0.74, 1.0, base_jaw)

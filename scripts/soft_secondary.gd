@@ -74,6 +74,13 @@ var close_r: float = 0.0
 var eye_l: String = "L_Eye"
 var eye_r: String = "R_Eye"
 
+const VARIABLE_BREATH := true
+var exertion := 0.0
+var cycle_rate := 1.0
+var cycle_depth := 1.0
+var _breath_depth := 1.0
+var _cycle := 0
+var shoulder_lift := 0.0
 var breath_t: float = 0.0
 var breath_in: float = 0.0
 var breath_chest: float = 0.0
@@ -354,10 +361,13 @@ func _start_blink(forced: bool) -> void:
 		blink_dur *= 0.55
 
 
-func update(delta: float, sprint: bool = false) -> void:
+func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed := false) -> void:
 	if skeleton == null:
 		return
 	var d := minf(delta, 0.04)
+	shoulder_lift = 0
+	if not on_bed:
+		_bed_id = 0
 	if corpse_mode:
 		if not _corpse_hair_snapped:
 			snap_hair_to_pose()
@@ -374,13 +384,19 @@ func update(delta: float, sprint: bool = false) -> void:
 			breasts.update(delta)
 		return
 	_corpse_hair_snapped = false
-	if sprint:
-		breath_boost = maxf(breath_boost, 0.35)
-	else:
-		breath_boost = maxf(0.0, breath_boost - d * 1.2)
+	update_exertion(delta, sprint)
+	breath_boost = maxf(0.0, breath_boost - d * 1.2)
 
 	_update_breath(d)
 	_apply_breath()
+	if free_shoulders and breath_enabled and not on_bed and cheek_weld <= 0.01:
+		shoulder_lift = deg_to_rad(0.32 + 0.23 * exertion) * smoothstep(0.5, 1, breath_in)
+		for side in ["L", "R"]:
+			var nm: String = side + "_Shoulder_a"
+			if bone_i.has(nm):
+				var i: int = bone_i[nm]
+				var q := Quaternion(Vector3.BACK, shoulder_lift if side == "L" else -shoulder_lift)
+				skeleton.set_bone_pose_rotation(i, _soft_delta(nm, q) * skeleton.get_bone_pose_rotation(i))
 	var had_offset := not _speech_offset.is_zero_approx()
 	if body_look_on or cheek_weld > 0.01:
 		_speech_offset = Vector2.ZERO
@@ -407,7 +423,7 @@ func update(delta: float, sprint: bool = false) -> void:
 
 	update_lids(d)
 
-	if hair_enabled and hair_names.size() >= 2:
+	if not on_bed and hair_enabled and hair_names.size() >= 2:
 		_step_hair(d)
 	# 乳摇用原始 delta（内部 240Hz 固定子步），低帧率不发散。
 	if breasts != null:
@@ -423,10 +439,22 @@ func update_lids(d: float) -> void:
 	_apply_blink()
 
 
+func update_exertion(delta: float, sprint: bool) -> void:
+	exertion = move_toward(exertion, 1 if sprint else 0, delta / (4 if sprint else 9))
+
+
 func _update_breath(d: float) -> void:
-	var boost := clampf(maxf(breath_boost,face_breath), 0.0, 1.0)
+	var boost := clampf(maxf(maxf(breath_boost,face_breath), exertion * 0.82), 0.0, 1.0)
 	var freq := (0.72 + breath_speed * 1.65) * (1.0 + boost * 0.5)
-	breath_t += d * freq
+	breath_t += d * freq * cycle_rate
+	if breath_t >= TAU:
+		breath_t -= TAU
+		_cycle += 1
+		if VARIABLE_BREATH:
+			var deep := _cycle % 9 == 0
+			cycle_rate = 0.92 if deep else 1 + 0.055 * sin(_cycle * 2.4)
+			cycle_depth = 1.18 if deep else 1 + 0.065 * sin(_cycle * 1.73)
+	_breath_depth = lerpf(_breath_depth, cycle_depth, 1 - exp(-4 * d))
 	var follow := 1.0 - exp(-10.0 * d)
 	if not breath_enabled:
 		breath_in += (0.0 - breath_in) * follow
@@ -451,7 +479,7 @@ func _breath_wave(phase: float) -> float:
 
 
 func _breath_amp_now() -> float:
-	return (0.007 + breath_amp * 0.015) * (1.0 + clampf(breath_boost, 0.0, 1.0) * 0.4)
+	return (0.007 + breath_amp * 0.015) * _breath_depth * (1.0 + maxf(breath_boost, exertion * 0.82) * 0.4)
 
 
 func _apply_breath() -> void:
@@ -876,7 +904,7 @@ func _hair_sphere_push(p: Vector3, center: Vector3, radius: float) -> Vector3:
 func _hair_body_collide(p: Vector3, nm: String, ref: String, bp: Vector3, bq: Quaternion) -> Vector3:
 	# 头颅 / 颈部：布娃娃躺下后世界轴约束会失效，必须用当前头骨球把头发顶出头皮。
 	if skeleton:
-		var sk_xf := skeleton.global_transform
+		var sk_xf := Transform3D.IDENTITY if _bed_id != 0 else skeleton.global_transform
 		for rec in [["C_Head_a", 0.115], ["C_Neck_a", 0.075]]:
 			var bi := int(bone_i.get(str(rec[0]), -1)) if bone_i.has(str(rec[0])) else skeleton.find_bone(str(rec[0]))
 			if bi < 0:
@@ -922,6 +950,33 @@ func _hair_pinned(k: int) -> bool:
 	return k <= HAIR_PIN_MAX
 
 
+const BED_SNAP_DISTANCE := 0.22
+const BED_SNAP_ANGLE := 0.78
+var _bed_id := 0
+var _bed_root := Transform3D.IDENTITY
+var _bed_plane := Plane()
+var bed_snaps := 0
+
+
+func update_bed_hair(delta: float, bed: Node3D, support: Plane) -> void:
+	if not hair_enabled or hair_names.size() < 2:
+		_bed_id = 0
+		return
+	var root := skeleton.global_transform * skeleton.get_bone_global_pose(bone_i[hair_names[0]])
+	var turn := root.basis.get_rotation_quaternion().angle_to(_bed_root.basis.get_rotation_quaternion())
+	if _bed_id != bed.get_instance_id() or root.origin.distance_to(_bed_root.origin) > BED_SNAP_DISTANCE or turn > BED_SNAP_ANGLE:
+		snap_hair_to_pose()
+		bed_snaps += 1
+		_yaw_vel = 0
+		_pitch_vel = 0
+		yaw_f = 0
+		pitch_f = 0
+	_bed_id = bed.get_instance_id()
+	_bed_root = root
+	_bed_plane = skeleton.global_transform.affine_inverse() * support
+	_step_hair(minf(delta, 0.04))
+
+
 func snap_hair_to_pose() -> void:
 	# 布娃娃启动时头骨会突然进入物理，把 Verlet 头发重钉到当前骨骼，避免炸开。
 	if skeleton == null or hair_names.size() < 2:
@@ -963,6 +1018,9 @@ func _step_hair(d: float) -> void:
 			hair_prev[k] = gp[0]
 	else:
 		var dq2 := rq * hair_root_rot_prev.inverse()
+		if _bed_id != 0:
+			# Pillow friction reduces rotation transfer to the free ends.
+			dq2 = Quaternion.IDENTITY.slerp(dq2, 0.16)
 		for k2 in range(1, n):
 			hair_p[k2] = rp + dq2 * ((hair_p[k2] as Vector3) - hair_root_prev)
 			hair_prev[k2] = rp + dq2 * ((hair_prev[k2] as Vector3) - hair_root_prev)
@@ -994,6 +1052,9 @@ func _step_hair(d: float) -> void:
 	var keep := 0.92 + hi * 0.07 - hd * 0.16
 	var shape := 0.05 + hd * 0.07 - hi * 0.035
 	var max_step := 0.02 + hi * 0.04
+	if _bed_id != 0:
+		keep = 0.82
+		max_step = 0.012
 
 	for k3 in range(1, n):
 		if _hair_pinned(k3):
@@ -1067,13 +1128,17 @@ func _step_hair(d: float) -> void:
 				var cq := body_q if has_body_frame else rq
 				hair_p[k4] = _hair_body_collide(hair_p[k4], hair_names[k4], cref, cp, cq)
 
+			if _bed_id != 0 and _bed_plane.distance_to(hair_p[k4]) < 0:
+				hair_p[k4] = _bed_plane.project(hair_p[k4])
+
 	for k5 in n:
 		var nm: String = hair_names[k5]
 		var bi: int = bone_i[nm]
 		if _hair_pinned(k5):
 			# Match web: q=identity, off=0 → Godot rest local (rigid follow head FK).
 			skeleton.set_bone_pose_rotation(bi, rest_local_q[nm])
-			skeleton.set_bone_pose_position(bi, rest_origin[nm])
+			if _bed_id == 0 or k5 != 0:
+				skeleton.set_bone_pose_position(bi, rest_origin[nm])
 			skeleton.set_bone_pose_scale(bi, rest_scale.get(nm, Vector3.ONE))
 			continue
 
@@ -1100,7 +1165,7 @@ func _step_hair(d: float) -> void:
 				if from3.dot(to3) > 0.9995:
 					soft_q = soft_q.slerp(Quaternion.IDENTITY, 0.22)
 				else:
-					soft_q = Quaternion.IDENTITY.slerp(_quat_from_unit_vectors(from3, to3), 0.4)
+					soft_q = Quaternion.IDENTITY.slerp(_quat_from_unit_vectors(from3, to3), 1.0 if _bed_id != 0 else 0.4)
 			else:
 				soft_q = soft_q.slerp(Quaternion.IDENTITY, 0.3)
 		else:
@@ -1113,6 +1178,13 @@ func _step_hair(d: float) -> void:
 			)
 		else:
 			skeleton.set_bone_pose_position(bi, rest_origin[nm])
+
+		if _bed_id != 0:
+			# FK segment lengths differ slightly from the relaxed Verlet constraints.
+			var actual := skeleton.get_bone_global_pose(bi)
+			if _bed_plane.distance_to(actual.origin) < 0:
+				actual.origin = _bed_plane.project(actual.origin)
+				skeleton.set_bone_global_pose(bi, actual)
 
 
 func debug_jerk_root(offset: Vector3) -> void:

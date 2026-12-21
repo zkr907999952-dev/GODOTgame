@@ -1057,9 +1057,8 @@ func apply_patient_pose(host: Node, bed: Node, delta: float = 0.016) -> void:
 			if sec.has_method("clear_body_look"):
 				sec.call("clear_body_look")
 			if sec.has_method("update"):
-				sec.call("update", delta, false)
-			if sec.has_method("snap_hair_to_pose"):
-				sec.call("snap_hair_to_pose")
+				sec.call("update", delta, false, false, true)
+			_update_bed_hair(sec, bed3, lie, seat, delta)
 
 
 func try_enter() -> bool:
@@ -1669,7 +1668,7 @@ func _apply_exam_pose(delta: float = 0.016) -> void:
 				if life.has_method("clear_gaze_intent"):
 					life.call("clear_gaze_intent")
 				if life.has_method("update"):
-					life.call("update", delta, false)
+					life.call("update", delta, false, false, true)
 		# Capture the eye from the posed head *before* look rotation, so
 		# turning the view cannot hitch the camera origin. Use the true
 		# eye height (in front of the face), not a torso-biased offset.
@@ -1696,17 +1695,15 @@ func _apply_exam_pose(delta: float = 0.016) -> void:
 				if sec.has_method("set_gaze_target"):
 					sec.call("set_gaze_target", cam.global_position)
 				if sec.has_method("update"):
-					sec.call("update", delta, false)
-				ExamPose.offset_hair(skel, Vector3(0.0, 0.02, -0.10))
-				if sec.has_method("snap_hair_to_pose"):
-					sec.call("snap_hair_to_pose")
-		elif player.has_method("get_secondary"):
-			var sec2 = player.call("get_secondary")
-			# Only clear the gaze *intent*. Never reset look bones to rest
-			# here — that would wipe ExamPose.apply_look on the visible head.
-			# (Intent was already cleared before apply_look.)
-			if sec2 and sec2.has_method("snap_hair_to_pose"):
-				sec2.call("snap_hair_to_pose")
+					sec.call("update", delta, false, false, true)
+		if player.has_method("get_secondary"):
+			_update_bed_hair(player.call("get_secondary"), bed, lie, seat, delta)
+
+
+# Final head pose includes FP look / orbit gaze. The seat-to-headrest line defines local support.
+func _update_bed_hair(sec, bed: Node3D, lie: Basis, seat: Vector3, delta: float) -> void:
+	if sec and sec.has_method("update_bed_hair"):
+		sec.update_bed_hair(delta, bed, Plane(lie.z.normalized(), seat + lie.z * 0.065))
 
 
 func _exam_camera(_delta: float) -> void:

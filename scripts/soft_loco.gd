@@ -38,7 +38,16 @@ var breath_enabled: bool = false  # SoftSecondary owns breath now
 
 var secondary: RefCounted = null  # SoftSecondary
 var face_expression: RefCounted = null  # FaceExpression (0.4.111)
-var frozen: bool = false  # 死亡布娃娃期间停止写骨骼姿势
+var frozen: bool = false:
+	set(value):
+		frozen = value
+		if value:
+			_update_balance(0, false)
+			if face_expression:
+				face_expression.relaxed_motion = false
+				face_expression.hand_wave = Vector2.ZERO
+			if secondary:
+				secondary.shoulder_lift = 0
 
 var loco_was_moving: bool = false
 var loco_settle: float = 1.0
@@ -337,6 +346,64 @@ func _soft_to_godot_pose(bone_name: String, soft_q: Quaternion) -> Quaternion:
 	return (rest_w_p.inverse() * soft_q * rest_w_p) * rest_q
 
 
+const IDLE_BODY := true
+const HIP_SHIFT := 0.009
+var idle_locked := false
+var balance := 0.0
+var _elapsed_shift := 0.0
+var _hold := 0.0
+var _transition := 0.0
+var _from := 0.0
+var _to := 0.0
+var _next_side := 1.0
+var _balance_rng := RandomNumberGenerator.new()
+
+
+func _update_balance(delta: float, available: bool) -> void:
+	if not available:
+		balance = 0
+		_to = 0
+		_hold = 0
+		return
+	_hold -= delta
+	if _hold <= 0:
+		_from = balance
+		if _to == 0:
+			_to = _next_side
+			_next_side *= -1
+		else:
+			_to = 0
+		_hold = _balance_rng.randf_range(6, 18)
+		_transition = _balance_rng.randf_range(1, 3)
+		_elapsed_shift = 0
+	_elapsed_shift += delta
+	balance = lerpf(_from, _to, smoothstep(0, _transition, _elapsed_shift))
+
+
+
+func _apply_balance() -> void:
+	# Save the animated ankle frames. Swing each leg toward its anchor and
+	# correct the small remaining length error without rotating the sole.
+	var feet := [skeleton.get_bone_global_pose(bone_idx.L_Foot_a), skeleton.get_bone_global_pose(bone_idx.R_Foot_a)]
+	var hip := skeleton.get_bone_global_pose(bone_idx.C_Hip_a)
+	hip.origin.x += HIP_SHIFT * balance
+	hip.basis = Basis(Vector3.BACK, -0.006 * balance) * hip.basis
+	skeleton.set_bone_global_pose(bone_idx.C_Hip_a, hip)
+	var spine := skeleton.get_bone_global_pose(bone_idx.C_Spine_b)
+	spine.basis = Basis(Vector3.BACK, 0.025 * balance) * spine.basis
+	skeleton.set_bone_global_pose(bone_idx.C_Spine_b, spine)
+	for k in 2:
+		var side := "L" if k == 0 else "R"
+		var leg: int = bone_idx[side + "_UpperLeg_a"]
+		var foot: int = bone_idx[side + "_Foot_a"]
+		var thigh := skeleton.get_bone_global_pose(leg)
+		var axis := skeleton.get_bone_global_pose(foot).origin - thigh.origin
+		var target: Vector3 = feet[k].origin - thigh.origin
+		thigh.basis = Basis(Quaternion(axis.normalized(), target.normalized())) * thigh.basis
+		skeleton.set_bone_global_pose(leg, thigh)
+		skeleton.set_bone_global_pose(foot, feet[k])
+
+
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
 	if face_expression:
 		face_expression.restore_feet()
@@ -508,12 +575,24 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 
 	# Secondary: hair Verlet + blink + full breath (after loco pose)
 	if secondary != null:
-		secondary.update(delta, sprint)
+		var free: bool = IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
+		var idle := free and mode == "stand" and clip_name == "standIdle" and not airborne and mag < 0.01 and not sprint
+		_update_balance(delta, idle)
+		if balance != 0:
+			_apply_balance()
+		secondary.update(delta, sprint, free)
+		if face_expression:
+			face_expression.relaxed_motion = idle
 	# FaceExpression after SoftSecondary; navel pose owns the right hand while active.
 	if face_expression != null and face_expression.has_method("update"):
 		face_expression.set("hand_locked", false)
 		face_expression.set("right_locked", navel_t >= 0.0)
 		face_expression.update(delta, sprint)
+		if face_expression.hand_wave != Vector2.ZERO:
+			for hand_index in 2:
+				var i: int = bone_idx.L_Hand_a if hand_index == 0 else bone_idx.R_Hand_a
+				var angle: float = 0.005 * face_expression.hand_wave[hand_index] + 0.003 * (secondary.breath_in - 0.5)
+				skeleton.set_bone_pose_rotation(i, skeleton.get_bone_pose_rotation(i) * Quaternion(Vector3.RIGHT, angle))
 
 
 # ------------------------------------------------------------------ 插肚脐（网页 pose "navelPoke"）
