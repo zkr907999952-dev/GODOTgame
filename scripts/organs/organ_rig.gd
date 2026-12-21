@@ -5826,6 +5826,7 @@ func set_gut_eaten(kind: String, windows: Array) -> void:
 			arr[i] = Vector4(w.x, w.y, 1.0, 0.0)
 	_gut_eat[kind] = arr
 	_gc_dirty = true
+	_envelope.pressure_dirty = true
 	_apply_gut_eat()
 
 
@@ -5863,6 +5864,7 @@ func set_gut_pull(p: Dictionary) -> void:
 	else:
 		_gut_pull_state = {}
 	_gc_dirty = true
+	_envelope.pressure_dirty = true
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null or str(mi.get_meta("organ_kind", "")) != "small_intestine":
@@ -9034,6 +9036,8 @@ func belly_contents_text() -> String:
 
 func _step_belly(dt: float, motion_dt := 0.0) -> void:
 	var c := belly_contents()
+	_envelope.cavity_ml = Vector2(_gut_physics.cavity_gas_ml, _gut_physics.cavity_fluid_ml) if _gut_physics != null and _gut_physics.ok else Vector2.ZERO
+	_envelope.lumen_ml = Vector2(c.gas, c.fluid) - _envelope.cavity_ml
 	belly_sources["gut"] = float(c["gas"]) + float(c["fluid"]) + float(c["balloon"])
 	belly_target = maxf(clampf(belly_test_ratio, 0.0, 1.0), belly_physical_ratio())
 	_count_belly_regions()
@@ -9988,6 +9992,8 @@ func _push_gut_press_windows() -> void:
 						if float(kx2[1]) >= pv2.a:
 							img.set_pixel(px2, 1, Color(enc.r, enc.g, enc.b, float(kx2[1])))
 		_gut_press_img[kind] = img
+		if not gut_spread_clamp:
+			_envelope.pressure_dirty = true
 		_gc_dirty = true
 		var tex: ImageTexture = _gut_press_tex.get(kind, null)
 		if tex == null:
@@ -10053,6 +10059,17 @@ var _gs_pushed := Vector4(-1.0, -1.0, -1.0, -1.0)
 var _gs_mats := -1
 var gut_clamp_last_usec := 0
 var gut_clamp_builds := 0
+
+
+# E1 只读快照。每批查询前取一次，未使用时不在逐帧流程里求解。
+var _envelope := preload("res://scripts/organs/belly_envelope.gd").new()
+
+
+func belly_envelope():
+	if _gut_route != null and _gut_route.ok and _gc_route != _gut_route:
+		_gc_build_pairs()
+	_envelope.sync(self)
+	return _envelope
 
 
 func mark_gut_clamp_dirty() -> void:
@@ -10267,6 +10284,7 @@ func refresh_gut_clamp(_force: bool = false) -> void:
 				a2 = (gap - dj) / ri if di + dj <= gap else ki * gap / (di + dj)
 			_gc_allow[i] = minf(_gc_allow[i], maxf(a2, 0.0))
 	_gc_write_textures()
+	_envelope.pressure_dirty = true
 	gut_clamp_last_usec = int(Time.get_ticks_usec() - t0)
 
 
