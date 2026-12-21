@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0535_gut_physics_check.gd"
-## 0.4.85 内窥镜膨胀气球：放置 / 取出、放大缩小、大小肠压力差异、≥50% 阻断扩散、超限掉血穿孔撑爆、3D 球体共享网格。
+## 0.4.85 内窥镜膨胀气球：放置 / 取出、放大缩小、大小肠压力差异、≥50% 阻断扩散、超限疲劳穿孔撑爆、3D 球体共享网格。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0536_endoscope_balloon_check.gd
 
 
@@ -99,7 +99,7 @@ func _check_burst(gs, gp) -> void:
 		gp.adjust_balloon(si, 3.0)
 		gp.step(GutPhysicsScript.STEP)
 		if n == 5:
-			_ok(float(gs.get_value(si, "hp")) < hp0, "over-inflating drops hp")
+			_ok(gp.wall_fatigue(si) > 0 and gs.get_value(si, "hp") == hp0, "over-inflating builds fatigue first")
 		if bool(gs.get_value(si, "perforated")):
 			perf_seen = true
 		n += 1

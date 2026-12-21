@@ -1,5 +1,5 @@
 extends "res://scripts/tests/v0472_endoscope_check.gd"
-## 0.4.81 消化道互动物理（含视觉修复）：容量 / 压力 / 扩散守恒 / 关口门槛 / 超限掉血 / 穿孔断裂 / 子弹 / 充气灌肠 / UI 预留。
+## 0.4.81 消化道互动物理（含视觉修复）：容量 / 压力 / 扩散守恒 / 关口门槛 / 超限疲劳 / 穿孔断裂 / 子弹 / 充气灌肠 / UI 预留。
 ##   godot --headless --fixed-fps 60 --path . -s res://scripts/tests/v0535_gut_physics_check.gd
 
 const GutPhysicsScript := preload("res://scripts/organs/gut_physics.gd")
@@ -28,7 +28,7 @@ func _run() -> void:
 	_check_pressure(gs, gp)
 	_check_diffusion(gs, gp)
 	_check_gates(gs, gp)
-	_check_overfill_hp(gs, gp)
+	_check_overfill_fatigue(gs, gp)
 	_check_rupture(gs, gp)
 	_check_bullet(org, gs, gp)
 	await _check_endoscope_inject(org, gs, gp)
@@ -163,43 +163,27 @@ func _check_gates(gs, gp) -> void:
 	gs.set_value(gate_a, "gas_ml", cap * 0.65)
 	gp._recompute_pressure(gate_a)
 	_ok(gp.can_cross(gate_a, gate_b), "can cross forward at ≥60% pressure")
+	var reverse_cap: float = gp.balloon_cap(gate_b)
+	gp.inject_gas(gate_b, reverse_cap * 0.65)
 	_ok(not gp.can_cross(gate_b, gate_a), "still cannot cross reverse at 65%")
-	gs.set_value(gate_a, "gas_ml", cap * 0.85)
-	gp._recompute_pressure(gate_a)
-	_ok(gp.can_cross(gate_b, gate_a) or float(gs.get_value(gate_a, "pressure")) >= 80.0 - 1e-3, "reverse needs ~80% (p=%.1f)" % float(gs.get_value(gate_a, "pressure")))
+	gp.inject_gas(gate_b, reverse_cap * 0.15)
+	_ok(gp.can_cross(gate_b, gate_a), "reverse opens at 80%")
 
 
-func _check_overfill_hp(gs, gp) -> void:
+func _check_overfill_fatigue(gs, gp) -> void:
 	gp.reset()
 	var si := _si_id(gs)
-	# 堵住邻段扩散：把左右标成断裂，满容掉血不被立刻分走
 	for nb in [si - 1, si + 1]:
-		if nb >= 0 and nb < gs.count():
-			gs.set_value(nb, "ruptured", true)
-	gs.set_value(si, "gas_ml", 100.0)
-	gs.set_value(si, "fluid_ml", 0.0)
-	gp._recompute_pressure(si)
-	var hp0 := float(gs.get_value(si, "hp"))
+		gs.set_value(nb, "ruptured", true)
+	gp.inject_fluid(si, 100.0)
 	for i in 20:
 		gp.step(GutPhysicsScript.STEP)
-	var hp1 := float(gs.get_value(si, "hp"))
-	_ok(hp1 < hp0 - 1.0, "overfill drains HP (%.1f → %.1f)" % [hp0, hp1])
-	# 继续加压掉更快
-	gp.reset()
-	for nb2 in [si - 1, si + 1]:
-		if nb2 >= 0 and nb2 < gs.count():
-			gs.set_value(nb2, "ruptured", true)
-	gs.set_value(si, "gas_ml", 100.0)
-	gs.set_value(si, "fluid_ml", 0.0)
-	gp._recompute_pressure(si)
-	var hp_a := float(gs.get_value(si, "hp"))
-	for i2 in 20:
-		gp.inject_gas(si, GutPhysicsScript.INJECT_GAS * GutPhysicsScript.STEP)
+	var idle: float = gp.wall_fatigue(si)
+	_ok(idle > 0 and gs.get_value(si, "hp") == 100.0, "full segment buffers stress before HP loss")
+	for i in 20:
+		gp.inject_fluid(si, GutPhysicsScript.INJECT_FLUID * GutPhysicsScript.STEP)
 		gp.step(GutPhysicsScript.STEP)
-	var hp2 := float(gs.get_value(si, "hp"))
-	var drop_press := hp_a - hp2
-	var drop_idle := hp0 - hp1
-	_ok(drop_press > drop_idle + 1.0, "continued pressurization drains faster (idle drop %.1f vs press drop %.1f)" % [drop_idle, drop_press])
+	_ok(gp.wall_fatigue(si) > 2.0 * idle, "higher pressure accelerates fatigue")
 
 
 func _check_rupture(gs, gp) -> void:
