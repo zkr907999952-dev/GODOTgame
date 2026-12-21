@@ -197,3 +197,23 @@ func clearance(p: Vector3, r := DEFAULT_R) -> float:
 		var e := _ue + Vector3.ONE * (r + MARGIN)
 		gap = minf(gap, (((p - _uc) / e).length() - 1.0) * e[e.min_axis_index()])
 	return gap
+
+
+# 与 clearance 共用插值截面。先推出子宫，再沿截面半径收回，交界处由外层迭代复核。
+func project_center(p: Vector3, r: float) -> Vector3:
+	var pad := r + MARGIN + 0.00002
+	if uterus_excluded(p, r):
+		var e := _ue + Vector3.ONE * pad
+		var q := (p - _uc) / e
+		p = _uc + e * (q.normalized() if q.length_squared() > 0 else Vector3.BACK)
+	p.y = clampf(p.y, FLOOR_Y + pad, TOP - pad)
+	var t := clampf((p.y - HEIGHTS[0]) / 0.05, 0, HEIGHTS.size() - 1)
+	var h := floori(t)
+	var next := mini(h + 1, HEIGHTS.size() - 1)
+	var z := lerpf(_center[h], _center[next], t - h)
+	p.z = maxf(p.z, lerpf(_back[h], _back[next], t - h) + pad)
+	var v := Vector2(p.x, p.z - z)
+	var a := atan2(v.x, v.y) * AZ / TAU
+	var inner := lerpf(_slice_radius(h, a), _slice_radius(next, a), t - h)
+	v = v.limit_length(maxf(0, inner - pad))
+	return Vector3(v.x, p.y, z + v.y)

@@ -10063,6 +10063,12 @@ var gut_clamp_builds := 0
 
 # E1 只读快照。每批查询前取一次，未使用时不在逐帧流程里求解。
 var _envelope := preload("res://scripts/organs/belly_envelope.gd").new()
+var _unfold := preload("res://scripts/organs/gut_unfold.gd").new()
+
+
+func gut_unfold_solver():
+	_unfold.sync(self, belly_envelope())
+	return _unfold
 
 
 func belly_envelope():
