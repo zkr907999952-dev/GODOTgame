@@ -179,18 +179,14 @@ func _seg_index(s: float) -> int:
 	return lo
 
 
-func _ij_t(s: float) -> Array:
-	s = clampf(s, 0.0, length())
-	var i := _seg_index(s)
-	var j := mini(i + 1, S.size() - 1)
-	var t := 0.0 if j == i else clampf((s - S[i]) / maxf(S[j] - S[i], 1e-9), 0.0, 1.0)
-	return [i, j, t]
+func _fraction(i: int, s: float) -> float:
+	return clampf((s - S[i]) / maxf(S[i + 1] - S[i], 1e-9), 0.0, 1.0)
 
 
 func position_at(s: float) -> Vector3:
 	var pts := posed()
-	var q := _ij_t(s)
-	return pts[q[0]].lerp(pts[q[1]], q[2])
+	var i := _seg_index(s)
+	return pts[i].lerp(pts[i + 1], _fraction(i, s))
 
 
 func tangent_at(s: float, h: float = 0.012) -> Vector3:
@@ -206,8 +202,8 @@ func tangent_at(s: float, h: float = 0.012) -> Vector3:
 func route_index_at(s: float) -> int:
 	if s < entry_s or (has_exit() and s > exit_s):
 		return -1
-	var q := _ij_t(s)
-	var k: int = q[1] if float(q[2]) >= 0.5 else q[0]
+	var i := _seg_index(s)
+	var k: int = i + 1 if _fraction(i, s) >= 0.5 else i
 	if RI[k] >= 0:
 		return RI[k]
 	# 入口 / 出口点：取相邻体内节点
@@ -224,9 +220,9 @@ func segment_at(s: float) -> String:
 
 
 func _lerp_route(s: float, arr) -> float:
-	var q := _ij_t(s)
-	var ra := RI[q[0]]
-	var rb := RI[q[1]]
+	var i := _seg_index(s)
+	var ra := RI[i]
+	var rb := RI[i + 1]
 	if ra < 0 and rb < 0:
 		var ri := route_index_at(s)
 		return float(arr[ri]) if ri >= 0 else 0.0
@@ -234,7 +230,7 @@ func _lerp_route(s: float, arr) -> float:
 		ra = rb
 	if rb < 0:
 		rb = ra
-	return lerpf(float(arr[ra]), float(arr[rb]), q[2])
+	return lerpf(float(arr[ra]), float(arr[rb]), _fraction(i, s))
 
 
 func lumen_radius_at(s: float) -> float:

@@ -837,9 +837,128 @@ func set_shock_voltage(v: float) -> void:
 	shock_voltage = clampf(v, GutPhysics.SHOCK_V_MIN, GutPhysics.SHOCK_V_MAX)
 
 
-## 探头视线打到的肠壁：{"sid", "s"(路线弧长), "pos"(世界), "radial"(腔中心 → 壁，世界单位向量), "dist"}；不在肠道内 → sid = -1。
-## 管腔近似成圆管：半径 = 路线半径 × 压力撑开；视线与切线夹角 θ → 距离 = 半径 / sinθ（钳到 3 mm..AIM_RANGE）。
+# 16 段射线 + 起点 + 两次割线修正。投影只沿相连的蒙皮折线走，不搜索邻近肠袢。
+const AIM_STEPS := 16
+const AIM_MAX_SAMPLES := AIM_STEPS + 3
+var aim_samples := 0
+var _aim_i := 0
+var _aim_s := 0.0
+var _aim_offset := Vector3.ZERO
+var _aim_radius := 0.0
+var _aim_sid := -1
+var _aim_scale := 1.0
+
+
+# 每个射线采样点在局部折线上取最近截面，线段方向即局部切线。
+# 从上一次投影出发，两边各最多两段，在第一个局部极小值停下。
+func _aim_field(point: Vector3, gs) -> float:
+	aim_samples += 1
+	var pts := path.posed()
+	var last := pts.size() - (3 if path.has_exit() else 2)
+	var start := _aim_i
+	var best := INF
+	for side in 2:
+		var i := start if side == 0 else start - 1
+		for j in (3 if side == 0 else 2):
+			if i < 1 or i > last:
+				break
+			var axis := pts[i + 1] - pts[i]
+			var v := point - pts[i]
+			var u := v.dot(axis) / maxf(axis.length_squared(), 1e-12)
+			# 开口外沿端点切线延伸，弧长仍钳在体内。
+			var off := v - axis * clampf(u, -INF if i == 1 else 0.0, INF if i == last else 1.0)
+			var ds := off.length_squared()
+			if ds > best:
+				break
+			best = ds
+			_aim_i = i
+			_aim_s = lerpf(path.S[i], path.S[i + 1], clampf(u, 0.0, 1.0))
+			_aim_offset = off
+			i += 1 if side == 0 else -1
+	_aim_s = clampf(_aim_s, path.entry_s, path.exit_s if path.has_exit() else path.length())
+	var sid := int(gs.id_at_arc(path.route_arc_at(_aim_s))) if gs != null else -1
+	if sid != _aim_sid:
+		_aim_sid = sid
+		var ck := float(_organs.call("gut_swell_clamp_ratio", sid)) if _organs.has_method("gut_swell_clamp_ratio") else 1.0
+		_aim_scale = 1.0 + LUMEN_EXPAND * clampf(float(gs.get_value(sid, "pressure")) * 0.01, 0.0, 1.0) * ck
+	_aim_radius = path.lumen_radius_at(_aim_s) * _aim_scale
+	return sqrt(best) - _aim_radius
+
+
+## pos 为世界命中点，radial 是局部腔中心指向壁的世界单位向量，s 是路线弧长。
+## 非肠道始终 sid=-1；生殖道可测距但不启用肠道器械。
 func wall_aim() -> Dictionary:
+	aim_samples = 0
+	var out := {"sid": -1, "s": -1.0, "pos": Vector3.ZERO, "radial": Vector3.UP, "dist": 0.0}
+	if not active or path == null or path.route == null:
+		return out
+	var origin := _cam.global_position if _cam != null else tip_world()
+	var d := view_dir()
+	if in_cavity():
+		out.dist = clampf(wall_distance() - cav_depth() - LENS_OFFSET, 0.003, AIM_RANGE)
+		out.pos = origin + d * out.dist
+		out.radial = d
+		return out
+	if path.is_outside(depth) and not (site == "vagina" and depth > path.length()):
+		return out
+	if site != "vagina" and tip_segment_id() < 0:
+		return out
+	var gs = _organs.call("gut_segments") if site != "vagina" else null
+	if path.posed().size() != path.S.size() or path.route.R.is_empty():
+		return _straight_aim() if gs != null else out
+	_aim_i = clampi(path._seg_index(camera_s()), 1, path.S.size() - (3 if path.has_exit() else 2))
+	_aim_sid = -1
+	_aim_scale = 1.0
+	var f := _aim_field(origin, gs)
+	if _aim_radius <= 0.0:
+		return _straight_aim() if gs != null else out
+	var dist := 0.0
+	if f >= 0.0:
+		out.pos = origin - _aim_offset.normalized() * f
+	else:
+		for k in AIM_STEPS:
+			var lo := dist
+			var fl := f
+			var step := (AIM_RANGE - lo) / (AIM_STEPS - k)
+			# 窄管入口、贴壁时加密前半程，剩余步数均分余下射程。
+			if k < AIM_STEPS / 2:
+				step = minf(step, maxf(-fl * 0.8, 0.001))
+			dist = AIM_RANGE if k == AIM_STEPS - 1 else lo + step
+			f = _aim_field(origin + d * dist, gs)
+			if path == _canal_path and _aim_s >= path.length():
+				# 射线穿过内口，沿宫腔视线测距，避免把末段圆管无限延长。
+				var base := cavity_base_world()
+				out.dist = clampf((base - origin).dot(d) + _wall_dist(base, d), 0.003, AIM_RANGE)
+				out.pos = origin + d * out.dist
+				out.radial = d
+				return out
+			if f < 0.0:
+				continue
+			var hi := dist
+			var fh := f
+			for j in 2:
+				dist = lerpf(lo, hi, -fl / (fh - fl))
+				f = _aim_field(origin + d * dist, gs)
+				if absf(f) < 0.00001:
+					break
+				if f > 0.0:
+					hi = dist
+					fh = f
+				else:
+					lo = dist
+					fl = f
+			break
+		out.pos = origin + d * dist
+	out.dist = clampf(dist, 0.003, AIM_RANGE)
+	out.radial = _aim_offset.normalized() if _aim_offset.length_squared() > 1e-12 else _view_basis().y
+	if gs != null:
+		out.sid = _aim_sid
+		out.s = path.route_arc_at(_aim_s)
+	return out
+
+
+# 缺少可用截面半径时沿用旧圆管估计。
+func _straight_aim() -> Dictionary:
 	var out := {"sid": -1, "s": -1.0, "pos": Vector3.ZERO, "radial": Vector3.UP, "dist": 0.0}
 	if not active or path == null or tip_segment_id() < 0:
 		return out
@@ -1014,7 +1133,7 @@ func _update_tool_fx(delta: float) -> void:
 		_laser_mi.transform = Transform3D(Basis(x * rb, y * L, z * rb), LASER_FROM + dv * 0.5)
 		var pk := drill_progress()
 		var hs := 0.0035 + 0.0045 * pk
-		_hot_mi.transform = Transform3D(Basis().scaled(Vector3(hs, hs, hs)), hit - y * 0.0006)
+		_hot_mi.transform = Transform3D(Basis().scaled(Vector3(hs, hs, hs)), hit)
 		var li := 0.75 + 0.25 * sin(ph * 37.0)
 		_laser_mat.set_shader_parameter("intensity", li)
 		_laser_mat.set_shader_parameter("time_phase", ph)
@@ -1310,7 +1429,7 @@ func _update_optics(cs: float, offset: Vector3, forward: Vector3, delta: float) 
 	if radius <= 0.0:
 		ProbeFisheye.update_optics(AIM_RANGE, delta)
 		return
-	# 与 wall_aim 相同的圆管近似。默认朝向取尖端切线，避免退镜或关口限位在弯道产生假夹角。
+	# 光学适应保留圆管近似。默认朝向取尖端切线，避免退镜或关口限位在弯道产生假夹角。
 	var axis := tip_tangent()
 	var sine := forward.cross(axis).length()
 	var distance := clampf(radius / maxf(sine, 0.0001), 0.003, AIM_RANGE)
@@ -1349,10 +1468,6 @@ func _update(delta: float) -> void:
 		shake_t = maxf(shake_t - delta, 0.0)
 		flash_t = maxf(flash_t - delta, 0.0)
 	_push_t = maxf(_push_t - delta, 0.0)
-	_tick_tool(delta)
-	_update_spray(delta)
-	_update_tool_fx(delta)
-	_update_content_overlay()
 	L = path_length()
 	depth = clampf(depth, 0.0, L)
 	_compute_bend()
@@ -1374,6 +1489,10 @@ func _update(delta: float) -> void:
 		cam_p += (basis.x * sin(ph * 1.7) + basis.y * cos(ph * 2.3)) * SHAKE_AMP * k
 		cam_b = (basis * Basis(Vector3(sin(ph), cos(ph * 1.3), 0.0).normalized(), 0.035 * k)).orthonormalized()
 	_cam.global_transform = Transform3D(cam_b, cam_p)
+	_tick_tool(delta)
+	_update_spray(delta)
+	_update_tool_fx(delta)
+	_update_content_overlay()
 	_update_tube()
 	_push_deform(tip)
 	_update_mouth(delta)
@@ -1656,7 +1775,10 @@ func _wall_dist(base: Vector3, aim: Vector3) -> float:
 
 
 func wall_distance() -> float:
-	return _wall_dist(cavity_base_world(), view_dir()) if in_cavity() or (site == "vagina" and path == _canal_path) else -1.0
+	if site == "vagina" and path == _canal_path:
+		return _wall_dist(cavity_base_world(), view_dir())
+	var hit := wall_aim()
+	return hit.dist if hit.dist > 0.0 else -1.0
 
 
 ## 每帧（_update_gates 之后）：宫腔自由段的限位 / 输卵管口吸附 / 切换到输卵管路径；输卵管路径退回宫腔。
@@ -2330,6 +2452,14 @@ func _update_spray(delta: float, snap: bool = false) -> void:
 func _apply_spray_nodes() -> void:
 	var vw := spray_water > 0.003
 	var va := spray_air > 0.003
+	if vw or va:
+		var aim := wall_aim()
+		if aim.sid >= 0:
+			var dv: Vector3 = _cam.to_local(aim.pos) - SPRAY_NOZZLE
+			var axis := dv.normalized() if dv.length_squared() > 1e-12 else Vector3.FORWARD
+			_spray_nozzle.basis = Basis.looking_at(axis, Vector3.UP if absf(axis.y) < 0.99 else Vector3.RIGHT)
+			_spray_water_mat.set_shader_parameter("length_m", dv.length())
+			_spray_air_mat.set_shader_parameter("length_m", dv.length())
 	_spray_water_mi.visible = vw
 	_spray_air_mi.visible = va
 	var ph := fmod(float(Time.get_ticks_msec()) * 0.001, 600.0)
@@ -2412,14 +2542,14 @@ func _build_spray_fx() -> void:
 			mat.set_shader_parameter("length_m", 0.075)
 			mat.set_shader_parameter("r0", 0.0007)
 			mat.set_shader_parameter("r1", 0.0075)
-			mat.set_shader_parameter("droop", 0.012)
+			mat.set_shader_parameter("droop", 0.0)
 			mat.set_shader_parameter("tint_a", Color(0.90, 0.90, 0.70))
 		else:
 			mat.set_shader_parameter("mode", 1.0)
 			mat.set_shader_parameter("length_m", 0.09)
 			mat.set_shader_parameter("r0", 0.0010)
 			mat.set_shader_parameter("r1", 0.036)
-			mat.set_shader_parameter("droop", 0.002)
+			mat.set_shader_parameter("droop", 0.0)
 			mat.set_shader_parameter("tint_b", Color(0.88, 0.97, 1.0))
 		mi.material_override = mat
 		_spray_nozzle.add_child(mi)
