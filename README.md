@@ -15,6 +15,11 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.125（§11.59，GB-92 内窥镜光学，versionCode 168）
+
+- 探头根据视线方向的壁距和横向偏移占管腔半径的比例调节画面。居中向前看时，窄管腔也保持正常亮度和清晰度。转向近壁或侧向贴壁时逐渐压低亮度、轻微柔焦，回正后平滑恢复。镜头边缘自然渐暗，小窗、全屏和无线显示器同步。
+- 默认开启。可用 `ProbeFisheye.set_optics_enabled(false)` 对照旧版画面。新增 `v0566_endoscope_optics_check`，画面待真机确认。
+
 ## 0.4.124（§11.58，GB-91 性能基线，versionCode 167）
 
 - 新增默认关闭的性能计数，记录模块耗时、动态网格提交、视口刷新以及玩家和分身可见数。新增 `v0565_perf_baseline_check`，输出单人、分身、探头和手术扯肠四组基线。

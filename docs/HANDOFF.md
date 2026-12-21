@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.124 = vc167）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.125 = vc168）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -893,3 +893,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `v0565_perf_baseline_check` 输出 `PERF_BASELINE` JSON，覆盖单人、双人、探头推进和手术钳实际扯肠，并验证快照、重置及关闭计数。日志位于 `/workspace/notes/wip/gb91/`。
 - 五个指定无头测试均 exit=0、fails=0。v0472 的探头屏蔽插入管图层断言通过，窗口位置仍触发 §11.46 记录的一条已知旧失败。
 - 探头画面待真机确认。OpenGL 像素检查由 PM 在沙箱外运行。
+
+### 11.59 GB-92 内窥镜光学（0.4.125，vc168）
+
+- `EndoscopeMode._update_optics` 使用抖动前的镜头位置与朝向。消化道和生殖道的管段共用 `wall_aim()` 的圆管近似，半径 R 取自关口限位后的 `camera_s()`，θ 为视线与尖端切线夹角。沿视线的壁距为 R / sin θ，限制在 3–60 mm，顺轴取 60 mm。镜头相对中心线的偏移投影到切线的垂直平面后除以 R，得到横向偏移比例。居中前视时窄管腔也保持增益 1、柔焦 0。宫腔自由段用已有的 `wall_distance()` 扣除推进深度和镜头前伸量。体外或管段无有效半径时按开阔处理。留置时沿用同一计算，仅影响显示。
+- `scripts/fx/probe_fisheye.gd` 的 `update_optics(view_distance, delta, lateral_ratio)` 将视线壁距 6–24 mm 用反向 smoothstep 映射到接近度 1–0，将横向偏移比例 0.5–1 用 smoothstep 映射到 0–1，两者取较大值。进退共用指数缓动，时间常数 0.21 s，每帧接近度最多变 0.08。`exposure_gain` 从 1 降至 0.72，每帧最多变 0.0224。`near_blur` 在接近度 0.45–1 平滑升至 1。
+- 两个显示着色器共用 `probe_fisheye.gdshaderinc` 的映射和暗角。保留越界淡出，径向衰减由中心 1 渐降至边缘约 0.8，替代原径向暗角。`probe_sample.gdshaderinc` 在 fragment 内展开，常态单采样，柔焦时最多增加十字四次采样，偏移最大 1.5 纹素、混合权重最高 35%。
+- 预加载上述脚本为 `ProbeFisheye`，用 `optics_enabled()` 查询（默认开），`set_optics_enabled(false)` 将 `optics_on` 设为假并恢复旧暗角、增益 1、柔焦 0。小窗和全屏共用画布材质，无线屏幕由 `new_screen_material()` 初始化当前值并登记弱引用。每次广播只写变化的 uniform，顺便清理失效引用。留置仍供图，关机或离树时复位。
+- `v0566_endoscope_optics_check` 覆盖两条着色路径、开关、模拟壁距与帧率、采样上限、三条路线各五个深度的居中前视、转向近壁与回正、单独侧向接触、实际推进和多屏同步。待 PM 在沙箱外跑 OpenGL `fix_check`，移动端画面待真机确认。

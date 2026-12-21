@@ -14,6 +14,7 @@ extends Node
 ##  - 插入管：endoscope_tube.gdshader，静态圆管网格，中心线每帧写进 uniform 数组（体内沿路径，体外悬垂到显示器）。
 class_name EndoscopeMode
 
+const ProbeFisheye := preload("res://scripts/fx/probe_fisheye.gd")
 const SitesScript := preload("res://scripts/interact/endoscope_sites.gd")
 const EndoscopePathScript := preload("res://scripts/interact/endoscope_path.gd")
 const TUBE_SHADER := preload("res://shaders/endoscope_tube.gdshader")
@@ -66,6 +67,7 @@ const GATE_BACK_K := 0.45        # 往回退过关口的阻力倍率（更容易
 const GATE_CREEP := 0.006        # 蓄力时尖端最多再往前蹭多少（米）
 const GATE_HOLD_REF := 0.08     # t144u：按住蓄力的参考速度（GATE_PUSH / 0.08 ≈ 1.5 秒按住突破，不随推进速度变慢而变久）
 const GATE_DECAY := 0.25         # 不推时蓄力每秒衰减
+const LENS_OFFSET := 0.0006
 const CAM_BACK := 0.002          # t158u：探头相机沿路线退到先端部后面多远（先端部本体在镜头后面，相机不贴着尖端）
 const CAM_GATE_CLEAR := 0.012    # t158u：关口还没突破时，相机离关口至少这么远（关口前 GATE_STOP 6 mm + 蓄力蹭进 6 mm 时尖端本身就贴着关口）
 const GATE_LURCH := 0.025        # 突破后冲过关口多远（米）
@@ -482,6 +484,7 @@ func exit() -> void:
 func _shutdown() -> void:
 	if not active and not held:
 		return
+	ProbeFisheye.reset_optics()
 	var was_active := active
 	active = false
 	if _content_mi:
@@ -1252,6 +1255,11 @@ func reset_view_dir() -> void:
 
 
 # ------------------------------------------------------------------ 每帧
+func _exit_tree() -> void:
+	if active or held:
+		ProbeFisheye.reset_optics()
+
+
 func _process(delta: float) -> void:
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if not active and not held:
@@ -1291,6 +1299,23 @@ func _session_ok() -> bool:
 		return SitesScript.block_reason("vagina", o) == "" and o.call("repro_route") == path.route
 	# 小肠布局切换（OrganRig.set_si_mode）会换掉路线对象 → 路径失效，退出
 	return not o.has_method("gut_route") or o.call("gut_route") == path.route
+
+
+func _update_optics(cs: float, offset: Vector3, forward: Vector3, delta: float) -> void:
+	if in_cavity():
+		# 宫腔自由段沿视线推进，壁距从内口起算。
+		ProbeFisheye.update_optics(wall_distance() - cav_depth() - LENS_OFFSET, delta)
+		return
+	var radius: float = path.lumen_radius_at(cs)
+	if radius <= 0.0:
+		ProbeFisheye.update_optics(AIM_RANGE, delta)
+		return
+	# 与 wall_aim 相同的圆管近似。默认朝向取尖端切线，避免退镜或关口限位在弯道产生假夹角。
+	var axis := tip_tangent()
+	var sine := forward.cross(axis).length()
+	var distance := clampf(radius / maxf(sine, 0.0001), 0.003, AIM_RANGE)
+	var lateral := offset.slide(axis).length() / radius
+	ProbeFisheye.update_optics(distance, delta, lateral)
 
 
 func _update(delta: float) -> void:
@@ -1334,10 +1359,14 @@ func _update(delta: float) -> void:
 	var tip := _tip_pos
 	var basis := _view_basis()
 	_tip.global_transform = Transform3D(basis, tip)
-	var cam_p := tip - basis.z * 0.0006
+	var cam_p := tip - basis.z * LENS_OFFSET
 	var cs := camera_s()
+	var center := path.position_at(cs)
 	if absf(cs - depth) > 1e-6:
-		cam_p += path.position_at(cs) - path.position_at(depth)
+		cam_p += center - path.position_at(depth)
+	# 取抖动前的镜头偏移，沿用相机被关口钳制后的弧长。留置时显示器仍在播放。
+	if delta > 0.0 and ProbeFisheye.optics_enabled():
+		_update_optics(cs, cam_p - center, -basis.z, delta)
 	var cam_b := basis
 	if shake_t > 0.0:
 		var k := shake_t / SHAKE_TIME
