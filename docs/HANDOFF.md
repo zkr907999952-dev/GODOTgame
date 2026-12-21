@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.131 = vc174，见 §11.65）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.132 = vc175，见 §11.66）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -948,3 +948,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 充气和灌肠工具显示流量面板，优先放在工具切换行上方，受安全区和现有控件约束。空间紧张时可缩短小窗，在其下方停靠。复用电压面板样式，滑条和慢 / 中 / 快均至少 48 逻辑像素高。滑条按 `Q = Qmin × (Qmax / Qmin)^u` 映射，程序设置和预设通过反函数同步。充气预设 2 / 8 / 24，灌肠 2 / 6 / 20 ml/s。
 - 压力显示沿用 0–100，限流读取模块 A 的镜尖段预警。正常、紧张系数为 1，危险为 0.5（橙色），临界为 0（红色）。压力与疲劳均降至模块 A 的解除阈值后自动恢复对应流量，设定值保持，抽出键仍可用。喷射目标强度随保护后流量占该工具上限的比例变化，沿用既有淡入淡出。测试可设 `flow_protection_enabled = false` 验证极端工况，复位时恢复开启。
 - 聚焦测试 `v0572_enema_flow_slider_check`。触摸拖动、连按和手机安全区待真机确认。
+
+### 11.66 模块 C 第 1 批 统一截面锚点与采样接口（0.4.132，vc175）
+
+- C1 只登记和查询。孔缘、断端创建时在 OrganRig.gut_anchors 登记，节点 meta 为 gut_anchor_id，移除时立即注销，离树时兜底。现有孔缘喷气属于同一网格，腹壁 belly_leak_emitter 独立。后续肠道喷漏源可用 `register_gut_anchor(kind: String, along: float, theta := 0.0, axial_offset := 0.0, radial_scale := 1.0) -> int`，kind 取 rim / stump / emitter，失败返回 0。销毁调用 `unregister_gut_anchor(id: int) -> void`。
+- `scripts/organs/gut_anchor.gd` 保存 kind、tube（肠管种类）、along（当前路线静止弧长，米）、theta（相对绑定腹侧绕正切线的弧度）、axial_offset（米）、radial_scale（无量纲）。登记或切换路线时用 _index_at 二分缓存区间、插值权重和着色器 mesh_along。固定站位需要变更时重新登记。
+- `OrganRig.sample_gut_anchor(id: int, dt: float, include_wall_deform := true) -> Variant` 返回该锚点复用的 Dictionary，无效时返回 null。跨调用保留数据需自行复制。center、tangent、b1、b2、point 均在世界空间。radius 为有效半径，point = center + (b1 × cos θ + b2 × sin θ) × radius × radial_scale + tangent × axial_offset。velocity 为相邻 process 帧中心差除以 dt（秒），首帧、断帧或非正 dt 为零。同帧重采沿用上一帧基准，两种模式历史独立。
+- 基础模式只蒙皮相邻两点，复用 GutRoute 骨骼变换并逐点叠加 belly_gut_offset_world。默认模式另返回并应用 pull（拉直混合权重）、pulse 和 spasm（收缩比例）、expansion（扩径比例）。读拉直状态、蠕动时钟与同批 uniform 振幅、痉挛窗口、压力和邻管限幅的 CPU Image 第 0 行，含 scope_dil。无 GPU 读回或逐帧网格生成。
+- CPU 截面近似不保证逐顶点一致。拉直按世界空间中心插值和四元数旋转，膨腹位移顺序、斜切面、非均匀蒙皮、器械逐点挤压、抽出隐藏和体外绳链仍可能产生差异。C2 再接体内附件显示，C3 再接 GutRope。当前保留原蒙皮、belly_s 和 fx_off，未修断口浮空。聚焦测试 `v0573_gut_anchor_sampler_check`。

@@ -198,6 +198,39 @@ func _apply_belly(pts: PackedVector3Array) -> PackedVector3Array:
 	return pts
 
 
+func _bind_transform(skin: Skin, b: int, world: Transform3D) -> Transform3D:
+	var bone := _skel.find_bone(skin.get_bind_name(b))
+	if bone < 0:
+		bone = skin.get_bind_bone(b)
+	if bone < 0 or bone >= _skel.get_bone_count():
+		return world
+	return world * _skel.get_bone_global_pose(bone) * skin.get_bind_pose(b)
+
+
+## 单点版 _skin_points，保留线性部分以传递截面朝向。
+func point_skin_transform(i: int) -> Transform3D:
+	var mi: MeshInstance3D = _src.get("esophagus", _src.get("colon"))
+	if mi == null or _skel == null or mi.skin == null:
+		return Transform3D.IDENTITY if mi == null else interp_xf(mi)
+	var skin := mi.skin
+	var world := interp_xf(_skel)
+	var basis := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+	var origin := Vector3.ZERO
+	var total := 0.0
+	for j in 4:
+		var b := B[i * 4 + j]
+		var w := W[i * 4 + j]
+		if w <= 0.0 or b < 0 or b >= skin.get_bind_count():
+			continue
+		var xf := _bind_transform(skin, b, world)
+		basis.x += xf.basis.x * w
+		basis.y += xf.basis.y * w
+		basis.z += xf.basis.z * w
+		origin += xf.origin * w
+		total += w
+	return Transform3D(basis * (1.0 / total), origin / total) if total > 1e-6 else world
+
+
 func _skin_points() -> PackedVector3Array:
 	var out := PackedVector3Array()
 	out.resize(P.size())
@@ -208,15 +241,11 @@ func _skin_points() -> PackedVector3Array:
 			out[i] = P[i] if mi == null else interp_xf(mi) * P[i]
 		return out
 	var skin: Skin = mi.skin
-	var nb := _skel.get_bone_count()
 	var skel_xf := interp_xf(_skel)
 	var xfs: Array = []
 	xfs.resize(skin.get_bind_count())
 	for bi in skin.get_bind_count():
-		var bone_i := _skel.find_bone(str(skin.get_bind_name(bi)))
-		if bone_i < 0:
-			bone_i = skin.get_bind_bone(bi)
-		xfs[bi] = skel_xf * _skel.get_bone_global_pose(bone_i) * skin.get_bind_pose(bi) if bone_i >= 0 and bone_i < nb else skel_xf
+		xfs[bi] = _bind_transform(skin, bi, skel_xf)
 	for i in P.size():
 		var acc := Vector3.ZERO
 		var ws := 0.0
@@ -252,15 +281,11 @@ func skin_indices(idx: PackedInt32Array) -> PackedVector3Array:
 			out[k] = P[i] if mi == null else interp_xf(mi) * P[i]
 		return out
 	var skin: Skin = mi.skin
-	var nb := _skel.get_bone_count()
 	var skel_xf := interp_xf(_skel)
 	var xfs: Array = []
 	xfs.resize(skin.get_bind_count())
 	for bi in skin.get_bind_count():
-		var bone_i := _skel.find_bone(str(skin.get_bind_name(bi)))
-		if bone_i < 0:
-			bone_i = skin.get_bind_bone(bi)
-		xfs[bi] = skel_xf * _skel.get_bone_global_pose(bone_i) * skin.get_bind_pose(bi) if bone_i >= 0 and bone_i < nb else skel_xf
+		xfs[bi] = _bind_transform(skin, bi, skel_xf)
 	for k in idx.size():
 		var i := idx[k]
 		var acc := Vector3.ZERO

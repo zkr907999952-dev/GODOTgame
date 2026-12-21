@@ -73,6 +73,7 @@ var gut_speed: float = 0.5  # 蠕动速度 0..1
 var peri_waves: float = 1.55  # 沿肠管同时存在的蠕动波数（波长 = 1/波数）
 var peri_seg: float = 1.0  # 分节收缩（结肠袋 / 混合运动）强度倍数 0..2
 var peristalsis_on: bool = true
+var _anchor_peri_amp := 0.3
 var _peri_clock: Vector3 = Vector3.ZERO
 
 var ready_ok: bool = false
@@ -8107,8 +8108,9 @@ func _push_uniforms() -> void:
 	var dm: Array = []
 	for i in 12:
 		dm.append(tools.damage[i] if i < tools.damage.size() else Vector4.ZERO)
+	_anchor_peri_amp = clampf(gut_amp * (1.0 + g * 0.38) * (1.0 + _shock_peri_boost()), 0.0, 1.0)
 	for m in _organ_mats:
-		m.set_shader_parameter("peri_amp", clampf(gut_amp * (1.0 + g * 0.38) * (1.0 + _shock_peri_boost()), 0.0, 1.0))
+		m.set_shader_parameter("peri_amp", _anchor_peri_amp)
 		m.set_shader_parameter("peri_on", 1.0 if peristalsis_on else 0.0)
 		m.set_shader_parameter("peri_waves", peri_waves)
 		m.set_shader_parameter("peri_clock", _peri_clock)
@@ -8445,20 +8447,22 @@ func _debug_hole_profile(l: Vector3) -> float:
 
 ## 截面轮廓（相对肚脐）：x = 半宽，y = 前表面 z，z = 后表面 z
 func _profile_at(y_rel: float) -> Vector3:
-	var prof: Dictionary = meta.get("profile", {})
-	if prof.is_empty():
+	var prof = meta.get("profile")
+	if prof == null or prof.is_empty():
 		return Vector3(0.15, 0.01, -0.13)
 	var ys: Array = prof["y"]
-	var get_v := func(i: int) -> Vector3:
-		return Vector3(float(prof["half_x"][i]), float(prof["z_front"][i]) - _navel_rest.z, float(prof["z_back"][i]) - _navel_rest.z)
 	if y_rel <= float(ys[0]) - _navel_rest.y:
-		return get_v.call(0)
+		return _profile_point(prof, 0)
 	for i in range(1, ys.size()):
 		var yi := float(ys[i]) - _navel_rest.y
 		if y_rel <= yi:
 			var yp := float(ys[i - 1]) - _navel_rest.y
-			return (get_v.call(i - 1) as Vector3).lerp(get_v.call(i), (y_rel - yp) / maxf(1e-5, yi - yp))
-	return get_v.call(ys.size() - 1)
+			return _profile_point(prof, i - 1).lerp(_profile_point(prof, i), (y_rel - yp) / maxf(1e-5, yi - yp))
+	return _profile_point(prof, ys.size() - 1)
+
+
+func _profile_point(prof: Dictionary, i: int) -> Vector3:
+	return Vector3(float(prof["half_x"][i]), float(prof["z_front"][i]) - _navel_rest.z, float(prof["z_back"][i]) - _navel_rest.z)
 
 
 func _copy_skin_params(src: BaseMaterial3D, m: ShaderMaterial) -> void:
@@ -8754,7 +8758,52 @@ func _build_gut_route() -> void:
 	var d := _route_dict_for_si_mode()
 	if not d.is_empty() and _gut_route.load_from_dict(d):
 		_gut_route.build_display(self, _skel)
+		for id in gut_anchors:
+			gut_anchors[id].bind(self, _gut_route)
 	_gut_segments = null
+
+
+const GutAnchor := preload("res://scripts/organs/gut_anchor.gd")
+var gut_anchors: Dictionary = {}
+var _anchor_serial := 0
+
+
+func register_gut_anchor(kind: String, along: float, theta := 0.0, axial_offset := 0.0, radial_scale := 1.0) -> int:
+	if _gut_route == null or not _gut_route.ok or kind not in ["rim", "stump", "emitter"]:
+		return 0
+	var anchor := GutAnchor.new()
+	anchor.kind = kind
+	anchor.along = along
+	anchor.theta = theta
+	anchor.axial_offset = axial_offset
+	anchor.radial_scale = radial_scale
+	anchor.bind(self, _gut_route)
+	_anchor_serial += 1
+	gut_anchors[_anchor_serial] = anchor
+	return _anchor_serial
+
+
+func unregister_gut_anchor(id: int) -> void:
+	gut_anchors.erase(id)
+
+
+## 借用该锚点的返回字典，下一次采样会覆盖。无效 id 返回 null。
+func sample_gut_anchor(id: int, dt: float, include_wall_deform := true) -> Variant:
+	var anchor: GutAnchor = gut_anchors.get(id)
+	if anchor == null or _gut_route == null or not _gut_route.ok:
+		return null
+	return anchor.sample(self, _gut_route, dt, include_wall_deform)
+
+
+func _register_overlay_anchor(node: Node, kind: String, theta := 0.0) -> void:
+	var id := register_gut_anchor(kind, node.get_meta("belly_s"), theta)
+	node.set_meta("gut_anchor_id", id)
+	node.tree_exiting.connect(unregister_gut_anchor.bind(id), CONNECT_ONE_SHOT)
+
+
+func _remove_gut_overlay(node: Node) -> void:
+	unregister_gut_anchor(node.get_meta("gut_anchor_id", 0))
+	node.queue_free()
 
 
 func gut_route():
@@ -10327,7 +10376,7 @@ func _refresh_gut_damage_visuals() -> void:
 		if not want.has(int(id)):
 			var old: Dictionary = _gut_hp_overlays[id]
 			if old.get("node") and is_instance_valid(old["node"]):
-				(old["node"] as Node).queue_free()
+				_remove_gut_overlay(old["node"])
 			_gut_hp_overlays.erase(id)
 	for id2 in want.keys():
 		if _gut_hp_overlays.has(int(id2)) and is_instance_valid((_gut_hp_overlays[id2] as Dictionary).get("node")):
@@ -10341,6 +10390,7 @@ func _refresh_gut_damage_visuals() -> void:
 		var node := _make_gut_perf_rim_mesh(sm.get("pos", Vector3.ZERO) as Vector3, tn, gut_perf_dir_of(rec, tn), float(sm.get("radius", 0.012)), int(id2))
 		_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
 		node.set_meta("belly_s", ps2)
+		_register_overlay_anchor(node, "rim", _gut_perf_dir(tn).signed_angle_to(gut_perf_dir_of(rec, tn), tn))
 		_gut_hp_overlays[int(id2)] = {"node": node}
 	_sync_gut_tears()
 
@@ -10464,7 +10514,7 @@ func _sync_gut_tears() -> void:
 		elif t is Dictionary:
 			for nd in (t.get("nodes", []) as Array):
 				if nd and is_instance_valid(nd):
-					(nd as Node).queue_free()
+					_remove_gut_overlay(nd)
 	_gut_tears = keep
 	for key2 in want.keys():
 		var info: Dictionary = want[key2]
@@ -10479,6 +10529,7 @@ func _sync_gut_tears() -> void:
 			var node := _make_gut_stump_mesh(sm.get("pos", Vector3.ZERO) as Vector3, sm.get("tangent", Vector3.FORWARD) as Vector3, float(sm.get("radius", 0.012)), float(away), (hash(key2) & 255) + away)
 			_bind_gut_overlay(node, str(sm.get("kind", "colon")), int(sm.get("index", 0)))
 			node.set_meta("belly_s", s + float(away) * edge)
+			_register_overlay_anchor(node, "stump")
 			nodes.append(node)
 		_gut_tears.append({"key": key2, "nodes": nodes})
 
