@@ -1563,12 +1563,22 @@ func _process_occupied(delta: float) -> void:
 	_holster_occupied_weapons()
 	if k == "exam_bed":
 		_apply_exam_pose(delta)
+		_update_occupied_face(delta,false)
 		_exam_camera(delta)
 		return
 	_drive_input(delta)
 	_attach_player_to_vehicle()
 	_apply_seat_pose()
+	_update_occupied_face(delta,true)
 	_vehicle_camera(delta)
+
+
+func _update_occupied_face(delta: float, seated: bool) -> void:
+	if player.has_method("get_face_expression"):
+		var face = player.call("get_face_expression")
+		if face:
+			face.observe(-1,delta)
+			face.update_face_only(delta,seated)
 
 
 func _apply_exam_pose(delta: float = 0.016) -> void:

@@ -43,6 +43,16 @@ func _initialize() -> void:
 		face.update((ms-face.speech_ms)/1000.0)
 		_collision(head,mouth,_pose(head,face._applied),_pose(mouth,face._applied),str(ms)+" ms")
 	print("sentence collision samples=",times.size())
+	# 待机抿唇峰值与受惊后的嘴角恢复也使用实际合成权重。
+	face.clear_expression()
+	face.micro_enabled = true
+	face.set_expression("idle_micro")
+	face._rng.seed = 118
+	face.react_hit(1.0)
+	for i in 40:
+		face.update(0.1)
+		if i%4 == 0:
+			_collision(head,mouth,_pose(head,face._applied),_pose(mouth,face._applied),"recovery "+str(i))
 	model.free()
 	print("v0556_check: fails=",fails)
 	quit(int(fails>0))

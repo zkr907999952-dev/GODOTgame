@@ -734,6 +734,7 @@ func _on_down(idx: int, p: Vector2) -> void:
 		f["role"] = "two"
 		for k in _scene_fingers():
 			fingers[k]["role"] = "two"
+			fingers[k]["face_candidate"] = false
 		_two_reset()
 		get_viewport().set_input_as_handled()
 		queue_redraw()
@@ -773,6 +774,7 @@ func _on_down(idx: int, p: Vector2) -> void:
 				f["role"] = "two"
 				for k in scene_fingers:
 					fingers[k]["role"] = "two"
+					fingers[k]["face_candidate"] = false
 				_two_reset()
 			else:
 				f["role"] = "none"
@@ -795,6 +797,7 @@ func _on_down(idx: int, p: Vector2) -> void:
 		player.call("touch_tool_end")
 		for k in scene_fingers:
 			fingers[k]["role"] = "two"
+			fingers[k]["face_candidate"] = false
 		_two_reset()
 		get_viewport().set_input_as_handled()
 		return
@@ -810,6 +813,7 @@ func _on_down(idx: int, p: Vector2) -> void:
 	elif bool(player.call("touch_tool_begin", p)):
 		f["role"] = "tool"
 	else:
+		f["face_candidate"] = true
 		# 单指点空白或拖动不再环绕；环绕只走双击后拖动。
 		f["role"] = "none"
 	get_viewport().set_input_as_handled()
@@ -820,6 +824,8 @@ func _on_drag(idx: int, p: Vector2, rel: Vector2) -> void:
 		return
 	var f: Dictionary = fingers[idx]
 	f["pos"] = p
+	if p.distance_to(f["start"]) >= 10:
+		f["face_candidate"] = false
 	var role := str(f["role"])
 	if role.begins_with("layout:"):
 		_drag_layout(role.substr(7), p)
@@ -902,6 +908,8 @@ func _on_up(idx: int, p: Vector2) -> void:
 	if not _fp() and (role == "tool" or role == "orbit" or role == "none"):
 		var dt := Time.get_ticks_msec() - int(f["t0"])
 		if dt < HOLD_MS and p.distance_to(f["start"]) < TAP_PX:
+			if role == "none" and f.get("face_candidate",false) and p.distance_to(f["start"]) < 10 and player.has_method("try_face_tap"):
+				player.call("try_face_tap",p)
 			_last_tap_t = Time.get_ticks_msec()
 			_last_tap_pos = p
 		elif role != "none":

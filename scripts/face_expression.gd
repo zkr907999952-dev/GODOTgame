@@ -123,6 +123,29 @@ var _micro := 0.0
 var _aim := 0.0
 var _time := 0.0
 var _ready := false
+var reactions_enabled := true
+var attention := 0.0
+var curiosity := 0.0
+var tension := 0.0
+var fatigue := 0.0
+var soreness := 0.0
+var _startle_age := 10.0
+var _touch := 0.0
+var _touch_left := false
+var _repeat := 0.0
+const NEAR_ENTER := 0.76
+const NEAR_EXIT := 0.94
+const STARTLE_SPEED := 1.65
+const DWELL_SECONDS := 4.2
+var _near := false
+var _distance := -1.0
+var _dwell := 0.0
+var _shy := 0.0
+var _surprise_wait := 0.0
+var _nose := []
+var _auto := {}
+var _face_frame := -1
+var _face_only := false
 
 
 func setup(skel: Skeleton3D, sec: RefCounted = null) -> bool:
@@ -132,6 +155,7 @@ func setup(skel: Skeleton3D, sec: RefCounted = null) -> bool:
 	_bindings.clear()
 	_applied.clear()
 	_brows.clear()
+	_nose.clear()
 	_foot_joints.clear()
 	_foot_base.clear()
 	_joints.clear()
@@ -144,6 +168,11 @@ func setup(skel: Skeleton3D, sec: RefCounted = null) -> bool:
 		secondary.morph_lids = _bindings.has("eyeBlinkLeft")
 	for side in ["L", "R"]:
 		_build_hand(side)
+		for letter in ["A","B"]:
+			var i := skel.find_bone(side + "_Nose_" + letter)
+			if i >= 0:
+				var axis := skel.get_bone_global_rest(skel.get_bone_parent(i)).basis.inverse() * Vector3.RIGHT
+				_nose.append([i, skel.get_bone_rest(i).origin, axis * (1 if side == "L" else -1)])
 		_fingers[side] = []
 		for digit in 5:
 			_fingers[side].append({"value":Vector2.ZERO, "target":HANDS.relax})
@@ -288,10 +317,129 @@ func debug_state() -> Dictionary:
 		"ready": _ready, "foot": _foot}
 
 
-func update(delta: float) -> void:
+func automatic() -> bool:
+	return enabled and reactions_enabled and _preset_id in ["neutral","idle_micro"] and _manual.is_empty() \
+		and speech_ms < 0 and _speech_weights.is_empty() and _mouth_external <= 0 and _mouth_user <= 0 \
+		and _curve == 0 and _upper_lip == 0 and (not secondary or not secondary.corpse_mode)
+
+
+func react_hit(amount: float) -> void:
+	if not automatic():
+		return
+	soreness = maxf(soreness, clampf(amount,0,1))
+	_startle(soreness)
+
+
+func _startle(amount: float) -> void:
+	tension = maxf(tension, amount)
+	if _surprise_wait <= 0:
+		_startle_age = 0
+		_surprise_wait = 2.5
+		if secondary:
+			secondary.speech_pause_blink()
+
+
+func tap_face(left: bool, forehead: bool) -> bool:
+	if not automatic() or _touch > 0:
+		return false
+	var accept := _rng.randf() >= _repeat * 0.8
+	_repeat = minf(1, _repeat + 0.45)
+	if not accept:
+		return false
+	_touch_left = left
+	_touch = 0.8
+	attention = 1
+	if forehead:
+		_startle(0.42)
+	return true
+
+
+func observe(distance: float, delta: float) -> void:
+	if distance < 0 or not automatic():
+		_distance = -1
+		_near = false
+		_dwell = 0
+		_shy = 0
+		return
+	var speed := (_distance-distance)/maxf(delta,0.001) if _distance >= 0 else 0.0
+	_distance = distance
+	_near = distance < (NEAR_EXIT if _near else NEAR_ENTER)
+	if not _near:
+		_dwell = 0
+		return
+	attention = minf(1, attention + delta*2)
+	curiosity = minf(1, curiosity + delta*(1.6 if speed > 0.03 else 0.55))
+	if speed > STARTLE_SPEED and _surprise_wait <= 0:
+		_startle(0.85)
+	_dwell = _dwell + delta if absf(speed)<0.14 else 0.0
+	if _dwell > DWELL_SECONDS:
+		_shy = 0.7
+		_dwell = -3.0
+
+
+func _update_reactions(d: float, sprint: bool, life: float, breath: float) -> void:
+	var active := automatic()
+	_auto.clear()
+	_touch = maxf(0,_touch-d)
+	_repeat = maxf(0,_repeat-d*0.13)
+	_surprise_wait -= d
+	_startle_age += d
+	_shy = maxf(0,_shy-d)
+	attention = move_toward(attention,0,d/2)
+	curiosity = move_toward(curiosity,0,d/4)
+	tension = move_toward(tension,0,d/5)
+	fatigue = move_toward(fatigue,1 if sprint else 0,d/(6 if sprint else 12))
+	soreness = move_toward(soreness,0,d/9)
+	if not active:
+		observe(-1,d)
+		attention = 0
+		curiosity = 0
+		tension = 0
+		fatigue = 0
+		soreness = 0
+		_touch = 0
+	var alarm := tension * (1-smoothstep(0.28,1.8,_startle_age))
+	var recovery := maxf(soreness,tension)*smoothstep(0.14,0.65,_startle_age)
+	if secondary:
+		secondary.face_focus = attention if _distance>=0 else 0.0
+		secondary.face_tilt = curiosity*0.047 if _distance>=0 else 0.0
+		secondary.face_aversion = sin(PI*_shy/0.7)*0.14
+		secondary.face_breath = recovery*0.28 + fatigue*0.16
+	for n in _nose:
+		skeleton.set_bone_pose_position(n[0],n[1]+n[2]*(0.00012*breath*life if active else 0.0))
+	if not active:
+		return
+	_auto.browInnerUp = alarm*0.38 + soreness*soreness*0.16
+	_auto.eyeWide = alarm*smoothstep(0.12,0.3,_startle_age)*0.32
+	_auto.mouthFrown = recovery*0.09
+	for side in ["Left","Right"]:
+		var left: bool = side == "Left"
+		var blink: float = (secondary.close_l if left else secondary.close_r) if secondary else 0.0
+		var brow := sin(_time*(1.18 if left else 0.89)+(0.0 if left else 2.2))
+		var press := sin(_time*(0.81 if left else 0.75)+(0.0 if left else 0.35))
+		_auto["browOuterUp"+side] = life*0.096*smoothstep(0.83,1,brow)+attention*0.025
+		_auto["cheekSquint"+side] = life*(0.11*blink+0.025*(1+brow))
+		_auto["mouthPress"+side] = life*0.055*smoothstep(0.87,1,press)
+		_auto["eyeSquint"+side] = soreness*soreness*0.15+fatigue*0.06
+		if left == _touch_left:
+			_auto["eyeSquint"+side] += 0.22*sin(PI*_touch/0.8)
+
+
+func update_face_only(delta: float, seated := false) -> void:
+	if not enabled or not _ready or _face_frame == Engine.get_physics_frames():
+		return
+	if seated and secondary:
+		secondary.update_lids(delta)
+	_face_only = true
+	update(delta)
+	_face_only = false
+
+
+func update(delta: float, sprint := false) -> void:
 	if not enabled or not _ready or not is_instance_valid(skeleton):
 		return
 	var d := clampf(delta, 0, 0.1)
+	_face_frame = Engine.get_physics_frames()
 	_time += d
 	if speech_ms >= 0:
 		_advance_speech(delta * 1000)
@@ -301,9 +449,10 @@ func update(delta: float) -> void:
 		_aim = _rng.randf_range(-1, 1)
 	_micro = lerpf(_micro, _aim, 1 - exp(-5 * d))
 	var life := 0.0
-	if micro_enabled and (not secondary or not secondary.corpse_mode):
+	if micro_enabled and automatic():
 		life = 0.28 if _preset_id == "neutral" else (_strength if _preset_id == "idle_micro" else 0.0)
 	var breath: float = secondary.breath_in if secondary and secondary.breath_enabled else 0.5 + 0.5 * sin(_time * 2.8)
+	_update_reactions(d,sprint,life,breath)
 	var pant := _strength if _preset_id == "pant" else 0.0
 	var pain := _strength if _preset_id == "pain" else 0.0
 	if secondary:
@@ -344,6 +493,8 @@ func update(delta: float) -> void:
 		var speed := 17 if key.begins_with("eye") or key.begins_with("brow") else 9
 		_weights[key] = lerpf(_weights[key], targets.get(key, 0.0), 1 - exp(-speed * d))
 	_apply_face()
+	if _face_only:
+		return
 	restore_feet()
 	_apply_feet()
 	for side in _fingers:
@@ -545,6 +696,17 @@ func _apply_face() -> void:
 	# 圆唇峰值已包含上唇轮廓，滑条随圆唇淡出。
 	var upper_lift := _upper_lip * (1 - smoothstep(0.08, 0.80, round_protection))
 	upper_lift *= (1 - 0.78 * speech) * (1 - 0.9 * smoothstep(0.18, 1.0, base_jaw))
+	# 单侧通道只写一次，随后双眼各自按剩余开度限幅。
+	if automatic():
+		for key in _auto:
+			var weight: float = _auto[key]
+			if key.begins_with("mouth"):
+				weight *= room * lip_room
+			if _bindings.has(key):
+				values[key] = maxf(values.get(key,0.0),weight)
+			else:
+				for suffix in ["Left","Right"]:
+					values[key+suffix] = maxf(values.get(key+suffix,0.0),weight)
 	var pitch: float = secondary.gaze_eye_pitch * secondary.gaze_eye_blend if secondary and not secondary.body_look_on else 0.0
 	for side in ["Left","Right"]:
 		var close := float(values.get("eyeBlink" + side, 0.0))
@@ -577,7 +739,7 @@ func _apply_face() -> void:
 			total += values[key + side]
 		for key in lid_keys:
 			values[key + side] *= (1 - close) / maxf(1, total)
-		if _foot != "relax":
+		if not _face_only and _foot != "relax":
 			var action: String = {"point":"Arch","flex":"ToeUp","curl":"ToeCurl","spread":"ToeSpread"}.get(_foot,"")
 			if action != "":
 				values["foot" + action + side] = _foot_strength
@@ -591,6 +753,8 @@ func _apply_face() -> void:
 		var lift: float = values.get("browInnerUp", 0.0) + values.get("browOuterUp" + b[3], 0.0) - values.get("browDown" + b[3], 0.0)
 		skeleton.set_bone_pose_position(b[0], b[1] + b[2] * (0.00006 * lift))
 	for key in _bindings:
+		if _face_only and key.begins_with("foot"):
+			continue
 		var value := clampf(values.get(key, 0.0), 0, 1)
 		if is_equal_approx(value, get_blend_shape(key)):
 			continue

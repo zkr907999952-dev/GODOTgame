@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.117 = vc160）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.118 = vc161）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -336,6 +336,8 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 诊断脚本（`zdiag_*.gd`）只用于调试，用完删掉，不要提交。
 
 ## 10. 待办与可能的后续
+
+- **面部反应**。0.4.118 已做 P0-1、2、3、4、7，见 §11.52。后续为 P0-5 呼吸与运动恢复、P0-6 手指手腕微动和 P1。
 
 - **内窥镜**：肛门 / 口腔插入全程路线、关口突破、张嘴、弯曲部、阴道插入（宫颈 / 宫腔 / 输卵管 / 卵巢，t124u）已做，见第 11 节；待办：真实模型、括约肌单独收缩形变、「冲撞」等交互。
 - **透视窗口只显示胃的下部**：透视窗 y 上限 0.15（试过 0.20，乳房下半变透明，已撤回）；要看到整个胃需要另想办法。
@@ -815,3 +817,13 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 例句关键帧按口型分别乘以 0.94 / 0.85（aa / ee）、0.81 / 0.70（ih）、0.60 / 0.98（oh / oo），取四位小数。圆唇帧按时间依次为 85 ms 0.87 → 0.5327，220 / 1090 / 1220 / 2540 / 2680 ms 0.98 → 0.6000，3230 ms 0.69 → 0.4224。755 ms 的 fv 保持 1.00，例句中没有独立的 mbp 帧。
 - SPEECH_DETAIL 只改提颊系数，oh / oo 由 0.055 / 0.045 降至 0.025 / 0.020，fv / mbp 由 0.09 / 0.06 升至 0.14 / 0.11。单音 fv / mbp 也应用提颊，保持唇齿接触和闭唇。圆唇保护按新峰值折算，完整圆唇仍淡出嘴角、噘嘴、抬上唇和下颌开口。Head_0 与 Mouth_0 共用同一套运行时权重。
 - v0556_check 检查七个单音和 231 个连读采样姿态的唇唇、唇齿、齿齿与舌头相交。v0557_check 逐帧核对双网格权重和牙舌位移，v0558_check 锁定每个关键帧的比例和提颊量。圆唇自然度待真机确认。
+
+
+### 11.52 第一批面部反应（0.4.118，vc161）
+
+- **情绪**。HitReaction.apply_from_info 调用 FaceExpression.react_hit，SoftLoco 传入冲刺状态。_update_reactions 按注意力、好奇、紧张、疲劳、疼痛分别用 2、4、5、12、9 秒从满值衰减。受惊先短眨与抬眉，再睁大眼，呼吸和嘴角后恢复。reactions_enabled 可关闭，automatic 只允许平静和待机，手动控制、单音、连读、外部张嘴与尸体状态让自动层退出。尸体状态下鼻翼骨骼复位，表情预设、手动形态键、口型及手脚仍按原流程更新。
+- **观察与点按**。PlayerController._observe_face 以双眼中点和面向筛选，FaceExpression.observe 在 0.76 m 内进入、0.94 m 外退出，突然靠近阈值 1.65 m/s，惊扰冷却 2.5 秒，停留 4.2 秒后短暂移视。touch_controls.gd 和鼠标只在普通短按释放时调用 try_face_tap，要求射线先命中自己的头部碰撞箱。用局部位置区分侧别与额头，重复点按有冷却和概率衰减。
+- **眼睛与微动**。SoftSecondary.convergence 在当前头部基底下求双眼目标角半差，经 _soft_delta 转入父骨空间。单眼上限 0.065 rad，保护距离 0.32 m，2.4 m 起平行。FaceExpression._apply_face 先混入自动层，再按眼睑剩余开度和口型余量限幅。读取 GLB 的 Head_0 蒙皮，左右 Nose_A 各 180 个有效顶点，Nose_B 各 70 个，吸气外扩上限每骨 0.12 mm。模型与着色器未改。
+- **占用**。改前检查床和汽车驾驶座都复现例句时钟 6 个物理帧推进 0 ms。VehicleSystem._process_occupied 在姿态之后经 _update_occupied_face 调用 FaceExpression.update_face_only，以物理帧号去重。检查床沿用原有 SoftSecondary，驾驶座单独推进 update_lids。跳过手脚写入，不调用冻结的 SoftLoco.apply_pose。改后 60 Hz 下两处均逐帧推进，共 100 ms。
+- **无头验收**。Godot 4.7.2 固定 60 fps 串行运行 v0555_check、v0556_check、v0557_check、v0559_check、v028_check、surgery_check、v0447_check、verify_tifa_rig，均 fails=0。v0556_check 增加 10 个恢复期采样，保留七个单音和 231 个连读采样，唇、牙、舌相交为 0。v0559_check 还验证同帧重复调用不推进、闭眼时自动层不再叠加挤眼和提颊。本次回归修复后，v0559_check 新增尸体状态下微笑渐入、自动层清空和鼻翼复位检查。串行复测 v0559_check、v0555_check、v0556_check、v0557_check 均 fails=0，日志见 /workspace/notes/wip/gb82/<name>.log。
+- **待真机确认**。双指快速拉近与平移切换、点按脸颊和额头及 UI 边界、近景双眼落点和鼻翼幅度、手动表情与例句交替、检查床外部张嘴释放及驾驶握持。未跑渲染检查。

@@ -711,6 +711,56 @@ func _cancel_ragdoll_launch(stomping: bool = false) -> void:
 
 ## 观察模式：在点击位置沿视线垂直向内打一发（与互动同一套屏幕坐标），可触发特写。
 ## 不要求点中人物；拖视不像开火。
+var _face_press := Vector2.INF
+var _face_press_ms := 0
+var _drag_until := -1
+var _pinch_until := -1
+
+
+func _face_input_allowed(observing := false) -> bool:
+	if first_person or occupancy != "" or input_locked or is_dead() or weapon_drawn() or _interact_held:
+		return false
+	if _rmb_down or _mmb_down or _pan_drag or endoscope_active():
+		return false
+	# 双指捏合也逐事件调用 touch_pan，缩放时只保留距离采样，不允许点按。
+	var tick := Engine.get_physics_frames()
+	if tick <= _drag_until and not (observing and tick <= _pinch_until):
+		return false
+	var surgery := active_surgery()
+	if (surgery and surgery.call("is_active")) or (_vagina and _vagina.call("is_active")):
+		return false
+	return _organs != null and str(_organs.get("interact_mode")) in ["","none","drag"] and _organs.call("navel_pose_t") < 0
+
+
+func _observe_face(delta: float) -> void:
+	var face := get_face_expression()
+	if not face:
+		return
+	var distance := -1.0
+	if _face_input_allowed(true) and _camera and face.automatic():
+		var frame: Transform3D = get_secondary().face_frame()
+		var to_camera := _camera.global_position-frame.origin
+		var axis := to_camera.normalized()
+		if axis.dot(frame.basis.z)>0.45 and axis.dot(_camera.global_basis.z)>0.91:
+			distance = to_camera.length()
+	face.observe(distance,delta)
+
+
+func try_face_tap(screen: Vector2) -> bool:
+	if not _face_input_allowed() or not _hitboxes or not get_face_expression():
+		return false
+	var ray := _screen_ray(screen)
+	var query := PhysicsRayQueryParameters3D.create(ray[0],ray[0]+ray[1]*6,1|CharacterHitboxesScript.HITBOX_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty() or not _hitboxes.owns(hit.collider) or _hitboxes.bone_of(hit.collider)!="C_Head_a":
+		return false
+	var frame: Transform3D = get_secondary().face_frame()
+	var point: Vector3 = frame.inverse()*hit.position
+	if frame.basis.z.dot(-ray[1]) < 0.45 or absf(point.x)>0.082 or point.y < -0.075 or point.y>0.09:
+		return false
+	return get_face_expression().tap_face(point.x>0,point.y>0.015)
+
+
 func observe_tap_fire(screen: Vector2) -> bool:
 	if first_person or not weapon_drawn() or is_dead() or input_locked:
 		return false
@@ -1523,6 +1573,7 @@ func tp_pan_step(dx: float, dy: float, dz: float = 0.0) -> void:
 
 
 func _tp_pan_pixels(rel: Vector2) -> void:
+	_drag_until = Engine.get_physics_frames()+10
 	var vh := maxf(1.0, get_viewport().get_visible_rect().size.y)
 	var h := 2.0 * _tp_dist * tan(deg_to_rad(tp_fov) * 0.5)
 	var per_px := h / vh
@@ -1540,6 +1591,8 @@ func _tp_pan_pixels(rel: Vector2) -> void:
 
 
 func _tp_orbit_pixels(rel: Vector2) -> void:
+	_pinch_until = -1
+	_drag_until = Engine.get_physics_frames()+10
 	var rate := mouse_sensitivity * 2.2  # 默认 0.0055 rad/px（网页 rotateBy 0.0055）
 	_tp_yaw_goal -= rel.x * rate
 	_tp_elev_goal = clampf(_tp_elev_goal + rel.y * rate, TP_ELEV_MIN, TP_ELEV_MAX)
@@ -2485,6 +2538,7 @@ func touch_dolly(scale: float) -> void:
 		if vs.has_method("is_observe_orbit") and bool(vs.call("is_observe_orbit")) and vs.has_method("dolly_look"):
 			vs.call("dolly_look", scale)
 			return
+	_pinch_until = Engine.get_physics_frames()+4
 	_tp_dist_goal = clampf(_tp_dist_goal * scale, camera_distance_min, camera_distance_max)
 
 
@@ -2716,6 +2770,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if occupancy == "car" or occupancy == "plane":
 		if _handle_vehicle_look(event):
 			return
+	if event is InputEventMouseMotion and event.position.distance_to(_face_press)>10:
+		_face_press = Vector2.INF
 	# 脏器互动：左键（捕获鼠标时取屏幕中心，否则取光标）。HUD 面板打开时也可以互动——
 	# 面板本身吃掉落在面板矩形内的点击，面板外的点击会走到这里。
 	# 武器：左键射击 / 右键开镜 / 滚轮切枪（第一人称持枪时代替身体互动）
@@ -2759,10 +2815,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _interact_held:
 				get_viewport().set_input_as_handled()
 				return
+		if not lb.pressed and _face_press.is_finite():
+			var short := Time.get_ticks_msec()-_face_press_ms < 320 and lb.position.distance_to(_face_press)<10
+			_face_press = Vector2.INF
+			if short:
+				try_face_tap(lb.position)
 		if lb.pressed:
+			_face_press = Vector2.INF
 			if _try_begin_interact(_interact_point(lb.position)):
 				get_viewport().set_input_as_handled()
 				return
+			if _face_input_allowed():
+				_face_press = lb.position
+				_face_press_ms = Time.get_ticks_msec()
 		elif _interact_held:
 			_end_interact()
 			get_viewport().set_input_as_handled()
@@ -3467,6 +3532,7 @@ func _physics_process(delta: float) -> void:
 		_coyote = COYOTE_TIME
 
 	# CONTROL/FP: body look BEFORE apply_pose. DISPLAY: gaze at active camera.
+	_observe_face(delta)
 	var sec2 := get_secondary()
 	if first_person:
 		if sec2:

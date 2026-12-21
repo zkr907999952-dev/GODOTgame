@@ -85,6 +85,10 @@ func apply_from_info(info: Dictionary, amount: float = 20.0) -> void:
 	_start_jolt(bone, zone, dir, strength)
 	last_bone = bone
 	last_amp = strength
+	if is_instance_valid(_host) and _host.has_method("get_face_expression"):
+		var face = _host.call("get_face_expression")
+		if face:
+			face.react_hit(strength)
 	last_zone = zone
 	trigger_count += 1
 	if _is_organ_hit(info) and _host_unarmed():

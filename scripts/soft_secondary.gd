@@ -91,6 +91,11 @@ var fire_recoil_yaw: float = 0.0
 
 ## Display-mode gaze: head + eyes look at a world-space point (usually the active Camera3D).
 var gaze_want: bool = false
+const MAX_VERGENCE := 0.065 # 单眼约 3.7°
+var face_focus := 0.0
+var face_tilt := 0.0
+var face_aversion := 0.0
+var face_breath := 0.0
 var gaze_target: Vector3 = Vector3.ZERO
 var gaze_blend: float = 0.0
 var gaze_eye_blend: float = 0.0
@@ -400,10 +405,7 @@ func update(delta: float, sprint: bool = false) -> void:
 	_step_fire_recoil(d)
 	_apply_fire_recoil()
 
-	_update_blink(d)
-	close_l = clampf(maxf(1.0 - eye_open_l, _blink_pair.x), 0.0, 1.0)
-	close_r = clampf(maxf(1.0 - eye_open_r, _blink_pair.y), 0.0, 1.0)
-	_apply_blink()
+	update_lids(d)
 
 	if hair_enabled and hair_names.size() >= 2:
 		_step_hair(d)
@@ -412,8 +414,17 @@ func update(delta: float, sprint: bool = false) -> void:
 		breasts.update(delta)
 
 
+func update_lids(d: float) -> void:
+	if corpse_mode:
+		return
+	_update_blink(d)
+	close_l = clampf(maxf(1.0 - eye_open_l, _blink_pair.x), 0.0, 1.0)
+	close_r = clampf(maxf(1.0 - eye_open_r, _blink_pair.y), 0.0, 1.0)
+	_apply_blink()
+
+
 func _update_breath(d: float) -> void:
-	var boost := clampf(breath_boost, 0.0, 1.0)
+	var boost := clampf(maxf(breath_boost,face_breath), 0.0, 1.0)
 	var freq := (0.72 + breath_speed * 1.65) * (1.0 + boost * 0.5)
 	breath_t += d * freq
 	var follow := 1.0 - exp(-10.0 * d)
@@ -551,7 +562,7 @@ func _fixate(target: Vector2, d: float) -> Vector2:
 			_start_blink(false)
 	else:
 		_shift_origin = _shift_origin.lerp(target,1-exp(-7*d))
-	return target + _fixation + _aversion
+	return target + (_fixation + _aversion)*(1-0.65*face_focus) + Vector2(face_aversion,face_aversion*0.38)
 
 
 func _update_gaze(d: float) -> void:
@@ -629,10 +640,40 @@ func _apply_gaze(speech_motion := false) -> void:
 			-0.035 * gaze_neck_yaw * gaze_neck_blend)
 	if gaze_blend > 0.01 or weld > 0.002 or speech_motion:
 		_nudge_look_bone("C_Head_a", gaze_head_pitch * gaze_blend + weld * 0.45 + _speech_offset.x,
-			gaze_head_yaw * gaze_blend, -0.10 * gaze_head_yaw * gaze_blend + _speech_offset.y)
+			gaze_head_yaw * gaze_blend, -0.10 * gaze_head_yaw * gaze_blend + _speech_offset.y + face_tilt*gaze_blend)
 	if gaze_eye_blend > 0.01:
-		_nudge_look_bone(eye_l, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
-		_nudge_look_bone(eye_r, gaze_eye_pitch * gaze_eye_blend, gaze_eye_yaw * gaze_eye_blend)
+		var offset := convergence(gaze_target) if gaze_want else Vector2.ZERO
+		_nudge_look_bone(eye_l, (gaze_eye_pitch+offset.y)*gaze_eye_blend, (gaze_eye_yaw+offset.x)*gaze_eye_blend)
+		_nudge_look_bone(eye_r, (gaze_eye_pitch-offset.y)*gaze_eye_blend, (gaze_eye_yaw-offset.x)*gaze_eye_blend)
+
+
+func face_frame() -> Transform3D:
+	var head := _bone_world_xform("C_Head_a")
+	var rest := skeleton.get_bone_global_rest(bone_i["C_Head_a"])
+	head.basis = (head.basis * rest.basis.inverse()).orthonormalized()
+	head.origin = (_bone_world_xform(eye_l).origin + _bone_world_xform(eye_r).origin)*0.5
+	return head
+
+
+func _eye_angles(v: Vector3) -> Vector2:
+	return Vector2(atan2(v.x,v.z),-atan2(v.y,Vector2(v.x,v.z).length()))
+
+
+func convergence(target: Vector3) -> Vector2:
+	if not bone_i.has(eye_l) or not bone_i.has(eye_r):
+		return Vector2.ZERO
+	var frame := face_frame()
+	var local := frame.inverse()*target
+	var dist := local.length()
+	if local.z <= 0.04 or dist >= 2.4:
+		return Vector2.ZERO
+	var fade := smoothstep(0.04,0.15,local.z)*(1-smoothstep(0.85,2.4,dist))
+	var safe := frame * (local.normalized()*maxf(0.32,dist))
+	var inv := frame.basis.transposed()
+	# +X 是角色左侧。取半差叠到共用眼跳上，_soft_delta 转入各眼父骨空间。
+	var left := _eye_angles(inv*(safe-_bone_world_xform(eye_l).origin))
+	var right := _eye_angles(inv*(safe-_bone_world_xform(eye_r).origin))
+	return ((left-right)*0.5).limit_length(MAX_VERGENCE)*fade
 
 
 func _apply_aim_waist(cam_pitch: float) -> void:
