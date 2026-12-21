@@ -36,6 +36,7 @@ varying vec3 v_world;
 varying vec3 v_ab;
 
 void vertex() {
+	vec3 gc = VERTEX - CUSTOM0.yzw;   // t210u A：肠管截面中心（与 organ.gdshader 同式）
 	if (organ_mode == 1) {
 		float eat0 = 0.0;
 		VERTEX = organ_pre_vertex(VERTEX, CUSTOM0, eat0);
@@ -50,7 +51,7 @@ void vertex() {
 	vec3 off = vec3(0.0);
 	if (organ_mode == 1) {
 		// 0.4.37：脏器拷贝与主视图 organ.gdshader 同一段位移代码、同一组 uniform。
-		off = organ_offsets(l, NORMAL);
+		off = organ_offsets(l, gut_spread.x > 0.5 ? to_ab((MODEL_MATRIX * vec4(gc, 1.0)).xyz) : l, NORMAL);
 	} else {
 		off = strike_offset(l) + drag_offset(l) + dent_offset(l) + speculum_offset(l) + dilate_offset(l) + cervix_canal_offset(l) + canal_stir_offset(l) + uterus_straighten_offset(l) + uterus_ball_offset(l);
 		// 0.4.12：脱垂时阴道内翻 / 撑开（只有阴道拷贝的 prol_o.w = 1）。

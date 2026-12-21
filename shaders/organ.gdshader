@@ -50,6 +50,8 @@ void vertex() {
 		v_hl = step(gut_hl.x, CUSTOM0.x) * step(CUSTOM0.x, gut_hl.y);
 	}
 	float eat0 = 0.0;
+	vec3 gc = VERTEX - CUSTOM0.yzw;   // t210u A：截面中心（静止径向；扯直段下面按 kpc 退回顶点）
+	float kpc = 0.0;
 	VERTEX = organ_pre_vertex_ax(VERTEX, CUSTOM0, is_gut ? cross(NORMAL, TANGENT) : vec3(0.0), eat0);
 	v_eat = eat0;
 	if (is_gut && gut_pull0.w > 0.0) {
@@ -57,6 +59,7 @@ void vertex() {
 		vec3 s_g;
 		vec3 tn_g;
 		float kg = gut_pull_eval(CUSTOM0, ax_g, s_g, tn_g);
+		kpc = kg;
 		if (kg > 0.0) {
 			vec3 axn = normalize(ax_g);
 			NORMAL = normalize(mix(NORMAL, gut_pull_rot(axn, tn_g, NORMAL), kg));
@@ -77,7 +80,7 @@ void vertex() {
 		v_phys_hide = smoothstep(uterus_phys_cut - bl, uterus_phys_cut + bl * 0.15, al);
 	}
 	// 0.4.37：脏器顶点位移整段移到 organ_vertex.gdshaderinc，断面拷贝走同一条路径。
-	vec3 off = organ_offsets(l, NORMAL);
+	vec3 off = organ_offsets(l, gut_spread.x > 0.5 ? mix(to_ab((MODEL_MATRIX * vec4(gc, 1.0)).xyz), l, kpc) : l, NORMAL);
 	if (uinf_a.w > 0.0) {
 		// 子宫气球椭球：法线取椭球梯度（保持原朝向：宫腔内面仍朝里），按重映射强度混合
 		vec3 ug = (l + off - uinf_b.xyz) / max(uinf_e.xyz * uinf_e.xyz, vec3(1e-6));
@@ -108,8 +111,8 @@ void vertex() {
 			vec3 lb = l + t2 * 0.003;
 			vec3 na = NORMAL;
 			vec3 nb = NORMAL;
-			vec3 pa = la + organ_offsets(la, na);
-			vec3 pb = lb + organ_offsets(lb, nb);
+			vec3 pa = la + organ_offsets(la, la, na);
+			vec3 pb = lb + organ_offsets(lb, lb, nb);
 			vec3 dn = cross(pa - (l + off), pb - (l + off));
 			if (dot(dn, dn) > 1e-14) {
 				dn = normalize(dn);

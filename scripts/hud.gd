@@ -198,6 +198,8 @@ var _flight_mode_row: Control
 var _flight_mode_option: OptionButton
 var _chk_bullet_cam: CheckButton
 var _chk_bullet_hole: CheckButton
+var _chk_gut_spread_a: CheckButton
+var _chk_gut_spread_c: CheckButton
 var _chk_show_collision: CheckButton
 var _chk_lift_debug: CheckButton
 var _lift_debug_label: Label
@@ -1747,6 +1749,19 @@ func _build_settings_panel() -> PanelContainer:
 	_belly_slider.custom_minimum_size = Vector2(220, 18)
 	_belly_slider.value_changed.connect(_on_belly_test)
 	v.add_child(_belly_slider)
+	# t210u：肠管膨胀散开两个开关（全局、不存档、默认开；效果不好可单独关掉对比，见 HANDOFF §12.36）
+	_chk_gut_spread_a = CheckButton.new()
+	_chk_gut_spread_a.name = "GutSpreadA"
+	_chk_gut_spread_a.text = "肠管散开（A：膨腹按中心线）"
+	_chk_gut_spread_a.button_pressed = OrganRigScript.gut_spread_center
+	_chk_gut_spread_a.toggled.connect(func(on: bool) -> void: OrganRigScript.gut_spread_center = on)
+	v.add_child(_chk_gut_spread_a)
+	_chk_gut_spread_c = CheckButton.new()
+	_chk_gut_spread_c.name = "GutSpreadC"
+	_chk_gut_spread_c.text = "膨胀限位（C：碰邻肠即停）"
+	_chk_gut_spread_c.button_pressed = OrganRigScript.gut_spread_clamp
+	_chk_gut_spread_c.toggled.connect(func(on: bool) -> void: OrganRigScript.gut_spread_clamp = on)
+	v.add_child(_chk_gut_spread_c)
 
 	var sens_row := HBoxContainer.new()
 	var sens_l := Label.new()

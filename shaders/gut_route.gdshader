@@ -24,7 +24,7 @@ void vertex() {
 		_shell_n = vec3(dot(n_w, ab_right), dot(n_w, ab_up), dot(n_w, ab_fwd));
 	}
 	vec3 nn = NORMAL;
-	vec3 off = organ_offsets(l, nn);
+	vec3 off = organ_offsets(l, l, nn);
 	vec3 off_w = ab_dir_to_world(off);
 	wp += off_w;
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * off_w;
