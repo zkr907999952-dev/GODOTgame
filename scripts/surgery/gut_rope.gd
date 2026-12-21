@@ -89,7 +89,10 @@ var hold_pos: Vector3 = Vector3.ZERO
 
 var _p: PackedVector3Array = PackedVector3Array()
 var _q: PackedVector3Array = PackedVector3Array()
-var _am: ArrayMesh
+# 手术系统持有空闲表面，按容量和用途分开。复位只回收渲染数据，物理链随节点释放。
+var surface_pool: Dictionary = {}
+var _tube: TubeSurface
+var _route: TubeSurface
 var _inited := false
 var _grow_side := 0
 var _mat_is_organ := false
@@ -141,7 +144,6 @@ var route_color := Color.WHITE:
 			route_color = v
 			_asleep = false
 var _route_mi: MeshInstance3D
-var _route_am: ArrayMesh
 const ROUTE_R := 0.0013
 const ROUTE_SIDES := 6
 const RETRACT_END_LEN := 0.05
@@ -151,10 +153,6 @@ func _ready() -> void:
 	top_level = true
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_am = ArrayMesh.new()
-	if PerfMetrics.enabled:
-		PerfMetrics.count_mesh("gut_rope", "new_meshes")
-	mesh = _am
 	if material_override == null:
 		var m := StandardMaterial3D.new()
 		m.albedo_color = Color(0.86, 0.47, 0.45)
@@ -750,29 +748,152 @@ func _collide() -> void:
 		_p[i] = p
 
 
-var _tube_verts := PackedVector3Array()
-var _tube_nrms := PackedVector3Array()
-var _tube_tans := PackedFloat32Array()
-var _tube_uvs := PackedVector2Array()
-var _tube_cust := PackedFloat32Array()
-var _tube_idx := PackedInt32Array()
-var _tube_cols := PackedColorArray()
+# 未启用 COMPRESS_ATTRIBUTES。顶点区先存所有 float3，再存交错的 oct16 法线和切线。
+# 属性区为 RGBA8、float2 UV、float4 CUSTOM0。路线只有 float3 和 RGBA8。
+class TubeSurface:
+	var am := ArrayMesh.new()
+	var rings: int
+	var vertices := PackedByteArray()
+	var attributes := PackedByteArray()
+	var vs: int
+	var ns: int
+	var stride: int
+	var normal: int
+	var tangent: int
+	var uv: int
+	var custom: int
+	var color: int
+	var last_color := Color(-1, -1, -1, -1)
+
+	func _init(count: int, route: bool) -> void:
+		rings = count
+		var sides := ROUTE_SIDES if route else SIDES
+		var width := sides if route else sides + 1
+		var nv := rings * width
+		var indices := PackedInt32Array()
+		for i in rings - 1:
+			for k in sides:
+				var a := i * width + k
+				var b := a + width
+				var next := i * width + (k + 1) % width
+				if route:
+					indices.append_array([a, b, next, next, b, next + width])
+				else:
+					indices.append_array([a, b, b + 1, a, b + 1, a + 1])
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_INDEX] = indices
+		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+		arrays[Mesh.ARRAY_VERTEX].resize(nv)
+		arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
+		arrays[Mesh.ARRAY_COLOR].resize(nv)
+		var flags := Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
+		if not route:
+			flags |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+			arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+			arrays[Mesh.ARRAY_NORMAL].resize(nv)
+			arrays[Mesh.ARRAY_NORMAL].fill(Vector3.UP)
+			arrays[Mesh.ARRAY_TANGENT] = PackedFloat32Array()
+			arrays[Mesh.ARRAY_TANGENT].resize(nv * 4)
+			arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+			arrays[Mesh.ARRAY_TEX_UV].resize(nv)
+			arrays[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array()
+			arrays[Mesh.ARRAY_CUSTOM0].resize(nv * 4)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+		if PerfMetrics.enabled:
+			PerfMetrics.count_mesh("gut_rope", "new_meshes")
+			PerfMetrics.count_mesh("gut_rope", "surface_adds")
+		var fmt := am.surface_get_format(0)
+		vs = RenderingServer.mesh_surface_get_format_vertex_stride(fmt, nv)
+		ns = RenderingServer.mesh_surface_get_format_normal_tangent_stride(fmt, nv)
+		stride = RenderingServer.mesh_surface_get_format_attribute_stride(fmt, nv)
+		color = RenderingServer.mesh_surface_get_format_offset(fmt, nv, Mesh.ARRAY_COLOR)
+		vertices.resize(nv * (vs + ns))
+		attributes.resize(nv * stride)
+		if not route:
+			normal = RenderingServer.mesh_surface_get_format_offset(fmt, nv, Mesh.ARRAY_NORMAL)
+			tangent = RenderingServer.mesh_surface_get_format_offset(fmt, nv, Mesh.ARRAY_TANGENT)
+			uv = RenderingServer.mesh_surface_get_format_offset(fmt, nv, Mesh.ARRAY_TEX_UV)
+			custom = RenderingServer.mesh_surface_get_format_offset(fmt, nv, Mesh.ARRAY_CUSTOM0)
+			for i in nv:
+				attributes.encode_u32(i * stride + color, 0xff00ffff)
+				attributes.encode_float(i * stride + uv + 4, float(i % width) / sides)
+
+	func position_at(index: int, point: Vector3) -> void:
+		var offset := index * vs
+		vertices.encode_float(offset, point.x)
+		vertices.encode_float(offset + 4, point.y)
+		vertices.encode_float(offset + 8, point.z)
+
+	# 逐字复制最后一圈，含着色器位移输入。每个尾部三角形都有两个完全相同的顶点。
+	func repeat_ring(data: PackedByteArray, start: int, size: int, active: int) -> void:
+		var dst := start + active * size
+		var end := start + rings * size
+		while dst + 8 <= end:
+			data.encode_u64(dst, data.decode_u64(dst - size))
+			dst += 8
+		if dst < end:
+			data.encode_u32(dst, data.decode_u32(dst - size))
+
+	func upload(active: int, bounds: AABB, tint: Color = Color.WHITE) -> void:
+		var width := SIDES + 1 if ns else ROUTE_SIDES
+		if active < rings:
+			repeat_ring(vertices, 0, width * vs, active)
+			if ns:
+				repeat_ring(vertices, normal, width * ns, active)
+				repeat_ring(attributes, 0, width * stride, active)
+		am.surface_update_vertex_region(0, 0, vertices)
+		if not ns and tint != last_color:
+			last_color = tint
+			var c := tint.clamp()
+			var rgba := int(c.r * 255) | (int(c.g * 255) << 8) | (int(c.b * 255) << 16) | (int(c.a * 255) << 24)
+			for i in rings * width:
+				attributes.encode_u32(i * stride + color, rgba)
+			am.surface_update_attribute_region(0, 0, attributes)
+		elif ns:
+			am.surface_update_attribute_region(0, 0, attributes)
+		if am.custom_aabb != bounds:
+			am.custom_aabb = bounds
+
+
+func _acquire(route: bool) -> TubeSurface:
+	var key := -max_pts if route else max_pts
+	if not surface_pool.has(key):
+		surface_pool[key] = []
+	var available: Array = surface_pool[key]
+	if not available.is_empty():
+		var cached: TubeSurface = available.pop_back()
+		if cached.am.get_surface_count():
+			return cached
+	return TubeSurface.new(max_pts, route)
+
+
+func recycle_surfaces() -> void:
+	if _tube:
+		mesh = null
+		surface_pool[_tube.rings].append(_tube)
+		_tube = null
+	if _route:
+		_route_mi.mesh = null
+		surface_pool[-_route.rings].append(_route)
+		_route = null
 
 
 func _build_mesh() -> void:
-	_am.clear_surfaces()
-	if PerfMetrics.enabled:
-		PerfMetrics.count_mesh("gut_rope", "clears")
-	_build_route_line()
 	var n := _p.size()
 	if n < 2:
+		mesh = null
+		if _route_mi:
+			_route_mi.hide()
 		return
-	var nv := n * (SIDES + 1)
-	_tube_verts.resize(nv)
-	_tube_nrms.resize(nv)
-	_tube_tans.resize(nv * 4)
-	_tube_uvs.resize(nv)
-	_tube_cust.resize(nv * 4)
+	if _tube and (_tube.rings != max_pts or not _tube.am.get_surface_count()):
+		recycle_surfaces()
+	if not _tube:
+		_tube = _acquire(false)
+	if mesh != _tube.am:
+		mesh = _tube.am
+	_build_route_line()
+	var bounds := AABB(_p[0], Vector3.ZERO)
 	var prev_n := Vector3.ZERO
 	var s := 0.0
 	var circ := TAU * radius
@@ -795,45 +916,34 @@ func _build_mesh() -> void:
 		var rad := radius * (0.75 + 0.25 * minf(1.0, sin(PI * u) * 4.0))
 		var rad_v := rad * (1.0 + PERI_BULGE) if _mat_is_organ else rad
 		var rad_c := rad * PERI_GAIN
+		bounds = bounds.expand(_p[i])
+		var along := _along_at(s, total_s)
+		# 切线 w = +1，八面体编码的 y 映射到上半区。
+		var oct_t := t.octahedron_encode()
+		var packed_t := int(oct_t.x * 65535.0) | (int((oct_t.y * 0.5 + 0.5) * 65535.0) << 16)
 		for k in SIDES + 1:
 			var ang := TAU * float(k) / float(SIDES)
 			var dir := nn * cos(ang) + bn * sin(ang)
 			var vi := i * (SIDES + 1) + k
-			_tube_verts[vi] = _p[i] + dir * rad_v
-			_tube_nrms[vi] = dir
-			_tube_tans[vi * 4] = t.x
-			_tube_tans[vi * 4 + 1] = t.y
-			_tube_tans[vi * 4 + 2] = t.z
-			_tube_tans[vi * 4 + 3] = 1.0
-			# 无缝平铺：绕管一周 = 贴图 1 个周期；沿管按周长等比例（方形纹素），连续弧长。
-			_tube_uvs[vi] = Vector2(s / circ, float(k) / float(SIDES))
-			_tube_cust[vi * 4] = _along_at(s, total_s)
-			_tube_cust[vi * 4 + 1] = dir.x * rad_c
-			_tube_cust[vi * 4 + 2] = dir.y * rad_c
-			_tube_cust[vi * 4 + 3] = dir.z * rad_c
-	if _tube_idx.size() != (n - 1) * SIDES * 6:
-		_tube_idx = PackedInt32Array()
-		for i in n - 1:
-			for k in SIDES:
-				var a := i * (SIDES + 1) + k
-				var b := a + SIDES + 1
-				_tube_idx.append_array([a, b, b + 1, a, b + 1, a + 1])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _tube_verts
-	arrays[Mesh.ARRAY_NORMAL] = _tube_nrms
-	arrays[Mesh.ARRAY_TANGENT] = _tube_tans
-	arrays[Mesh.ARRAY_TEX_UV] = _tube_uvs
-	arrays[Mesh.ARRAY_CUSTOM0] = _tube_cust
-	if _tube_cols.size() != nv:
-		_tube_cols.resize(nv)
-		_tube_cols.fill(Color(1.0, 1.0, 0.0, 1.0))
-	arrays[Mesh.ARRAY_COLOR] = _tube_cols
-	arrays[Mesh.ARRAY_INDEX] = _tube_idx
-	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-	_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
-	if PerfMetrics.enabled:
-		PerfMetrics.count_mesh("gut_rope", "surface_adds")
+			_tube.position_at(vi, _p[i] + dir * rad_v)
+			var oct := dir.octahedron_encode()
+			var offset := vi * _tube.ns
+			_tube.vertices.encode_u32(offset + _tube.normal, int(oct.x * 65535.0) | (int(oct.y * 65535.0) << 16))
+			_tube.vertices.encode_u32(offset + _tube.tangent, packed_t)
+			offset = vi * _tube.stride
+			_tube.attributes.encode_float(offset + _tube.uv, s / circ)
+			offset += _tube.custom
+			_tube.attributes.encode_float(offset, along)
+			_tube.attributes.encode_float(offset + 4, dir.x * rad_c)
+			_tube.attributes.encode_float(offset + 8, dir.y * rad_c)
+			_tube.attributes.encode_float(offset + 12, dir.z * rad_c)
+		if route_show:
+			for k in ROUTE_SIDES:
+				var ang := TAU * float(k) / ROUTE_SIDES
+				_route.position_at(i * ROUTE_SIDES + k, _p[i] + (nn * cos(ang) + bn * sin(ang)) * ROUTE_R)
+	_tube.upload(n, bounds.grow(radius * (1.0 + PERI_BULGE + PERI_GAIN) + 0.001))
+	if route_show:
+		_route.upload(n, bounds.grow(ROUTE_R + 0.001), route_color)
 
 
 func hang_depth() -> float:
@@ -888,11 +998,6 @@ func ray_pick(origin: Vector3, dir: Vector3) -> Array:
 	return [bi, best]
 
 
-var _route_v := PackedVector3Array()
-var _route_c := PackedColorArray()
-var _route_idx := PackedInt32Array()
-
-
 func _build_route_line() -> void:
 	if not route_show or _p.size() < 2:
 		if _route_mi != null and _route_mi.visible:
@@ -901,10 +1006,6 @@ func _build_route_line() -> void:
 	if _route_mi == null:
 		_route_mi = MeshInstance3D.new()
 		_route_mi.name = "RouteLine"
-		_route_am = ArrayMesh.new()
-		if PerfMetrics.enabled:
-			PerfMetrics.count_mesh("gut_rope", "new_meshes")
-		_route_mi.mesh = _route_am
 		_route_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_route_mi.extra_cull_margin = 1.0
 		var m := StandardMaterial3D.new()
@@ -916,42 +1017,6 @@ func _build_route_line() -> void:
 		_route_mi.material_override = m
 		add_child(_route_mi)
 	_route_mi.visible = true
-	_route_am.clear_surfaces()
-	if PerfMetrics.enabled:
-		PerfMetrics.count_mesh("gut_rope", "clears")
-	var n := _p.size()
-	_route_v.resize(n * ROUTE_SIDES)
-	_route_c.resize(n * ROUTE_SIDES)
-	var prev_n := Vector3.ZERO
-	for i in n:
-		var t := _p[mini(i + 1, n - 1)] - _p[maxi(i - 1, 0)]
-		t = t.normalized() if t.length_squared() > 1e-12 else Vector3.UP
-		var nref := prev_n if prev_n != Vector3.ZERO else (Vector3.UP if absf(t.y) < 0.9 else Vector3.RIGHT)
-		var nn := nref - t * nref.dot(t)
-		if nn.length_squared() < 1e-10:
-			nn = t.cross(Vector3.RIGHT)
-		nn = nn.normalized()
-		prev_n = nn
-		var bn := t.cross(nn)
-		for k in ROUTE_SIDES:
-			var ang := TAU * float(k) / float(ROUTE_SIDES)
-			_route_v[i * ROUTE_SIDES + k] = _p[i] + (nn * cos(ang) + bn * sin(ang)) * ROUTE_R
-			_route_c[i * ROUTE_SIDES + k] = route_color
-	if _route_idx.size() != (n - 1) * ROUTE_SIDES * 6:
-		_route_idx = PackedInt32Array()
-		for i in n - 1:
-			for k in ROUTE_SIDES:
-				var k2 := (k + 1) % ROUTE_SIDES
-				var a0 := i * ROUTE_SIDES + k
-				var a1 := i * ROUTE_SIDES + k2
-				var b0 := a0 + ROUTE_SIDES
-				var b1 := a1 + ROUTE_SIDES
-				_route_idx.append_array([a0, b0, a1, a1, b0, b1])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _route_v
-	arrays[Mesh.ARRAY_COLOR] = _route_c
-	arrays[Mesh.ARRAY_INDEX] = _route_idx
-	_route_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	if PerfMetrics.enabled:
-		PerfMetrics.count_mesh("gut_rope", "surface_adds")
+	if not _route or not _route.am.get_surface_count():
+		_route = _acquire(true)
+		_route_mi.mesh = _route.am

@@ -4777,6 +4777,7 @@ const GUT_LEN_PER_M := 2.6     # 每米创口尺寸可掉出的肠子长度
 const GUT_MAX_LEN := 0.7
 const GUT_MIN_OPENING := 0.03  # 创口尺寸低于 3cm 不掉出
 var gut_rope: MeshInstance3D = null
+var _gut_surface_pool := {}
 var _gut_src: Object = null
 var _gut_ids: Array = []       # [a_l, a_r, b_l, b_r] 外皮顶点（两端锚点各取左右唇中点）
 var _gut_opening: float = 0.0
@@ -5297,6 +5298,7 @@ func _clear_guts() -> void:
 					var arr = _organs.get(key)
 					if arr is Array:
 						(arr as Array).erase(gm)
+			rope.call("recycle_surfaces")
 			rope.queue_free()
 	_gut_pulls.clear()
 	gut_rope = null
@@ -5392,6 +5394,7 @@ func _remove_gut_pull(i: int) -> void:
 				var arr = _organs.get(key)
 				if arr is Array:
 					(arr as Array).erase(gm)
+		rope.call("recycle_surfaces")
 		rope.queue_free()
 	_gut_pulls.remove_at(i)
 	if _fc_pull == i:
@@ -6372,6 +6375,7 @@ func _new_gut_pull(hit: Vector3, ids_override: PackedInt32Array = PackedInt32Arr
 	if tg.length_squared() < 1e-8:
 		tg = in_w.cross(Vector3.UP)
 	var rope := GutRope.new()
+	rope.surface_pool = _gut_surface_pool
 	rope.name = "PulledGut%d" % _gut_pulls.size()
 	rope.add_to_group(CAMERA_IGNORE_GROUP)
 	add_child(rope)
@@ -6839,6 +6843,7 @@ func restore_extracted_organs() -> bool:
 					var arr = _organs.get(key)
 					if arr is Array:
 						(arr as Array).erase(gm)
+			rope.call("recycle_surfaces")
 			rope.queue_free()
 	_gut_pulls.clear()
 	gut_rope = null

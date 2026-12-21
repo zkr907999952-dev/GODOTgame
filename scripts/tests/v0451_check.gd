@@ -64,7 +64,7 @@ func _check_seam() -> void:
 	_ok(absf(rr - r_in) / r_in < 0.15, "hanging loop end has the gut's diameter (rope %.1f mm vs gut %.1f mm)" % [rr * 1000.0, r_in * 1000.0])
 	# 体外肠段 = 体内对应肠段：CUSTOM0.x 覆盖隐藏区间
 	var mi := rope as MeshInstance3D
-	var arr: Array = mi.mesh.surface_get_arrays(0) if mi.mesh and mi.mesh.get_surface_count() > 0 else []
+	var arr: Array = _gut_surface_arrays(rope.get("_tube")) if mi.mesh and mi.mesh.get_surface_count() > 0 else []
 	var lo_c := 9.0
 	var hi_c := -9.0
 	if not arr.is_empty():

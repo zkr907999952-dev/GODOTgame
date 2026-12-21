@@ -289,7 +289,7 @@ func _run() -> void:
 	rope.call("_build_mesh")
 	var rmesh: ArrayMesh = rope.mesh
 	if rmesh != null and rmesh.get_surface_count() > 0:
-		var ra: Array = rmesh.surface_get_arrays(0)
+		var ra := _gut_surface_arrays(rope._tube)
 		var rf := _front_vs_normal(ra[Mesh.ARRAY_VERTEX], ra[Mesh.ARRAY_NORMAL], ra[Mesh.ARRAY_INDEX])
 		_ok(rf >= 0.97, "GutRope tube: Godot front normal agrees with vertex normals (%.4f)" % rf)
 	else:

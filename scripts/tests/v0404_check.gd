@@ -304,8 +304,7 @@ func _check_guts_0404() -> void:
 			rmax = maxf(rmax, rr[i])
 			if i < r_prev.size() and absf(rr[i] - r_prev[i]) > 1e-4:
 				changed = true
-	var am: ArrayMesh = (rope as MeshInstance3D).mesh
-	var arrs := am.surface_get_arrays(0)
+	var arrs := _gut_surface_arrays(rope.get("_tube"))
 	var cu: PackedFloat32Array = arrs[Mesh.ARRAY_CUSTOM0]
 	var v0: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
 	var ptsm: PackedVector3Array = rope.call("points")

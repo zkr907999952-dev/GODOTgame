@@ -81,6 +81,8 @@ func _check_surgery() -> void:
 	if not _ok_phase(_begin_cavity_gut(center + Vector3.UP * 0.3, Vector3.DOWN), "clamp gut through the open wound"):
 		return
 	var rope: Node = s.call("gut_ropes")[0]
+	await process_frame
+	PerfMetrics.reset()
 	var initial_tip: Vector3 = rope.get("hold_pos")
 	var initial_length: float = rope.get("fed_len")
 	for i in SAMPLE_FRAMES:
@@ -88,7 +90,7 @@ func _check_surgery() -> void:
 		await process_frame
 	var pulled := _baseline("surgery_gut_pull")
 	_ok(float(rope.get("fed_len")) > initial_length + 0.01, "forceps feed more gut outside the wound")
-	_ok(pulled.mesh.gut_rope.rebuilds > 0 and pulled.mesh.gut_rope.clears > 0, "gut pulling rebuilds the rope surface")
+	_ok(pulled.mesh.gut_rope == {"rebuilds": 0, "clears": 0, "surface_adds": 0, "new_meshes": 0}, "gut pulling reuses both surfaces")
 	_check_timing(pulled, "surgery")
 	_check_timing(pulled, "gut_rope")
 

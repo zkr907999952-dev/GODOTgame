@@ -3,6 +3,7 @@ extends SceneTree
 ## 外露肠子（小肠材质、腔内锚点跟随蒙皮、中间系膜弹簧、蠕动、腿部命中箱碰撞）、切口经过肚脐无粘连、两条直切口交叉处无残留截面。
 ##   godot --headless --path . -s res://scripts/tests/v0402_check.gd
 
+const GutRopeScript := preload("res://scripts/surgery/gut_rope.gd")
 const Geom := preload("res://scripts/surgery/surgery_geom.gd")
 
 var main: Node
@@ -33,6 +34,22 @@ func _ok(cond: bool, msg: String) -> void:
 	else:
 		fails += 1
 		push_error("v0402: FAIL " + msg)
+
+
+# Dummy keeps the original surface after region updates. Decode the exact upload
+# buffers with the engine's own format and indices on a temporary test RID.
+func _gut_surface_arrays(surface: GutRopeScript.TubeSurface) -> Array:
+	var am := surface.am
+	var raw := RenderingServer.mesh_get_surface(am.get_rid(), 0)
+	if raw.vertex_data == surface.vertices and raw.attribute_data == surface.attributes:
+		return am.surface_get_arrays(0)
+	_ok(DisplayServer.get_name() == "headless", "only dummy may lack region readback")
+	raw.vertex_data = surface.vertices
+	raw.attribute_data = surface.attributes
+	var rid := RenderingServer.mesh_create_from_surfaces([raw])
+	var arrays := RenderingServer.mesh_surface_get_arrays(rid, 0)
+	RenderingServer.free_rid(rid)
+	return arrays
 
 
 func _run() -> void:
