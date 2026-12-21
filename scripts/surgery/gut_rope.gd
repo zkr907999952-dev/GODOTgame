@@ -117,7 +117,9 @@ var _rad: PackedFloat32Array = PackedFloat32Array()
 var _kk: PackedFloat32Array = PackedFloat32Array()
 ## 0.4.05：放回——一节一节缩回腹腔
 var retracting := false
-var _retract_rate := 0.0
+var _retract_start := 0.0
+var _retract_elapsed := 0.0
+var _retract_duration := 1.0
 var _shrink_side := 0
 var last_max_stretch := 1.0
 ## 0.4.47：体外悬挂的肠袢并入肠道路线——透视显示路线时，沿绳画一条与体内路线同样细的彩色线，
@@ -456,6 +458,30 @@ func carry(xf: Transform3D) -> void:
 			_pull_target = xf * _pull_target
 
 
+# D2。沿局部切线消除微滑，滑动时按秒衰减。传入 Verlet 位移。
+const STICK_SPEED := 0.018
+const SLIDE_DRAG := 18.0
+const BEND := 0.055
+
+
+func _exit_friction(move: Vector3, tangent: Vector3, dt: float, weight: float) -> Vector3:
+	var slip := move.dot(tangent)
+	var keep := 0.0 if absf(slip) <= STICK_SPEED * dt else exp(-SLIDE_DRAG * weight * dt)
+	return move - tangent * (slip * (1.0 - keep))
+
+
+# 二阶差分的弹性回正，三点反向分摊，避免整条绳链向中心收缩。
+func _bend(n: int) -> void:
+	for i in range(k_in + 1, n - 1 - k_in):
+		var correction := (_p[i - 1] + _p[i + 1] - 2.0 * _p[i]) * BEND
+		if not _fixed(i):
+			_p[i] += 2.0 * correction
+		if not _fixed(i - 1):
+			_p[i - 1] -= correction
+		if not _fixed(i + 1):
+			_p[i + 1] -= correction
+
+
 func step(dt: float) -> void:
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if dt <= 0.0:
@@ -468,7 +494,9 @@ func step(dt: float) -> void:
 	fed_len = minf(fed_len, max_len)
 	if retracting:
 		hold_index = -1
-		fed_len = maxf(RETRACT_END_LEN, fed_len - _retract_rate * dt)
+		_retract_elapsed = minf(_retract_duration, _retract_elapsed + dt)
+		var u := _retract_elapsed / _retract_duration
+		fed_len = lerpf(_retract_start, RETRACT_END_LEN, u * u * (3.0 - 2.0 * u))
 		_shrink()
 		_asleep = false
 	elif _pull_target.is_finite() and hold_index > 0 and hold_index < _p.size() - 1:
@@ -506,8 +534,14 @@ func step(dt: float) -> void:
 		var vmax := MAX_SPEED * dt
 		if v.length_squared() > vmax * vmax:
 			v = v.normalized() * vmax
+		v += gravity * dt * dt
+		var gap := mini(i, n - 1 - i) - k_in
+		if not open_chain and gap >= 1 and gap <= 2 and i != hold_index:
+			# 左邻点已经积分，用 _q 取步初位置。
+			var tangent := (_p[i + 1] - _q[i - 1]).normalized()
+			v = _exit_friction(v, tangent, dt, 1.0 if gap == 1 else 0.5)
 		_q[i] = cur
-		_p[i] = cur + v + gravity * dt * dt
+		_p[i] = cur + v
 	var mes_len := mesentery_length()
 	_update_radii()
 	capsule_pushes = 0
@@ -518,6 +552,8 @@ func step(dt: float) -> void:
 		var hold_ok := hold_index > 0 and ((hold_index < n - 1) if not open_chain else (hold_index < n))
 		if hold_ok:
 			_p[hold_index] = hold_pos
+		if not open_chain:
+			_bend(n)
 		for i in n - 1:
 			var a := _p[i]
 			var b := _p[i + 1]
@@ -559,7 +595,8 @@ func step(dt: float) -> void:
 ## 0.4.05：硬性限制每节长度 ≤ MAX_STRETCH × rest（来回多遍直到满足），并记录最大拉伸比。
 func _limit_stretch(rest: float) -> void:
 	var n := _p.size()
-	var lim := rest * MAX_STRETCH
+	# 为下方迭代退出容差预留余量，不增加遍数。
+	var lim := rest * MAX_STRETCH / (1.0 if open_chain else 1.0005)
 	# 前 12 遍钳夹点固定（最多 60 遍）；仍不满足（钳尖拉得比肠管还远）就让钳夹点也被肠管拽回来
 	for _pass in 60:
 		var worst := 0.0
@@ -602,11 +639,13 @@ func _limit_stretch(rest: float) -> void:
 func start_retract(t: float = 1.0) -> void:
 	retracting = true
 	hold_index = -1
-	_retract_rate = maxf(fed_len - RETRACT_END_LEN, 0.0) / maxf(t, 0.05)
+	_retract_start = clampf(fed_len, RETRACT_END_LEN, max_len)
+	_retract_elapsed = 0.0
+	_retract_duration = maxf(t, 0.05)
 
 
 func retract_done() -> bool:
-	return retracting and fed_len <= RETRACT_END_LEN + 1e-4 and _p.size() <= _want_pts()
+	return retracting and fed_len <= RETRACT_END_LEN + 1e-9 and _p.size() <= _want_pts()
 
 
 ## 缩回：从两侧出口处交替去掉一节（与 _grow 相反）。
@@ -669,10 +708,11 @@ func _update_radii() -> void:
 		v = sm.get_shader_parameter("peri_seg")
 		if v != null: segk = float(v)
 	var s := 0.0
+	var total := _total_len() if _mat_is_organ else 0.0
 	for i in n:
 		if i > 0:
 			s += _p[i].distance_to(_p[i - 1])
-		var k := pulse(_along_at(s, _total_len()), clk, amp, waves, segk) * on if _mat_is_organ else 0.0
+		var k := pulse(_along_at(s, total), clk, amp, waves, segk) * on if _mat_is_organ else 0.0
 		_kk[i] = k
 		_rad[i] = _base_rad(i, n) * maxf(0.15, 1.0 + PERI_BULGE - PERI_GAIN * k)
 
@@ -1016,6 +1056,14 @@ func recycle_surfaces() -> void:
 		_route = null
 
 
+# 两半轴对称变化，_rad 仍为平均半径，C3 与碰撞共用。
+func _flatten(i: int, n: int) -> float:
+	if open_chain or n < 2 * k_in + 1:
+		return 0.0
+	var edge := mini(i, n - 1 - i)
+	return 0.15 * smoothstep(0.0, float(k_in), edge) * (1.0 - smoothstep(0.0, 4.0, edge - k_in))
+
+
 func _build_mesh() -> void:
 	_sections_dirty = true
 	var n := _p.size()
@@ -1051,7 +1099,8 @@ func _build_mesh() -> void:
 		prev_n = nn
 		var bn := t.cross(nn)
 		var u := float(i) / float(n - 1)
-		var rad := radius * (0.75 + 0.25 * minf(1.0, sin(PI * u) * 4.0))
+		var rad := radius * (0.75 + 0.25 * minf(1.0, sin(PI * u) * 4.0)) if open_chain else _base_rad(i, n)
+		var flat := _flatten(i, n)
 		var rad_v := rad * (1.0 + PERI_BULGE) if _mat_is_organ else rad
 		var rad_c := rad * PERI_GAIN
 		bounds = bounds.expand(_p[i])
@@ -1061,10 +1110,13 @@ func _build_mesh() -> void:
 		var packed_t := int(oct_t.x * 65535.0) | (int((oct_t.y * 0.5 + 0.5) * 65535.0) << 16)
 		for k in SIDES + 1:
 			var ang := TAU * float(k) / float(SIDES)
-			var dir := nn * cos(ang) + bn * sin(ang)
+			var x := nn * cos(ang)
+			var y := bn * sin(ang)
+			var dir := x * (1.0 - flat) + y * (1.0 + flat)
 			var vi := i * (SIDES + 1) + k
 			_tube.position_at(vi, _p[i] + dir * rad_v)
-			var oct := dir.octahedron_encode()
+			var normal := (x * (1.0 + flat) + y * (1.0 - flat)).normalized()
+			var oct := normal.octahedron_encode()
 			var offset := vi * _tube.ns
 			_tube.vertices.encode_u32(offset + _tube.normal, int(oct.x * 65535.0) | (int(oct.y * 65535.0) << 16))
 			_tube.vertices.encode_u32(offset + _tube.tangent, packed_t)

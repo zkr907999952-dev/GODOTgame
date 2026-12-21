@@ -138,12 +138,20 @@ func _check_tubes(r: Rope, span: Vector2) -> void:
 				prev = Vector3.UP if absf(t.y) < 0.9 else Vector3.RIGHT
 			prev = prev.slide(t)
 			prev = (t.cross(Vector3.RIGHT) if prev.length_squared() < 1e-10 else prev).normalized()
-			var rad := r.radius * (0.75 + 0.25 * minf(1, 4 * sin(PI * i / (n - 1))))
+			var rad := r.radius * (0.94 + 0.06 * minf(1, 4 * sin(PI * i / (n - 1))))
+			var edge := mini(i, n - 1 - i)
+			var flat := 0.0
+			if not route and n >= 2 * r.k_in + 1:
+				flat = 0.15 * smoothstep(0, r.k_in, edge) * smoothstep(4, 0, edge - r.k_in)
 			var radius := Rope.ROUTE_R if route else rad * (1.25 if r.uses_organ_material() else 1.0)
 			var along := lerpf(span.x, span.y, distance / total) if span.x >= 0 and span.y >= 0 else distance / Rope.ALONG_UNIT
 			for k in width:
 				var j := i * width + k
 				var d := prev.rotated(t, TAU * k / sides)
+				var major := d - prev * d.dot(prev)
+				var minor := d - major
+				d = minor * (1 - flat) + major * (1 + flat)
+				var normal := (minor / (1 - flat) + major / (1 + flat)).normalized()
 				valid = valid and v[j].distance_to(pts[i] + d * radius) < 2e-6 and surface.am.custom_aabb.has_point(v[j])
 				var col: Color = a[Mesh.ARRAY_COLOR][j]
 				var expected := r.route_color if route else Color.YELLOW
@@ -154,7 +162,7 @@ func _check_tubes(r: Rope, span: Vector2) -> void:
 				var c: PackedFloat32Array = a[Mesh.ARRAY_CUSTOM0]
 				var tan: PackedFloat32Array = a[Mesh.ARRAY_TANGENT]
 				var b := j * 4
-				valid = valid and a[Mesh.ARRAY_NORMAL][j].distance_to(d) < 0.00015
+				valid = valid and a[Mesh.ARRAY_NORMAL][j].distance_to(normal) < 0.00015
 				valid = valid and Vector3(tan[b], tan[b+1], tan[b+2]).distance_to(t) < 0.00025 and tan[b+3] == 1
 				valid = valid and a[Mesh.ARRAY_TEX_UV][j].distance_to(Vector2(distance / (TAU * r.radius), float(k) / sides)) < 0.00001
 				valid = valid and absf(c[b] - along) < 0.00001 and Vector3(c[b+1], c[b+2], c[b+3]).distance_to(d * rad * 2) < 1e-6
