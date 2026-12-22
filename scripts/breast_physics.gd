@@ -9,7 +9,7 @@ class_name BreastPhysics
 ## 物理全部在世界空间积分（锚点 = 胸骨上乳头静止点随 C_Spine_d 运动），因此走/跑的身体起伏、
 ## 起跳/落地（失重 → 上浮，落地 → 下坠）、蹲/匍匐过渡、转身（切向加速度）、呼吸都会自然驱动；
 ## 镜子渲染同一骨架，所以镜中一致。
-## 固定 240Hz 子步积分，锚点在帧内线性插值 → 低帧率也不会抖或发散。
+## 每步最多 1/240 秒，按实际时长等分积分，锚点在帧内线性插值 → 低帧率也不会抖或发散。
 
 const SUBSTEP := 1.0 / 240.0
 const MAX_SUBSTEPS := 24
@@ -42,7 +42,6 @@ var _view_off: Vector3 = Vector3.ZERO
 var skeleton: Skeleton3D
 var _spine_i: int = -1
 var _sides: Array = []  # Array[Dictionary]
-var _acc: float = 0.0
 var _inited: bool = false
 var _pending_impulse: Vector3 = Vector3.ZERO
 ## 0.4.08：坐在载具里时由 player_controller 每帧写入载具（插值后）的世界变换。
@@ -109,6 +108,7 @@ func reset() -> void:
 		var i: int = s["bone"]
 		skeleton.set_bone_pose_rotation(i, s["rest_q"])
 		skeleton.set_bone_pose_position(i, s["rest_o"])
+		s.erase("pos")
 		s["disp"] = Vector3.ZERO
 		s["tilt"] = Vector3.ZERO
 		s["v"] = Vector3.ZERO
@@ -173,25 +173,20 @@ func update(delta: float) -> void:
 			s0["tp"] = Vector3.ZERO
 			s0["tv"] = Vector3.ZERO
 		_inited = true
-		_acc = 0.0
 		if _pending_impulse.length_squared() > 0.0:
 			_add_impulse(_pending_impulse)
 			_pending_impulse = Vector3.ZERO
 	var dt := clampf(delta, 0.0, 0.1)
 	_apply_carrier()
 	_update_view_offset(dt)
-	_acc += dt
-	var steps := int(floor(_acc / SUBSTEP))
-	if steps > MAX_SUBSTEPS:
-		steps = MAX_SUBSTEPS
-		_acc = 0.0
-	else:
-		_acc -= steps * SUBSTEP
+	# 60 Hz 仍为四步。载具按渲染帧驱动，非整倍数也走完整个锚点区间。
+	var steps := mini(ceili(dt / SUBSTEP), MAX_SUBSTEPS)
 	for k in _sides.size():
 		var s: Dictionary = _sides[k]
 		var a1: Vector3 = anchors[k]
 		var a0: Vector3 = s["a_prev"]
-		if a0.distance_to(a1) > 0.6:
+		var teleport := a0.distance_to(a1) > 0.6
+		if teleport:
 			# 传送（换地图）→ 直接复位，避免巨大冲击。
 			a0 = a1
 			s["p"] = a1 + Vector3(0.0, -static_sag, 0.0)
@@ -200,8 +195,8 @@ func update(delta: float) -> void:
 			s["tv"] = Vector3.ZERO
 		s["a_prev"] = a1
 		if steps > 0:
-			_integrate(s, a0, a1, steps)
-		_apply(s, a1)
+			_integrate(s, a0, a1, steps, dt)
+		_apply(s, a1, teleport)
 
 
 func _apply_carrier() -> void:
@@ -230,7 +225,7 @@ func is_carried() -> bool:
 	return _carrier_has
 
 
-func _integrate(s: Dictionary, a0: Vector3, a1: Vector3, steps: int) -> void:
+func _integrate(s: Dictionary, a0: Vector3, a1: Vector3, steps: int, span: float) -> void:
 	var fs: float = s["fscale"]
 	var wv := TAU * freq_vert * fs
 	var wh := TAU * freq_horiz * fs
@@ -242,7 +237,7 @@ func _integrate(s: Dictionary, a0: Vector3, a1: Vector3, steps: int) -> void:
 	var kt := wt * wt
 	var ct := 2.0 * tip_damping * wt
 	var eq := _equilibrium_offset(fs) + _view_off
-	var span := float(steps) * SUBSTEP
+	var h := span / steps
 	var va := (a1 - a0) / maxf(span, 1e-5)
 	var p: Vector3 = s["p"]
 	var v: Vector3 = s["v"]
@@ -254,13 +249,13 @@ func _integrate(s: Dictionary, a0: Vector3, a1: Vector3, steps: int) -> void:
 		var rv := v - va
 		var f := Vector3(-kh * x.x - ch * rv.x, -kv * x.y - cv * rv.y, -kh * x.z - ch * rv.z)
 		var acc := f + _gravity
-		v += acc * SUBSTEP
-		p += v * SUBSTEP
+		v += acc * h
+		p += v * h
 		# 乳尖：被主体的加速度甩动（相对坐标），自身高频回弹
 		# 主体相对锚点的加速度越大，乳尖滞后越多（惯性），随后高频回弹
 		var tacc := -kt * tp - ct * tv - f * 0.6
-		tv += tacc * SUBSTEP
-		tp += tv * SUBSTEP
+		tv += tacc * h
+		tp += tv * h
 	s["p"] = p
 	s["v"] = v
 	s["tp"] = tp
@@ -268,7 +263,7 @@ func _integrate(s: Dictionary, a0: Vector3, a1: Vector3, steps: int) -> void:
 	s["rv"] = v - va
 
 
-func _apply(s: Dictionary, anchor: Vector3) -> void:
+func _apply(s: Dictionary, anchor: Vector3, teleport: bool) -> void:
 	var gain := lerpf(0.25, 1.7, clampf(strength, 0.0, 1.0))
 	var d: Vector3 = ((s["p"] as Vector3) - anchor - Vector3(0.0, -static_sag, 0.0)) * gain
 	# 椭球限幅（侧向 / 竖直 / 前后），超过时柔性压缩，不会硬顶。
@@ -292,8 +287,23 @@ func _apply(s: Dictionary, anchor: Vector3) -> void:
 	var rp := Quaternion(Vector3.UP, yaw) * Quaternion(Vector3.RIGHT, pitch)
 	s["tilt"] = Vector3(pitch, yaw, 0.0)
 	var c: Vector3 = s["center_p"]
-	skeleton.set_bone_pose_rotation(i, (rp * (s["rest_q"] as Quaternion)).normalized())
-	skeleton.set_bone_pose_position(i, (s["rest_o"] as Vector3) + off_p + c - rp * c)
+	var rot := (rp * (s["rest_q"] as Quaternion)).normalized()
+	var pos := (s["rest_o"] as Vector3) + off_p + c - rp * c
+	# 保存父空间端点，避免把上一次渲染插值反馈进物理或重复叠加身体位移。
+	s.prev_pos = pos if teleport else s.get("pos", pos)
+	s.prev_rot = rot if teleport or not s.has("pos") else s.rot
+	s.pos = pos
+	s.rot = rot
+	skeleton.set_bone_pose_rotation(i, rot)
+	skeleton.set_bone_pose_position(i, pos)
+
+
+func render_pose(alpha: float) -> void:
+	if not _inited or not enabled or strength <= 0.001:
+		return
+	for s: Dictionary in _sides:
+		skeleton.set_bone_pose_position(s.bone, (s.prev_pos as Vector3).lerp(s.pos, alpha))
+		skeleton.set_bone_pose_rotation(s.bone, (s.prev_rot as Quaternion).slerp(s.rot, alpha))
 
 
 ## 调试 / 校验：返回 {L:{disp, tilt, speed}, R:{...}}

@@ -282,6 +282,9 @@ func use_organ_material(mat: ShaderMaterial) -> void:
 		empty.resize(4)
 		mat.set_shader_parameter("gut_eat", empty)
 		mat.set_shader_parameter("gut_pull0", Vector4.ZERO)
+		var extra := PackedVector4Array()
+		extra.resize(10)
+		mat.set_shader_parameter("gut_pull_extra", extra)
 		var base = mat.get_shader_parameter("base_color")
 		_visual_base = base if base is Color else Color(0.77, 0.47, 0.42)
 

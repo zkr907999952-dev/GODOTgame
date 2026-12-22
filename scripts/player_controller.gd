@@ -1758,6 +1758,10 @@ func _process(delta: float) -> void:
 	if not pose_transition.source.is_empty() and (is_dead() or is_ragdoll() or _interact_held or _vagina_drag or weapon_drawn()):
 		finish_pose_transition()
 	_body_interp_apply()
+	if occupancy == "" or occupancy == "exam_bed":
+		var secondary := get_secondary()
+		if secondary and secondary.breasts and get_tree().physics_interpolation:
+			secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
 	if occupancy != "":
 		# Exam bed in observation mode: keep the orbit camera. Everything else
 		# (lying FP, car/plane chase or cockpit) is written by VehicleSystem

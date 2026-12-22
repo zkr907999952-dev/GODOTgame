@@ -1,7 +1,7 @@
 extends RefCounted
 ## One sample per player physics tick. Mesh forward is +Z, left is +X.
-const STEP_TIME := 0.24
-const STEP_HEIGHT := 0.032
+const STEP_TIME := 0.29
+const STEP_HEIGHT := 0.005
 const MAX_DROP := 0.085
 const MAX_TILT := 0.34
 
@@ -24,6 +24,7 @@ var turn := 0.0
 var side := 1
 var phase := 1.0
 var lift := 0.0
+var shuffle := 0.0
 var height := Vector2.ZERO
 var normals := [Vector3.UP, Vector3.UP]
 var drop := 0.0
@@ -80,13 +81,14 @@ func sample(body: CharacterBody3D, velocity: Vector3, yaw: float, floor_now: boo
 		turn = clampf(turn + omega*dt,-0.32,0.32)
 	else:
 		turn *= exp(-12*dt)
-	if phase >= 1 and absf(turn) >= 0.15 and pivot:
+	if phase >= 1 and absf(turn) >= 0.15 and pivot and absf(filtered) > 0.18:
 		side = 1-side
 		phase = 0
 		turn = 0
 	phase = minf(1, phase + dt/STEP_TIME) if pivot else 1.0
-	var target_lift := STEP_HEIGHT * pow(sin(PI*phase),2) if phase < 1.0 else 0.0
-	lift = move_toward(lift, target_lift, dt*0.45)
+	# 连续转身才挪脚，慢转减幅，停止后随躯干扭转一起收回。
+	shuffle = sin(PI*phase) ** 2 * smoothstep(0.0, 0.09, absf(twist)) if phase < 1.0 else 0.0
+	lift = STEP_HEIGHT * shuffle
 
 func apply(sk: Skeleton3D, ids: Dictionary, dt: float, manual: bool) -> void:
 	if not actor:
@@ -127,6 +129,7 @@ func apply(sk: Skeleton3D, ids: Dictionary, dt: float, manual: bool) -> void:
 	if manual:
 		phase = 1
 		lift = 0
+		shuffle = 0
 		turn = 0
 		twist = 0
 		_pivot_rates = Vector2.ZERO
@@ -134,14 +137,18 @@ func apply(sk: Skeleton3D, ids: Dictionary, dt: float, manual: bool) -> void:
 	var hip := sk.get_bone_global_pose(ids.C_Hip_a)
 	var yaw := twist*weight
 	if not manual:
-		hip.origin += Vector3(0,-drop-compression*0.078*weight,lead*weight)
+		var shift := shuffle * weight * (-1.0 if side == 0 else 1.0)
+		hip.origin += Vector3(0.004 * shift,-drop-compression*0.078*weight,lead*weight)
 		hip.basis = Basis(Vector3.UP,-yaw*0.4)*hip.basis
 		sk.set_bone_global_pose(ids.C_Hip_a,hip)
 		for i in 2:
 			var foot: Transform3D = feet[i]
 			foot.origin.y += offsets[i] + (lift*weight if side == i else 0.0)
-			var angle := yaw * (-0.8 if side != i else -0.8 + 1.7*lift/STEP_HEIGHT)
-			foot.origin = hip.origin + (foot.origin-hip.origin).rotated(Vector3.UP,angle)
+			# 支撑脚保持落点，另一脚贴地挪开，绕踝而非绕髋旋转。
+			var angle := -0.32 * yaw
+			if side == i:
+				foot.origin.x -= 0.006 * shift
+				angle += yaw * 0.85 * shuffle
 			foot.basis = Basis(Vector3.UP,angle)*foot.basis
 			_leg(sk,ids,"L" if i == 0 else "R",foot)
 	var spine := sk.get_bone_global_pose(ids.C_Spine_b)

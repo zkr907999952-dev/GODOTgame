@@ -432,7 +432,7 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 
 	if not on_bed and hair_enabled and hair_names.size() >= 2:
 		_step_hair(d)
-	# 乳摇用原始 delta（内部 240Hz 固定子步），低帧率不发散。
+	# 乳摇用原始 delta（内部子步最长 1/240 秒），低帧率不发散。
 	if breasts != null:
 		breasts.update(delta)
 	if perf_start >= 0:

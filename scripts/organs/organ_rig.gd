@@ -9139,12 +9139,12 @@ func belly_params(k: float) -> Dictionary:
 	k = clampf(k, 0.0, 1.0)
 	var rd := smoothstep(0.45, 1.0, k)
 	var ku := sqrt(k)   # t196u：上腹半径先快后缓，小 / 中膨胀时上腹（胃区）就跟着鼓起
-	var cy := lerpf(-0.03 - 0.012 * k, -0.03 + 0.02 * k, rd) + belly_bias_dy + BELLY_UPPER_BASE * smoothstep(0.0, 0.3, k)
+	var cy := lerpf(-0.03 - 0.012 * k, -0.03 + 0.009 * k, rd) + belly_bias_dy + BELLY_UPPER_BASE * smoothstep(0.0, 0.3, k)
 	var zf := (_profile_at(cy) as Vector3).y
 	return {
 		"k": k, "cy": cy, "cz": zf - lerpf(0.06, 0.02, rd), "round": rd,
-		"ry_up": lerpf(lerpf(BELLY_UP_R0, 0.245, ku), lerpf(BELLY_UP_R0, 0.215, ku), rd), "ry_lo": lerpf(lerpf(0.09, 0.165, k), lerpf(0.09, 0.175, k), rd),
-		"rx": lerpf(0.10, 0.185, k) + 0.01 * rd, "rz_f": lerpf(0.06 + BELLY_PROTRUDE * k, 0.06 + BELLY_PROTRUDE_ROUND * k, rd), "rz_b": 0.055 + 0.04 * rd,
+		"ry_up": lerpf(lerpf(BELLY_UP_R0, 0.245, ku), lerpf(BELLY_UP_R0, 0.215, ku), rd), "ry_lo": lerpf(lerpf(0.09, 0.165, k), lerpf(0.09, 0.203, k), rd),
+		"rx": lerpf(0.10, 0.185, k) + 0.016 * rd, "rz_f": lerpf(0.06 + BELLY_PROTRUDE * k, 0.06 + BELLY_PROTRUDE_ROUND * k, rd), "rz_b": 0.055 + 0.055 * rd,
 		"skin_on": smoothstep(0.0, 0.03, k), "gut_on": smoothstep(0.0, 0.03, k),
 	}
 
@@ -9231,7 +9231,7 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0, with
 	var h := clampf(0.5 + 0.5 * (ts - tb) / W, 0.0, 1.0)
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
 	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
-	var sag := 0.3 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
+	var sag := 0.09 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
 	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + (belly_jig if with_jig else Vector3.ZERO) * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
 
@@ -9301,7 +9301,7 @@ func _displace_skin(pts: PackedVector3Array, frame: Transform3D, jig: Vector3) -
 		var m := smoothstep(lm_a, lm_b, y) * (1.0 - smoothstep(0.16, 0.23, y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(dx))) * skin_on
 		if m <= 0.0:
 			continue
-		var sag := 0.3 * rd * smoothstep(cy, cy - 0.08, y)
+		var sag := 0.09 * rd * smoothstep(cy, cy - 0.08, y)
 		var o := Vector3(ux, -sag, uz) * ((nt - tp) * m) + jig * (clampf((nt - tp) / 0.06, 0.0, 1.0) * m)
 		out[i] = pts[i] + bas * o
 	return out

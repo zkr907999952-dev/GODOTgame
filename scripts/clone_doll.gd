@@ -509,6 +509,12 @@ func _apply_bed_pose(delta: float) -> void:
 		actions.apply_pose(skeleton, organs)
 
 
+func _process(_delta: float) -> void:
+	var secondary := get_secondary()
+	if secondary and secondary.breasts and get_tree().physics_interpolation:
+		secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
+
+
 func _physics_process(delta: float) -> void:
 	if is_on_exam_bed() and not is_dead():
 		_sync_from_source()

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.143 = vc186，见 §11.77）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.144 = vc187，见 §11.78）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1039,3 +1039,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 手术扯肠按绳保存 hide_iv 和两端方向。重复命中在可用 along 范围重新找最近点。每窗最多占路线的 36%，首尾各留 1%，窗间至少留 3%，给第三处留空间。只合并存活窗口，放回后清除对应悬挂。每根绳复制器官材质后清空 gut_eat、gut_pull0，避免继承第一处体内裁切和拉直。
 - OrganRig.set_gut_pulls 按 along 排序，第一组方向 w 存两个分界，gut_pull_extra 存其余两组。organ_vertex.gdshaderinc、路线和 CPU 锚点按间隙中点选窗，扯直尾段不越界。短绳按静止长度限制通道固定点，迭代后同时约束相邻距离和到另一出口的剩余长度。保留零网格重建。
 - v0584_flow_override_smallgut_secondpull_check 验证两种工具的临界注入、两份布局的旧半径基线、同位置二次扯出、松钳和放回。共享顶点 include 有改动，PM 在沙箱外跑 OpenGL fix_check，并在 Android Mobile 上确认多处接缝和强制流量提示。
+
+### 11.78 GB-112 第 2 批（0.4.144，vc187）
+
+- 常规、尸体、检查床和分身的乳摇由物理帧推进。BreastPhysics 保存两侧父空间的位移和旋转端点，主角与分身在渲染帧按物理插值分数写回两根骨。重置和传送断开历史。车、飞机仍由 seat_process 直接更新。每步最长 1/240 秒，每次最多 24 步，等分本次有效时长，避免非整数子步时锚点速度与位移错配。
+- 膨腹沿用 round 的 0.45 至 1 渐变。满量时上下半径 215 / 203 mm，使上下轮廓指数除以半径平方近似相等，腹顶曲率连续。无偏置时圆心位于脐下 9 mm，半宽 201 mm，后半径 110 mm。organ_common_extra.gdshaderinc 和 OrganRig 单点、批量皮肤位移的下垂系数同步降至 0.09。BellyEnvelope 与 GutUnfold 复用 OrganRig 的场，belly_f 不变。
+- VisualMotion 沿用 v0564 的转速中值滤波与头颈响应。挪步按转速和相位渐入渐出，踝部偏航、侧移最多 6 mm，重心向支撑脚移最多 4 mm。v0562 改验交替低挪步。
+- GutRope 材质副本单独清空 gut_pull_extra 的 10 个 vec4。v0585_breast_belly_shuffle_check 覆盖插值、衰减、腹壁采样、挪步和材质隔离。PM 在沙箱外补跑 OpenGL fix_check，高刷新率与 Mobile 轮廓待真机确认。

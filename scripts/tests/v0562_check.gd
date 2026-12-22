@@ -49,8 +49,8 @@ func _run() -> void:
 		yaw += 0.045
 		m.sample(player,Vector3.ZERO,yaw,true,DT,true)
 		loco.apply_pose(0,0,0,false,false,DT,0)
-		if m.lift > 0.024:
-			steps[m.side] = _bone("L_Foot_a" if m.side == 0 else "R_Foot_a").y > 0.137
+		if m.lift > 0.004:
+			steps[m.side] = m.lift <= 0.006
 	# Isolate the overlay from automatic gaze, balance and breathing.
 	var before: Array[Basis] = [Basis.IDENTITY,Basis.IDENTITY,Basis.IDENTITY]
 	var bones := ["C_Hip_a","C_Spine_b","C_Head_a"]
