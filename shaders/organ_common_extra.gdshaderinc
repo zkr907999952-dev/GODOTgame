@@ -18,16 +18,25 @@ vec3 belly_skin_offset(vec3 l, float hx, float depth) {
 	if (belly_b.w <= 0.0) return vec3(0.0);
 	highp float f = belly_f(l.y);
 	highp vec2 d = vec2(l.x, l.z - belly_a.x);
+	// 与 OrganRig._skin_ray_shift / _skin_ray_radius 一致，目标椭圆不变。
+	highp float shift = 0.065 * f * belly_g.z * smoothstep(-0.09, -0.03, d.y) * smoothstep(0.09, 0.135, abs(l.y));
+	d.y += shift;
 	highp float tp = length(d);
 	if (f <= 0.0 || tp < 1e-5) return vec3(0.0);
 	highp vec2 u = d / max(tp, 1e-5);
-	highp vec2 ax = max(vec2(belly_b.x, u.y > 0.0 ? belly_b.y : belly_b.z) * f, vec2(1e-4));
+	highp float axx = max(belly_b.x * f, 1e-4);
+	highp vec2 ax = vec2(axx, max((u.y * axx > shift * abs(u.x) ? belly_b.y : belly_b.z) * f, 1e-4));
 	highp vec2 q = u / ax;
 	highp float tb = inversesqrt(max(dot(q, q), 1e-8));
+	if (shift > 0.0) {
+		highp float b = shift / ax.y;
+		highp float proj = b * u.y * tb / ax.y;
+		tb *= proj + sqrt(max(1.0 - b * b + proj * proj, 0.0));
+	}
 	highp float ts = tp + depth;
 	highp float h = clamp(0.5 + 0.5 * (ts - tb) / BELLY_W, 0.0, 1.0);
 	highp float nt = mix(tb, ts, h) + BELLY_W * h * (1.0 - h);
-	highp float m = belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
+	highp float m = smoothstep(-0.170, -0.140, l.y) * belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, abs(l.x))) * belly_b.w;
 	// t188u：下半球再略向下垂（孕妇腹底向下兜起），按外推量和圆润度
 	highp float sag = 0.09 * belly_g.z * (1.0 - smoothstep(belly_a.y - 0.08, belly_a.y, l.y));
 	return vec3(u.x, -sag, u.y) * ((nt - ts) * m) + belly_jig * (clamp((nt - ts) / 0.06, 0.0, 1.0) * m);

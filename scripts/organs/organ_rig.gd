@@ -9182,6 +9182,19 @@ func _belly_f(y: float) -> float:
 	return 0.0 if u * u >= 1.0 else pow(1.0 - u * u, lerpf(0.85, 0.56, rd) if y > float(p["cy"]) else lerpf(0.7, 0.5, rd))
 
 
+# 乳根与耻骨附近皮肤贴近截面中心。把射线起点往背侧移，避免相邻点向两侧发散。
+# 只改射线，不改目标椭圆。前庭不跟随膨腹，皮肤在其上方至下肩之间收束。
+func _skin_ray_shift(y: float, dz: float, f: float, rd: float) -> float:
+	return 0.065 * f * rd * smoothstep(-0.09, -0.03, dz) * smoothstep(0.09, 0.135, absf(y))
+
+
+# 解 (t ux / ax)^2 + ((t uz - shift) / az)^2 = 1，取正根。
+func _skin_ray_radius(radius: float, shift: float, uz: float, az: float) -> float:
+	var b := shift / az
+	var h := b * uz * radius / az
+	return radius * (h + sqrt(maxf(1.0 - b * b + h * h, 0.0)))
+
+
 func _belly_low_mask(y: float, a0: float, b0: float) -> float:
 	var rd := float(_belly_params.get("round", 0.0))
 	return smoothstep(a0 - 0.025 * rd, b0 - 0.04 * rd, y)
@@ -9217,20 +9230,27 @@ func belly_skin_offset_ab(l: Vector3, hx: float = -1.0, depth: float = 0.0, with
 	var p := _belly_params
 	var f := _belly_f(l.y)
 	var d := Vector2(l.x, l.z - float(p["cz"]))
+	var shift := _skin_ray_shift(l.y, d.y, f, float(p["round"]))
+	d.y += shift
 	var tp := d.length()
 	if f <= 0.0 or tp < 1e-5:
 		return Vector3.ZERO
 	if hx < 0.0:
 		hx = _profile_at(l.y).x
 	var u := d / tp
-	var ax := Vector2(maxf(float(p["rx"]) * f, 1e-4), maxf((float(p["rz_f"]) if u.y > 0.0 else float(p["rz_b"])) * f, 1e-4))
+	# 射线到达截面最宽处之前越过 z = cz 才用前半椭圆。
+	var axx := maxf(float(p["rx"]) * f, 1e-4)
+	var front := u.y * axx > shift * absf(u.x)
+	var ax := Vector2(axx, maxf((float(p["rz_f"]) if front else float(p["rz_b"])) * f, 1e-4))
 	var q := Vector2(u.x / ax.x, u.y / ax.y)
 	var tb := 1.0 / sqrt(maxf(q.dot(q), 1e-8))
+	if shift > 0.0:
+		tb = _skin_ray_radius(tb, shift, u.y, ax.y)
 	var ts := tp + depth
 	const W := 0.022
 	var h := clampf(0.5 + 0.5 * (ts - tb) / W, 0.0, 1.0)
 	var nt := lerpf(tb, ts, h) + W * h * (1.0 - h)
-	var m := _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
+	var m := smoothstep(-0.170, -0.140, l.y) * _belly_low_mask(l.y, -0.19, -0.125) * (1.0 - smoothstep(0.16, 0.23, l.y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(l.x))) * float(p["skin_on"])
 	var sag := 0.09 * float(p.get("round", 0.0)) * smoothstep(float(p["cy"]), float(p["cy"]) - 0.08, l.y)
 	return Vector3(u.x, -sag, u.y) * ((nt - ts) * m) + (belly_jig if with_jig else Vector3.ZERO) * (clampf((nt - ts) / 0.06, 0.0, 1.0) * m)
 
@@ -9282,23 +9302,26 @@ func _displace_skin(pts: PackedVector3Array, frame: Transform3D, jig: Vector3) -
 		var u1 := (y - cy) / maxf(ry_up if up else ry_lo, 1e-3)
 		var f := 0.0 if u1 * u1 >= 1.0 else pow(1.0 - u1 * u1, e_up if up else e_lo)
 		var dx := l.x
-		var dz := l.z - cz
+		var shift := _skin_ray_shift(y, l.z - cz, f, rd)
+		var dz := l.z - cz + shift
 		var tp := sqrt(dx * dx + dz * dz)
 		if f <= 0.0 or tp < 1e-5:
 			continue
 		var ux := dx / tp
 		var uz := dz / tp
 		var axx := maxf(rx * f, 1e-4)
-		var axz := maxf((rzf if uz > 0.0 else rzb) * f, 1e-4)
+		var axz := maxf((rzf if uz * axx > shift * absf(ux) else rzb) * f, 1e-4)
 		var qx := ux / axx
 		var qz := uz / axz
 		var tb := 1.0 / sqrt(maxf(qx * qx + qz * qz, 1e-8))
+		if shift > 0.0:
+			tb = _skin_ray_radius(tb, shift, uz, axz)
 		var h := clampf(0.5 + 0.5 * (tp - tb) / W, 0.0, 1.0)
 		var nt := lerpf(tb, tp, h) + W * h * (1.0 - h)
 		var hx := 1.0
 		if absf(dx) > 0.09:
 			hx = _profile_at(y).x
-		var m := smoothstep(lm_a, lm_b, y) * (1.0 - smoothstep(0.16, 0.23, y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(dx))) * skin_on
+		var m := smoothstep(-0.170, -0.140, y) * smoothstep(lm_a, lm_b, y) * (1.0 - smoothstep(0.16, 0.23, y)) * (1.0 - smoothstep(hx + 0.005, hx + 0.03, absf(dx))) * skin_on
 		if m <= 0.0:
 			continue
 		var sag := 0.09 * rd * smoothstep(cy, cy - 0.08, y)

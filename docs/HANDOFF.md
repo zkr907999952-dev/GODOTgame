@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.144 = vc187，见 §11.78）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.145 = vc188，见 §11.79）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1046,3 +1046,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 膨腹沿用 round 的 0.45 至 1 渐变。满量时上下半径 215 / 203 mm，使上下轮廓指数除以半径平方近似相等，腹顶曲率连续。无偏置时圆心位于脐下 9 mm，半宽 201 mm，后半径 110 mm。organ_common_extra.gdshaderinc 和 OrganRig 单点、批量皮肤位移的下垂系数同步降至 0.09。BellyEnvelope 与 GutUnfold 复用 OrganRig 的场，belly_f 不变。
 - VisualMotion 沿用 v0564 的转速中值滤波与头颈响应。挪步按转速和相位渐入渐出，踝部偏航、侧移最多 6 mm，重心向支撑脚移最多 4 mm。v0562 改验交替低挪步。
 - GutRope 材质副本单独清空 gut_pull_extra 的 10 个 vec4。v0585_breast_belly_shuffle_check 覆盖插值、衰减、腹壁采样、挪步和材质隔离。PM 在沙箱外补跑 OpenGL fix_check，高刷新率与 Mobile 轮廓待真机确认。
+
+### 11.79 GB-114 膨腹上下缘（0.4.145，vc188）
+
+- 0.4.144 站姿蒙皮实测。下乳缘和躯干是同一表面。乳房骨骼权重跨过 1% 的相邻点靠近椭圆中心，按原径向投影后，满量时下乳缘三角形边最长拉至原长的 3.72 倍。耻骨附近有边跨过投影中心，拉至约 91 倍。没有发现独立乳房材质漏传或需要更改乳摇锚点的证据。
+- 躯干与外瓣沿用同一皮肤材质，64 对蒙皮顶点满量时仍重合。外瓣内缘随皮肤外推，前庭首行用 vulva_soft，不接收膨腹。按 _rim_s 插值比较 72 组对应点，最大间距从静息约 0.00017 mm 增至 45.8 mm。
+- OrganRig 的单点、批量拾取和 organ_common_extra.gdshaderinc 同步把近轴射线起点向背侧移，按交点选前后半椭圆，保留 §11.78 的椭圆参数、上缘遮罩与下垂系数。只在下肩以外让皮肤和颤动从 −140 mm 至 −170 mm 收束。满量下肩采样到 −139 mm，前庭接合边最高约 −174 mm。这样前庭另一端与内部连接保持原位。belly_common 的肠管公式沿用 0.4.144，BellyEnvelope 继续采样变形皮肤，GutUnfold 沿用该包络。
+- v0586 施加乳摇冲量后以 0.05 步长扫描 k，比较外瓣两道连接、跨权重边和耻骨边长、拾取误差、圆顶肩部和斜射线交点。PM 在沙箱外补跑 OpenGL fix_check，Android Mobile 需检查满量及动作中的上下缘。
+- 最终无头采样中，外侧间距为 0，前庭最大间距约 0.00021 mm，跨乳房权重边及耻骨采样边最大长度比分别约 2.41、6.02。v0538 的 +10、−10、−13 cm 肩部分别为峰值的 86%、88%、79%，巨胀子宫半轴 133 / 144 / 124 mm，距前壁 30 mm。仅余基线失败 no gut in the uterus core。另测 5000 ml 时，子宫前后半轴由基线 129.7 mm 变为 125.8 mm，腹壁间距检查通过。
