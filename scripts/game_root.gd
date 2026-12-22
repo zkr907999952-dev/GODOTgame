@@ -220,6 +220,9 @@ func action_for_key(key: int, mode: String = "") -> String:
 		return "vagina_toggle"
 	if key == KEY_T and can_toggle_surgery():
 		return "surgery_toggle"
+	# F 优先级：检查床手术 → 载具 → 观察聚焦 → 徒手踢腿。
+	if key == KEY_F and a == "" and m == "control" and _player and _player.can_melee():
+		return "kick"
 	return a
 
 
@@ -281,6 +284,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func run_action(action: String, key: int = 0) -> void:
 	match action:
+		"kick":
+			_player.attack(true)
 		"toggle_mode":
 			_player.call("toggle_play_mode")
 		"map_menu":

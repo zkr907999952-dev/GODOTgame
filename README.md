@@ -15,6 +15,12 @@ Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器*
 正式签名密钥和导出说明在 [`android/signing/README.md`](android/signing/README.md)，凭据在 `android/signing/credentials.env`。从 0.2.22 起使用这张新证书；若设备上已安装 0.2.6–0.2.14（旧正式证书），需先卸载再安装。
 
 
+## 0.4.148（§11.82，GB-118，versionCode 191）
+
+- 第一人称站立、收枪后，鼠标左键依次打出左刺拳、右直拳、左摆拳、右上勾拳。F 依次使出右回旋踢、左前踢、右下劈。收招时再次按同一键可连段，收招完成 0.9 秒后重置。本批只播放动作，分身不受伤。
+- F 优先处理附近检查床分身手术，其次上下车、观察模式聚焦，最后才是踢腿。持枪时左键仍开火。触屏「出拳」「踢腿」可单独调整布局。
+- 拳法改编自 Quaternius UAL1/2 Standard（CC0），腿法改编自 Carnegie Mellon University Motion Capture Database（135_07、144_05）。聚焦测试为 `v0589_melee_combat_check`。
+
 ## 0.4.147（§11.81，GB-116，versionCode 190）
 
 - 内窥镜从口腔进入时提前张嘴，等嘴完全张开才通过唇口。管线随头部姿态穿过唇齿中间，留置、回撤和反向穿出期间保持开口。对分身操作时由分身张嘴。

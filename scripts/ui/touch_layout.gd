@@ -34,6 +34,8 @@ const IDS := {
 	"crouch": "下蹲",
 	"interact": "互动",
 	"weapon": "武器",
+	"punch": "出拳",
+	"kick": "踢腿",
 	"fire": "开火",
 	"fire_left": "左开火",
 	"ads": "瞄准",

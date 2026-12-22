@@ -436,6 +436,10 @@ func _default_item(id: String) -> Dictionary:
 		"weapon":
 			var x2 := x - BTN - GAP
 			return {"center": Vector2(x2, y - 2.0 * (BTN + GAP) - 8.0) + Vector2(BTN, BTN) * 0.5, "size": Vector2(BTN, BTN), "label": "武器"}
+		"punch", "kick":
+			var offset := 1 if id == "punch" else 3
+			return {"center": Vector2(x - offset * (BTN + GAP), y - BTN - GAP) + Vector2.ONE * BTN * 0.5,
+				"size": Vector2(BTN, BTN), "label": "出拳" if id == "punch" else "踢腿"}
 		"fire", "drag":
 			var fire_pos := Vector2(x - BTN - GAP - 8.0, y - 20.0)
 			var fire_sz := Vector2(BTN + 16.0, BTN + 16.0)
@@ -542,6 +546,10 @@ func buttons() -> Dictionary:
 			if id == "crouch":
 				label = crouch_txt
 			out[id] = [_rect_from(id, it["center"] - it["size"] * 0.5, it["size"]), label]
+		if layout_edit or (not _armed() and player and player.can_melee()):
+			for id in ["punch", "kick"]:
+				var it := _default_item(id)
+				out[id] = [_rect_from(id, it["center"] - it["size"] * 0.5, it["size"]), it["label"]]
 		if layout_edit or _armed():
 			for id in ["fire", "ads", "reload", "fire_left"]:
 				var it := _default_item(id)
@@ -1112,6 +1120,9 @@ func _button(id: String, down: bool) -> void:
 			elif bool(hud.call("is_wheel_open")):
 				hud.call("close_weapon_wheel", _weapon_drag_moved)
 				_weapon_drag_moved = false
+		"punch", "kick":
+			if down and player:
+				player.attack(id == "kick")
 		"fire", "fire_left":
 			var w := _weapons()
 			if w:

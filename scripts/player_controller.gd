@@ -128,6 +128,7 @@ var pose_transition := preload("res://scripts/vehicles/pose_transition.gd").new(
 func finish_pose_transition() -> void:
 	pose_transition.finish()
 
+var melee := preload("res://scripts/melee_combat.gd").new()
 var _loco: Node
 ## 体内脏器 + 腹部透视 + 拖拽/击腹互动（scripts/organs/organ_rig.gd）
 var _organs: Node
@@ -333,6 +334,25 @@ func get_weapons() -> Node:
 ## 第一人称且持枪（左键射击、右键开镜、滚轮切枪；身体随视线转）
 func weapon_armed() -> bool:
 	return first_person and weapon_drawn()
+
+
+func can_melee() -> bool:
+	if not first_person or input_locked or occupancy != "" or _stance != "stand":
+		return false
+	if not _loco or _loco.navel_t >= 0 or is_dead() or is_ragdoll() or _getup:
+		return false
+	if weapon_drawn() or (_weapons and _weapons.state != "holstered"):
+		return false
+	if _interact_held or _vagina_drag or _hang_organ or _prol_hand_rig or endoscope_active():
+		return false
+	if (_corpse_drag and _corpse_drag.is_dragging()) or (_organs and (_organs.is_dragging() or _organs.navel_pose_t() >= 0)):
+		return false
+	var surgery := active_surgery()
+	return not (surgery and surgery.is_active()) and not (actions and actions.busy())
+
+
+func attack(kick: bool) -> bool:
+	return can_melee() and melee.press(_loco, kick)
 
 
 ## 任意视角下枪是否在手上（收枪 / 观察点击射击 / 捂腹判断用，不要求第一人称）
@@ -2816,6 +2836,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var lb := event as InputEventMouseButton
+		if lb.pressed and can_melee():
+			melee.press(_loco, false)
+			get_viewport().set_input_as_handled()
+			return
 		# 观察模式持枪：单击屏幕点沿视线向内开火，拖动不在这里处理（右键才环绕）。
 		if not first_person and weapon_drawn():
 			if lb.pressed:
@@ -3390,6 +3414,7 @@ func debug_ledge_supported() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	melee.tick(_loco, delta, melee.current == "" or can_melee())
 	pose_transition.restore()
 	_body_interp_reset()
 	if is_dead():
@@ -3486,7 +3511,7 @@ func _physics_process(delta: float) -> void:
 				speed = move_speed
 
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
-	if display or input_locked:
+	if display or input_locked or melee.kicking:
 		# Lock locomotion — stand in place for display / tool interaction.
 		hv = Vector3.ZERO
 		direction = Vector3.ZERO
@@ -3524,7 +3549,7 @@ func _physics_process(delta: float) -> void:
 	# Idle free-look keeps ±60° / ~120° deadzone; DISPLAY keeps current facing.
 	if first_person:
 		var look_yaw := _yaw
-		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed()
+		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed() or melee.current != ""
 		_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
 		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET
 	elif direction != Vector3.ZERO:
@@ -3593,7 +3618,7 @@ func _physics_process(delta: float) -> void:
 		_loco.call("set_mode", _stance)
 		var actual_spd := Vector2(velocity.x, velocity.z).length()
 		var surgery := active_surgery()
-		_loco.idle_locked = aiming or weapon_drawn() or occupancy != "" or _interact_held or _vagina_drag \
+		_loco.idle_locked = melee.current != "" or aiming or weapon_drawn() or occupancy != "" or _interact_held or _vagina_drag \
 			or _prol_hand_rig != null or _hang_organ != null or (surgery and surgery.is_active()) \
 			or (_hit_react and _hit_react.is_covering()) or (_corpse_drag and _corpse_drag.is_dragging()) \
 			or (actions and actions.busy()) or (_organs and _organs.is_dragging())
@@ -3608,6 +3633,7 @@ func _physics_process(delta: float) -> void:
 		# 走跑刚写完肩臂底姿势，立刻用持枪 IK 覆写，避免节点顺序导致 IK 被冲掉或肩旋转累积。
 		if _weapons and _weapons.has_method("apply_ik_after_loco"):
 			_weapons.call("apply_ik_after_loco")
+		melee.apply(_loco)
 		_after_pose_feedback(delta)
 
 	# FP: stable stance eye (no head-bone bob); refresh after body yaw catch-up.

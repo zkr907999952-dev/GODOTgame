@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.147 = vc190，见 §11.81）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.148 = vc191，见 §11.82）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1069,3 +1069,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - EndoscopeSites 用头骨姿态变换全开唇缘中点，沿牙缝进入、向舌上方抬升并过渡到咽部。肛环最近的一对皮肤顶点由 C_Hip_a 驱动，原 C_Spine_a 坐标系在诊床上偏离约 29 mm。OrganRig 将髋骨上的开口与轴转回腹部坐标系供现有扩张 uniform 使用。肛管前 42 mm 对轴，至 70 mm 渐接回直肠。两端限制弯曲段位移，镜头仍可转向。
 - v0588_endoscope_entry_check 复算形态键、蒙皮与管线 Catmull-Rom 环，检查站姿、诊床分身、腹胀、疼痛表情、留置与双向穿出。换模型后复核 Head_0 的唇缘顶点 2178、300 和 OPEN_LIPS。v0490 按当前形态键检查牙舌运动与平滑复位，v0472 对齐桌面探头默认左上布局。
 - 无头检查无法验证实际光栅化和皮肤裁孔边缘。PM 在 OpenGL 和 Android Mobile 上复核近景及动作切换。
+
+### 11.82 GB-118 第一人称徒手连击第一批（0.4.148，vc191）
+
+- 第一人称站立并收枪后左键出拳，F 踢腿。GameRoot 统一处理 F，检查床分身手术优先，其次载具、观察聚焦，最后才踢腿。持枪仍走开火路径。触屏布局新增 punch、kick。载具、检查床、手术、拖拽、死亡或布娃娃状态会阻止或中断攻击。
+- 在仓库根目录用 Blender 4.5 后台执行 `tools/build_melee_clips.py`。源文件留在工作区 gb118/sources。Quaternius UAL1/2 Standard（CC0）提供 Jab、Cross 和 Hook/Rec，右上勾拳改自 Cross。Carnegie Mellon University Motion Capture Database 的 135_07 提供右回旋踢和下劈基础，144_05 镜像为左前踢。仓库只收录重定向结果。脚本依赖系统 python3 和 Pillow 绘制骨架检查图。
+- `melee-clips.json` 用 SoftLoco 的 19 骨局部增量四元数。events.hit 与 cancel 均为秒，limb 指向未来扫掠用的手或脚。取消窗口从片长 72% 开始，收招后 0.9 秒重置。当前无命中判定和分身伤害。
+- `melee_combat.gd` 在走跑与武器 IK 后叠加，淡入淡出各 0.1 秒。拳法保留髋腿，腿法锁水平移动，结束恢复双手原目标。头骨与相机不跟随动作。串行检查 `v0589_melee_combat_check`、`v0564_check`、`v0585_breast_belly_shuffle_check`。后续在真机复核冲刺、转身时的手脚取景和触屏手感，再接分身命中扫掠。

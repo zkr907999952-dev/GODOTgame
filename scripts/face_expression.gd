@@ -998,3 +998,25 @@ func _build_hand(side: String) -> void:
 				"rest": skeleton.get_bone_rest(idx).basis.get_rotation_quaternion(),
 				"pinch_axis":pinch_axis, "pinch":[0.67,0.47,0.34][j],
 				"curl": curl, "angle": [0.23,0.14,0.04,-0.07,-0.19][i] if j == 0 else 0.0})
+
+
+# Preserve partial-strength, asymmetric and custom gestures across a forced fist.
+func capture_hand_targets() -> Dictionary:
+	var state := {"id": _hand_id, "sides": {}}
+	for side in _targets:
+		var values := []
+		for finger in _fingers[side]:
+			values.append(finger.target)
+		state.sides[side] = [_hand_ids[side], _targets[side], _pinch_target[side], values]
+	return state
+
+
+func restore_hand_targets(state: Dictionary) -> void:
+	_hand_id = state.id
+	for side in state.sides:
+		var data: Array = state.sides[side]
+		_hand_ids[side] = data[0]
+		_targets[side] = data[1]
+		_pinch_target[side] = data[2]
+		for i in 5:
+			_fingers[side][i].target = data[3][i]
