@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.148 = vc191，见 §11.82）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.150 = vc193，见 §11.84）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1085,3 +1085,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 物理帧完成眼位与护手修正后，在 events.hit 内用胶囊覆盖上一帧至当前帧的手腕或脚踝轨迹，起点裁到窗口开头，拳半径 8 cm，脚半径 9.5 cm。只查第 6 层，排除自身 RID，再用 hitbox_host 过滤自身和非 clone_dolls 节点。每次成功起招（含连段）递增 swing_id，按目标实例 ID 去重。
 - 玩家信号 `melee_hit(info: Dictionary)` 提供 target（分身）、collider（部位碰撞体）、bone（受击骨）、zone（CombatDamage 分区）、limb（攻击骨全名）、hit（轨迹上靠近碰撞体中心的世界点）、dir（归一化世界运动方向，静止用视线水平朝向）、clip 和 swing_id。暂不调用伤害或受击反应。
 - 串行跑 `v0590_melee_hitbox_polish_check`、`v0589_melee_combat_check`、`v0564_check`、`v0583_expression_special_states_check`。冲刺、转身时实际取景及触屏手感待真机确认。
+
+### 11.84 GB-118 第一人称徒手连击第三批（0.4.150，vc193）
+
+- 按左刺拳、右直拳、左摆拳、右上勾拳顺序，片长为 300、360、380、370 ms，到顶为 116.7、133.3、150、133.3 ms。JSON 的 events.contact 是源曲线的归一化采样位置，apex、hit 和 cancel 以秒为单位。保留原采样密度，起手收肩，95 ms 加速伸拳，到顶停 33 ms 再收招。命中从到顶前 30 ms 至后 55 ms，片长 64% 起可接下一拳。
+- 出拳前 75 ms 消除站立自由观察的偏航差，之后身体跟随视角。保留源动作转腰，随俯仰调整脊柱前倾。眼位同步后把相机射线变换到胸部局部坐标，按肩位和臂长求射线与可达球的交点，解析求肘位并对齐手腕和中指根。随后仍执行护手避让和第 6 层扫掠。第一人称 FOV 到顶增加 1.25°，100 ms 平滑归零，不改变视角旋转或用户的 FOV 设置。
+- 三踢仅重做双侧肩、上臂、前臂和腕轨道。手腕相对前臂保持静息旋转，护手跟胸腔转动。回旋踢和下劈时右臂后下摆，前踢左前臂小幅下摆。脚、髋、躯干、颈部和腿法事件沿用上一版。
+- 仓库根目录执行 `MELEE_WORK=/workspace/notes/wip/gb118_b3 MELEE_SRC=/workspace/notes/wip/gb118/sources /workspace/notes/wip/gb72/blender/blender --background --factory-startup --python-exit-code 1 --python tools/build_melee_clips.py`。工作目录默认在 /workspace/notes/wip/melee_audit，保存骨架图和审计记录。
+- 串行检查 `v0591_punch_aim_impact_check`、`v0589_melee_combat_check`、`v0590_melee_hitbox_polish_check`、`v0564_check`。新测试用 60 Hz 站立姿势，从第 4 帧到峰值比较手腕沿视线的速度，覆盖俯仰 0°、±35°、±55° 和初始偏航差 0°、45°。手臂与躯干间距用骨段近似。真机复核连续转身出拳、触屏连段、FOV 手感和踢腿时衣物与手臂交叠。

@@ -3109,7 +3109,7 @@ func _apply_camera() -> void:
 		# 网页 syncFpProjection：身体视角 near 0.04（城市 0.12，远景精度）；头/发/眼由图层隐藏，
 		# 颈部近处由皮肤 shader 的第一人称近裁球处理（只对主相机生效，镜子里完整）。
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
-		_camera.fov = fp_fov
+		_camera.fov = fp_fov + melee.fov_impulse()
 		if occupancy == "":
 			_clear_fp_neck_frustum()
 	else:
@@ -3418,7 +3418,10 @@ func debug_ledge_supported() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
+	if first_person and was_punching:
+		_camera.fov = fp_fov + melee.fov_impulse()
 	pose_transition.restore()
 	_body_interp_reset()
 	if is_dead():
@@ -3554,7 +3557,12 @@ func _physics_process(delta: float) -> void:
 	if first_person:
 		var look_yaw := _yaw
 		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed() or melee.current != ""
-		_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
+		if melee.current != "" and not melee.kicking and melee.elapsed < 0.075:
+			# Close free-look lag over the wind-up, then track yaw exactly.
+			var remaining := 0.075 - melee.elapsed + delta
+			_body_logic_yaw = lerp_angle(_body_logic_yaw, look_yaw, delta / remaining)
+		else:
+			_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
 		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET
 	elif direction != Vector3.ZERO:
 		var face_yaw := atan2(-direction.x, -direction.z) + BODY_YAW_OFFSET

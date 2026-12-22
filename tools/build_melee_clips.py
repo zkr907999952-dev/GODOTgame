@@ -3,6 +3,7 @@ Task-space retarget. Preserve source stroke curves while replacing root travel,
 contact direction and bend planes for the short arms and fixed first-person eye.
 """
 import json
+import os
 import subprocess
 from pathlib import Path
 import bpy
@@ -10,8 +11,12 @@ from mathutils.geometry import intersect_point_line
 import numpy as np
 from mathutils import Quaternion as Q, Vector as V
 
-work = Path('/workspace/notes/wip/gb118_b2')
-src = work.parent / 'gb118/sources'
+# From the repository root, prefix the command above with
+# MELEE_WORK=/path/to/audit MELEE_SRC=/path/to/sources to override either path.
+wip = Path('/workspace/notes/wip')
+work = Path(os.getenv('MELEE_WORK', wip/'melee_audit'))
+work.mkdir(parents=True, exist_ok=True)
+src = Path(os.getenv('MELEE_SRC', wip/'gb118/sources'))
 folder = Path('assets/characters/tifa')
 scene = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=str((folder/'Tifa_Web_Skinned.glb').resolve()))
@@ -146,8 +151,23 @@ def pose(spec,t):
         target.y += (.07+.10*(y-data[peak,2])/amp)*a
         target.z += .23*a
         if foot:
-            target.x += h*.16*arc
-            target.z -= .105*arc
+            # Follow the ribcage through the turn. Open the kicking-side
+            # shoulder before sweeping back, keeping the elbow outside the ribs.
+            swing = active and 'front' not in name
+            p[prefix+'Shoulder_a'] = Q(Y,-h*(.44-(.82 if swing else .13)*arc))
+            pos,rot = fk(p)
+            offset = V((h*.15,.095,.295))
+            if swing:
+                offset = V((h*.31,-.205,-.175))
+            elif active:
+                offset += V((h*.04,-.075,-.035))
+            target.z += .012
+            target = target.lerp(pos['C_Spine_d']+rot['C_Spine_d']@offset,arc)
+            if swing:
+                target.x += h*.15*arc*(1-arc)
+            pole = rot['C_Spine_d']@V((h*.65,-1,-.42))
+            if swing:
+                pole = rot["C_Spine_d"]@V((h*1.25,-.65,-1.6))
         elif not active:
             target.z -= .095*arc
             target.x += h*.045*arc
@@ -160,8 +180,9 @@ def pose(spec,t):
         hand = (rest[prefix+'Hand_a']-rest[prefix+'Forearm_a']).rotation_difference(
             V((-.12*h,.32+(.6 if rising else -.3)*a,1)))
         solve(p,[prefix+k+'_a' for k in ('UpperArm','Forearm','Hand')],target,
-              V((h*(.5+1.7*a*hook_l),-1,-.25)),hand)
+              pole if foot else V((h*(.5+1.7*a*hook_l),-1,-.25)),hand)
         if foot:
+            p[prefix+'Hand_a'] = Q()
             ankle = rest[prefix+'Foot_a'].copy()
             lift = 0
             if active:
@@ -192,6 +213,13 @@ for spec in specs:
     clips[name] = dict(source=source,dur=dur,n=n,stride=0,fmt='quat',hipY=[0]*n,
         bones=tracks,loop=False,events=dict(limb=side+('Foot' if foot else 'Hand'),
         hit=[round(hit-width,2),round(hit+width,2)],cancel=[round(dur*.72,3),dur]))
+    if not foot:
+        # Keep full source sampling density. Runtime warps the stroke around apex.
+        length,frame = [(.30,7),(.36,8),(.38,9),(.37,8)][len(clips)-1]
+        apex = frame/60
+        clips[name].update(dur=length)
+        clips[name]['events'].update(apex=apex, contact=hit/dur,
+            hit=[apex-.030,apex+.055],cancel=[round(length*.64,3),length])
     prev = {}
     metrics = []
     poses = [pose(spec,t) for t in np.linspace(0,dur,n)]
