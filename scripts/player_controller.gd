@@ -128,6 +128,8 @@ var pose_transition := preload("res://scripts/vehicles/pose_transition.gd").new(
 func finish_pose_transition() -> void:
 	pose_transition.finish()
 
+signal melee_hit(info: Dictionary)
+
 var melee := preload("res://scripts/melee_combat.gd").new()
 var _loco: Node
 ## 体内脏器 + 腹部透视 + 拖拽/击腹互动（scripts/organs/organ_rig.gd）
@@ -2836,10 +2838,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var lb := event as InputEventMouseButton
-		if lb.pressed and can_melee():
-			melee.press(_loco, false)
-			get_viewport().set_input_as_handled()
-			return
 		# 观察模式持枪：单击屏幕点沿视线向内开火，拖动不在这里处理（右键才环绕）。
 		if not first_person and weapon_drawn():
 			if lb.pressed:
@@ -2863,6 +2861,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if lb.pressed:
 			_face_press = Vector2.INF
 			if _try_begin_interact(_interact_point(lb.position)):
+				get_viewport().set_input_as_handled()
+				return
+			# 桌面左键：持枪在上方处理。准星（自由鼠标用点击点）直接/近邻互动优先，
+			# 只尝试一次，未接管才在按下时出拳。松开仍走原拖拽结束路径。
+			if can_melee():
+				melee.press(_loco, false)
 				get_viewport().set_input_as_handled()
 				return
 			if _face_input_allowed():
@@ -3633,7 +3637,7 @@ func _physics_process(delta: float) -> void:
 		# 走跑刚写完肩臂底姿势，立刻用持枪 IK 覆写，避免节点顺序导致 IK 被冲掉或肩旋转累积。
 		if _weapons and _weapons.has_method("apply_ik_after_loco"):
 			_weapons.call("apply_ik_after_loco")
-		melee.apply(_loco)
+		melee.apply(_loco, _pitch, delta)
 		_after_pose_feedback(delta)
 
 	# FP: stable stance eye (no head-bone bob); refresh after body yaw catch-up.
@@ -3643,5 +3647,6 @@ func _physics_process(delta: float) -> void:
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
 		_clear_fp_neck_frustum()
+		melee.sweep(self, _loco)
 
 	_update_corpse_drag_aim()

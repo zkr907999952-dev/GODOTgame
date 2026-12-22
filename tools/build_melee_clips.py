@@ -10,8 +10,8 @@ from mathutils.geometry import intersect_point_line
 import numpy as np
 from mathutils import Quaternion as Q, Vector as V
 
-work = Path('/workspace/notes/wip/gb118')
-src = work / 'sources'
+work = Path('/workspace/notes/wip/gb118_b2')
+src = work.parent / 'gb118/sources'
 folder = Path('assets/characters/tifa')
 scene = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=str((folder/'Tifa_Web_Skinned.glb').resolve()))
@@ -129,8 +129,8 @@ def pose(spec,t):
     hook_l = 'hook' in name
     rising = 'uppercut' in name
     axe = 'axe' in name
-    yaw = -s*w*(.42 if foot else .68)
-    hip = yaw*(1.65 if axe else 1) if foot else 0
+    yaw = -s*w*(.95 if axe else .42 if foot else .68)
+    hip = yaw*(.84 if axe else 1) if foot else 0
     p = {}
     X,Y = (1,0,0),(0,1,0)
     p['C_Hip_a'] = Q(Y,hip)
@@ -169,7 +169,7 @@ def pose(spec,t):
                 lift = w*(2.20 if axe else 2.06 if not sweep else 1.94)
                 if axe:
                     lift += .36*smooth(1-abs(phase+.21)*4)-.37*smooth(1-abs(phase-.14)*5)
-                side = h*(.12*arc+(1.35 if sweep else .19)*arc*(-phase))+.16*drift
+                side = h*(.12*arc+(1.0 if axe else 1.35 if sweep else .19)*arc*(-phase))+.16*drift
                 reach = .805-.019*w-.19*arc*abs(phase)*2
                 ankle = fk(p)[0][prefix+'UpperLeg_a'] + Q(Y,side)@Q(X,-lift)@V((0,-reach,0))
                 ankle = rest[prefix+'Foot_a'].lerp(ankle,smooth(arc*4))

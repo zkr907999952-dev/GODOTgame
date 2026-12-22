@@ -1076,3 +1076,12 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 在仓库根目录用 Blender 4.5 后台执行 `tools/build_melee_clips.py`。源文件留在工作区 gb118/sources。Quaternius UAL1/2 Standard（CC0）提供 Jab、Cross 和 Hook/Rec，右上勾拳改自 Cross。Carnegie Mellon University Motion Capture Database 的 135_07 提供右回旋踢和下劈基础，144_05 镜像为左前踢。仓库只收录重定向结果。脚本依赖系统 python3 和 Pillow 绘制骨架检查图。
 - `melee-clips.json` 用 SoftLoco 的 19 骨局部增量四元数。events.hit 与 cancel 均为秒，limb 指向未来扫掠用的手或脚。取消窗口从片长 72% 开始，收招后 0.9 秒重置。当前无命中判定和分身伤害。
 - `melee_combat.gd` 在走跑与武器 IK 后叠加，淡入淡出各 0.1 秒。拳法保留髋腿，腿法锁水平移动，结束恢复双手原目标。头骨与相机不跟随动作。串行检查 `v0589_melee_combat_check`、`v0564_check`、`v0585_breast_belly_shuffle_check`。后续在真机复核冲刺、转身时的手脚取景和触屏手感，再接分身命中扫掠。
+
+### 11.83 GB-118 第一人称徒手连击第二批（0.4.149，vc192）
+
+- 拳法以相机俯仰为目标，限制在 ±0.38 弧度，按 24/s 指数平滑，随原 0.1 秒淡入淡出。脊柱根部分担四分之一，肩部承担其余部分。眼位同步后若腕至中指根线段靠近镜头，从上臂根部转开，目标间距 0.17 m。沿用站姿眼位和无滚转视角，腿法不驱动镜头，近战不写头骨。
+- Blender 运行根目录下的 `tools/build_melee_clips.py`，源仍在 gb118/sources，检查图和 `melee_audit.txt` 在 gb118_b2。仅 `kick_spin_axe` 扩大横扫和转体。以 +Z 朝向计算峰值偏航，髋部 39.70° → 45.71°，髋至 C_Spine_c 累计 24.33° → 54.27°。支撑脚最大偏移 0.83 mm，颈部最大相邻帧转角 1.99°。击打仍在 0.45–0.55 秒，取消仍在 0.706–0.98 秒。
+- 桌面左键沿用持枪开火优先。徒手按下时捕获鼠标用准星，未捕获用点击点。只执行一次 `_try_begin_interact`，包括原直接拾取与近邻回退，成功即由互动接管，松开照旧结束拖拽。失败且允许近战时当帧出拳。触屏出拳和踢腿直接调用攻击入口。
+- 物理帧完成眼位与护手修正后，在 events.hit 内用胶囊覆盖上一帧至当前帧的手腕或脚踝轨迹，起点裁到窗口开头，拳半径 8 cm，脚半径 9.5 cm。只查第 6 层，排除自身 RID，再用 hitbox_host 过滤自身和非 clone_dolls 节点。每次成功起招（含连段）递增 swing_id，按目标实例 ID 去重。
+- 玩家信号 `melee_hit(info: Dictionary)` 提供 target（分身）、collider（部位碰撞体）、bone（受击骨）、zone（CombatDamage 分区）、limb（攻击骨全名）、hit（轨迹上靠近碰撞体中心的世界点）、dir（归一化世界运动方向，静止用视线水平朝向）、clip 和 swing_id。暂不调用伤害或受击反应。
+- 串行跑 `v0590_melee_hitbox_polish_check`、`v0589_melee_combat_check`、`v0564_check`、`v0583_expression_special_states_check`。冲刺、转身时实际取景及触屏手感待真机确认。
