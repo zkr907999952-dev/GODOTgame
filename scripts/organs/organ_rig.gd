@@ -4953,9 +4953,16 @@ func _mean3(pts: PackedVector3Array) -> Vector3:
 	return a / float(maxi(pts.size(), 1))
 
 
+# 肛环与直肠下端蒙在髋骨上，卧姿时不能使用腹部的脊柱变换。
+func _anal_pose() -> Transform3D:
+	var hip := _skel.find_bone("C_Hip_a") if _skel else -1
+	if hip < 0:
+		return Transform3D(_frame.basis, _frame * (-_navel_rest))
+	return _skel_world_xf() * _skel.get_bone_global_pose(hip) * _skel.get_bone_global_rest(hip).affine_inverse()
+
+
 func anus_world() -> Vector3:
-	_update_frame()
-	return _frame * (ANUS_REST - _navel_rest)
+	return _anal_pose() * ANUS_REST
 
 
 # ---- 0.4.46 肛门 / 直肠扩张（复用阴道 dilate 的 smooth_push 径向下限；着色器 anus_dilate_offset）
@@ -4972,16 +4979,15 @@ var _anus_pushed := false
 
 
 func anus_axis_ab() -> Vector3:
-	return (ANUS_AXIS_TO - ANUS_REST).normalized()
+	return _frame.basis.inverse() * anus_axis_world()
 
 
 func anus_origin_ab() -> Vector3:
-	return ANUS_REST - _navel_rest
+	return _frame.affine_inverse() * anus_world()
 
 
 func anus_axis_world() -> Vector3:
-	_update_frame()
-	return (_frame.basis * anus_axis_ab()).normalized()
+	return (_anal_pose().basis * (ANUS_AXIS_TO - ANUS_REST)).normalized()
 
 
 ## 工具每帧调用：球心深度、球半径、杆半径、mix（0 = 拔出 / 不在）。
@@ -5040,6 +5046,7 @@ func _tick_anus(dt: float) -> void:
 	if not active and not _anus_pushed:
 		return
 	_anus_pushed = active
+	_update_frame() # 扩张 uniform 和本帧髋骨使用同一时刻的腹部坐标系
 	var o := anus_origin_ab()
 	var ax := anus_axis_ab()
 	var uo := Vector4(o.x, o.y, o.z, anus_depth)

@@ -13,7 +13,7 @@ const SITES := [
 	{"id": "vagina", "label": "阴道", "enabled": true},
 	{"id": "mouth", "label": "口腔", "enabled": true},
 ]
-const LIP_OUT := 0.014           # 嘴的入口点在口腔路线第一个节点外多远（唇前）
+const OPEN_LIPS := Vector3(0, 1.4745, 0.1196) # jawOpen=1 时两唇缘中点（绑定空间）
 
 
 static func site_label(id: String) -> String:
@@ -28,20 +28,6 @@ static func is_enabled(id: String) -> bool:
 		if str(s["id"]) == id:
 			return bool(s["enabled"])
 	return false
-
-
-## 嘴：口腔路线第 0 个节点（蒙皮）+ 沿前几个节点的反方向往外 LIP_OUT。
-static func _mouth_axis_out(route) -> Vector3:
-	var pp: PackedVector3Array = route.call("skin_indices", PackedInt32Array([0, 4]))
-	var d := pp[0] - pp[1]
-	return d.normalized() if d.length_squared() > 1e-10 else Vector3.FORWARD
-
-
-static func _mouth_world(route) -> Vector3:
-	var pp: PackedVector3Array = route.call("skin_indices", PackedInt32Array([0, 4]))
-	var d := pp[0] - pp[1]
-	var out := d.normalized() if d.length_squared() > 1e-10 else Vector3.FORWARD
-	return pp[0] + out * LIP_OUT
 
 
 ## t124u：当前不能用的原因（"" = 可用）。阴道：子宫脱垂中 / 子宫已摘除或隐藏 / 缺少生殖道路线数据 → 禁用并在选择框里显示原因。
@@ -130,13 +116,18 @@ static func build_path(id: String, organs: Node):
 	var P: PackedVector3Array = route.P
 	var n: int = P.size()
 	var anus_rest: Vector3 = organs.get("ANUS_REST")
-	var mouth_rest: Vector3 = P[0] + (P[0] - P[4]).normalized() * LIP_OUT
-	var anus_fn := func() -> Vector3: return organs.call("anus_world")
-	var anus_in := func() -> Vector3: return organs.call("anus_axis_world")
-	var anus_out := func() -> Vector3: return -(organs.call("anus_axis_world") as Vector3)
-	var mouth_fn := func() -> Vector3: return _mouth_world(route)
-	var mouth_in := func() -> Vector3: return -_mouth_axis_out(route)
-	var mouth_out := func() -> Vector3: return _mouth_axis_out(route)
+	var sk: Skeleton3D = organs.get("_skel")
+	var head := sk.find_bone("C_Head_a")
+	var inv := sk.get_bone_global_rest(head).affine_inverse()
+	var head_pose := func() -> Transform3D:
+		return organs._skel_world_xf() * sk.get_bone_global_pose(head) * inv
+	var mouth_rest := OPEN_LIPS
+	var anus_fn := func() -> Vector3: return organs.anus_world()
+	var anus_in := func() -> Vector3: return organs.anus_axis_world()
+	var anus_out := func() -> Vector3: return -organs.anus_axis_world()
+	var mouth_fn := func() -> Vector3: return head_pose.call() * OPEN_LIPS
+	var mouth_in := func() -> Vector3: return -head_pose.call().basis.z
+	var mouth_out := func() -> Vector3: return head_pose.call().basis.z
 	var nodes := PackedInt32Array()
 	var p = EndoscopePathScript.new()
 	var ok := false
@@ -149,4 +140,29 @@ static func build_path(id: String, organs: Node):
 			for i in n:
 				nodes.append(i)
 			ok = p.build("mouth", route, nodes, mouth_rest, mouth_fn, mouth_in, anus_rest, anus_fn, anus_out)
-	return p if ok else null
+	if not ok:
+		return null
+	# 两个方向共用相同的口腔、肛管定位。只处理端部，逐渐接回咽和直肠蒙皮。
+	var oral := {}
+	var anal := {}
+	var axis: Vector3 = (organs.ANUS_AXIS_TO - anus_rest).normalized()
+	for k in p.idx.size():
+		var i: int = p.idx[k]
+		var pt := P[i]
+		if str(route.SEG[i]) in ["oral_cavity", "pharynx"] and pt.y > 1.445:
+			var y := OPEN_LIPS.y + 0.004 * (1.0 - smoothstep(0.076, 0.108, pt.z))
+			oral[k+2] = [Vector3(0, minf(y, pt.y), pt.z), smoothstep(1.445, 1.475, pt.y)]
+		elif str(route.SEG[i]) in ["anus", "rectum"]:
+			var d := (pt - anus_rest).dot(axis)
+			if d < 0.070:
+				anal[k+2] = Vector2(d, 1.0 - smoothstep(0.042, 0.070, d))
+	p.post_fn = func(pts: PackedVector3Array) -> PackedVector3Array:
+		var h: Transform3D = head_pose.call()
+		for k in oral:
+			pts[k] = pts[k].lerp(h * (oral[k][0] as Vector3), oral[k][1])
+		var origin: Vector3 = anus_fn.call()
+		var inward: Vector3 = anus_in.call()
+		for k in anal:
+			pts[k] = pts[k].lerp(origin + inward * anal[k].x, anal[k].y)
+		return pts
+	return p

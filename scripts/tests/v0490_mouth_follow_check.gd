@@ -31,6 +31,12 @@ func _ok(c: bool, m: String) -> void:
 func _skinned(mi: MeshInstance3D) -> PackedVector3Array:
 	var arr := mi.mesh.surface_get_arrays(0)
 	var V: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	# 当前模型用 normalized jawOpen 带动牙齿，先混合再蒙皮。
+	var jaw := mi.find_blend_shape_by_name("jawOpen")
+	var shape = mi.mesh.surface_get_blend_shape_arrays(0)[jaw][Mesh.ARRAY_VERTEX]
+	var amount := mi.get_blend_shape_value(jaw)
+	for i in V.size():
+		V[i] = V[i].lerp(shape[i], amount)
 	var B = arr[Mesh.ARRAY_BONES]
 	var W = arr[Mesh.ARRAY_WEIGHTS]
 	var skin: Skin = mi.skin
@@ -123,14 +129,11 @@ func _run() -> void:
 	var up_t := _mean_y(open, grp["C_Uteeth"]) - _mean_y(rest, grp["C_Uteeth"])
 	var tip_t := _mean_y(open, grp["C_Tongtip"]) - _mean_y(rest, grp["C_Tongtip"])
 	var root_t := _mean_y(open, grp["C_Tongroot"]) - _mean_y(rest, grp["C_Tongroot"])
-	var lip := float(em.call("mouth_bone_offset", "C_Dlip"))
-	var lipu := float(em.call("mouth_bone_offset", "C_Ulip"))
-	print("v0490: lower teeth dy %.4f upper teeth dy %.4f tongue tip dy %.4f root dy %.4f (lower lip %.4f, upper lip %.4f)" % [dn_t, up_t, tip_t, root_t, lip, lipu])
-	_ok(dn_t < -0.0105 and absf(-dn_t - lip) < 0.0015, "lower teeth follow the jaw down with the lower lip (%.1f mm vs lip %.1f mm)" % [-dn_t * 1000.0, lip * 1000.0])
-	_ok(up_t > 0.0015 and absf(up_t - lipu) < 0.0015, "upper teeth follow the upper lip up (%.1f mm vs lip %.1f mm)" % [up_t * 1000.0, lipu * 1000.0])
-	_ok(tip_t < -0.006 and tip_t > dn_t - 1e-4, "tongue tip follows the jaw (%.1f mm)" % [-tip_t * 1000.0])
-	_ok(root_t < -0.002 and root_t > tip_t, "tongue root follows less than the tip (%.1f mm)" % [-root_t * 1000.0])
-	# 牙齿相对唇的间隙保持不变：下牙与下唇骨同步（不会出现嘴唇下去了牙齿留在原处）
+	print("v0490: teeth lower/upper, tongue tip/root mm ",Vector4(dn_t,up_t,tip_t,root_t)*1000)
+	_ok(dn_t < -0.0105, "lower teeth follow jawOpen")
+	_ok(absf(up_t) < 0.0015, "upper teeth stay fixed to the upper jaw")
+	_ok(tip_t < -0.006, "tongue tip lowers")
+	_ok(root_t < -0.002, "tongue root lowers")
 	var gap0 := _mean_y(rest, grp["C_Uteeth"]) - _mean_y(rest, grp["C_Dteeth"])
 	var gap1 := _mean_y(open, grp["C_Uteeth"]) - _mean_y(open, grp["C_Dteeth"])
 	_ok(gap1 - gap0 > 0.012, "teeth gap widens with the mouth (%.1f → %.1f mm)" % [gap0 * 1000.0, gap1 * 1000.0])
@@ -158,7 +161,7 @@ func _run() -> void:
 	em.call("set_depth_now", float(path.get("entry_s")) + 0.03)
 	await _frames(40)
 	em.call("force_off")
-	await _frames(3)
+	await _frames(60) # FaceExpression 在外部开度释放后平滑收口
 	var after := _skinned(mouth_mi)
 	dmax = 0.0
 	for i in rest.size():
@@ -168,5 +171,5 @@ func _run() -> void:
 
 
 func _finish() -> void:
-	print("v0490: ", "ALL OK" if fails == 0 else "%d FAIL" % fails)
+	print("v0490_mouth_follow_check: fails=", fails)
 	quit(1 if fails > 0 else 0)

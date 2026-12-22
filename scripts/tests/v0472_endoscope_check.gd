@@ -106,7 +106,7 @@ func _run() -> void:
 	var vp: SubViewport = em.call("probe_viewport")
 	_ok(vp != null and vp.size == Vector2i(320, 240) and vp.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "probe SubViewport 320x240 updating")
 	var vf: Control = ui.get("view_frame")
-	_ok(vf.visible and vf.position.x > 1280.0 * 0.5 and vf.position.y < 200.0, "probe window at upper right (%s)" % vf.position)
+	_ok(vf.visible and vf.position.x >= 0.0 and vf.position.x + vf.size.x < 1280.0 * 0.5 and vf.position.y < 200.0, "desktop probe window at upper left (%s)" % vf.position)
 	# 4) 滚轮（经玩家输入路径）单调前进
 	var L := float(em.call("path_length"))
 	_ok(L > 2.5 and L < 4.2, "path length anus → mouth exit %.2f m (t121u full route)" % L)

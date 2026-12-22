@@ -637,9 +637,13 @@ func wheel(steps: float) -> void:
 	advance(steps * WHEEL_STEP)
 
 
-## t144u：入口还没张开到 DILATE_GATE_F → 尖端停在入口前 DILATE_PRE_NEAR 等（肛门 / 阴道插入；口腔插入没有入口撑开）。
+## t144u：入口还没张开到 DILATE_GATE_F → 尖端停在入口前 DILATE_PRE_NEAR 等（口腔等到完全张开）。
 ## 不吞掉用户的推进：目标深度保留（最多领先停止点 10 cm），只把实际深度卡在停止点，张开后以 MOVE_SPEED 继续走。
 func _entry_wait_stop() -> float:
+	if path != null and site in ["mouth", "anus"] and mouth_open < 1.0:
+		var lip_stop: float = path.entry_s - 0.015 if site == "mouth" else path.exit_s - 0.085
+		if depth <= lip_stop and depth_goal > lip_stop:
+			return lip_stop
 	if path == null or not (site == "anus" or site == "vagina") or path != _entry_path():
 		return INF
 	var stop := float(path.entry_s) - DILATE_PRE_NEAR + 0.001
@@ -1712,7 +1716,12 @@ func _compute_bend() -> void:
 	_bend_delta = []
 	_bend_base_s = depth
 	bend_frac = 0.0
+	# 镜头仍可转向，弯曲段不能把管子拉离狭窄入口。
 	var lb := minf(BEND_LEN, depth)
+	if site in ["mouth", "anus"]:
+		var oral_s: float = depth - path.entry_s if site == "mouth" else path.exit_s - depth
+		var anal_s: float = depth - path.entry_s if site == "anus" else path.exit_s - depth
+		lb = minf(lb, minf(oral_s - 0.085, anal_s - 0.04))
 	if (yaw == 0.0 and pitch == 0.0) or lb < 0.005:
 		_tip_pos = straight
 		return
@@ -2276,12 +2285,12 @@ const MOUTH_UPPER_INNER := {"C_Uteeth": 1.0}
 
 ## 插入管是否占着口腔：口腔插入 = 尖端过了唇前；肛门插入 = 尖端进了口腔段。
 func mouth_should_open() -> bool:
-	if path == null or not active:
+	if path == null or not (active or held):
 		return false
 	if site == "mouth":
-		return depth >= path.entry_s - 0.02
+		return depth >= path.entry_s - 0.035
 	if path.seg_range.has("oral_cavity"):
-		return depth >= float(path.seg_range["oral_cavity"][0]) - 0.01
+		return depth >= path.exit_s - 0.15
 	return false
 
 
@@ -2295,13 +2304,12 @@ func _update_mouth(delta: float) -> void:
 	var fe := _face_expression()
 	if fe != null and fe.has_method("set_external_mouth"):
 		fe.call("set_external_mouth", mouth_open)
-		return
 	_apply_mouth(mouth_open)
 
 
 func _face_expression() -> RefCounted:
-	if player != null and player.has_method("get_face_expression"):
-		return player.call("get_face_expression")
+	if is_instance_valid(_organs):
+		return _organs.get("face_expression")
 	return null
 
 
@@ -2340,6 +2348,10 @@ func _mouth_setup() -> bool:
 		groups.append([nm, -MOUTH_DOWN * float(MOUTH_LOWER_INNER[nm])])
 	for nm in MOUTH_UPPER_INNER:
 		groups.append([nm, MOUTH_UP * float(MOUTH_UPPER_INNER[nm])])
+	# jawOpen 已带动牙齿和嘴唇。舌根仍贴近上腭，只补舌部位移。
+	if _face_expression() != null:
+		groups = [["C_Tongroot", -0.011], ["C_Tongtip", -0.011]]
+		up_s = Vector3.UP
 	for grp in groups:
 		for nm in [grp[0]]:
 			var b := sk.find_bone(nm)

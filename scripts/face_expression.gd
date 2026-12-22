@@ -276,8 +276,8 @@ func set_lip_curve(amount: float) -> void:
 
 func set_external_mouth(amount: float) -> void:
 	_mouth_external = clampf(amount, 0, 1)
-	if _ready and _mouth_external > _mouth_applied:
-		_mouth_applied = _mouth_external
+	if _ready and (_mouth_external > _mouth_applied or _mouth_external > get_blend_shape("jawOpen")):
+		_mouth_applied = maxf(_mouth_applied, _mouth_external)
 		_apply_face()
 
 
@@ -891,6 +891,8 @@ func _apply_face(d := 0.0) -> void:
 				rest = maxf(0.10, _mouth_external)
 			var next := lerpf(get_blend_shape(key), rest, blend)
 			values[key] = rest if absf(next - rest) < 0.00001 else next
+	# 在特殊状态的平滑之后仍保留器械所需的开度。
+	values.jawOpen = maxf(values.jawOpen, _mouth_external)
 	for b in _brows:
 		var lift: float = values.get("browInnerUp", 0.0) + values.get("browOuterUp" + b[3], 0.0) - values.get("browDown" + b[3], 0.0)
 		skeleton.set_bone_pose_position(b[0], b[1] + b[2] * (0.00006 * lift))
