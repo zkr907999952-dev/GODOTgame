@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.142 = vc185，见 §11.76）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.143 = vc186，见 §11.77）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1031,3 +1031,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - _sense_pose 按接触、肠压、痉挛、穿孔断裂、内窥镜操作、手术、冲击、穿刺、扩张、脱垂和损伤调整紧绷、眯眼与吸气。持续按压沿用接触弹簧和感觉滞回。acute_spike 叠加紧眨眼与短促吸气。第 1 批 WOUND / PULL 仅有持续位，因此在切开与起拉上升沿补一次 0.55 强度、0.28 秒时间常数的局部反应。保持不重复触发。
 - distension 随呼吸微张嘴唇，fatigue 减慢、减弱微动作并加重眼睑。镇静与昏迷以剩余清醒度削弱面部反应并放松下颌。death ≥ 0.5、DEAD、RAGDOLL 或 corpse_mode 均从最后实际权重向半闭眼 0.58、下颌 0.10 和其余面部通道归零收敛，保留外部开口约束。
 - 聚焦测试 v0583_expression_special_states_check 在主场景创建分身，读取实际表情通道，验证分档、帧率、尖峰、特殊状态、抑制、死亡与隔离。回归 v0582_character_sensation_tiers_check、v0564_check、v0568_interact_press_release_check、surgery_check。
+
+### 11.77 GB-112 第 1 批（0.4.143，vc186）
+
+- EndoscopeUI 在对数映射前判断滑条位置 ≥ max_value − 0.001，顶端吸附至气体 40 / 液体 35 ml/s。force_max_flow 仅跳过模块 A 的 2 级减半、3 级停注，独立于调试开关。退回、预设、当前工具的流量 setter、换工具、重置、抽出和退出会清掉强制状态。换工具时仅把原先强制的那一项恢复默认，避免切回时显示满格却受保护。GutPhysics.INJECT_LIMIT 仍为 1.15。
+- GutRoute.SI_RADIUS_SCALE = 1.12。真实和经典布局加载时将小肠路线 R、网格 CUSTOM0.yzw 与顶点绕截面中心同步放大。内窥镜、锚点和断面沿用 R，包络与展开沿用 _gc_radius。GutRope 的基础半径从 5.3 调至 5.936 mm，通道端口按路线局部半径补偿静息鼓起。二进制资产未变。
+- 手术扯肠按绳保存 hide_iv 和两端方向。重复命中在可用 along 范围重新找最近点。每窗最多占路线的 36%，首尾各留 1%，窗间至少留 3%，给第三处留空间。只合并存活窗口，放回后清除对应悬挂。每根绳复制器官材质后清空 gut_eat、gut_pull0，避免继承第一处体内裁切和拉直。
+- OrganRig.set_gut_pulls 按 along 排序，第一组方向 w 存两个分界，gut_pull_extra 存其余两组。organ_vertex.gdshaderinc、路线和 CPU 锚点按间隙中点选窗，扯直尾段不越界。短绳按静止长度限制通道固定点，迭代后同时约束相邻距离和到另一出口的剩余长度。保留零网格重建。
+- v0584_flow_override_smallgut_secondpull_check 验证两种工具的临界注入、两份布局的旧半径基线、同位置二次扯出、松钳和放回。共享顶点 include 有改动，PM 在沙箱外跑 OpenGL fix_check，并在 Android Mobile 上确认多处接缝和强制流量提示。

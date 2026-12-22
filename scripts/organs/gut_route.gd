@@ -7,6 +7,7 @@ extends RefCounted
 ##  - CPU：sample(s) 按弧长取 位置 / 切线 / 段名（蒙皮跟随，同一姿态复用蒙皮结果）。
 class_name GutRoute
 
+const SI_RADIUS_SCALE := 1.12
 const ROUTE_PATH := "res://assets/organs/gut_route.json"
 const ROUTE_SHADER := preload("res://shaders/gut_route.gdshader")
 const TUBE_R := 0.0013
@@ -80,7 +81,7 @@ func load_from_dict(d: Dictionary) -> bool:
 		P.append(p)
 		S.append(acc)
 		A.append(float(n["a"]))
-		R.append(float(n["r"]))
+		R.append(float(n["r"]) * (SI_RADIUS_SCALE if n["m"] == "small_intestine" else 1.0))
 		K.append(str(n["m"]))
 		SEG.append(str(n["seg"]))
 		for j in 4:

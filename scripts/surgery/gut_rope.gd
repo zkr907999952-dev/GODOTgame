@@ -9,7 +9,7 @@ extends MeshInstance3D
 ## - 材质：小肠 organ 材质（无缝平铺贴图），CUSTOM0 = 沿管坐标 + 径向，与体内同一蠕动时钟。
 
 const SIDES := 10
-const RADIUS := 0.0053   # 0.4.67：与 0.4.64 起变细的体内小肠（中位约 6.3 mm）接缝同径：0.0053 × 1.25 × 0.94 ≈ 6.2 mm
+const RADIUS := 0.0053 * GutRoute.SI_RADIUS_SCALE  # 与体内小肠沿用同一静息半径比例
 const ITER := 6
 const GRAVITY := Vector3(0, -9.8, 0)
 const DAMP := 0.96             # 0.4.05：加阻尼（原 0.985），防抖动
@@ -137,6 +137,7 @@ var last_max_stretch := 1.0
 ## 所以体外这段与体内同一肠段同名、同状态、同蠕动，矩阵点选高亮按 along 精确落到体外段。
 var along_a := -1.0
 var along_b := -1.0
+var seam_radii := Vector2.ZERO
 
 
 func set_along_span(a: float, b: float) -> void:
@@ -276,6 +277,11 @@ func use_organ_material(mat: ShaderMaterial) -> void:
 	if mat:
 		# 体外中心已由 Verlet 给出，保留 along 高亮，展开采样退回默认黑。
 		mat.set_shader_parameter("gut_unfold_tex", null)
+		# 第二根绳复制材质时，体内已有第一处隐藏和拉直。体外不能再施加这两种位移。
+		var empty := PackedVector4Array()
+		empty.resize(4)
+		mat.set_shader_parameter("gut_eat", empty)
+		mat.set_shader_parameter("gut_pull0", Vector4.ZERO)
 		var base = mat.get_shader_parameter("base_color")
 		_visual_base = base if base is Color else Color(0.77, 0.47, 0.42)
 
@@ -593,6 +599,10 @@ func step(dt: float) -> void:
 	_grow()
 	var n := _p.size()
 	var rest := fed_len / float(n - 1)
+	_pin_a = exit_a
+	_pin_b = exit_b
+	if not open_chain and profile_id == "small":
+		_fit_channel(rest, n)
 	_build_grid()
 	for i in range(1, n - 1):
 		var cur := _p[i]
@@ -659,6 +669,44 @@ func step(dt: float) -> void:
 		PerfMetrics.finish_timing("gut_rope", perf_start)
 
 
+# 刚夹住或放回时，固定的两段通道可能比整条绳还长。保留两端锚点，
+# 将通道出口限制在可达范围，并给两出口之间的自由段留足长度。
+var _pin_a: Vector3
+var _pin_b: Vector3
+
+
+func _fit_channel(rest: float, n: int) -> void:
+	var reach := rest * k_in
+	_pin_a = anchor_a + (_pin_a - anchor_a).limit_length(reach)
+	_pin_b = anchor_b + (_pin_b - anchor_b).limit_length(reach)
+	var free := rest * (n - 1 - 2 * k_in)
+	var gap := _pin_a.distance_to(_pin_b)
+	if gap > free:
+		var t := float(k_in) / (n - 1)
+		var a := anchor_a.lerp(anchor_b, t)
+		var b := anchor_b.lerp(anchor_a, t)
+		var weight := clampf((gap - free) / maxf(gap - a.distance_to(b), 1e-7), 0.0, 1.0)
+		_pin_a = _pin_a.lerp(a, weight)
+		_pin_b = _pin_b.lerp(b, weight)
+
+
+# 多绳碰撞或快速移动时，有限次松弛可能仍有超长段。逐点同时满足
+# 到前一点的限制和到另一出口的剩余长度，避免把误差推到最后一段。
+func _bound_free_span(limit: float) -> void:
+	var end := _p.size() - 1 - k_in
+	for i in range(k_in + 1, end):
+		var prev := _p[i - 1]
+		var next := _p[i]
+		if next.distance_to(prev) > limit:
+			next = prev + (next - prev).limit_length(limit)
+		var remaining := (end - i) * limit
+		if next.distance_to(_p[end]) > remaining:
+			var feasible := prev + (_p[end] - prev).limit_length(limit)
+			var slack := maxf(0.0, remaining - feasible.distance_to(_p[end]))
+			next = feasible.lerp(next, slack / (slack + (next.distance_to(_p[end]) - remaining)))
+		_p[i] = next
+
+
 ## 0.4.05：硬性限制每节长度 ≤ MAX_STRETCH × rest（来回多遍直到满足），并记录最大拉伸比。
 func _limit_stretch(rest: float) -> void:
 	var n := _p.size()
@@ -691,6 +739,8 @@ func _limit_stretch(rest: float) -> void:
 				_p[i + 1] = b - corr * 0.5
 		if worst <= 1.0005:
 			break
+	if not open_chain and profile_id == "small":
+		_bound_free_span(lim)
 	if hold_index > 0 and hold_index < n - 1:
 		hold_pos = _p[hold_index]
 	var mx := 0.0
@@ -793,7 +843,13 @@ func _total_len() -> float:
 
 func _base_rad(i: int, n: int) -> float:
 	var u := float(i) / float(maxi(n - 1, 1))
-	return radius * (0.94 + 0.06 * minf(1.0, sin(PI * u) * 4.0))   # 0.4.53：两端只收 6%（原 25%），接体内断端不缩口
+	var base := radius * (0.94 + 0.06 * minf(1.0, sin(PI * u) * 4.0))
+	var edge := mini(i, n - 1 - i)
+	if edge < k_in and seam_radii.x > 0.0:
+		# 管口按所在路线的局部半径接合，抵消体外静息鼓起，向出口平滑过渡。
+		var seam := seam_radii.x if i < k_in else seam_radii.y
+		return lerpf(seam / (1.0 + PERI_BULGE), base, float(edge) / k_in)
+	return base
 
 
 static func _lobe(frac: float, width: float) -> float:
@@ -915,13 +971,13 @@ func _pin_channel() -> void:
 		# 只有宫角一端钉住，末端（卵巢）自由下垂。
 		for k in k_in + 1:
 			var u := float(k) / float(maxi(k_in, 1))
-			_p[k] = anchor_a.lerp(exit_a, u)
+			_p[k] = anchor_a.lerp(_pin_a, u)
 			_q[k] = _p[k]
 		return
 	for k in k_in + 1:
 		var u := float(k) / float(k_in)
-		_p[k] = anchor_a.lerp(exit_a, u)
-		_p[n - 1 - k] = anchor_b.lerp(exit_b, u)
+		_p[k] = anchor_a.lerp(_pin_a, u)
+		_p[n - 1 - k] = anchor_b.lerp(_pin_b, u)
 		_q[k] = _p[k]
 		_q[n - 1 - k] = _p[n - 1 - k]
 

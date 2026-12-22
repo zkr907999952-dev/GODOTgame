@@ -140,6 +140,11 @@ func _check_tubes(r: Rope, span: Vector2) -> void:
 			prev = (t.cross(Vector3.RIGHT) if prev.length_squared() < 1e-10 else prev).normalized()
 			var rad := r.radius * (0.94 + 0.06 * minf(1, 4 * sin(PI * i / (n - 1))))
 			var edge := mini(i, n - 1 - i)
+			# 上一帧登记的 along 决定本帧两端截面，独立从体内路线取静息半径。
+			if span.x >= 0 and r.profile_id == "small" and edge < r.k_in:
+				var endpoint := span.x if i < r.k_in else span.y
+				var seam: float = _organ_rig().gut_route().sample_along("small_intestine", endpoint, false).radius
+				rad = lerpf(seam / 1.25, rad, float(edge) / r.k_in)
 			var flat := 0.0
 			if not route and n >= 2 * r.k_in + 1:
 				flat = 0.15 * smoothstep(0, r.k_in, edge) * smoothstep(4, 0, edge - r.k_in)

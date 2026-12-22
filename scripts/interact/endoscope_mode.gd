@@ -192,6 +192,7 @@ var _gas_flow_rate := GAS_FLOW_DEFAULT
 var _fluid_flow_rate := FLUID_FLOW_DEFAULT
 ## 供需要直接验证极端注入的调试和测试使用。
 var flow_protection_enabled := true
+var force_max_flow := false
 ## t183u：充气 / 灌肠模式的「抽出」（按住）：按 GutPhysics.SUCTION_RATE 吸当前段内容物，与触发相反。
 var suction := false
 var tool_flash := ""
@@ -675,6 +676,7 @@ func set_tool(id: String) -> bool:
 	if not TOOLS.has(id):
 		return false
 	if id != tool_id:
+		_cancel_forced_flow()
 		_reset_drill()
 		tool_trigger = false
 		suction = false
@@ -716,8 +718,19 @@ func set_tool_trigger(on: bool) -> void:
 		_shock_cd = SHOCK_INTERVAL
 
 
+func _cancel_forced_flow() -> void:
+	if not force_max_flow:
+		return
+	if tool_id == TOOL_ENEMA:
+		set_fluid_flow_rate(FLUID_FLOW_DEFAULT)
+	else:
+		set_gas_flow_rate(GAS_FLOW_DEFAULT)
+
+
 func set_suction(on: bool) -> void:
 	suction = on and active and not extracting and suction_available()
+	if suction:
+		_cancel_forced_flow()
 
 
 func suction_available() -> bool:
@@ -726,6 +739,8 @@ func suction_available() -> bool:
 
 func set_gas_flow_rate(v: float) -> void:
 	if not is_nan(v):
+		if tool_id == TOOL_INFLATE:
+			force_max_flow = false
 		_gas_flow_rate = clampf(v, FLOW_MIN, GAS_FLOW_MAX)
 
 
@@ -735,6 +750,8 @@ func get_gas_flow_rate() -> float:
 
 func set_fluid_flow_rate(v: float) -> void:
 	if not is_nan(v):
+		if tool_id == TOOL_ENEMA:
+			force_max_flow = false
 		_fluid_flow_rate = clampf(v, FLOW_MIN, FLUID_FLOW_MAX)
 
 
@@ -743,6 +760,7 @@ func get_fluid_flow_rate() -> float:
 
 
 func reset_flow_rates() -> void:
+	force_max_flow = false
 	_gas_flow_rate = GAS_FLOW_DEFAULT
 	_fluid_flow_rate = FLUID_FLOW_DEFAULT
 	flow_protection_enabled = true
@@ -753,7 +771,7 @@ func reset_flow_rates() -> void:
 
 func _protected_flow_rate(level: int) -> float:
 	var rate := _fluid_flow_rate if tool_id == TOOL_ENEMA else _gas_flow_rate
-	if not flow_protection_enabled:
+	if force_max_flow or not flow_protection_enabled:
 		return rate
 	if level >= 3:
 		return 0.0

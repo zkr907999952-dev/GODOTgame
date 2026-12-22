@@ -75,7 +75,7 @@ func sample(rig, route: Route, dt: float, include_wall_deform: bool) -> Dictiona
 	_out.spasm = 0.0
 	_out.expansion = 0.0
 	if include_wall_deform:
-		var p: Dictionary = rig.gut_pull_state()
+		var p: Dictionary = rig.gut_pull_state(mesh_along)
 		if tube == "small_intestine" and not p.is_empty():
 			var minus := mesh_along < float(p.lo) and float(p.lo) >= 0.0
 			if minus or (mesh_along > float(p.hi) and float(p.hi) <= 1.0):

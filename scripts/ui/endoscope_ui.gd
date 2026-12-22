@@ -438,7 +438,9 @@ static func slider_from_flow(rate: float, maximum: float) -> float:
 func _set_flow_from_slider(u: float) -> void:
 	var em := endoscope() as EndoscopeMode
 	if em:
-		_set_flow_rate(em, flow_from_slider(u, _flow_max(em.tool_id)))
+		var top := u >= flow_slider.max_value - 0.001
+		var maximum := _flow_max(em.tool_id)
+		_set_flow_rate(em, maximum if top else flow_from_slider(u, maximum), top)
 
 
 func _set_flow_preset(index: int) -> void:
@@ -448,13 +450,14 @@ func _set_flow_preset(index: int) -> void:
 		_set_flow_rate(em, presets[index])
 
 
-func _set_flow_rate(em: EndoscopeMode, rate: float) -> void:
+func _set_flow_rate(em: EndoscopeMode, rate: float, force_max := false) -> void:
 	if not flow_box.visible or not em.active or em.extracting or not em.suction_available():
 		return
 	if em.tool_id == "enema":
 		em.set_fluid_flow_rate(rate)
 	else:
 		em.set_gas_flow_rate(rate)
+	em.force_max_flow = force_max
 	_refresh_flow_panel(em)
 
 
@@ -473,9 +476,11 @@ func _refresh_flow_panel(em: EndoscopeMode) -> void:
 	if feedback.x >= 0.0 and not is_equal_approx(feedback.z, rate):
 		flow_label.text = "%.1f → %.1f ml/s" % [rate, feedback.z]
 	var status: String = FLOW_WARNING_TEXT[level]
-	if not em.flow_protection_enabled and level >= 2:
+	if (em.force_max_flow or not em.flow_protection_enabled) and level >= 2:
 		status = "临界" if level == 3 else "危险"
 	flow_pressure_label.text = "段压力 %.0f · %s" % [feedback.x, status] if feedback.x >= 0.0 else "段压力 —"
+	if em.force_max_flow:
+		flow_label.text = "强制最大灌注 · %.0f ml/s" % rate
 	var color: Color = FLOW_WARNING_COLORS[level]
 	if flow_pressure_label.get_theme_color("font_color") != color:
 		flow_pressure_label.add_theme_color_override("font_color", color)

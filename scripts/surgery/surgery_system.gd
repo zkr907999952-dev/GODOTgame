@@ -5083,8 +5083,52 @@ func _gut_capsules() -> Array:
 
 var _gut_hide_sig: Array = []
 var gut_hide_usec: int = 0
-# 小肠累积隐藏区间：多点扯出只增不减，放回才收缩。
-var _gut_hide_acc: Dictionary = {"colon": [], "small_intestine": []}
+
+# 保护路线首尾和第三处夹点。即使两窗都拉满，剩余最长的一段至少
+# (0.98 - 2 * 0.36) / 3，扣除两侧过渡段仍能放下一个窗口。
+const SI_HIDE_BOUNDS := Vector2(0.01, 0.99)
+const SI_HIDE_MAX_WIDTH := 0.36
+const SI_HIDE_GAP := 0.03
+
+
+# 每根绳独占一个 along 区间。重复命中时在可见肠段中重新找最近点，
+# 两窗间留出完整的扯直过渡段，避免切换所属窗口时把中间肠壁拉断。
+func _si_available(g: Dictionary, plen: float) -> Vector2:
+	var occupied: Array = []
+	for other in _gut_pulls:
+		if other.rope != g.rope and other.kind != "colon" and other.get("hide_iv") is Vector2:
+			occupied.append(other.hide_iv)
+	if occupied.is_empty():
+		g.along = clampf(g.along, SI_HIDE_BOUNDS.x, SI_HIDE_BOUNDS.y)
+		return SI_HIDE_BOUNDS
+	occupied.sort_custom(func(a, b): return a.x < b.x)
+	var gaps: Array = []
+	var start := SI_HIDE_BOUNDS.x
+	for iv in occupied:
+		gaps.append(Vector2(start, iv.x - SI_HIDE_GAP))
+		start = iv.y + SI_HIDE_GAP
+	gaps.append(Vector2(start, SI_HIDE_BOUNDS.y))
+	if not g.has("hide_iv"):
+		var candidates: Array = []
+		var widest := Vector2.ZERO
+		for gap in gaps:
+			if gap.y - gap.x > widest.y - widest.x:
+				widest = gap
+			var pad := minf(0.09, 0.10 / plen)
+			if gap.y - gap.x >= 2.0 * pad:
+				candidates.append(Vector2(gap.x + pad, gap.y - pad))
+		if candidates.is_empty():
+			candidates.append(Vector2.ONE * (widest.x + widest.y) * 0.5)
+		var keep := false
+		for span in candidates:
+			if g.along >= span.x and g.along <= span.y:
+				keep = true
+		if not keep:
+			g.along = _organs.call("gut_along_near", "small_intestine", g.hit, candidates)
+	for gap in gaps:
+		if g.along >= gap.x and g.along <= gap.y:
+			return gap
+	return g.get("hide_iv", Vector2(g.along, g.along))
 
 
 func _sync_gut_hide() -> void:
@@ -5096,7 +5140,6 @@ func _sync_gut_hide() -> void:
 			if _organs.has_method("clear_gut_eaten"):
 				_organs.call("clear_gut_eaten")
 			_gut_hide_sig = []
-			_gut_hide_acc = {"colon": [], "small_intestine": []}
 		gut_hide_usec = Time.get_ticks_usec() - t0
 		return
 	var by := {"colon": [], "small_intestine": []}
@@ -5115,58 +5158,29 @@ func _sync_gut_hide() -> void:
 			if hit == Vector3.INF:
 				hit = _gut_pull_anchor(g, _ab_frame() if _organs.has_method("abdomen_frame") else Transform3D.IDENTITY)
 			g["along"] = float(_organs.call("gut_along_near", k, hit)) if _organs.has_method("gut_along_near") else 0.5
+		var bounds := _si_available(g, plen) if k == "small_intestine" else Vector2(0, 1)
 		var along := float(g["along"])
 		var rate := SI_HIDE_RATE if k == "small_intestine" else 1.0
 		var win: Vector4 = _organs.call("gut_hide_window_c", along, fed, plen, rate) if k == "small_intestine" and _organs.has_method("gut_hide_window_c") else _organs.call("gut_hide_window", along, fed, plen, rate) if _organs.has_method("gut_hide_window") else Vector4(along, clampf(fed * rate / maxf(plen, 0.08) * 0.5, 0.0, 0.5), 1.0, 0.0)
 		var cur_iv: Vector2 = _organs.call("gut_hide_interval", win) if _organs.has_method("gut_hide_interval") else Vector2(clampf(win.x - win.y, 0.0, 1.0), clampf(win.x + win.y, 0.0, 1.0))
-		var prev_iv: Vector2 = g["hide_iv"] if g.get("hide_iv") is Vector2 else Vector2(1.0, 0.0)
-		# 小肠多点扯出：在已有隐藏上累加，未放回时绝不把已藏的肠段重新显示。
-		if retracting or k != "small_intestine":
-			g["hide_iv"] = cur_iv
-		elif _organs.has_method("grow_hide_interval"):
-			g["hide_iv"] = _organs.call("grow_hide_interval", prev_iv, cur_iv)
-		else:
-			if prev_iv.y > prev_iv.x and cur_iv.y > cur_iv.x:
-				g["hide_iv"] = Vector2(minf(prev_iv.x, cur_iv.x), maxf(prev_iv.y, cur_iv.y))
-			elif cur_iv.y > cur_iv.x:
-				g["hide_iv"] = cur_iv
-			else:
-				g["hide_iv"] = prev_iv
-		sig.append([k, snapped(fed, 0.002), snapped(along, 0.01), snapped((g["hide_iv"] as Vector2).x, 0.01), snapped((g["hide_iv"] as Vector2).y, 0.01), retracting])
+		if k == "small_intestine":
+			var width := minf(SI_HIDE_MAX_WIDTH, minf(cur_iv.y - cur_iv.x, bounds.y - bounds.x))
+			var left := clampf(along - width * 0.5, bounds.x, bounds.y - width)
+			cur_iv = Vector2(left, left + width)
+			if not retracting and g.has("hide_iv"):
+				cur_iv = _organs.call("grow_hide_interval", g.hide_iv, cur_iv)
+		g.hide_iv = cur_iv
+		by[k].append(cur_iv)
+		sig.append([k, cur_iv])
+	if sig == _gut_hide_sig:
+		gut_hide_usec = Time.get_ticks_usec() - t0
+		return
 	for kind2 in ["colon", "small_intestine"]:
-		var ivs: Array = []
-		var any_live := false
-		var any_retract := false
-		for gp2 in _gut_pulls:
-			var g2: Dictionary = gp2
-			var k2 := "colon" if str(g2.get("kind", "")) == "colon" else "small_intestine"
-			if k2 != kind2:
-				continue
-			var rope2: Node = g2.get("rope")
-			if rope2 == null or not is_instance_valid(rope2):
-				continue
-			any_live = true
-			if bool(rope2.get("retracting")):
-				any_retract = true
-			if g2.get("hide_iv") is Vector2:
-				ivs.append(g2["hide_iv"])
-		var acc: Array = _gut_hide_acc.get(kind2, [])
-		var merged: Array = _organs.call("merge_hide_intervals", ivs) if _organs.has_method("merge_hide_intervals") else ivs
-		if not any_live:
-			merged = []
-		elif kind2 == "small_intestine" and not any_retract:
-			var both: Array = []
-			both.append_array(acc)
-			both.append_array(merged)
-			merged = _organs.call("merge_hide_intervals", both) if _organs.has_method("merge_hide_intervals") else merged
-		_gut_hide_acc[kind2] = merged
+		var merged: Array = _organs.call("merge_hide_intervals", by[kind2])
 		if _organs.has_method("intervals_to_eat_windows"):
 			by[kind2] = _organs.call("intervals_to_eat_windows", merged, GUT_SI_HARD_FADE if kind2 == "small_intestine" else 0.0)
 		else:
 			by[kind2] = merged
-	if sig == _gut_hide_sig:
-		gut_hide_usec = Time.get_ticks_usec() - t0
-		return
 	_gut_hide_sig = sig
 	_organs.call("set_gut_eaten", "colon", by["colon"])
 	_organs.call("set_gut_eaten", "small_intestine", by["small_intestine"])
@@ -5185,11 +5199,11 @@ var _gut_pull_fx_on := false
 
 
 func _update_gut_pull_fx() -> void:
-	if _organs == null or not _organs.has_method("set_gut_pull"):
+	if _organs == null or not _organs.has_method("set_gut_pulls"):
 		return
 	var gr = _organs.call("gut_route") if _organs.has_method("gut_route") else null
 	var hang: Array = []
-	var chosen: Dictionary = {}
+	var pulls: Array = []
 	for i in range(_gut_pulls.size() - 1, -1, -1):
 		var g: Dictionary = _gut_pulls[i]
 		var rope: Node = g.get("rope")
@@ -5218,29 +5232,33 @@ func _update_gut_pull_fx() -> void:
 			if not s_lo.is_empty() and not s_hi.is_empty():
 				var raa: Vector3 = rope.get("anchor_a")
 				var rab: Vector3 = rope.get("anchor_b")
-				if raa.distance_to(s_lo["pos"]) + rab.distance_to(s_hi["pos"]) > rab.distance_to(s_lo["pos"]) + raa.distance_to(s_hi["pos"]):
+				if kind == "colon" or not g.has("reverse_span"):
+					g.reverse_span = raa.distance_to(s_lo.pos) + rab.distance_to(s_hi.pos) > rab.distance_to(s_lo.pos) + raa.distance_to(s_hi.pos)
+				if g.reverse_span:
 					al_a = iv_r.y
 					al_b = iv_r.x
+				if kind == "small_intestine":
+					rope.seam_radii = Vector2(s_hi.radius, s_lo.radius) if g.reverse_span else Vector2(s_lo.radius, s_hi.radius)
 		rope.call("set_along_span", al_a, al_b)
-		if chosen.is_empty() and kind == "small_intestine":
-			chosen = g
+		if kind == "small_intestine" and gr != null and gr.ok:
+			var pull := _si_pull_state(g, gr)
+			if not pull.is_empty():
+				pulls.append(pull)
 	if gr != null and bool(gr.ok):
 		gr.call("set_hanging", hang)
-	if chosen.is_empty() or gr == null or not bool(gr.ok) or not _organs.has_method("gut_path_length"):
-		if _gut_pull_fx_on:
-			_organs.call("set_gut_pull", {})
-			_gut_pull_fx_on = false
-		return
+	if _gut_pull_fx_on or not pulls.is_empty():
+		_organs.call("set_gut_pulls", pulls)
+		_gut_pull_fx_on = not pulls.is_empty()
+
+
+func _si_pull_state(chosen: Dictionary, gr) -> Dictionary:
 	var rope2: Node = chosen["rope"]
 	var fed := float(rope2.get("fed_len"))
 	var st := clampf((fed - GUT_PULL_STRAIGHT_FED0) / (GUT_PULL_STRAIGHT_FULL - GUT_PULL_STRAIGHT_FED0), 0.0, 1.0)
 	st = st * st * (3.0 - 2.0 * st)
 	var iv: Vector2 = chosen["hide_iv"] if chosen.get("hide_iv") is Vector2 else Vector2(1.0, 0.0)
 	if st <= 0.0 or iv.y <= iv.x:
-		if _gut_pull_fx_on:
-			_organs.call("set_gut_pull", {})
-			_gut_pull_fx_on = false
-		return
+		return {}
 	var plen := maxf(float(_organs.call("gut_path_length", "small_intestine")), 0.08)
 	# 0.4.53：断端 = 隐藏窗口边界本身（硬边），扯直后整管径的断端正好落在锚点，与体外肠段相接。
 	var lo_e := iv.x if iv.x > 0.001 else -1.0
@@ -5251,17 +5269,11 @@ func _update_gut_pull_fx() -> void:
 	var ab: Vector3 = rope2.get("anchor_b")
 	var ea: Vector3 = rope2.get("exit_a")
 	var eb: Vector3 = rope2.get("exit_b")
-	var pm: Dictionary = gr.call("sample_along", "small_intestine", maxf(iv.x, 0.0), true)
-	var pp: Dictionary = gr.call("sample_along", "small_intestine", minf(iv.y, 1.0), true)
-	if pm.is_empty() or pp.is_empty():
-		return
-	var cm: Vector3 = pm["pos"]
-	var cp: Vector3 = pp["pos"]
 	var a_m := aa
 	var a_p := ab
 	var e_m := ea
 	var e_p := eb
-	if aa.distance_to(cm) + ab.distance_to(cp) > ab.distance_to(cm) + aa.distance_to(cp):
+	if chosen.get("reverse_span", false):
 		a_m = ab
 		a_p = aa
 		e_m = eb
@@ -5273,9 +5285,8 @@ func _update_gut_pull_fx() -> void:
 	# 断端沿拉直方向往外多伸 GUT_SEAM_OVERLAP，套进体外肠段的端口（两者同管径），接缝处不留空隙。
 	var am2 := a_m - d_m * GUT_SEAM_OVERLAP
 	var ap2 := a_p - d_p * GUT_SEAM_OVERLAP
-	_organs.call("set_gut_pull", {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
-		"a_m": am2, "a_p": ap2, "d_m": d_m, "d_p": d_p})
-	_gut_pull_fx_on = true
+	return {"lo": lo_e, "hi": hi_e, "tail": tail, "strength": st, "plen": plen,
+		"a_m": am2, "a_p": ap2, "d_m": d_m, "d_p": d_p}
 
 
 ## 拉直方向：沿「创口出口 → 锚点」继续往体内（绳的延长线），略偏向该侧肠管原来盘去的方向（免得穿出体外）。
@@ -5319,7 +5330,7 @@ func _clear_guts() -> void:
 	_tissue_drag_prev = Vector3.ZERO
 	if _organs and _organs.has_method("clear_gut_eaten"):
 		_organs.call("clear_gut_eaten")
-	_gut_hide_acc = {"colon": [], "small_intestine": []}
+	_update_gut_pull_fx()
 	_gut_hide_sig = []
 	_set_selected_organ("")
 	_set_hovered_organ("")
@@ -6831,7 +6842,7 @@ func restore_extracted_organs() -> bool:
 	_clear_soft_organs()
 	if _organs and _organs.has_method("clear_gut_eaten"):
 		_organs.call("clear_gut_eaten")
-	_gut_hide_acc = {"colon": [], "small_intestine": []}
+	_update_gut_pull_fx()
 	_gut_hide_sig = []
 	if _organs and _organs.has_method("clear_canal_stretch"):
 		_organs.call("clear_canal_stretch")

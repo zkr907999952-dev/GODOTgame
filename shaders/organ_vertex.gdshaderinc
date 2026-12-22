@@ -258,6 +258,8 @@ float gut_eat_k(float along) {
 // 窗口 [gut_pull0.x, gut_pull0.y]（along）之外：minus 侧 a < x，plus 侧 a > y，按弧长落在以锚点为起点、
 // 沿 dir 的直线上（直线上的管截面绕最小旋转转到新切线），离窗口 Lt（along）处混回原盘曲位置。
 // 全部是 uniform + 顶点着色器，不重建网格。strength = gut_pull0.w（0 = 关闭）。
+// 另外两组按窗口、两端锚点、两端方向排列。dm.w / dp.w 为沿路线的分界。
+uniform vec4 gut_pull_extra[10];
 uniform vec4 gut_pull0 = vec4(0.0);     // x = minus 侧起点 along（<0 关闭），y = plus 侧起点 along（>1 关闭），z = 直线段长度 Lt（along），w = 强度
 uniform vec4 gut_pull_am = vec4(0.0);   // xyz = minus 侧锚点（网格局部），w = 路径长度 plen（m / along）
 uniform vec4 gut_pull_ap = vec4(0.0);   // xyz = plus 侧锚点
@@ -292,25 +294,21 @@ float gut_pull_eval(vec4 c0, vec3 axis, out vec3 s_c, out vec3 tn) {
 	s_c = vec3(0.0);
 	tn = vec3(0.0, 1.0, 0.0);
 	float a = c0.x;
-	float lt = max(gut_pull0.z, 1e-4);
-	float side = 0.0;
-	float t = 2.0;
-	if (gut_pull0.x >= 0.0 && a < gut_pull0.x) {
-		side = -1.0;
-		t = (gut_pull0.x - a) / lt;
-	} else if (gut_pull0.y <= 1.0 && a > gut_pull0.y) {
-		side = 1.0;
-		t = (a - gut_pull0.y) / lt;
-	}
-	if (side == 0.0 || t >= 1.0 || dot(axis, axis) < 0.25) {
+	bool first = a < gut_pull_dm.w;
+	int j = a < gut_pull_dp.w ? 0 : 5;
+	vec4 win = first ? gut_pull0 : gut_pull_extra[j];
+	// 隐藏边缘也贴在锚点上，否则跨过窗口边界的三角形会一直拉回原位。
+	bool minus_side = win.x >= 0.0 && (win.y > 1.0 || a <= (win.x + win.y) * 0.5);
+	float dist = minus_side ? win.x - a : a - win.y;
+	if (dist < -0.008 || dist >= win.z || dot(axis, axis) < 0.25) {
 		return 0.0;
 	}
-	float k = gut_pull0.w * (1.0 - smoothstep(0.45, 1.0, t));
-	vec3 anc = side < 0.0 ? gut_pull_am.xyz : gut_pull_ap.xyz;
-	vec3 dir = side < 0.0 ? gut_pull_dm.xyz : gut_pull_dp.xyz;
-	s_c = anc + dir * (t * lt * gut_pull_am.w);
-	tn = side < 0.0 ? -dir : dir;
-	return k;
+	dist = max(dist, 0.0);
+	vec4 anc = first ? (minus_side ? gut_pull_am : gut_pull_ap) : gut_pull_extra[j + (minus_side ? 1 : 2)];
+	vec3 dir = first ? (minus_side ? gut_pull_dm.xyz : gut_pull_dp.xyz) : gut_pull_extra[j + (minus_side ? 3 : 4)].xyz;
+	s_c = anc.xyz + dir * (dist * anc.w);
+	tn = minus_side ? -dir : dir;
+	return win.w * (1.0 - smoothstep(0.45, 1.0, dist / win.z));
 }
 
 vec3 gut_pull_deform(vec3 v, vec4 c0, vec3 axis, out vec3 rad) {

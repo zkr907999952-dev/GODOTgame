@@ -5272,7 +5272,7 @@ func visible_introitus_world() -> Vector3:
 
 
 ## 0.4.11：按网格名 / 材质把脏器分成可点选的种类。
-func _classify_organ(matname: String, mname: String, is_gut: bool, tex_id: int, is_uter: bool, is_cavity: bool) -> String:
+static func _classify_organ(matname: String, mname: String, is_gut: bool, tex_id: int, is_uter: bool, is_cavity: bool) -> String:
 	var ln := (str(matname) + " " + str(mname)).to_lower()
 	if is_cavity or ln.find("endometr") >= 0:
 		return "uterus_cavity"
@@ -5847,47 +5847,69 @@ func set_gut_eaten(kind: String, windows: Array) -> void:
 var _gut_pull_state: Dictionary = {}
 
 
+var _gut_pulls_sorted: Array = []
+
+
 func set_gut_pull(p: Dictionary) -> void:
-	var on := not p.is_empty() and float(p.get("strength", 0.0)) > 1e-4
-	if not on and _gut_pull_state.is_empty():
+	set_gut_pulls([p] if float(p.get("strength", 0.0)) > 0.0001 else [])
+
+
+func set_gut_pulls(pulls: Array) -> void:
+	if pulls.is_empty() and _gut_pulls_sorted.is_empty():
 		return
+	_gut_pull_state = pulls[0] if not pulls.is_empty() else {}
+	_gut_pulls_sorted = pulls.duplicate()
+	_gut_pulls_sorted.sort_custom(func(a, b): return a.lo < b.lo)
 	var arr: Array = viscera_meshes("small_intestine")
 	var xf := Transform3D.IDENTITY
-	if not arr.is_empty() and arr[0] != null:
-		xf = ((arr[0] as MeshInstance3D).global_transform).affine_inverse()
-	var v0 := Vector4(0.0, 0.0, 0.0, 0.0)
-	var vam := Vector4(0.0, 0.0, 0.0, 0.0)
-	var vap := Vector4(0.0, 0.0, 0.0, 0.0)
-	var vdm := Vector4(0.0, 1.0, 0.0, 0.0)
-	var vdp := Vector4(0.0, 1.0, 0.0, 0.0)
-	if on:
-		var plen := float(p.get("plen", 1.0))
-		v0 = Vector4(float(p["lo"]), float(p["hi"]), float(p["tail"]), float(p["strength"]))
-		var am: Vector3 = xf * (p["a_m"] as Vector3)
-		var ap: Vector3 = xf * (p["a_p"] as Vector3)
-		var dm: Vector3 = (xf.basis * (p["d_m"] as Vector3)).normalized()
-		var dp: Vector3 = (xf.basis * (p["d_p"] as Vector3)).normalized()
-		vam = Vector4(am.x, am.y, am.z, plen)
-		vap = Vector4(ap.x, ap.y, ap.z, plen)
-		vdm = Vector4(dm.x, dm.y, dm.z, 0.0)
-		vdp = Vector4(dp.x, dp.y, dp.z, 0.0)
-		_gut_pull_state = p.duplicate()
-	else:
-		_gut_pull_state = {}
+	if not arr.is_empty():
+		xf = arr[0].global_transform.affine_inverse()
+	# 以相邻窗口的间隙中点分界，各侧扯直长度不越界。第一组方向的 w 存两个分界。
+	var data := PackedVector4Array()
+	data.resize(15)
+	var cuts := Vector2(2, 2)
+	for i in _gut_pulls_sorted.size():
+		var p: Dictionary = _gut_pulls_sorted[i]
+		if i > 0:
+			var prev: Dictionary = _gut_pulls_sorted[i - 1]
+			var half := (float(p.lo) - float(prev.hi)) * 0.5
+			cuts[i - 1] = float(prev.hi) + half
+			prev.tail = minf(prev.tail, half)
+			p.tail = minf(p.tail, half)
+		var am: Vector3 = xf * (p.a_m as Vector3)
+		var ap: Vector3 = xf * (p.a_p as Vector3)
+		var dm := (xf.basis * (p.d_m as Vector3)).normalized()
+		var dp := (xf.basis * (p.d_p as Vector3)).normalized()
+		data[i * 5 + 1] = Vector4(am.x, am.y, am.z, p.plen)
+		data[i * 5 + 2] = Vector4(ap.x, ap.y, ap.z, p.plen)
+		data[i * 5 + 3] = Vector4(dm.x, dm.y, dm.z, 0)
+		data[i * 5 + 4] = Vector4(dp.x, dp.y, dp.z, 0)
+	for i in _gut_pulls_sorted.size():
+		var p: Dictionary = _gut_pulls_sorted[i]
+		data[i * 5] = Vector4(p.lo, p.hi, p.tail, p.strength)
+	data[3].w = cuts.x
+	data[4].w = cuts.y
 	_gc_dirty = true
 	_envelope.pressure_dirty = true
 	for mi in organ_meshes:
 		var mat := mi.material_override as ShaderMaterial if mi else null
 		if mat == null or str(mi.get_meta("organ_kind", "")) != "small_intestine":
 			continue
-		mat.set_shader_parameter("gut_pull0", v0)
-		mat.set_shader_parameter("gut_pull_am", vam)
-		mat.set_shader_parameter("gut_pull_ap", vap)
-		mat.set_shader_parameter("gut_pull_dm", vdm)
-		mat.set_shader_parameter("gut_pull_dp", vdp)
+		mat.set_shader_parameter("gut_pull0", data[0])
+		mat.set_shader_parameter("gut_pull_am", data[1])
+		mat.set_shader_parameter("gut_pull_ap", data[2])
+		mat.set_shader_parameter("gut_pull_dm", data[3])
+		mat.set_shader_parameter("gut_pull_dp", data[4])
+		mat.set_shader_parameter("gut_pull_extra", data.slice(5))
 
 
-func gut_pull_state() -> Dictionary:
+func gut_pull_state(along := -1.0) -> Dictionary:
+	if along >= 0.0:
+		for i in range(1, _gut_pulls_sorted.size()):
+			if along < (_gut_pulls_sorted[i - 1].hi + _gut_pulls_sorted[i].lo) * 0.5:
+				return _gut_pulls_sorted[i - 1]
+		if not _gut_pulls_sorted.is_empty():
+			return _gut_pulls_sorted.back()
 	return _gut_pull_state
 
 
@@ -6127,7 +6149,7 @@ func _triangle_along_hidden(kind: String, along_v: PackedFloat32Array, ia: int, 
 	return is_gut_along_hidden(kind, along_v[ia]) and is_gut_along_hidden(kind, along_v[ib]) and is_gut_along_hidden(kind, along_v[ic])
 
 
-func gut_along_near(kind: String, world_pt: Vector3) -> float:
+func gut_along_near(kind: String, world_pt: Vector3, spans: Array = []) -> float:
 
 	_update_frame()
 	var p_rest: Vector3 = (_frame.affine_inverse() * world_pt) + _navel_rest
@@ -6137,8 +6159,16 @@ func gut_along_near(kind: String, world_pt: Vector3) -> float:
 	if P.is_empty():
 		return 0.5
 	var best_d := 1e9
-	var best_a := 0.5
+	var best_a := 0.5 if spans.is_empty() else float(spans[0].x)
 	for i in P.size():
+		if not spans.is_empty():
+			var available := false
+			for span in spans:
+				if A[i] >= span.x and A[i] <= span.y:
+					available = true
+					break
+			if not available:
+				continue
 		var d := P[i].distance_squared_to(p_rest)
 		if d < best_d:
 			best_d = d
@@ -6434,6 +6464,7 @@ static func _ensure_classic_si() -> void:
 		verts[i] = Vector3(pos_f[j], pos_f[j + 1], pos_f[j + 2])
 		nrms[i] = Vector3(nrm_f[j], nrm_f[j + 1], nrm_f[j + 2])
 		uvs[i] = Vector2(uv_f[i * 2], uv_f[i * 2 + 1])
+	_scale_si_section(verts, cust_f)
 	for i in vc * 4:
 		bones[i] = bone_b[i]
 	var arrays := []
@@ -8507,6 +8538,16 @@ func _read_str(buf: PackedByteArray, off: int) -> Array:
 	return [buf.slice(off + 2, off + 2 + n).get_string_from_utf8(), off + 2 + n]
 
 
+# 两份资产各解码一次。同步移动顶点与截面向量，使 VERTEX - CUSTOM0.yzw 保持原中心线。
+static func _scale_si_section(verts: PackedVector3Array, custom: PackedFloat32Array) -> void:
+	for i in verts.size():
+		var j := i * 4 + 1
+		var r := Vector3(custom[j], custom[j + 1], custom[j + 2])
+		verts[i] += r * (GutRouteScript.SI_RADIUS_SCALE - 1.0)
+		for k in 3:
+			custom[j + k] *= GutRouteScript.SI_RADIUS_SCALE
+
+
 ## 解析 organs_mesh.bin（只做一次，静态缓存 → 分身共用网格，只各自建材质 / 实例）。
 static func _parse_organ_pack() -> bool:
 	if not _organ_cache.is_empty():
@@ -8593,6 +8634,8 @@ static func _parse_organ_pack() -> bool:
 				if along >= 0.88:
 					end_c += verts[i]
 					end_n += 1
+		if group == 0 and _classify_organ(matname, mname, true, tex_id, false, false) == "small_intestine":
+			_scale_si_section(verts, cust_f)
 		if group == 0 and tail_n > 20 and end_n > 0 and tail_sum / tail_n < best_y:
 			best_y = tail_sum / tail_n
 			colon = end_c / float(end_n)
@@ -10230,10 +10273,12 @@ func _gc_excluded(kind: String, a: float) -> bool:
 		for w in (_gut_eat[kind] as PackedVector4Array):
 			if w.z > 0.0 and a >= w.x - 0.01 and a <= w.y + 0.01:
 				return true
-	if kind == "small_intestine" and not _gut_pull_state.is_empty():
-		var lo := float(_gut_pull_state.get("lo", -1.0))
-		var hi := float(_gut_pull_state.get("hi", 2.0))
-		var tail := float(_gut_pull_state.get("tail", 0.0))
+	if kind != "small_intestine":
+		return false
+	for pull in _gut_pulls_sorted:
+		var lo := float(pull.get("lo", -1.0))
+		var hi := float(pull.get("hi", 2.0))
+		var tail := float(pull.get("tail", 0.0))
 		var a0 := lo - tail if lo >= 0.0 else -1.0
 		var a1 := hi + tail if hi <= 1.0 else 2.0
 		if a >= a0 and a <= a1:
