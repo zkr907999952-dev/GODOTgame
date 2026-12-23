@@ -48,8 +48,9 @@ func _run() -> void:
 		return
 
 	var presets := FileAccess.get_file_as_string("res://export_presets.cfg")
-	_ok(presets.find("version/name=\"0.2.10\"") >= 0 or presets.find("version/name=\"0.2.11\"") >= 0 or (presets.find("version/name=\"0.2.12\"") >= 0 or (presets.find("version/name=\"0.2.13\"") >= 0 or presets.find("version/name=\"0.2.14\"") >= 0)) or (presets.find("version/name=\"0.2.12\"") >= 0 or (presets.find("version/name=\"0.2.13\"") >= 0 or presets.find("version/name=\"0.2.14\"") >= 0)), "export version is 0.2.10 or 0.2.11")
-	_ok(presets.find("version/code=12") >= 0 or presets.find("version/code=13") >= 0 or (presets.find("version/code=14") >= 0 or (presets.find("version/code=15") >= 0 or presets.find("version/code=16") >= 0)), "versionCode is 12 or 13")
+	var version := str(ProjectSettings.get_setting("application/config/version"))
+	_ok(version.begins_with("0.4.") and presets.contains('version/name="%s"' % version), "export matches project version")
+	_ok(presets.get_slice("version/code=", 1).get_slice("\n", 0).to_int() >= 195, "versionCode >= 195")
 	_ok(presets.find("package/unique_name=\"com.zkr907999952.rouchang\"") >= 0, "applicationId unchanged")
 	_ok(presets.find("package/name=\"蒂法玉腹沙盒\"") >= 0, "visible name unchanged")
 

@@ -201,7 +201,7 @@ func _check_clone_hitbox_ballistics() -> void:
 	await _phys(6)
 	var clones: Array = main.call("get_clones")
 	var c: Node = clones[clones.size() - 1]
-	var bh: StaticBody3D = c.get("body_hit")
+	var bh: CharacterBody3D = c.get("body_hit")
 	var bh_cs: CollisionShape3D = bh.get_child(0)
 	_ok(bh_cs.shape is CapsuleShape3D, "clone BodyHit is a capsule")
 	var hb: Node = c.call("get_hitboxes")

@@ -298,17 +298,16 @@ func possess(c: Node) -> String:
 		pa.call("swap_state_with", ca)
 	# 5) 位置 / 朝向
 	(c as Node3D).global_transform = Transform3D(Basis(Vector3.UP, atan2(p_fwd.x, p_fwd.z)), p_feet)
-	(c as Node3D).force_update_transform()
-	var bh: Node3D = c.get("body_hit")
-	if bh:
-		bh.force_update_transform()
 	player.global_transform = Transform3D(Basis.IDENTITY, c_feet)
 	player.force_update_transform()
 	player.set("velocity", Vector3.ZERO)
 	player.call("set_facing", atan2(-c_fwd.x, -c_fwd.z))
 	player.call("reset_physics_interpolation")
 	# 6) 姿态 / 检查床 / 枪
-	c.call("set_stance", p_stance)
+	c.call("set_stance", p_stance, true)
+	c.finish_relocation()
+	if player.get_hitboxes():
+		player.get_hitboxes().sync()
 	player.call("force_stance", c_stance)
 	if p_bed:
 		c.call("place_on_exam_bed", p_bed)

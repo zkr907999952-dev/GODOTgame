@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.151 = vc194，见 §11.85）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.152 = vc195，见 §11.86）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1100,3 +1100,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - `clone_doll.gd` 的 companion 留在节点上，附身交换 rig 时不交换身份。持枪伙伴隐藏挂件、保留武器 ID 并解除持枪冻结，解除伙伴恢复持枪外观，重新附身走原武器交接。死亡暂停，复原起身后重新判定资格。
 - 切图暂关活伙伴碰撞，在玩家脚边逐圈验证地面高度、视线、胶囊净空（层 1 和 2）和队友间距。无安全点时保留隐藏节点并告警。尸体留在原图，异图禁止附身、复原和伙伴操作。
 - 单对互动由 begin_interaction / end_interaction 管理，解除、死亡、附身、切图和移除会发出 interaction_ended。第二批 0.4.152 再接入 WANDER / FOLLOW 移动。串行检查 `v0592_companion_identity_check`、`v0407_check`、`v0426_possess_independence_check`、`v0428_possess_highlight_check`。触屏布局待真机确认。
+
+### 11.86 伙伴模式第二批（0.4.152，vc195）
+
+- 分身根为 CharacterBody3D，body_hit 指向自身。脚底支撑、0.3 m 抬阶和三种姿态胶囊对应玩家实现。附身、复原和传送后由 finish_relocation 同步碰撞、插值与命中箱。
+- companion_system 共享最近 128 个地面路点。跟随启动距离 2.8 m，停止距离 1.7 m。移动决策约 8 Hz，远处和待机约 2 Hz。视线与胶囊扫掠决定能否直达，绕行时从最近路点向前探测最多 16 段。连续受阻至少 3 秒才尝试安全落地，失败和切图等待均隔 0.75 秒重试。
+- clone_doll 在物理帧推进移动与单次姿态更新，沿用 SoftLoco 冲刺和疲劳链路。互动期间看玩家头部，结束或距离超过 4 m 恢复调度。待真机确认 City 楼梯、护栏、多人挤门、跑后呼吸和八人帧耗。
+- 60 Hz 无头串行验证 v0593_companion_follow_check、v0308_check、v030_check、v0564_check、v0592_companion_identity_check 均 exit=0、fails=0。v030 更新了过时的版本断言。v0407_check 为 exit=1、fails=2，与 1e232ba 对照一致（0.4.07 / 50、跑步过渡帧）。退出时仍有 RID 回收提示。
+- v0593 实测走跑 1.06 / 4.90 m/s，堵墙 3.03 秒后落在距玩家 1.35 m 处，停跑 1.5 秒疲劳值从 0.7625 降到 0.5958。八人 AI 调度均值 0.0811 ms/次，不含物理、动画和渲染。

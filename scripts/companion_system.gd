@@ -11,6 +11,17 @@ class Member:
 	var sprinting := false
 	var blocked_time := 0.0
 	var slot_index := 0
+	var delay := 0.0
+	var retry := 0.0
+	var waiting := false
+	var wander := Vector3.INF
+	var idle_time := 0.0
+	var anchor := Vector3.INF
+	var waypoint := Vector3.INF
+	var broken := false
+	var greeting := 0.0
+	var last_distance := INF
+	var wander_time := 0.0
 	var weapon_stowed := false
 
 var game: Node
@@ -21,6 +32,10 @@ var _near: Node
 var _partner: Node
 var _kind := ""
 var context := {}
+var trail: Array[Dictionary] = []
+var sequence := 0
+var last_player := Vector3.INF
+const FLAT := Vector3(1, 0, 1)
 var travelling := false
 
 
@@ -49,6 +64,7 @@ func _remove(c: Node) -> void:
 
 func _died(_info: Dictionary, c: Node) -> void:
 	if members.has(c):
+		_stop(c, members[c])
 		members[c].state = State.SUSPENDED
 		end_interaction(c, "death")
 
@@ -79,11 +95,13 @@ func set_companion(c: Node, enabled: bool) -> bool:
 			used[members[other].slot_index] = true
 		while used.has(m.slot_index):
 			m.slot_index += 1
+		m.delay = m.slot_index * 0.021
 		m.desired_stance = c.get_stance()
 		members[c] = m
 		c.stow_weapon(true)
 		_refresh(c)
 	else:
+		_stop(c, members[c])
 		members.erase(c)
 		c.stow_weapon(false)
 		end_interaction(c, "dismiss")
@@ -178,10 +196,12 @@ func end_interaction(c: Node, reason := "") -> void:
 	context = {}
 	if members.has(c):
 		_refresh(c)
+		members[c].delay = 0
 	interaction_ended.emit(c, kind, reason)
 
 
 func _possessed(_c: Node) -> void:
+	_reset_trail()
 	end_interaction(_partner, "possess")
 	for c in members:
 		members[c].desired_stance = c.get_stance()
@@ -192,18 +212,231 @@ func _refresh(c: Node) -> void:
 	var m: Member = members[c]
 	m.weapon_stowed = c.held_weapon != ""
 	m.state = State.INTERACT if c == _partner else (State.IDLE if companion_can_follow(c) else State.SUSPENDED)
-	if m.state != State.IDLE:
-		m.blocked_time = 0.0
-		m.sprinting = false
+	_stop(c, m)
+	c.watch_player = m.state == State.INTERACT
 
 
-func _physics_process(_delta: float) -> void:
+func _stop(c, m: Member) -> void:
+	c.autonomous = false
+	c.drive = Vector3.ZERO
+	c.running = false
+	c.watch_player = false
+	c.gaze_offset = Vector3.ZERO
+	m.blocked_time = 0
+	m.anchor = Vector3.INF
+	m.sprinting = false
+	m.greeting = 0
+	m.idle_time = 0
+
+
+func _reset_trail() -> void:
+	trail.clear()
+	last_player = Vector3.INF
 	for c in members:
 		_refresh(c)
 
 
+func _record() -> void:
+	var p: Vector3 = player.global_position
+	if last_player != Vector3.INF and p.distance_to(last_player) > 1.5:
+		_reset_trail()
+	last_player = p
+	if not player.is_on_floor() and not player.debug_ledge_supported():
+		return
+	var arc := 0.0
+	if not trail.is_empty():
+		var step: Vector3 = p - trail.back().pos
+		if (step * FLAT).length() < 0.25 and absf(step.y) < 0.14:
+			return
+		arc = trail.back().arc + step.length()
+	sequence += 1
+	trail.append({"pos": p, "arc": arc, "normal": player.get_floor_normal(), "floor_y": p.y, "id": sequence})
+	if trail.size() > 128:
+		trail.pop_front()
+
+
+func _physics_process(delta: float) -> void:
+	if members.is_empty() and not trail.is_empty():
+		_reset_trail()
+	if travelling or members.is_empty():
+		return
+	if _partner and _partner.global_position.distance_to(player.global_position) > 4:
+		end_interaction(_partner, "distance")
+	var ready_now := _player_ready()
+	if ready_now:
+		_record()
+	for c in members:
+		var m: Member = members[c]
+		m.retry -= delta
+		if c.is_queued_for_deletion():
+			continue
+		if m.waiting and ready_now and not c.is_dead() and m.retry <= 0:
+			_place(c, m)
+		if c == _partner:
+			continue
+		if not ready_now or not idle(c):
+			if m.state != State.SUSPENDED:
+				_refresh(c)
+			continue
+		if m.state == State.SUSPENDED:
+			_refresh(c)
+		var d: float = c.global_position.distance_to(player.global_position)
+		if m.last_distance > 2.2 and m.last_distance < INF and d <= 2.2:
+			m.greeting = 0.6
+		m.last_distance = d
+		if m.greeting > 0:
+			m.greeting = maxf(0, m.greeting - delta)
+			c.gaze_offset = Vector3.DOWN * 0.13 * sin(PI * m.greeting / 0.6)
+		if m.state == State.WANDER:
+			m.wander_time += delta
+		m.delay -= delta
+		if m.delay <= 0:
+			_decide(c, m, d)
+			m.delay += 0.5 if m.state == State.IDLE or d > 25 else 0.125
+		if m.state == State.IDLE:
+			m.idle_time += delta
+		_progress(c, m, d, delta)
+
+
+func _progress(c, m: Member, d: float, delta: float) -> void:
+	if m.state != State.FOLLOW or not c.grounded() or c.drive == Vector3.ZERO or (d <= 5.5 and not m.broken):
+		m.blocked_time = 0
+		m.anchor = Vector3.INF
+		return
+	# 以路径目标方向的净进展计时，侧滑和来回挤动不算前进。
+	var p: Vector3 = c.global_position
+	if m.anchor == Vector3.INF or m.anchor.distance_to(m.waypoint) - p.distance_to(m.waypoint) >= minf(0.22, c.drive.length() * 0.4):
+		m.anchor = p
+		m.blocked_time = 0
+		return
+	m.blocked_time += delta
+	if m.blocked_time >= 3 and m.retry <= 0:
+		_place(c, m)
+
+
+func _los(a: Vector3, b: Vector3, h: float) -> bool:
+	var up := Vector3.UP * h
+	var ray := PhysicsRayQueryParameters3D.create(a + up, b + up, 1, [player.get_rid()])
+	return player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func _reachable(c, target: Vector3) -> bool:
+	var a: Vector3 = c.global_position
+	var cap: CapsuleShape3D = c.capsule.shape
+	if not _los(a, target, cap.height * 0.55):
+		return false
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cap
+	q.transform.origin = a + Vector3.UP * (cap.height / 2 + 0.025)
+	q.motion = target - a
+	q.collision_mask = 1
+	q.exclude = [c.get_rid()]
+	return c.get_world_3d().direct_space_state.cast_motion(q)[0] >= 0.999
+
+
+func _route(c, m: Member, goal: Vector3) -> Vector3:
+	m.broken = false
+	if absf(c.global_position.y - goal.y) < 1.0 and _reachable(c, goal):
+		return goal
+	var nearest := -1
+	var best := INF
+	for i in range(trail.size() - 1, -1, -1):
+		var dist: float = c.global_position.distance_to(trail[i].pos)
+		if dist < best:
+			best = dist
+			nearest = i
+	if nearest >= 0:
+		for i in range(mini(nearest + 16, trail.size() - 1), nearest - 1, -1):
+			var p: Vector3 = trail[i].pos
+			if c.global_position.distance_to(p) > 0.22 and _reachable(c, p):
+				return p
+		# 台阶会挡住水平扫掠，交给脚底抬阶。
+		if best < 0.6 and nearest + 1 < trail.size():
+			return trail[nearest + 1].pos
+	m.broken = true
+	return goal
+
+
+func _steer(c, dir: Vector3) -> Vector3:
+	var push := Vector3.ZERO
+	for other in members:
+		if other == c or not other._map_visible:
+			continue
+		var gap: Vector3 = c.global_position - other.global_position
+		if gap.length() < 1:
+			push += gap.normalized() * (1 - gap.length()) * 1.6
+	var a: Vector3 = c.global_position
+	for angle in [-0.65, 0.0, 0.65]:
+		var whisker := dir.rotated(Vector3.UP, angle)
+		if not _los(a, a + whisker * 0.68, minf(0.48, c.capsule.position.y)):
+			push += dir.cross(Vector3.UP) * (0.28 if angle >= 0 else -0.28)
+	return (dir + push * FLAT).normalized()
+
+
+func _decide(c, m: Member, d: float) -> void:
+	c.autonomous = true
+	m.desired_stance = player.get_stance()
+	if c.get_stance() != m.desired_stance:
+		c.set_stance(m.desired_stance)
+	var stand: bool = c.get_stance() == "stand"
+	var room: bool = game.current_map == "room"
+	var feet: Vector3 = player.global_position
+	var forward: Vector3 = (player._body.global_basis.z * FLAT).normalized()
+	var goal := feet
+	var speed := 1.06
+	c.gaze_offset = Vector3.ZERO
+	c.watch_player = true
+	m.sprinting = false
+	if d > 2.8 or (m.state == State.FOLLOW and d > 1.7):
+		m.state = State.FOLLOW
+		m.idle_time = 0
+		c.loco.clear_dance()
+		var spread := clampf((d - 1.7) / 3.0, 0.0, 1.0)
+		var side := (1 if m.slot_index % 2 else -1) * (0.45 if room else 0.32)
+		side *= 1.0 + spread * (0.22 if room else 0.12) * (m.slot_index >> 1)
+		var back := (0.92 if room else 1.12) + 0.12 * (m.slot_index >> 1)
+		goal = _route(c, m, feet - forward * back + forward.cross(Vector3.UP) * side)
+		m.sprinting = stand and (d > 5.7 or (player.velocity * FLAT).length() > 3)
+		speed = 4.9 if m.sprinting else 1.06
+		if not stand:
+			speed = 0.24 if c.get_stance() == "prone" else 0.85
+		c.watch_player = d < 4
+	else:
+		if not stand or members.size() >= 6 or c.loco.dance_override != "":
+			m.idle_time = 0
+			m.state = State.IDLE
+		if m.state == State.IDLE and m.idle_time > 6 + m.slot_index:
+			m.idle_time = 0
+			var radius := randf_range(1.2, 2.15) if room else randf_range(2, 2.72)
+			var candidate := _safe(c, feet + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * radius)
+			if candidate != Vector3.INF and c.global_position.distance_to(candidate) < 2.4:
+				m.wander_time = 0
+				m.wander = candidate
+				m.state = State.WANDER
+		if m.state != State.WANDER or m.wander_time > 5 \
+				or c.global_position.distance_to(m.wander) < 0.16 or not _reachable(c, m.wander):
+			m.state = State.IDLE
+			c.drive = Vector3.ZERO
+			c.running = false
+			if m.idle_time > 3 and m.idle_time < 3.6:
+				c.gaze_offset = forward.cross(Vector3.UP) * 0.65
+			return
+		goal = m.wander
+		speed = 0.62
+	m.waypoint = goal
+	var diff: Vector3 = (goal - c.global_position) * FLAT
+	if diff.length() < 0.05 and m.state == State.FOLLOW:
+		diff = (feet - c.global_position) * FLAT
+		if diff.length() < 0.05:
+			diff = forward
+		m.broken = true
+	c.drive = _steer(c, diff.normalized()) * minf(speed, diff.length() * (2 if d > 25 else 8))
+	c.running = m.sprinting
+
+
 func depart() -> void:
 	travelling = true
+	_reset_trail()
 	end_interaction(_partner, "map_switch")
 	for c in members:
 		if not c.is_dead():
@@ -214,47 +447,60 @@ func depart() -> void:
 
 
 func arrive() -> void:
-	var taken: Array[Vector3] = []
 	for c in members:
-		if c.is_dead() or c.is_queued_for_deletion():
-			continue
-		var point := _landing(taken)
-		if point == Vector3.INF:
-			push_warning("伙伴落点不足，保留隐藏槽位")
-			continue
-		taken.append(point)
-		c.global_position = point
-		c.reset_physics_interpolation()
-		c.spawn_map = game.current_map
-		c.set_map_active(true)
+		if not c.is_dead() and not c.is_queued_for_deletion():
+			members[c].waiting = true
+			_place(c, members[c])
 	travelling = false
 
 
-func _landing(taken: Array[Vector3]) -> Vector3:
-	var space: PhysicsDirectSpaceState3D = player.get_world_3d().direct_space_state
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.33
-	cap.height = 1.74
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = cap
-	query.collision_mask = 1 | 2
-	var feet: Vector3 = player.global_position
-	for radius in [0.95, 1.75, 2.55, 3.35, 4.15]:
-		for i in 24:
-			var p: Vector3 = feet + Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 24) * radius
-			var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.4, p - Vector3.UP * 0.35, 1)
-			var hit := space.intersect_ray(ray)
-			if hit.is_empty() or hit.normal.y < 0.92 or absf(hit.position.y - feet.y) > 0.18:
-				continue
-			if not space.intersect_ray(PhysicsRayQueryParameters3D.create(feet + Vector3.UP, p + Vector3.UP, 1, [player.get_rid()])).is_empty():
-				continue
-			p = hit.position + Vector3.UP * 0.025
-			var clear := true
-			for other in taken:
-				if p.distance_to(other) < 0.75:
-					clear = false
-					break
-			query.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP * 0.88)
-			if clear and space.intersect_shape(query, 1).is_empty():
-				return p
+func _place(c, m: Member) -> void:
+	m.retry = 0.75
+	var p := _landing(c)
+	if p == Vector3.INF:
+		return
+	c.global_position = p
+	c.spawn_map = game.current_map
+	c.set_map_active(true)
+	c.finish_relocation()
+	m.waiting = false
+	_refresh(c)
+
+
+func _landing(c) -> Vector3:
+	for i in range(trail.size() - 1, -1, -1):
+		if trail.back().arc - trail[i].arc > 2.2:
+			break
+		if trail.back().arc - trail[i].arc >= 1.2:
+			var spot := _safe(c, trail[i].pos)
+			if spot != Vector3.INF:
+				return spot
+	for radius in [1.35, 2.15]:
+		for i in 16:
+			var spot := _safe(c, player.global_position + Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 16) * radius)
+			if spot != Vector3.INF:
+				return spot
 	return Vector3.INF
+
+
+func _safe(c, p: Vector3) -> Vector3:
+	var space: PhysicsDirectSpaceState3D = player.get_world_3d().direct_space_state
+	var feet: Vector3 = player.global_position
+	p.y = feet.y
+	if p.distance_to(feet) < 0.75:
+		return Vector3.INF
+	for other in members:
+		if other != c and other._map_visible and other.global_position.distance_to(p) < 0.8:
+			return Vector3.INF
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.4, p - Vector3.UP * 0.35, 1))
+	if hit.is_empty() or hit.normal.y <= 0.7 or absf(hit.position.y - feet.y) > 0.18:
+		return Vector3.INF
+	p = hit.position + Vector3.UP * 0.025
+	if not _los(feet, p, minf(0.85, c.capsule.position.y)):
+		return Vector3.INF
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = c.capsule.shape
+	query.collision_mask = 3
+	query.exclude = [c.get_rid()]
+	query.transform.origin = p + c.capsule.position
+	return p if space.intersect_shape(query, 1).is_empty() else Vector3.INF

@@ -1,4 +1,4 @@
-extends Node3D
+extends CharacterBody3D
 ## 分身人偶：与本体同一模型（网格 / 贴图 / 动画 JSON / 脏器网格全部共享资源），站立待机、
 ## 呼吸 / 眨眼 / 头发 / 胸部物理、视线跟随当前相机，并带独立的 OrganRig（透视 / 脏器 / 拖拽 / 击腹 /
 ## 拳交 / 刺刀都能对它单独操作，伤口和形变各自独立；显示 / 工具参数跟随本体的设置）。
@@ -29,7 +29,16 @@ var health: Node
 var ragdoll: Node
 var hit_react: Node
 var actions
-var body_hit: StaticBody3D
+var body_hit: CharacterBody3D
+var capsule: CollisionShape3D
+var drive := Vector3.ZERO
+var running := false
+var autonomous := false
+var gaze_offset := Vector3.ZERO
+var watch_player := false
+var _ledge_support := false
+var _was_grounded := false
+const STEP_HEIGHT := 0.3
 var companion: bool = false
 var spawn_map: String = "room"
 var _map_visible: bool = true
@@ -43,10 +52,10 @@ func _ready() -> void:
 	add_to_group("wound_body")
 	add_to_group("health_body")
 	add_to_group("clone_dolls")
-	var hit := StaticBody3D.new()
-	hit.name = "BodyHit"
-	hit.collision_layer = 2
-	hit.collision_mask = 1 | 2
+	collision_layer = 2
+	collision_mask = 3
+	floor_snap_length = 0.32
+	floor_max_angle = deg_to_rad(46)
 	var cs := CollisionShape3D.new()
 	# 0.3.8：与本体一致改为胶囊；精细命中由 CharacterHitboxes（第 6 层）负责。
 	var cap := CapsuleShape3D.new()
@@ -54,9 +63,9 @@ func _ready() -> void:
 	cap.height = 1.64
 	cs.shape = cap
 	cs.position = Vector3(0, 0.82, 0)
-	hit.add_child(cs)
-	add_child(hit)
-	body_hit = hit
+	add_child(cs)
+	capsule = cs
+	body_hit = self
 	body = BODY_SCENE.instantiate() as Node3D
 	body.name = "Body"
 	add_child(body)
@@ -157,9 +166,46 @@ func get_stance() -> String:
 	return str(loco.get("mode")) if loco else "stand"
 
 
-func set_stance(st: String) -> void:
+func set_stance(st: String, swapping := false) -> void:
+	var dims := Vector2(0.3, 1.64)
+	if st == "prone":
+		dims = Vector2(0.21, 0.42)
+	elif st == "crouch":
+		dims = Vector2(0.26, 0.94)
+	else:
+		st = "stand"
+	var cap := CapsuleShape3D.new()
+	cap.radius = dims.x
+	cap.height = dims.y
+	if cap.height > capsule.shape.height:
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = cap
+		q.transform.origin = global_position + Vector3.UP * (dims.y / 2 + 0.005)
+		# 附身时原玩家的运动体可能还在旧位置。
+		q.exclude = [get_rid(), source_player.get_rid()] if swapping else [get_rid()]
+		q.collision_mask = 3
+		if not get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
+			return
+	capsule.shape = cap
+	capsule.position.y = dims.y / 2
 	if loco:
-		loco.call("set_mode", st if st in ["stand", "crouch", "prone"] else "stand")
+		loco.set_mode(st)
+
+
+func finish_relocation() -> void:
+	velocity = Vector3.ZERO
+	drive = Vector3.ZERO
+	running = false
+	_ledge_support = false
+	# Jolt 的运动体会到下一物理步才抵达目标，附身当帧净空查询必须看到新位置。
+	force_update_transform()
+	var rid := get_rid()
+	PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_STATIC)
+	PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+	PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_KINEMATIC)
+	reset_physics_interpolation()
+	if hitboxes:
+		hitboxes.sync()
 
 
 ## 留下手里那把枪的外观：挂在右手骨骼上，身体姿态冻结在持枪那一刻。
@@ -398,11 +444,12 @@ func _on_character_revived() -> void:
 		global_position = feet
 	_getup = null
 	if loco:
-		loco.call("set_mode", "crouch" if not snap.is_empty() else "stand")
+		set_stance("crouch" if not snap.is_empty() else "stand")
 		loco.call("apply_pose", 0.0, 0.0, 0.0, false, false, 0.016, 0.0)
 	if not snap.is_empty() and skeleton and not is_on_exam_bed():
 		_getup = GetupBlendScript.new()
 		_getup.call("begin", skeleton, snap)
+	finish_relocation()
 	print("clone: revived (", name, ")")
 
 
@@ -414,7 +461,7 @@ func _tick_getup(delta: float) -> void:
 	if _getup == null:
 		return
 	if bool(_getup.call("apply", delta)) and loco:
-		loco.call("set_mode", "stand")
+		set_stance("stand")
 	if not bool(_getup.call("is_active")):
 		_getup = null
 
@@ -545,13 +592,15 @@ func _physics_process(delta: float) -> void:
 		if navel_t >= 0.0:
 			sec.call("clear_gaze")
 		else:
-			sec.call("set_gaze_target", cam.global_position)
+			sec.set_gaze_target(source_player.get_head_world_position() + gaze_offset if watch_player else cam.global_position)
 	if loco:
 		loco.idle_locked = (surgery and surgery.is_active()) or (actions and actions.busy()) \
 			or (hit_react and hit_react.is_covering()) or (organs and organs.is_dragging())
 		loco.set("navel_t", navel_t)
 		loco.set("navel_stir", organs.get("navel_stir_off") if organs else Vector2.ZERO)
-		loco.call("apply_pose", 0.0, 0.0, 0.0, false, false, delta, 1.65)
+		var speed := _move_companion(delta) if autonomous else 0.0
+		var mag := clampf(speed / maxf(0.01, drive.length()), 0, 1)
+		loco.apply_pose(mag, 0.0, mag, autonomous and not grounded(), running and mag > 0.4, delta, speed)
 		_tick_getup(delta)
 		if hit_react:
 			var skip := PackedStringArray(["L_Shoulder_a", "R_Shoulder_a"])
@@ -561,3 +610,108 @@ func _physics_process(delta: float) -> void:
 		if actions:
 			actions.step(delta, organs)
 			actions.apply_pose(skeleton, organs)
+
+func grounded() -> bool:
+	return is_on_floor() or _ledge_support
+
+
+func _shape_r() -> float:
+	return capsule.shape.radius
+
+
+func _move_companion(delta: float) -> float:
+	_was_grounded = grounded()
+	velocity.x = drive.x
+	velocity.z = drive.z
+	velocity.y = -0.1 if _was_grounded else velocity.y - 18 * delta
+	var before := global_position
+	if drive != Vector3.ZERO:
+		rotation.y = atan2(drive.x, drive.z)
+		if _was_grounded:
+			_try_step_up(drive * delta)
+	elif watch_player:
+		var to: Vector3 = source_player.global_position - global_position
+		rotation.y = rotate_toward(rotation.y, atan2(to.x, to.z), delta * 1.5)
+	move_and_slide()
+	_apply_ledge_support(false)
+	return maxf(0, (global_position - before).dot(drive.normalized()) / delta)
+
+
+# 同 player_controller 的台阶及脚底支撑，省去相机平滑。
+func _try_step_up(motion: Vector3) -> bool:
+	if motion.length_squared() < 1e-8:
+		return false
+	var xf := global_transform
+	var hit := KinematicCollision3D.new()
+	if not test_move(xf, motion, hit, safe_margin):
+		return false  # 没被挡
+	if hit.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
+		return false  # 可走的坡，交给 move_and_slide
+	var probe := motion.normalized() * maxf(motion.length(), 0.08)
+	var sy := _foot_support_y(xf.origin + probe, STEP_HEIGHT, 0.02)
+	if is_nan(sy):
+		return false  # 前方没有可站的台面（墙 / 悬空 / 太陡）
+	var rise := sy - xf.origin.y
+	if rise < 0.01 or rise > STEP_HEIGHT + 0.001:
+		return false
+	var lift := Vector3.UP * (rise + 0.004)
+	if test_move(xf, lift, null, safe_margin):
+		return false  # 头顶没空间
+	if test_move(xf.translated(lift), probe, null, safe_margin):
+		return false  # 抬高后仍被挡（是墙，不是台阶）
+	global_position.y += rise
+	return true
+
+
+var _foot_disc: CylinderShape3D = null
+var _foot_q: PhysicsShapeQueryParameters3D = null
+
+
+## 脚底支撑面高度：在 at 上方 up 处放一块与胶囊同半径的扁圆柱，向下扫 up+down，
+## 返回碰到的可站立表面的世界 y；没有 / 起点就重叠 / 太陡返回 NAN。只查世界层（1）。
+func _foot_support_y(at: Vector3, up: float, down: float) -> float:
+	var w3 := get_world_3d()
+	if w3 == null:
+		return NAN
+	if _foot_disc == null:
+		_foot_disc = CylinderShape3D.new()
+		_foot_q = PhysicsShapeQueryParameters3D.new()
+		_foot_q.shape = _foot_disc
+		_foot_q.collision_mask = 1
+		_foot_q.collide_with_areas = false
+	_foot_disc.radius = maxf(0.08, _shape_r() - 0.01)
+	_foot_disc.height = 0.04
+	_foot_q.exclude = [get_rid()]
+	var span := up + down
+	var start := at + Vector3(0.0, up + _foot_disc.height * 0.5, 0.0)
+	_foot_q.transform = Transform3D(Basis.IDENTITY, start)
+	_foot_q.motion = Vector3(0.0, -span, 0.0)
+	var space := w3.direct_space_state
+	var r := space.cast_motion(_foot_q)
+	if r.size() < 2 or float(r[0]) >= 1.0 or float(r[1]) <= 0.0:
+		return NAN  # 范围内没有地面，或一开始就嵌在物体里（墙）
+	var travel := span * float(r[0])
+	_foot_q.transform = Transform3D(Basis.IDENTITY, start - Vector3(0.0, span * float(r[1]), 0.0))
+	_foot_q.motion = Vector3.ZERO
+	var info := space.get_rest_info(_foot_q)
+	if not info.is_empty():
+		var n: Vector3 = info.get("normal", Vector3.UP)
+		if n.angle_to(Vector3.UP) > floor_max_angle + 0.02:
+			return NAN
+	return at.y + up - travel
+
+
+## 胶囊站在台阶棱上 / 下台阶：move_and_slide 判不出地面时，用脚底支撑把角色托住或贴到下一级。
+func _apply_ledge_support(jumped: bool) -> void:
+	_ledge_support = false
+	if is_on_floor() or jumped or velocity.y > 0.0 or not _was_grounded:
+		return
+	var sy := _foot_support_y(global_position, 0.25, STEP_HEIGHT)
+	if is_nan(sy):
+		return
+	var rise := sy - global_position.y
+	if rise > 0.0005 and test_move(global_transform, Vector3.UP * rise, null, safe_margin):
+		return
+	global_position.y = sy
+	velocity.y = 0.0
+	_ledge_support = true

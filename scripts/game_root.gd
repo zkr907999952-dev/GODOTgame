@@ -791,6 +791,7 @@ func spawn_clone(at: Variant = null) -> String:
 	c.name = "Clone%d" % (Time.get_ticks_msec() % 100000)
 	c.set("source_player", _player)
 	c.set("spawn_map", current_map)
+	c.position = _clones_root.to_local(p)
 	_clones_root.add_child(c)
 	companion_system.register(c)
 	var cam := get_viewport().get_camera_3d()

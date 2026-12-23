@@ -631,7 +631,7 @@ func _refresh_world_hp(delta: float) -> void:
 		_world_hp_hide_t = maxf(0.0, _world_hp_hide_t - delta)
 		if _world_hp_hide_t <= 0.0:
 			_world_hp_target = null
-	var show := _world_hp_target != null and is_instance_valid(_world_hp_target)
+	var show := _world_hp_target != null and is_instance_valid(_world_hp_target) and _world_hp_target.is_inside_tree()
 	var want := 1.0 if show else 0.0
 	_world_hp_alpha = move_toward(_world_hp_alpha, want, delta * (8.0 if show else 5.0))
 	debug_world_hp_visible = show and _world_hp_alpha > 0.15
