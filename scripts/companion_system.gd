@@ -363,8 +363,8 @@ func _steer(c, dir: Vector3) -> Vector3:
 		if other == c or not other._map_visible:
 			continue
 		var gap: Vector3 = c.global_position - other.global_position
-		if gap.length() < 1:
-			push += gap.normalized() * (1 - gap.length()) * 1.6
+		if gap.length() < 1.35:
+			push += gap.normalized() * (1.35 - gap.length()) * 1.6
 	var a: Vector3 = c.global_position
 	for angle in [-0.65, 0.0, 0.65]:
 		var whisker := dir.rotated(Vector3.UP, angle)
@@ -387,16 +387,16 @@ func _decide(c, m: Member, d: float) -> void:
 	c.gaze_offset = Vector3.ZERO
 	c.watch_player = true
 	m.sprinting = false
-	if d > 2.8 or (m.state == State.FOLLOW and d > 1.7):
+	if d > 4.2 or (m.state == State.FOLLOW and d > 2.8):
 		m.state = State.FOLLOW
 		m.idle_time = 0
 		c.loco.clear_dance()
-		var spread := clampf((d - 1.7) / 3.0, 0.0, 1.0)
-		var side := (1 if m.slot_index % 2 else -1) * (0.45 if room else 0.32)
-		side *= 1.0 + spread * (0.22 if room else 0.12) * (m.slot_index >> 1)
-		var back := (0.92 if room else 1.12) + 0.12 * (m.slot_index >> 1)
+		var spread := clampf((d - 2.8) / 3.0, 0.0, 1.0)
+		var side := (1 if m.slot_index % 2 else -1) * (0.65 if room else 0.88)
+		side *= 1.0 + spread * (0.18 if room else 0.22) * (m.slot_index >> 1)
+		var back := (1.52 if room else 1.86) + 0.12 * (m.slot_index >> 1)
 		goal = _route(c, m, feet - forward * back + forward.cross(Vector3.UP) * side)
-		m.sprinting = stand and (d > 5.7 or (player.velocity * FLAT).length() > 3)
+		m.sprinting = stand and (d > 7.0 or (player.velocity * FLAT).length() > 3)
 		speed = 4.9 if m.sprinting else 1.06
 		if not stand:
 			speed = 0.24 if c.get_stance() == "prone" else 0.85
@@ -407,9 +407,9 @@ func _decide(c, m: Member, d: float) -> void:
 			m.state = State.IDLE
 		if m.state == State.IDLE and m.idle_time > 6 + m.slot_index:
 			m.idle_time = 0
-			var radius := randf_range(1.2, 2.15) if room else randf_range(2, 2.72)
+			var radius := randf_range(1.9, 2.75) if room else randf_range(2.65, 3.85)
 			var candidate := _safe(c, feet + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * radius)
-			if candidate != Vector3.INF and c.global_position.distance_to(candidate) < 2.4:
+			if candidate != Vector3.INF and c.global_position.distance_to(candidate) < 3.4:
 				m.wander_time = 0
 				m.wander = candidate
 				m.state = State.WANDER
@@ -469,13 +469,13 @@ func _place(c, m: Member) -> void:
 
 func _landing(c) -> Vector3:
 	for i in range(trail.size() - 1, -1, -1):
-		if trail.back().arc - trail[i].arc > 2.2:
+		if trail.back().arc - trail[i].arc > 2.8:
 			break
-		if trail.back().arc - trail[i].arc >= 1.2:
+		if trail.back().arc - trail[i].arc >= 2.0:
 			var spot := _safe(c, trail[i].pos)
-			if spot != Vector3.INF:
+			if spot != Vector3.INF and (spot - player.global_position).length() >= 1.6:
 				return spot
-	for radius in [1.35, 2.15]:
+	for radius in [2.35, 2.75, 2.0, 1.65, 1.15, 0.85]:
 		for i in 16:
 			var spot := _safe(c, player.global_position + Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 16) * radius)
 			if spot != Vector3.INF:
@@ -490,7 +490,7 @@ func _safe(c, p: Vector3) -> Vector3:
 	if p.distance_to(feet) < 0.75:
 		return Vector3.INF
 	for other in members:
-		if other != c and other._map_visible and other.global_position.distance_to(p) < 0.8:
+		if other != c and other._map_visible and other.global_position.distance_to(p) < 1.15:
 			return Vector3.INF
 	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.4, p - Vector3.UP * 0.35, 1))
 	if hit.is_empty() or hit.normal.y <= 0.7 or absf(hit.position.y - feet.y) > 0.18:

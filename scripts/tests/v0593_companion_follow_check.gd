@@ -28,7 +28,7 @@ func _run() -> void:
 	seed(152)
 	var base := Vector3(0, 80, 0)
 	box(base - Vector3.UP * 0.5, Vector3(100, 1, 100))
-	g.spawn_clone(base + Vector3.RIGHT * 4)
+	g.spawn_clone(base + Vector3.RIGHT * 5)
 	var c = g.get_clones()[0]
 	var room_bed
 	for vehicle in g.vehicle_system.vehicles:
@@ -51,10 +51,14 @@ func _run() -> void:
 	await frames(30)
 	var walk := start.distance_to(c.global_position) * 2
 	check(absf(walk - 1.06) < 0.06 and c.global_basis.z.dot((c.global_position - start).normalized()) > 0.98, "walk +Z")
-	for d in [1.65, 2.65, 2.9]:
+	for d in [2.75, 4.15, 4.3]:
 		snap(c, base + Vector3.RIGHT * d, m)
 		await frames(2)
-		check((m.state == sys.State.FOLLOW) == (d > 2.8), "hysteresis " + str(d))
+		check((m.state == sys.State.FOLLOW) == (d > 4.2), "hysteresis " + str(d))
+	for d in [2.95, 6.9, 7.2]:
+		snap(c, base + Vector3.RIGHT * d, m)
+		await frames(2)
+		check(m.state == sys.State.FOLLOW and c.running == (d > 7.0), "follow speed " + str(d))
 	snap(c, base + Vector3.RIGHT * 24, m)
 	await frames(4)
 	start = c.global_position
@@ -73,6 +77,7 @@ func _run() -> void:
 	await frames(12)
 	check(c.global_position.distance_to(start) < 0.03 and sec.gaze_target.distance_to(p.get_head_world_position()) < 0.1, "paused gaze")
 	sys.end_interaction(c)
+	p.global_position = base - Vector3.RIGHT * 3.5
 	await frames(35)
 	check(m.state == sys.State.FOLLOW and c.global_position.distance_to(start) > 0.04, "resume")
 	p.global_position = base
@@ -123,7 +128,7 @@ func _run() -> void:
 		ticks += 1
 	var dist: float = c.global_position.distance_to(base)
 	print("METRIC wall seconds=", (ticks + 3) / 60.0, " landing=", dist)
-	check(ticks >= 177 and ticks < 260 and dist > 0.7 and dist < 2.3 and c.hitboxes.bodies()[0].global_position.distance_to(c.global_position) < 2, "stuck relocation")
+	check(ticks >= 177 and ticks < 260 and dist >= 1.6 and dist < 2.81 and c.hitboxes.bodies()[0].global_position.distance_to(c.global_position) < 2, "stuck relocation")
 	wall.queue_free()
 	bed.queue_free()
 	var barriers := []
@@ -144,11 +149,11 @@ func _run() -> void:
 		await frames(2)
 		if m.state == sys.State.WANDER:
 			break
-	check(m.state == sys.State.WANDER and m.wander.distance_to(base) <= 2.2, "safe wander")
+	check(m.state == sys.State.WANDER and m.wander.distance_to(base) >= 1.89 and m.wander.distance_to(base) <= 2.76, "safe wander")
 	for i in 7:
-		g.spawn_clone(base + Vector3.RIGHT.rotated(Vector3.UP, (i + 1) * TAU / 8) * 4)
+		g.spawn_clone(base + Vector3.RIGHT.rotated(Vector3.UP, (i + 1) * TAU / 8) * 5)
 		sys.set_companion(g.get_clones().back(), true)
-	snap(c, base + Vector3.RIGHT * 4, m)
+	snap(c, base + Vector3.RIGHT * 5, m)
 	await frames(140)
 	var total := 0
 	for i in 120:
@@ -161,7 +166,7 @@ func _run() -> void:
 		check(a.global_position.is_finite(), "finite")
 		for b in sys.members:
 			if a != b:
-				check(a.global_position.distance_to(b.global_position) >= 0.59, "spacing")
+				check(a.global_position.distance_to(b.global_position) >= 1.0, "spacing")
 	g.clear_clones()
 	await frames(4)
 	print("v0593_companion_follow_check: fails=", fails)
@@ -169,6 +174,9 @@ func _run() -> void:
 
 
 func snap(c, p: Vector3, m) -> void:
+	# Synthetic relocations invalidate the progress measurement from the previous case.
+	m.anchor = Vector3.INF
+	m.blocked_time = 0
 	c.global_position = p
 	c.finish_relocation()
 	m.delay = 0

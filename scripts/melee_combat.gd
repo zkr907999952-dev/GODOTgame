@@ -98,7 +98,8 @@ func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
 		_drive = load * (1.0 - retract)
 	# Non-loop SoftLoco uses u*n. Our last sample is exactly at dur.
 	var u: float = phase * (clip.n - 1) / clip.n
-	var pose: Dictionary = loco.sample_clip(clip, u, false).poseQ
+	var sample: Dictionary = loco.sample_clip(clip, u, false)
+	var pose: Dictionary = sample.poseQ
 	var sk: Skeleton3D = loco.skeleton
 	var blend := smoothstep(0, FADE if kicking else 0.06, elapsed)
 	var release := smoothstep(0, FADE if kicking else 0.06, clip.dur - elapsed)
@@ -120,6 +121,7 @@ func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
 		sk.set_bone_pose_rotation(idx, base.slerp(start.slerp(target, blend), release))
 		if bone == "C_Hip_a":
 			var origin: Vector3 = loco.rest_origin[bone]
+			origin.y += sample.hipY
 			sk.set_bone_pose_position(idx, sk.get_bone_pose_position(idx).lerp(origin, blend * release))
 
 
@@ -146,7 +148,7 @@ func _strike(sk: Skeleton3D, cam: Camera3D, side: String) -> void:
 	var hand := sk.find_bone(side+"Hand_a")
 	# Scapular protraction. SoftLoco restores rest positions before each pass.
 	var socket := sk.get_bone_pose_position(shoulder)
-	socket += ray * _drive * (0.05 if current == "punch_cross_r" else 0.033)
+	socket += ray * _drive * (0.065 if current == "punch_jab_l" else 0.05 if current == "punch_cross_r" else 0.033)
 	sk.set_bone_pose_position(shoulder, socket)
 	var desired := view.origin + ray * 0.40
 	var basis := _point(sk, Basis.IDENTITY, shoulder, arm, desired - socket, _drive * 0.85)

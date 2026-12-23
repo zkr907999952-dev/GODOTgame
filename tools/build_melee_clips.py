@@ -1,88 +1,38 @@
-"""Blender 4.5 -b --factory-startup --python-exit-code 1 -P tools/build_melee_clips.py
-Task-space retarget. Preserve source stroke curves while replacing root travel,
-contact direction and bend planes for the short arms and fixed first-person eye.
+"""Rebake the two SoftLoco libraries in place from X Bot captures.
+
+Run from project root with Blender 4.5.18:
+blender -b --factory-startup --python-exit-code 1 -P tools/build_melee_clips.py -- FBX_DIR
+
+The tracked libraries supply stride, combat timing and untouched clips.
+All transforms below use the character frame (+Y up, +Z forward).
 """
 import json
-import os
-import subprocess
+import math
+import sys
 from pathlib import Path
-import bpy
-from mathutils.geometry import intersect_point_line
-import numpy as np
-from mathutils import Quaternion as Q, Vector as V
 
-# From the repository root, prefix the command above with
-# MELEE_WORK=/path/to/audit MELEE_SRC=/path/to/sources to override either path.
-wip = Path('/workspace/notes/wip')
-work = Path(os.getenv('MELEE_WORK', wip/'melee_audit'))
-work.mkdir(parents=True, exist_ok=True)
-src = Path(os.getenv('MELEE_SRC', wip/'gb118/sources'))
+import bpy
+import numpy as np
+from mathutils import Matrix, Quaternion as Q, Vector as V
+
 folder = Path('assets/characters/tifa')
+inputs = Path(sys.argv[sys.argv.index('--')+1])
+paths = [folder / (s+'-clips.json') for s in ('loco','melee')]
+loco, melee = [json.loads(p.read_text()) for p in paths]
 scene = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=str((folder/'Tifa_Web_Skinned.glb').resolve()))
 rig = next(o for o in scene.objects if o.type == 'ARMATURE')
-names = list(json.loads((folder/'loco-clips.json').read_text())['clips']['dance1']['bones'])
-chain = [b for b in rig.data.bones if b.name in names + ['C_Spine_d','C_Head_a']]
-rest = {}
-for b in chain:
-    x,y,z = rig.matrix_world @ b.head_local
-    rest[b.name] = V((x,z,-y))
-
-
-def sample(obj, frames, joints):
-    data = []
-    for i in frames:
-        scene.frame_set(i)
-        data.append([tuple(obj.matrix_world @ obj.pose.bones[j].head) for j in joints])
-    return np.array(data)
-
-
-def punches(lib, actions, side):
-    path = src/f'humanoid/com.humanoid.clips/Models/UAL{lib}_Standard.fbx'
-    bpy.ops.import_scene.fbx(filepath=str(path))
-    obj = next(o for o in bpy.context.selected_objects if o.type == 'ARMATURE')
-    parts = []
-    for name in actions:
-        a = next(a for a in bpy.data.actions if a.name.endswith('|'+name))
-        obj.animation_data.action = a
-        obj.animation_data.action_slot = a.slots[0]
-        parts.append(sample(obj, range(1,int(a.frame_range.y)+1), ['pelvis','hand_'+side]))
-    p = np.concatenate(parts)
-    # FBX faces +Y, left is -X. Mirror the right hook into the left guard.
-    return (p[:,1]-p[:,0])*[-1 if side=='l' or lib==1 else 1,1,1]
-
-
-def kick(name, seconds, sign):
-    path = src/f'cmu/bvh/{name}.bvh'
-    bpy.ops.import_anim.bvh(filepath=str(path), axis_forward='-Z', axis_up='Y')
-    obj = bpy.context.object
-    center = round(seconds*120)+2
-    p = sample(obj, range(max(2,center-57),center+58),
-               ['LeftUpLeg','LeftFoot','RightUpLeg','RightFoot'])
-    i = 0 if p[:,1,2].max()>p[:,3,2].max() else 2
-    leg = p[:,i+1]-p[:,i]
-    # Align peak horizontal reach with +Z. Reflect lateral sweep if needed.
-    forward = leg[leg[:,2].argmax(),:2].copy()
-    forward /= np.linalg.norm(forward)
-    lateral = np.array([-forward[1],forward[0]]) * (sign if i==0 else -sign)
-    print(name, 'source leg', i, 'height range', np.ptp(leg[:,2]))
-    return np.column_stack((leg[:,:2]@lateral,leg[:,:2]@forward,leg[:,2]))
-
-
-jab = punches(1,['Punch_Jab'],'l')
-cross = punches(1,['Punch_Cross'],'r')
-hook = punches(2,['Melee_Hook','Melee_Hook_Rec'],'r')
-roundhouse = kick('135_07',1,-1)
-front = kick('144_05',4.8,1)
-# name, source, duration, contact center, side, trajectory
-specs = [
- ('punch_jab_l','UAL1 Punch_Jab',.46,.18,1,jab),
- ('punch_cross_r','UAL1 Punch_Cross',.54,.22,-1,cross),
- ('punch_hook_l','UAL2 Melee_Hook + Melee_Hook_Rec mirrored',.62,.26,1,hook),
- ('punch_uppercut_r','UAL1 Punch_Cross rising adaptation',.58,.25,-1,cross),
- ('kick_roundhouse_r','CMU 135_07',.82,.38,-1,roundhouse),
- ('kick_front_l','CMU 144_05',.78,.36,1,front),
- ('kick_spin_axe','CMU 135_07 axe adaptation',.98,.50,-1,roundhouse)]
+scene.render.fps = 60
+basis = Matrix.Rotation(-math.pi/2, 3, 'X')
+bones = rig.data.bones
+rest = {b.name: basis @ (rig.matrix_world @ b.head_local) for b in bones}
+mapping = dict(C_Hip_a='Hips', C_Spine_a='Spine', C_Spine_b='Spine1',
+               C_Spine_c='Spine2', C_Neck_a='Neck')
+for side in ('Left','Right'):
+    for dst,src in zip('Shoulder UpperArm Forearm Hand UpperLeg Foreleg Foot'.split(),
+                       'Shoulder Arm ForeArm Hand UpLeg Leg Foot'.split()):
+        mapping[side[0]+'_'+dst+'_a'] = side+src
+chain = [b for b in bones if b.name in mapping or b.name=='C_Spine_d']
 
 
 def fk(p):
@@ -96,190 +46,182 @@ def fk(p):
     return pos,rot
 
 
-def solve(p, keys, target, pole, end):
-    a,b,c = keys
+# Precompute homogeneous coordinates weighted by each animated ancestor.
+skin = next(o for o in scene.objects if '_Skin_' in o.name)
+index = {b.name:i for i,b in enumerate(chain)}
+drivers = []
+for group in skin.vertex_groups:
+    b = bones[group.name]
+    while b.name not in index:
+        b = b.parent
+    drivers.append(index[b.name])
+weights = np.zeros((len(skin.data.vertices),len(chain),4),dtype=np.float32)
+for v in skin.data.vertices:
+    point = basis @ (skin.matrix_world @ v.co)
+    for g in v.groups:
+        i = drivers[g.group]
+        weights[v.index,i] += np.array((* (point-rest[chain[i].name]),1))*g.weight
+weights = weights.reshape(len(weights),-1)
+
+
+def height(p):
     pos,rot = fk(p)
-    v = target-pos[a]
-    u = v.normalized()
-    l,m = (rest[b]-rest[a]).length,(rest[c]-rest[b]).length
-    d = min(v.length,l+m-.0006)
-    t = (d*d+l*l-m*m)/(2*d)
-    elbow = u*t+(pole-u*pole.dot(u)).normalized()*(max(0,l*l-t*t)**.5)
-    upper = (rest[b]-rest[a]).rotation_difference(elbow)
-    lower = (rest[c]-rest[b]).rotation_difference(u*d-elbow)
-    p[a] = rot[a].inverted()@upper
-    p[b] = upper.inverted()@lower
-    p[c] = lower.inverted()@end
+    row = [(*rot[k].to_matrix()[1],pos[k].y) for k in index]
+    return .005-float((weights @ np.array(row,dtype=np.float32).ravel()).min())
 
 
-def smooth(x):
-    x = min(1,max(0,x))
-    return x*x*(3-2*x)
+def retarget(obj, mirror):
+    transform = Matrix.Diagonal((-1,1,1)) @ basis if mirror else basis
+    world = transform @ obj.matrix_world.to_3x3()
+    global_q = {}
+    pose = {}
+    for bone in chain:
+        k = bone.name
+        parent = global_q.get(bone.parent.name if bone.parent else '',Q())
+        if k not in mapping:
+            global_q[k] = parent
+            continue
+        name = mapping[k]
+        if mirror:
+            name = name.replace('Left','Temp').replace('Right','Left').replace('Temp','Right')
+        b = obj.pose.bones['mixamorig:'+name]
+        # Cancel the FBX rest basis before converting absolute rotations
+        # into parent-local SoftLoco deltas. Reflections cancel in the product.
+        bind = world @ b.bone.matrix_local.to_3x3()
+        q = (world @ b.matrix.to_3x3() @ bind.inverted()).to_quaternion()
+        # Transfer swing onto the target link while preserving axial roll.
+        if any(s in k for s in ('UpperArm','Forearm','UpperLeg','Foreleg')):
+            child = next(c for c in bone.children if c.name in mapping)
+            direction = world @ (b.tail-b.head)
+            q = (q @ (rest[child.name]-rest[k])).rotation_difference(direction) @ q
+        if 'Foot' in k:
+            toe = obj.pose.bones["mixamorig:"+name.replace("Foot","ToeBase")]
+            link = world @ (toe.head-b.head)
+            q = (q @ V((0,-.13,.12))).rotation_difference(link) @ q
+        global_q[k] = q
+        pose[k] = parent.inverted() @ q
+    return pose
 
 
-def pose(spec,t):
-    name,_,dur,hit,s,data = spec
-    foot = name.startswith('kick')
-    phase = (t-hit)/(hit if t<hit else dur-hit)
-    # Warp around actual maximum reach, preserving lateral drift and elevation.
-    curve = data[:,2 if foot else 1]
-    peak = curve.argmax()
-    i = np.interp(phase,[-1,0,1],[0,peak,len(data)-1])
-    x,z,y = [np.interp(i,range(len(data)),col) for col in data.T]
-    amp = np.ptp(curve)
-    stroke = ((y if foot else z)-curve.min())/amp
-    arc = smooth(1-abs(phase))
-    w = arc*(.55+.45*stroke)
-    drift = (x-data[peak,0])/amp*w
-    hook_l = 'hook' in name
-    rising = 'uppercut' in name
-    axe = 'axe' in name
-    yaw = -s*w*(.95 if axe else .42 if foot else .68)
-    hip = yaw*(.84 if axe else 1) if foot else 0
-    p = {}
-    X,Y = (1,0,0),(0,1,0)
-    p['C_Hip_a'] = Q(Y,hip)
-    for k in 'abc':
-        p['C_Spine_'+k] = Q(Y,(yaw-hip)/3)@Q(X,(.23+(.12 if not foot else -.16)*w)/3)
-    p['C_Neck_a'] = Q(Y,-yaw*.65)@Q(X,-.16)
-    for prefix,h in [('L_',1),('R_',-1)]:
-        active = s==h
-        a = w if active and not foot else 0
-        p[prefix+'Shoulder_a'] = Q(Y,-h*(.44+.37*a))
-        target = V((h*.154,1.397,.475))
-        target.x += -.118*h*a + .10*drift*active*(not foot)
-        target.y += (.07+.10*(y-data[peak,2])/amp)*a
-        target.z += .23*a
-        if foot:
-            # Follow the ribcage through the turn. Open the kicking-side
-            # shoulder before sweeping back, keeping the elbow outside the ribs.
-            swing = active and 'front' not in name
-            p[prefix+'Shoulder_a'] = Q(Y,-h*(.44-(.82 if swing else .13)*arc))
-            pos,rot = fk(p)
-            offset = V((h*.15,.095,.295))
-            if swing:
-                offset = V((h*.31,-.205,-.175))
-            elif active:
-                offset += V((h*.04,-.075,-.035))
-            target.z += .012
-            target = target.lerp(pos['C_Spine_d']+rot['C_Spine_d']@offset,arc)
-            if swing:
-                target.x += h*.15*arc*(1-arc)
-            pole = rot['C_Spine_d']@V((h*.65,-1,-.42))
-            if swing:
-                pole = rot["C_Spine_d"]@V((h*1.25,-.65,-1.6))
-        elif not active:
-            target.z -= .095*arc
-            target.x += h*.045*arc
-        if active and hook_l:
-            target.x += -.36*phase*arc-.08*a
-            target.z -= .15*a
-        if active and rising:
-            target.y += .085*a-.27*smooth(1-abs(phase+.4)*2.55)
-            target.z -= .14*a
-        hand = (rest[prefix+'Hand_a']-rest[prefix+'Forearm_a']).rotation_difference(
-            V((-.12*h,.32+(.6 if rising else -.3)*a,1)))
-        solve(p,[prefix+k+'_a' for k in ('UpperArm','Forearm','Hand')],target,
-              pole if foot else V((h*(.5+1.7*a*hook_l),-1,-.25)),hand)
-        if foot:
-            p[prefix+'Hand_a'] = Q()
-            ankle = rest[prefix+'Foot_a'].copy()
-            lift = 0
-            if active:
-                sweep = 'roundhouse' in name
-                lift = w*(2.20 if axe else 2.06 if not sweep else 1.94)
-                if axe:
-                    lift += .36*smooth(1-abs(phase+.21)*4)-.37*smooth(1-abs(phase-.14)*5)
-                side = h*(.12*arc+(1.0 if axe else 1.35 if sweep else .19)*arc*(-phase))+.16*drift
-                reach = .805-.019*w-.19*arc*abs(phase)*2
-                ankle = fk(p)[0][prefix+'UpperLeg_a'] + Q(Y,side)@Q(X,-lift)@V((0,-reach,0))
-                ankle = rest[prefix+'Foot_a'].lerp(ankle,smooth(arc*4))
-            solve(p,[prefix+k+'_a' for k in ('UpperLeg','Foreleg','Foot')],ankle,
-                  Q(X,-lift)@V((h*.25,0,1)),Q(X,-lift*.58))
-    return p
+def polish(p, phase, name):
+    # A 2:1 yaw/roll cycle gives the hips a figure eight.
+    strength = {'walk':.045,'standIdle':.022,'crouchWalk':.025}.get(name,.012)
+    roll = strength*math.sin(phase)
+    twist = strength*math.sin(phase*2+.5)
+    p['C_Hip_a'] = Q((0,0,1),roll) @ Q((0,1,0),twist) @ p['C_Hip_a']
+    for letter in 'abc':
+        k = 'C_Spine_'+letter
+        p[k] = Q((0,0,1),-roll*.26) @ Q((0,1,0),-twist*.23) @ p[k]
+    for side,h in [('L_',1),('R_',-1)]:
+        p[side+'Shoulder_a'] = Q((0,0,1),.016*math.sin(phase-.3)) @ p[side+'Shoulder_a']
+        k = side+'Hand_a'
+        p[k] = Q((0,1,0),h*.065*math.sin(phase-.7)) @ Q().slerp(p[k],.45)
 
 
-clips = {}
-frames = work/'audit_frames'
-frames.mkdir(exist_ok=True)
-report = []
-for spec in specs:
-    name,source,dur,hit,s,_ = spec
-    foot = name.startswith('kick')
-    side = 'L_' if s==1 else 'R_'
-    width = .05 if foot else .04
-    n = round(dur*60)+1
-    tracks = {k:[] for k in names}
-    clips[name] = dict(source=source,dur=dur,n=n,stride=0,fmt='quat',hipY=[0]*n,
-        bones=tracks,loop=False,events=dict(limb=side+('Foot' if foot else 'Hand'),
-        hit=[round(hit-width,2),round(hit+width,2)],cancel=[round(dur*.72,3),dur]))
-    if not foot:
-        # Keep full source sampling density. Runtime warps the stroke around apex.
-        length,frame = [(.30,7),(.36,8),(.38,9),(.37,8)][len(clips)-1]
-        apex = frame/60
-        clips[name].update(dur=length)
-        clips[name]['events'].update(apex=apex, contact=hit/dur,
-            hit=[apex-.030,apex+.055],cancel=[round(length*.64,3),length])
-    prev = {}
-    metrics = []
-    poses = [pose(spec,t) for t in np.linspace(0,dur,n)]
-    for i,raw in enumerate(poses):
-        p = raw.copy()
-        # Symmetric smoothing around fast elbow extension, pin guard endpoints.
-        if 0 < i < n-1:
-            for k,q in raw.items():
-                if 'Leg' in k or 'Foreleg' in k or 'Foot' in k or 'Hip' in k:
-                    continue
-                neighbors = [poses[min(n-1,max(0,i+j))][k] for j in range(-3,4)]
-                aligned = [list(v if q.dot(v)>0 else -v) for v in neighbors]
-                p[k] = Q(np.average(aligned,axis=0,weights=[1,3,6,8,6,3,1])).normalized()
+def combat(p, name, arc):
+    kick = name.startswith('kick')
+    p['C_Neck_a'] = Q().slerp(p['C_Neck_a'],.24)
+    if kick:
+        # Keep the guard upright enough for the first-person view.
+        _,r = fk(p)
+        up = r['C_Spine_d'] @ V((0,1,0))
+        turn = up.rotation_difference(V((0,1,0)))
+        hip = p['C_Hip_a']
+        p['C_Spine_a'] = hip.inverted() @ Q().slerp(turn,.82) @ hip @ p['C_Spine_a']
+    for side,h in [('L_',1),('R_',-1)]:
+        key = side+'Hand_a'
+        p[key] = Q().slerp(p[key],.03)
+        if not kick:
+            continue
+        # Constrain the captured arm swing in chest space at kick contact.
+        back = h<0 and name!='kick_front_l'
+        a,b = side+'UpperArm_a',side+'Forearm_a'
+        shoulder = side+'Shoulder_a'
+        p[shoulder] = p[shoulder].slerp(Q((0,1,0),-h*(.38-(.76 if back else .1)*arc)),.95)
         pos,r = fk(p)
-        steps = {}
-        for k in names:
-            q = p.get(k,Q()).normalized()
+        chest = r['C_Spine_d']
+        offset = V((h*.31,-.27,-.16)) if back else V((h*.16,.13,.27))
+        v = pos['C_Spine_d']+chest@V((h*.19,.065,.34)).lerp(offset,arc)-pos[a]
+        if name == 'kick_front_l':
+            v.y -= .23*(1-arc)
+        u = v.normalized()
+        l,m = (rest[b]-rest[a]).length,(rest[key]-rest[b]).length
+        d = min(v.length,l+m-.005)
+        t = (d*d+l*l-m*m)/(2*d)
+        pole = chest @ V((h,-.85,-1))
+        elbow = u*t+(pole-u*pole.dot(u)).normalized()*math.sqrt(max(0,l*l-t*t))
+        for joint,child,vec in [(a,b,elbow),(b,key,u*d-elbow)]:
+            pos,r = fk(p)
+            turn = (pos[child]-pos[joint]).rotation_difference(vec)
+            p[joint] = p[joint] @ r[joint].inverted() @ Q().slerp(turn,.9+.09*arc) @ r[joint]
+
+
+def build(name, file, start, end, peak=None, mirror=False):
+    bpy.ops.import_scene.fbx(filepath=str(inputs/(file+'.fbx')))
+    obj = next(o for o in bpy.context.selected_objects if o.type=='ARMATURE')
+    first, last = obj.animation_data.action.frame_range
+    fps = scene.render.fps / scene.render.fps_base
+    if first > start+.01 or last < end-.01:
+        raise ValueError(f'{file}: expected frames {start}..{end} at {fps} Hz')
+    loop = peak is None
+    c = (loco if loop else melee)['clips'][name]
+    if loop:
+        c.update(n=40,dur=(end-start)/fps)
+    else:
+        e = c['events']
+        contact = e.get('contact',sum(e['hit'])/2/c['dur'])
+    n = c['n']
+    seq = []
+    bob = []
+    for i in range(n):
+        u = i/(n if loop else n-1)
+        frame = start+(end-start)*u if loop else np.interp(u,[0,contact,1],[start,peak,end])
+        scene.frame_set(int(frame),subframe=float(frame%1))
+        # Only Y survives. Retain airborne height on the jumping kicks.
+        root = obj.matrix_world @ obj.pose.bones['mixamorig:Hips'].head
+        bob.append((root.z-1.08)*.86)
+        p = retarget(obj,mirror)
+        if loop:
+            polish(p,u*math.tau,name)
+        else:
+            combat(p,name,math.sin(math.pi/2*min(u/contact,(1-u)/(1-contact)))**2)
+            if name == 'punch_uppercut_r' and u > contact:
+                # The source follows through into a turn past the camera.
+                # Ease the rising arm and torso back into the recorded guard.
+                t = (u-contact)/(1-contact)
+                p = {k:q.slerp(seq[0][k],t*t*(3-2*t)) for k,q in p.items()}
+        seq.append(p)
+    # Circular low-pass, no duplicated endpoint (SoftLoco uses phase*n).
+    for _ in range(3 if loop else 1):
+        seq = [{k:q.slerp(seq[i-1][k].slerp(seq[(i+1)%n][k],.5),.5)
+                for k,q in p.items()} if loop or 0<i<n-1 else p for i,p in enumerate(seq)]
+    tracks = {k:[] for k in mapping}
+    prev = {}
+    for p in seq:
+        for k,q in p.items():
+            q.normalize()
             if k in prev and q.dot(prev[k]) < 0:
                 q.negate()
-            steps[k] = np.degrees(prev.get(k,q).rotation_difference(q).angle)
-            prev[k] = q
-            tracks[k].append([round(v,7) for v in (q.x,q.y,q.z,q.w)])
-        # Include FP_PUSH_IDLE + FP_BACK_IDLE in the eye relative to the rig.
-        eye = V((0,1.54,.2+.028+.02))
-        support = ('R_' if s==1 else 'L_')+'Foot_a'
-        ankle = pos[side+'Foot_a']
-        knee = pos[support[0]+'_Foreleg_a']
-        _,u = intersect_point_line(ankle,pos[support],knee)
-        shin_gap = (ankle-pos[support].lerp(knee,min(1,max(0,u)))).length
-        for h in ['L_','R_']:
-            hand = pos[h+'Hand_a']
-            fist = hand+r[h+'Hand_a']@(rest[h+'Hand_a']-rest[h+'Forearm_a']).normalized()*.078
-            metrics.append([(hand-eye).length,(hand-pos['C_Head_a']).length,
-                (hand-pos['C_Spine_d']).length,(pos['L_Foot_a']-pos['R_Foot_a']).length,
-                (pos[support]-rest[support]).length,max(steps.values()),steps['C_Neck_a'],fist.z-eye.z,
-                min((hand-pos[k+"_Foot_a"]).length for k in "LR"),shin_gap,(fist-eye).length])
-        if i in [0,round(hit*40),round(hit*60),round((hit+dur)*30)]:
-            lines = [(list(pos[b.parent.name]),list(pos[b.name]),b.name[0]) for b in chain if b.parent]
-            (frames/f'{name}_{i:02}.json').write_text(json.dumps(lines))
-    a = np.array(metrics)
-    err = max(abs(np.linalg.norm(q)-1) for track in tracks.values() for q in track)
-    assert err < 1e-5 and a[:,5].max() < 25 and a[:,6].max() < 5
-    assert a[:,4].max() < .002 and a[:,9].min() > .10
-    assert a[:,[0,1,2,8,10]].min() > .12 and .30 <= a[0,7] <= .6
-    report.append(f'{name} min wrist-eye/head/chest, ankle gap (m) {a.min(0)[:4]} '
-                  f'max support drift, step/neck deg {a.max(0)[4:7]} guard depth {a[0,7]:.3f} min wrist-ankle {a[:,8].min():.3f} '
-                  f'min ankle-shin {a[:,9].min():.3f} min fist-eye {a[:,10].min():.3f} norm error {err:.2g}')
-(work/'melee_audit.txt').write_text('\n'.join(report)+'\n')
-subprocess.run(['python3','-c','''
-import json,glob
-from PIL import Image,ImageDraw
-for path in glob.glob("*.json"):
-    im=Image.new("RGB",(400,300),"#182032")
-    draw=ImageDraw.Draw(im)
-    for a,b,h in json.load(open(path)):
-        for j in [0,2]:
-            draw.line([(100+j*90+130*v[j],270-140*v[1]) for v in (a,b)],
-                      {"L":"cyan","R":"orange","C":"white"}[h],5)
-    im.save(path.replace(".json",".png"))
-'''],cwd=frames,check=True)
-(folder/'melee-clips.json').write_text(json.dumps(dict(
-    source='Quaternius UAL1/2 Standard CC0; Carnegie Mellon University Motion Capture Database. Event times in seconds.',
-    clips=clips),separators=(',',':'))+'\n')
+            tracks[k].append([round(x,7) for x in (q.x,q.y,q.z,q.w)])
+        prev = p
+    c.update(source='Mixamo '+file+(' mirrored' if mirror else ''),fmt='quat',
+             bones=tracks,hipY=[round(height(p) if loop else max(height(p),y),6) for p,y in zip(seq,bob)])
+    print('RESULT',name,min(c['hipY']),max(c['hipY']))
+
+
+build('walk','Catwalk_Walk_Forward',1,37)
+build('standIdle','Catwalk_Idle',1,601)
+build('crouchWalk','Crouched_Walking',1,63)
+build('proneWalk','Low_Crawl',1,57)
+loco['clips']['crawl'] = loco['clips']['proneWalk']
+build('punch_jab_l','Lead_Jab',17,59,30)
+build('punch_cross_r','Cross_Punch',48,99,69)
+build('punch_hook_l','Hook_Punch',49,98,68,True)
+build('punch_uppercut_r','Uppercut',14,33,29,True)
+build('kick_roundhouse_r','Mma_Kick',19,80,46)
+build('kick_front_l','Kicking',34,96,69)
+build('kick_spin_axe','Inside_Crescent_Kick',40,122,80)
+loco['source'] = 'Mixamo; full-body quaternion and legacy swing tracks'
+melee['source'] = 'Mixamo full-body retarget; events in seconds except normalized contact'
+for path,data in zip(paths,[loco,melee]):
+    path.write_text(json.dumps(data, allow_nan=False, separators=(',', ':'))+'\n')
