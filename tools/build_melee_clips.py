@@ -3,7 +3,7 @@
 Run from project root with Blender 4.5.18:
 blender -b --factory-startup --python-exit-code 1 -P tools/build_melee_clips.py -- FBX_DIR
 
-The tracked libraries supply stride, combat timing and untouched clips.
+Append --punches-only after FBX_DIR to leave locomotion and kicks untouched.
 All transforms below use the character frame (+Y up, +Z forward).
 """
 import json
@@ -156,7 +156,17 @@ def combat(p, name, arc):
             p[joint] = p[joint] @ r[joint].inverted() @ Q().slerp(turn,.9+.09*arc) @ r[joint]
 
 
+# Duration and apex frame at 60 Hz. Contact is the normalized source peak.
+PUNCH_TIMING = {
+    'punch_jab_l': (.48, 13), 'punch_cross_r': (.56, 16),
+    'punch_hook_l': (.60, 17), 'punch_uppercut_r': (.58, 16),
+}
+punches_only = '--punches-only' in sys.argv
+
+
 def build(name, file, start, end, peak=None, mirror=False):
+    if punches_only and name not in PUNCH_TIMING:
+        return
     bpy.ops.import_scene.fbx(filepath=str(inputs/(file+'.fbx')))
     obj = next(o for o in bpy.context.selected_objects if o.type=='ARMATURE')
     first, last = obj.animation_data.action.frame_range
@@ -169,6 +179,12 @@ def build(name, file, start, end, peak=None, mirror=False):
         c.update(n=40,dur=(end-start)/fps)
     else:
         e = c['events']
+        if name in PUNCH_TIMING:
+            dur, frame = PUNCH_TIMING[name]
+            apex = frame / 60
+            c['dur'] = dur
+            e.update(apex=apex, contact=apex/dur, hit=[dur*.35, apex+dur*.09],
+                     cancel=[dur*.59, dur])
         contact = e.get('contact',sum(e['hit'])/2/c['dur'])
     n = c['n']
     seq = []
@@ -224,4 +240,6 @@ build('kick_spin_axe','Inside_Crescent_Kick',40,122,80)
 loco['source'] = 'Mixamo; full-body quaternion and legacy swing tracks'
 melee['source'] = 'Mixamo full-body retarget; events in seconds except normalized contact'
 for path,data in zip(paths,[loco,melee]):
+    if punches_only and data is loco:
+        continue
     path.write_text(json.dumps(data, allow_nan=False, separators=(',', ':'))+'\n')

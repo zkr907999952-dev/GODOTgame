@@ -1,11 +1,17 @@
 extends RefCounted
 
 const PUNCH := ["punch_jab_l", "punch_cross_r", "punch_hook_l", "punch_uppercut_r"]
+const STRAIGHTS := ["punch_jab_l", "punch_cross_r"]
 const KICK := ["kick_roundhouse_r", "kick_front_l", "kick_spin_axe"]
 const FADE := 0.10
 const RESET := 0.9
 static var clips: Dictionary = {}
 var current := ""
+enum Style { BOXING, BODY, HAMMER }
+var style := Style.BOXING
+var _clip: Dictionary
+var _down := 0.0
+var _cock := 0.0
 var elapsed := 0.0
 var kicking: bool:
 	get:
@@ -33,12 +39,12 @@ func _init() -> void:
 			clips = data.clips
 
 
-func press(loco, kick: bool) -> bool:
+func press(loco, kick: bool, pitch := 0.0) -> bool:
 	if clips.is_empty():
 		return false
 	var sequence := KICK if kick else PUNCH
 	if current != "":
-		var window: Array = clips[current].events.cancel
+		var window: Array = _clip.events.cancel
 		if kick != _last_kick or elapsed < window[0] or elapsed > window[1]:
 			return false
 		# Continue from the actual blended pose, including partial fade-out.
@@ -55,12 +61,30 @@ func press(loco, kick: bool) -> bool:
 	_targets.clear()
 	_previous = Vector3.INF
 	_previous_time = 0.0
-	current = sequence[_next]
+	style = Style.BOXING
+	if not kick and pitch <= deg_to_rad(-18):
+		style = Style.HAMMER if pitch < deg_to_rad(-42) else Style.BODY
+		# Alternate the straight captures, never drive a rising uppercut down.
+		sequence = STRAIGHTS
+	current = sequence[_next % sequence.size()]
+	_clip = clips[current]
+	if style == Style.HAMMER:
+		_clip = _clip.duplicate()
+		_clip.dur = 0.54
+		# Keep the baked contact sample, retime the gameplay events only.
+		_clip.events = _clip.events.duplicate()
+		_clip.events.apex = 0.25
+		_clip.events.hit = [0.35 * _clip.dur, 0.25 + 0.09 * _clip.dur]
+		_clip.events.cancel = [0.59 * _clip.dur, _clip.dur]
 	_next = (_next + 1) % sequence.size()
 	_last_kick = kick
 	elapsed = 0
 	loco.clear_dance()
 	return true
+
+
+func windup() -> float:
+	return _clip.dur * 0.25 if current != "" and not kicking else 0.0
 
 
 func tick(loco, delta: float, allowed: bool) -> void:
@@ -70,7 +94,7 @@ func tick(loco, delta: float, allowed: bool) -> void:
 			_remaining = 0
 		return
 	elapsed += delta
-	if allowed and elapsed < clips[current].dur:
+	if allowed and elapsed < _clip.dur:
 		loco.clear_dance()
 		return
 	if not _hands.is_empty() and loco.face_expression:
@@ -84,18 +108,17 @@ func tick(loco, delta: float, allowed: bool) -> void:
 func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
 	if current == "":
 		return
-	var clip: Dictionary = clips[current]
-	var cock := 0.0
+	var clip := _clip
 	var phase: float = elapsed / clip.dur
 	if not kicking:
 		var apex: float = clip.events.apex
 		var contact: float = clip.events.contact
-		var load := smoothstep(apex - 0.095, apex, elapsed)
-		cock = smoothstep(0, apex - 0.08, elapsed) * (1.0 - load)
-		load *= load
-		var retract := smoothstep(apex + 0.033, clip.dur - 0.045, elapsed)
-		phase = contact * load + (1.0 - contact) * retract
+		var load := smoothstep(windup(), apex, elapsed)
+		var retract := smoothstep(clip.events.hit[1], clip.dur, elapsed)
+		_cock = smoothstep(0, windup(), elapsed) * (1.0 - load)
+		_down = smoothstep(0.0, deg_to_rad(65), -pitch)
 		_drive = load * (1.0 - retract)
+		phase = contact * smoothstep(0, apex, elapsed) + (1.0 - contact) * retract
 	# Non-loop SoftLoco uses u*n. Our last sample is exactly at dur.
 	var u: float = phase * (clip.n - 1) / clip.n
 	var sample: Dictionary = loco.sample_clip(clip, u, false)
@@ -109,13 +132,17 @@ func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
 		var idx: int = loco.bone_idx[bone]
 		var base := sk.get_bone_pose_rotation(idx)
 		var local: Quaternion = pose[bone]
-		# Source torso yaw winds the striking shoulder forward. Add a short
-		# lean from the lower spine, easing off when looking upward.
-		if not kicking and bone == "C_Spine_a":
-			var lean := 0.245 if current == "punch_cross_r" else 0.205
-			local = Quaternion(Vector3.RIGHT, (lean - pitch * 0.12) * _drive) * local
+		if not kicking and bone.begins_with("C_Spine_"):
+			# Attenuate the captured lean before adding a controlled pitch.
+			var lean := 0.30 if current == "punch_cross_r" else 0.27
+			var share := 0.4 if bone == "C_Spine_a" else 0.3
+			var angle := minf(deg_to_rad(30), lean + maxf(0, -pitch) * 0.40)
+			if pitch >= 0:
+				angle = lean - pitch * 0.12
+				share = 1.0 if bone == "C_Spine_a" else 0.0
+			local = Quaternion(Vector3.RIGHT, angle * share * (_drive + _cock * 0.32)) * Quaternion.IDENTITY.slerp(local, 0.12)
 		if not kicking and bone == clip.events.limb.left(2) + "Shoulder_a":
-			local = Quaternion(Vector3.UP, (0.42 if bone.begins_with("L") else -0.42) * cock) * local
+			local = Quaternion(Vector3.UP, (0.42 if bone.begins_with("L") else -0.42) * _cock) * local
 		var target: Quaternion = loco._soft_to_godot_pose(bone, local)
 		var start: Quaternion = _entry.get(bone, base)
 		sk.set_bone_pose_rotation(idx, base.slerp(start.slerp(target, blend), release))
@@ -135,46 +162,78 @@ func _point(sk: Skeleton3D, parent: Basis, joint: int, child: int, direction: Ve
 	return parent * Basis(q)
 
 
+func _limit_clavicle(link: Vector3) -> Vector3:
+	link.y = maxf(link.y, -Vector2(link.x, link.z).length() * tan(deg_to_rad(12)))
+	return link
+
+
 func _strike(sk: Skeleton3D, cam: Camera3D, side: String) -> void:
-	if _drive <= 0:
-		return
 	var shoulder := sk.find_bone(side+"Shoulder_a")
-	var chest := sk.global_transform * sk.get_bone_global_pose(sk.get_bone_parent(shoulder))
+	# Bone-local axes are oblique. Undo the bind rotation for anatomical +Y up, +Z forward.
+	var parent := sk.get_bone_parent(shoulder)
+	var rest := sk.get_bone_global_rest(parent).basis.orthonormalized()
+	var chest := sk.global_transform * sk.get_bone_global_pose(parent) * Transform3D(rest.inverse(), Vector3.ZERO)
 	var view := chest.affine_inverse() * cam.global_transform
 	var ray := -view.basis.z.normalized()
-	var sign_x := -1.0 if side == "L_" else 1.0
+	var sign_x := 1.0 if side == "L_" else -1.0
 	var arm := sk.find_bone(side+"UpperArm_a")
 	var elbow := sk.find_bone(side+"Forearm_a")
 	var hand := sk.find_bone(side+"Hand_a")
 	# Scapular protraction. SoftLoco restores rest positions before each pass.
-	var socket := sk.get_bone_pose_position(shoulder)
-	socket += ray * _drive * (0.065 if current == "punch_jab_l" else 0.05 if current == "punch_cross_r" else 0.033)
-	sk.set_bone_pose_position(shoulder, socket)
+	var socket := rest * sk.get_bone_pose_position(shoulder)
+	var advance := 0.065 if current == "punch_jab_l" else 0.05 if current == "punch_cross_r" else 0.033
+	socket += Vector3(0, maxf(ray.y, 0), ray.z) * _drive * advance
+	sk.set_bone_pose_position(shoulder, rest.inverse() * socket)
 	var desired := view.origin + ray * 0.40
-	var basis := _point(sk, Basis.IDENTITY, shoulder, arm, desired - socket, _drive * 0.85)
+	var basis := _point(sk, rest, shoulder, arm, _limit_clavicle(desired - socket), _drive * lerpf(0.60, 0.40, _down))
+	# The capture itself can exceed the depression limit even before extension.
+	var link := basis * sk.get_bone_pose_position(arm)
+	if link.y < -link.length() * sin(deg_to_rad(12)):
+		basis = _point(sk, rest, shoulder, arm, _limit_clavicle(link), 1.0)
+	var weight := _cock + _drive
+	if weight <= 0:
+		return
 	var root := socket + basis * sk.get_bone_pose_position(arm)
 	var a := sk.get_bone_pose_position(elbow).length()
 	var b := sk.get_bone_pose_position(hand).length()
 	# Intersect the view ray with the arm's reach sphere, reserving slight flex.
 	var offset := root - view.origin
-	var radius := a + b - 0.002
+	var radius := a + b - 0.012
 	var reach := offset.dot(ray) + sqrt(maxf(0, radius*radius - offset.cross(ray).length_squared()))
 	var goal := view.origin + ray * clampf(reach, 0.18, 0.44)
+	# Interpolate the wrist once, then solve both links. Blending the two
+	# joint rotations independently compounds their velocities mid-strike.
+	var guard := Vector3(sign_x * 0.07, 0.06, 0.21)
+	if style == Style.HAMMER:
+		guard = Vector3(sign_x * 0.11, 0.21, 0.18)
+	elif style == Style.BODY:
+		guard.y = -0.045
+	elif current == "punch_uppercut_r":
+		guard.y = -0.16
+	elif current == "punch_hook_l":
+		guard.x = sign_x * 0.19
+	goal = (root + guard).lerp(goal, _drive)
 	var axis := (goal - root).normalized()
 	var d := clampf(root.distance_to(goal), absf(a-b)+0.001, radius)
 	var along := (a*a - b*b + d*d) / (2*d)
-	var lateral := 2.2 if current == "punch_hook_l" else 0.55
-	var pole := view.basis * Vector3(sign_x*lateral, -1, 0.3)
+	var lateral := 2.2 if current == "punch_hook_l" else 1.15
+	var lift := 0.65 + 1.8 * _cock if style == Style.HAMMER else -0.5
+	var pole := Vector3(sign_x * (lateral + _down), lerpf(-1, lift, _down), 0.3)
 	var bend := axis * along + pole.slide(axis).normalized() * sqrt(maxf(0, a*a - along*along))
-	basis = _point(sk, basis, arm, elbow, bend, _drive)
-	basis = _point(sk, basis, elbow, hand, axis*d - bend, _drive)
+	basis = _point(sk, basis, arm, elbow, bend, weight)
+	basis = _point(sk, basis, elbow, hand, axis*d - bend, weight)
+	var wrist := sk.get_bone_pose_rotation(hand)
 	_point(sk, basis, hand, sk.find_bone(side+"Middle_a"), ray, _drive)
+	var aligned := sk.get_bone_pose_rotation(hand)
+	var turn := wrist.angle_to(aligned)
+	if turn > deg_to_rad(28):
+		sk.set_bone_pose_rotation(hand, wrist.slerp(aligned, deg_to_rad(28) / turn))
 
 
 func fov_impulse() -> float:
 	if current == "" or kicking:
 		return 0.0
-	var age: float = elapsed - clips[current].events.apex
+	var age: float = elapsed - _clip.events.apex
 	return 1.25 * smoothstep(-0.017, 0, age) * (1.0 - smoothstep(0, 0.10, age))
 
 
@@ -203,7 +262,7 @@ func _clear_guard(sk: Skeleton3D, eye: Vector3) -> void:
 func sweep(player, loco) -> void:
 	if current == "":
 		return
-	var events: Dictionary = clips[current].events
+	var events: Dictionary = _clip.events
 	var limb: String = events.limb + "_a"
 	var sk: Skeleton3D = loco.skeleton
 	if not kicking:

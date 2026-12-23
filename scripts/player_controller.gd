@@ -354,7 +354,7 @@ func can_melee() -> bool:
 
 
 func attack(kick: bool) -> bool:
-	return can_melee() and melee.press(_loco, kick)
+	return can_melee() and melee.press(_loco, kick, _pitch)
 
 
 ## 任意视角下枪是否在手上（收枪 / 观察点击射击 / 捂腹判断用，不要求第一人称）
@@ -2866,7 +2866,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# 桌面左键：持枪在上方处理。准星（自由鼠标用点击点）直接/近邻互动优先，
 			# 只尝试一次，未接管才在按下时出拳。松开仍走原拖拽结束路径。
 			if can_melee():
-				melee.press(_loco, false)
+				melee.press(_loco, false, _pitch)
 				get_viewport().set_input_as_handled()
 				return
 			if _face_input_allowed():
@@ -3557,9 +3557,9 @@ func _physics_process(delta: float) -> void:
 	if first_person:
 		var look_yaw := _yaw
 		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed() or melee.current != ""
-		if melee.current != "" and not melee.kicking and melee.elapsed < 0.075:
+		if melee.current != "" and not melee.kicking and melee.elapsed < melee.windup():
 			# Close free-look lag over the wind-up, then track yaw exactly.
-			var remaining := 0.075 - melee.elapsed + delta
+			var remaining := melee.windup() - melee.elapsed + delta
 			_body_logic_yaw = lerp_angle(_body_logic_yaw, look_yaw, delta / remaining)
 		else:
 			_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
