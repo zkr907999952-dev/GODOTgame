@@ -1892,7 +1892,7 @@ func _process(delta: float) -> void:
 	else:
 		_push_view_spin(0.0)
 		_step_smooth *= exp(-14.0 * delta)
-		_pivot_rot = Vector3(_pitch, _yaw, 0.0)
+		_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
@@ -3180,8 +3180,13 @@ func _apply_stance_capsule() -> void:
 	_apply_camera()
 
 
+func _fp_view_pitch() -> float:
+	# Keep steering pitch independent of the slight downward view of the catch.
+	return _pitch - .14 * maxf(0., cos(_pitch)) if swim.active else _pitch
+
+
 func _apply_camera() -> void:
-	_pivot_rot = Vector3(_pitch, _yaw, 0.0)
+	_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
 	if first_person:
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
@@ -3308,8 +3313,14 @@ func _update_fp_eye(delta: float, moving: bool, sprinting: bool, airborne: bool)
 	_body.position = _body_rest_pos + _fp_body_off
 	var want := _fp_eye_target(moving, sprinting)
 	if swim.active:
-		want.y = 1.34
-		want += fwd * .36
+		# Follow the pitched spine without inheriting stroke roll or lateral bob.
+		var sk := get_skeleton()
+		var neck := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("C_Neck_a")).origin
+		var pitch: float = _loco.swim_pitch
+		var ahead := fwd * cos(pitch) + Vector3.UP * sin(pitch)
+		var up := Vector3.UP * cos(pitch) - fwd * sin(pitch)
+		var offset := neck - global_position
+		want = fwd * offset.dot(fwd) + Vector3.UP * offset.y + ahead * .115 + up * .042
 	if not _fp_eye_init:
 		_fp_eye_smooth = want
 		_fp_eye_init = true
@@ -3756,7 +3767,7 @@ func _physics_process(delta: float) -> void:
 	# FP: stable stance eye (no head-bone bob); refresh after body yaw catch-up.
 	_update_fp_eye(delta, direction != Vector3.ZERO, sprinting, not on_floor)
 	if first_person:
-		_pivot_rot = Vector3(_pitch, _yaw, 0.0)
+		_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
 		_clear_fp_neck_frustum()

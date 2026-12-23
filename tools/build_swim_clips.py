@@ -88,9 +88,11 @@ def crawl(p, side, h, t):
     fore = side+'Forearm_a'
     hand = side+'Hand_a'
     shoulder = side+'Shoulder_a'
-    p[shoulder] = Q(Z,.16*h*math.cos(t))
-    elbow = V((h*(.29-.23*math.sin(t)), math.cos(t), .86*math.sin(t)))
-    wrist = V((-.09*h, math.cos(t-.32), .83*math.sin(t)+.39))
+    p[shoulder] = Q(Z,.62*h*max(0,math.cos(t)) + .12*h*min(0,math.cos(t)))
+    t -= .43*math.sin(2*t)
+    reach = max(0, math.cos(t))**2
+    elbow = V((h*(.29-.23*math.sin(t)-.025*reach), math.cos(t), .86*math.sin(t)+.30*reach))
+    wrist = V((-.09*h-.43*h*reach, math.cos(t-.32), .83*math.sin(t)+.39-.15*reach))
     a = (rest[fore]-rest[upper]).rotation_difference(elbow)
     b = (rest[hand]-rest[fore]).rotation_difference(wrist)
     p[upper] = p[shoulder].inverted() @ a
@@ -123,7 +125,42 @@ def sculpt(obj, name, t):
             p[k] = Q(Y,h*.16*math.sin(t-.5)) @ Q().slerp(p[k],.58)
             k = side+'Shoulder_a'
             p[k] = Q(Z,h*.033*math.sin(t)) @ p[k]
+            # Scull near the surface, opening the elbows before the catch.
+            # Solve in world space so chest pitch doesn't bury the wrists.
+            u, f, w = [side+link+'_a' for link in ('UpperArm','Forearm','Hand')]
+            angle = t + (.23*h if tread else 0)
+            spread = (.5-.5*math.cos(angle))**3.6
+            if not tread:
+                p[k] = Q(Z,h*.50*(1-spread)) @ p[k]
+            elbow = V((h*(.265+.655*spread), (.11 if tread else -.025)-.45*spread, 1-.93*spread))
+            wrist = V((h*(-.58+.96*spread), .085*math.sin(angle)+.04, 1-.50*spread))
+            parent = fk(p)[1][k]
+            a = (rest[f]-rest[u]).rotation_difference(elbow)
+            b = (rest[w]-rest[f]).rotation_difference(wrist)
+            p[u] = parent.inverted() @ a
+            p[f] = a.inverted() @ b
     return p
+
+
+def encode_loop(seq):
+    """Rotate to a quiet seam, normalize, and encode SoftLoco XYZW keys."""
+    def step(i):
+        return max(2*math.acos(min(1,abs(q.normalized().dot(seq[i-1][k].normalized()))))
+                   for k,q in seq[i].items())
+    cut = min(range(N),key=step)
+    seq[:] = seq[cut:]+seq[:cut]
+    positions = [fk(p)[0] for p in seq]
+    tracks = {k:[] for k in mapping}
+    for i,p in enumerate(seq):
+        for k,q in p.items():
+            q.normalize()
+            if i and q.dot(seq[i-1][k]) < 0:
+                q.negate()
+            tracks[k].append([round(x,7) for x in (q.x,q.y,q.z,q.w)])
+    err = max(abs(math.hypot(*q)-1) for track in tracks.values() for q in track)
+    assert len(tracks)==19 and 'C_Head_a' not in tracks and err<1e-5
+    assert all(len(track)==N for track in tracks.values()) and step(0)<.24
+    return tracks, err, step(0), max(map(step,range(N))), positions
 
 
 def build(name,file,start,end,duration):
@@ -137,26 +174,11 @@ def build(name,file,start,end,duration):
         scene.frame_set(int(frame),subframe=frame%1)
         seq.append(sculpt(obj,name,math.tau*i/N))
     # Circular filter and phase rotation put the wrap in a low-speed glide.
-    for _ in range(5):
+    for iteration in range(11 if name == "swimFreestyle" else 5):
         seq = [{k:q.slerp(seq[i-1][k].slerp(seq[(i+1)%N][k],.5),.5)
+                if iteration < 5 or "Arm" in k or "Forearm" in k else q
                 for k,q in p.items()} for i,p in enumerate(seq)]
-    def step(i):
-        return max(2*math.acos(min(1,abs(q.normalized().dot(seq[i-1][k].normalized()))))
-                   for k,q in seq[i].items())
-    cut = min(range(N),key=step)
-    seq = seq[cut:]+seq[:cut]
-    tracks = {k:[] for k in mapping}
-    pos = []
-    for i,p in enumerate(seq):
-        pos.append(fk(p)[0])
-        for k,q in p.items():
-            q.normalize()
-            if i and q.dot(seq[i-1][k]) < 0:
-                q.negate()
-            tracks[k].append([round(x,7) for x in (q.x,q.y,q.z,q.w)])
-    err = max(abs(math.hypot(*q)-1) for track in tracks.values() for q in track)
-    assert len(tracks)==19 and 'C_Head_a' not in tracks and err<1e-5
-    assert all(len(track)==N for track in tracks.values()) and step(0)<.24
+    tracks, err, _, max_step, pos = encode_loop(seq)
     def signal(side,link,axis):
         return np.array([(p[side+'_'+link+'_a']-p['C_Hip_a'])[axis] for p in pos])
     def corr(link,axis):
@@ -175,9 +197,9 @@ def build(name,file,start,end,duration):
         dot = abs(sum(x*y for x,y in zip(a,b))) / (math.hypot(*a)*math.hypot(*b))
         return 2*math.acos(min(1,dot))
     seam = max(map(wrap,tracks.values()))
-    assert seam < .24 and max(map(step,range(N))) < .45
+    assert seam < .24 and max_step < .45
     print(f'{name} {first:g}..{last:g} trim={start}:{end} {len(tracks)}x{N} '
-          f'err={err:.9g} wrap={seam:.9f} maxStep={max(map(step,range(N))):.5f} '
+          f'err={err:.9g} wrap={seam:.9f} maxStep={max_step:.5f} '
           f'handZcorr={hand_corr:.4f} footYcorr={foot_corr:.4f} '
           f'footYrange={np.ptp(signal("L","Foot",1)):.4f} '
           f'neckRise={rise:.4f}')
@@ -186,8 +208,9 @@ def build(name,file,start,end,duration):
     loco['clips'][name] = dict(n=N,dur=duration,source='Mixamo '+file,fmt='quat',bones=tracks,hipY=hip)
 
 
-build('swimTread','Treading_Water',1,181,3.)
-# Both hands recover at 76. The subsequent left reach is the pool grab.
-build('swimBreast','Swimming_To_Edge',1,76,1.65)
-build('swimFreestyle','Swimming',1,272,1.32)
-path.write_text(json.dumps(loco,allow_nan=False,separators=(',',':'))+'\n')
+if __name__ == '__main__':
+    build('swimTread','Treading_Water',1,181,3.)
+    # Both hands recover at 76. The subsequent left reach is the pool grab.
+    build('swimBreast','Swimming_To_Edge',1,76,1.65)
+    build('swimFreestyle','Swimming',1,272,1.32)
+    path.write_text(json.dumps(loco,allow_nan=False,separators=(',',':'))+'\n')

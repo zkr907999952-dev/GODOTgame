@@ -28,8 +28,7 @@ func quat(a: Array) -> Quaternion:
 func clips_check():
 	var raw := FileAccess.get_file_as_string(SoftLoco.CLIPS_PATH)
 	var clips: Dictionary = JSON.parse_string(raw).clips
-	var old := raw.get_slice(',"swimTread":', 0) + "}}\n"
-	check(old.sha256_text() == "eee7dc4a5a9490f896a486ea84608b143c6d7d812a7c3665712740db7a15e1ec", "all legacy clips byte-identical")
+	check(preload("res://scripts/tests/v0599_check.gd").unchanged(raw, clips), "untouched clips byte-identical")
 	for name in clips:
 		check(not clips[name].bones.has("C_Head_a"), name + " no head")
 	for name in ["swimTread", "swimBreast", "swimFreestyle"]:
@@ -68,6 +67,43 @@ func clips_check():
 			check(rise > 25 and arm > 1., "upright sculling")
 		else:
 			check(rise < 23 and (arm < 1. if name == "swimBreast" else arm > 40.), name + " horizontal arm symmetry")
+
+
+func fp_cycle(name: String, dive := false):
+	var cam: Camera3D = p.get_camera()
+	var sk: Skeleton3D = p.get_skeleton()
+	var size := cam.get_viewport().get_visible_rect().size
+	print("FP viewport ", size, " fov ", cam.fov)
+	var hits := 0
+	var low := Vector2.ONE
+	var high := Vector2.ZERO
+	var gap := INF
+	var body_gap := INF
+	for i in 40:
+		p.get_loco().phase = i / 40.
+		await physics_frame
+		check(p.first_person and p.is_underwater_diving() == dive and p.get_loco().current_clip == name, name + " FP state")
+		var visible := false
+		var eye := cam.global_position
+		for key in ["C_Head_a", "C_Neck_a", "C_Spine_c"]:
+			var joint := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(key)).origin
+			body_gap = minf(body_gap, eye.distance_to(joint))
+			check(not cam.is_position_in_frustum(joint), name + key)
+		for side in ["L_", "R_"]:
+			var elbow := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(side+"Forearm_a")).origin
+			var hand := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(side+"Hand_a")).origin
+			gap = minf(gap, eye.distance_to(Geometry3D.get_closest_point_to_segment(eye, elbow, hand)))
+			for point in [hand, elbow]:
+				if cam.is_position_behind(point) or not cam.is_position_in_frustum(point):
+					continue
+				var uv := cam.unproject_position(point) / size
+				if uv.x >= .05 and uv.x <= .95 and uv.y >= .08 and uv.y <= .98:
+					visible = true
+					low = low.min(uv)
+					high = high.max(uv)
+		hits += int(visible)
+	print("FPswim %s dive=%s %.1f%% viewport %s..%s arm=%.5f body=%.5f" % [name, dive, hits*2.5, low, high, gap, body_gap])
+	check(hits >= 16 and gap >= .15 and body_gap >= p.FP_HEAD_CLEAR - .00005, name + " visibility/clearance")
 
 
 func report(label: String):
@@ -136,6 +172,7 @@ func controls_check(game):
 
 
 func run():
+	root.size = Vector2i(1280, 720)
 	clips_check()
 	var game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
@@ -243,7 +280,21 @@ func run():
 	p.touch_move = Vector2.ZERO
 	await controls_check(game)
 	p.global_position = Vector3(500,-6,100)
-	await ticks(4)
+	p._pitch = 0.
+	p.velocity = Vector3.ZERO
+	await ticks(45)
+	await fp_cycle("swimTread")
+	p.touch_move = Vector2.UP
+	await ticks(45)
+	await fp_cycle("swimBreast")
+	p.touch_sprint = true
+	await ticks(45)
+	await fp_cycle("swimFreestyle")
+	p.touch_sprint = false
+	p._pitch = -.65
+	await ticks(65)
+	await fp_cycle("swimBreast", true)
+	p.touch_move = Vector2.ZERO
 	Input.action_press("crouch")
 	await ticks(5)
 	Input.action_release("crouch")
