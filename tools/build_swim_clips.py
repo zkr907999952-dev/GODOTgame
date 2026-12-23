@@ -122,18 +122,18 @@ def sculpt(obj, name, t):
                 p[k] = Q(X,amp*math.sin(3*phase+lag)) @ Q().slerp(p[k],.28)
         else:
             k = side+'Hand_a'
-            p[k] = Q(Y,h*.16*math.sin(t-.5)) @ Q().slerp(p[k],.58)
+            p[k] = Q(Y,h*.13*math.sin(t-.5)) @ Q(X,.09)
             k = side+'Shoulder_a'
             p[k] = Q(Z,h*.033*math.sin(t)) @ p[k]
             # Scull near the surface, opening the elbows before the catch.
             # Solve in world space so chest pitch doesn't bury the wrists.
             u, f, w = [side+link+'_a' for link in ('UpperArm','Forearm','Hand')]
             angle = t + (.23*h if tread else 0)
-            spread = (.5-.5*math.cos(angle))**3.6
+            spread = (.5-.5*math.cos(angle))**(1.2 if tread else 2.6)
             if not tread:
                 p[k] = Q(Z,h*.50*(1-spread)) @ p[k]
-            elbow = V((h*(.265+.655*spread), (.11 if tread else -.025)-.45*spread, 1-.93*spread))
-            wrist = V((h*(-.58+.96*spread), .085*math.sin(angle)+.04, 1-.50*spread))
+            elbow = V((h*(.125+.65*spread), (.11 if tread else -.025)-.45*spread, 1-.93*spread))
+            wrist = V((h*((-.10 if tread else -.09)+.53*spread+.09*math.sin(angle)), .085*math.sin(angle)+.04, 1-.50*spread))
             parent = fk(p)[1][k]
             a = (rest[f]-rest[u]).rotation_difference(elbow)
             b = (rest[w]-rest[f]).rotation_difference(wrist)
@@ -179,6 +179,22 @@ def build(name,file,start,end,duration):
                 if iteration < 5 or "Arm" in k or "Forearm" in k else q
                 for k,q in p.items()} for i,p in enumerate(seq)]
     tracks, err, _, max_step, pos = encode_loop(seq)
+    if name != 'swimFreestyle':
+        gaps = []
+        for i in range(2*N):
+            sample = {}
+            for k,track in tracks.items():
+                def decode(j):
+                    x,y,z,w = track[j%N]
+                    return Q((w,x,y,z)).normalized()
+                sample[k] = decode(i//2).slerp(decode(i//2+1), .5*(i%2))
+            joints = fk(sample)[0]
+            l,r = joints['L_Hand_a'], joints['R_Hand_a']
+            gaps.append(((l-r).length, l.x-r.x, min(h*joints[s+'_'+b+'_a'].x
+                         for s,h in [('L',1),('R',-1)] for b in ('UpperArm','Forearm','Hand'))))
+        distance, width, side_margin = np.min(gaps, axis=0)
+        print(name, distance, width, side_margin)
+        assert distance >= (.26 if name == 'swimTread' else .18) and width > .12 and side_margin > .06
     def signal(side,link,axis):
         return np.array([(p[side+'_'+link+'_a']-p['C_Hip_a'])[axis] for p in pos])
     def corr(link,axis):

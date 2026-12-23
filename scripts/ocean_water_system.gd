@@ -28,12 +28,39 @@ func is_in_water_bounds(x: float, z: float) -> bool:
 	return BOUNDS.has_point(Vector2(x, z)) and get_seabed_height_at(x, z) < get_water_level_at(x, z)
 
 
+# Wave vector, angular frequency and vertical amplitude. Shared with Surface.
+const WAVES := [Vector4(.19,.09,1.3,.205), Vector4(-.12,.31,1.86,.09), Vector4(.43,-.21,2.14,.045)]
+const SWELL := .34
+const CHOP := .8
+const SHORE := 2.4
+signal stroke_entry(actor, side, point)
+
+
+func get_water_height_at(point: Vector3) -> float:
+	return get_water_level_at(point.x, point.z)
+
+
 func get_water_level_at(x: float, z: float) -> float:
-	return (
-		SEA
-		+ .115 * sin(.19 * x + .09 * z + 1.3 * clock)
-		+ .052 * sin(-.12 * x + .31 * z + 1.86 * clock)
-	)
+	# Invert horizontal Gerstner displacement to sample at world XZ.
+	var target := Vector2(x,z)
+	var source := target
+	for iteration in 4:
+		var fade_depth := smoothstep(0., SHORE, SEA - get_seabed_height_at(source.x, source.y))
+		if fade_depth == 0.:
+			return SEA
+		var offset := Vector2.ZERO
+		var height := 0.
+		for wave: Vector4 in WAVES:
+			var k := Vector2(wave.x,wave.y)
+			var phase := k.dot(source) + wave.z * clock
+			if iteration == 3:
+				height += wave.w * sin(phase)
+			else:
+				offset += k.normalized() * (wave.w * cos(phase))
+		if iteration == 3:
+			return SEA + height * fade_depth
+		source = target - offset * CHOP * fade_depth
+	return SEA
 
 
 # Uniform city samples with a coarser outer ocean. Row-major, like PlaneMesh.
@@ -163,10 +190,10 @@ func raycast_water_surface(from: Vector3, to: Vector3) -> Dictionary:
 	var end := from.distance_to(to)
 	if absf(dir.y) > .000001:
 		var mid := (SEA - from.y) / dir.y
-		var radius := .17 / absf(dir.y)
+		var radius := SWELL / absf(dir.y)
 		start = maxf(start, mid - radius)
 		end = minf(end, mid + radius)
-	elif absf(from.y - SEA) > .17:
+	elif absf(from.y - SEA) > SWELL:
 		return {"hit": false}
 	while start < end:
 		var next := minf(start + .5, end)
@@ -235,6 +262,10 @@ func _build_basin():
 	sand.shader = preload("res://shaders/underwater_seabed.gdshader")
 	_mesh("Seabed", bed, sand).create_trimesh_collision()
 	water.shader = preload("res://shaders/ocean_water.gdshader")
+	for i in WAVES.size():
+		water.set_shader_parameter("wave%d" % i, WAVES[i])
+	water.set_shader_parameter("chop_ratio", CHOP)
+	water.set_shader_parameter("shore_depth", SHORE)
 	var surface := _mesh("Surface", bed, water)
 	surface.extra_cull_margin = 9
 	var basalt := sand.duplicate() as ShaderMaterial
@@ -360,6 +391,7 @@ const SPRITES := {
 }
 # Scale, plume height, lifetime.
 const BURSTS := {
+	"stroke": Vector3(.76, .82, .46),
 	"gunshot": Vector3(.72, 2.8, .52),
 	"entry": Vector3(1.28, 1.05, 1.08),
 	"leap": Vector3(1.05, 1.45, .86),
@@ -445,6 +477,10 @@ func _track_actor(actor):
 		tracks[id] = {"wet": false, "time": -1., "pos": p}
 	var prev: Dictionary = tracks[id]
 	var wet := depth > .04
+	if wet and actor.is_swimming() and not actor.is_underwater_diving() and actor.get_loco().current_clip == "swimFreestyle":
+		_track_hands(actor, prev)
+	else:
+		prev.erase("arms")
 	if clock - prev.time > .32:
 		if wet and not prev.wet and absf(p.y - SEA) < 2.:
 			spawn_splash(p, 1., "entry")
@@ -456,3 +492,29 @@ func _track_actor(actor):
 	prev.wet = wet
 	if not wet or prev.time == clock:
 		prev.pos = p
+
+
+func _track_hands(actor, state: Dictionary):
+	var sk: Skeleton3D = actor.get_skeleton()
+	if not state.has("arms"):
+		state.arms = {}
+	for side in ["L", "R"]:
+		if not state.arms.has(side):
+			state.arms[side] = {"bone": sk.find_bone(side + "_Hand_a"), "armed": false,
+				"gap": 0., "y": 0., "until": -1.}
+		var arm: Dictionary = state.arms[side]
+		if arm.bone < 0:
+			continue
+		var hand := sk.global_transform * sk.get_bone_global_pose(arm.bone).origin
+		var level := get_water_height_at(hand)
+		var gap := hand.y - level
+		if gap > .025:
+			arm.armed = true
+		elif gap <= 0. and arm.gap > 0.:
+			if arm.armed and hand.y < arm.y and clock >= arm.until and is_in_water_bounds(hand.x, hand.z):
+				spawn_splash(hand, 1., "stroke")
+				arm.until = clock + .4
+				stroke_entry.emit(actor, side, pool[cursor - 1].global_position)
+			arm.armed = false
+		arm.gap = gap
+		arm.y = hand.y

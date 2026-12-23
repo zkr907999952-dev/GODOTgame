@@ -4,6 +4,18 @@ var fails := 0
 var p
 var c
 var o
+var strokes := {}
+
+
+func record_entry(actor, side: String, point: Vector3):
+	var sk: Skeleton3D = actor.get_skeleton()
+	var hand := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(side+"_Hand_a")).origin
+	hand.y = o.get_water_height_at(hand)
+	var lateral := sk.to_local(point).x
+	print("stroke ", "player" if actor == p else "companion", side, " x=", lateral, " error=", point.distance_to(hand))
+	check(point.distance_to(hand) < .001 and o.pool[o.cursor-1].get_meta("kind") == "stroke", "contact")
+	check(lateral * (1 if side == "L" else -1) > .01, "stroke side")
+	strokes[actor] += side
 
 
 func _initialize():
@@ -219,7 +231,15 @@ func run():
 	check(o.pool[o.cursor - 1].get_meta("kind") == "swim", "stroke burst")
 	check(p.get_loco().current_clip == "swimBreast" and o.cursor != cursor, "breast wake")
 	p.touch_sprint = true
-	await ticks(160)
+	strokes = {p:"", c:""}
+	o.stroke_entry.connect(record_entry)
+	# Allow the follower to exceed SWIM_SPRINT and complete two cycles.
+	await ticks(310)
+	o.stroke_entry.disconnect(record_entry)
+	for actor in strokes:
+		var sequence: String = strokes[actor]
+		print("strokes ", sequence)
+		check(sequence.length() >= 3 and not sequence.contains("LL") and not sequence.contains("RR"), "alternate")
 	report("fast")
 	check(p.get_loco().current_clip == "swimFreestyle" and absf(o.get_submersion_depth(p.global_position)-1.18)<.23, "fast float")
 	check(c.is_swimming() and c.loco.current_clip == "swimFreestyle", "fast follow")
@@ -246,7 +266,7 @@ func run():
 	p._pitch = -.85
 	p.touch_move = Vector2.UP
 	var start: Vector3 = p.global_position
-	await ticks(70)
+	await ticks(95)
 	report("dive")
 	check(local_head.is_equal_approx(p.get_skeleton().get_bone_pose(head)), "swimming preserves local head")
 	check(o.is_point_underwater(p.get_camera().global_position), "underwater FP eye")

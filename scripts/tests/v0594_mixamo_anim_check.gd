@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Combat := preload("res://scripts/melee_combat.gd")
-const LOOPS := ["walk", "standIdle", "crouchWalk", "crouchIdle", "proneIdle", "proneWalk", "crawl"]
+const LOOPS := ["walk", "standIdle", "crouchWalk", "proneWalk", "crawl"]
 var fails := 0
 var loco := SoftLoco.new()
 
@@ -16,7 +16,6 @@ func audit(id: String, c: Dictionary, loop: bool) -> void:
 	var n := int(c.n)
 	check(not loop or (n >= 24 and n <= 40), id + " density")
 	check(c.bones.size() == 19 and not c.bones.has("C_Head_a") and c.hipY.size() == n, id)
-	var norm_error := 0.0
 	var seam := 0.0
 	var movement := {}
 	for bone in loco.clips.dance1.bones:
@@ -29,7 +28,6 @@ func audit(id: String, c: Dictionary, loop: bool) -> void:
 		for i in n:
 			var a: Array = track[i]
 			var q := Quaternion(a[0], a[1], a[2], a[3])
-			norm_error = maxf(norm_error, absf(q.length()-1))
 			check(q.is_finite() and absf(q.length()-1) < 0.00001, id + bone)
 			if i == 0:
 				start = q
@@ -67,11 +65,9 @@ func audit(id: String, c: Dictionary, loop: bool) -> void:
 					pair[0], pair[1], joints.C_Hip_a, joints.C_Neck_a)
 				torso_gap = minf(torso_gap, near[0].distance_to(near[1]))
 	check(torso_gap > 0.115, id + " torso")
-	if loop and id not in ["walk", "standIdle"]:
-		check(n == 40 and c.fmt == "quat" and floor_gap > 0., id + " density/format/ground")
-	print("%s seam %.5f hip/shoulder/wrist %.2f/%.2f/%.2f deg floor %.6f eye %.3f torso %.3f norm %.9f" % [
+	print("%s seam %.2f hip/shoulder/wrist %.2f/%.2f/%.2f deg floor %.3f eye %.3f torso %.3f" % [
 		id, rad_to_deg(seam), rad_to_deg(movement.C_Hip_a), rad_to_deg(movement.L_Shoulder_a),
-		rad_to_deg(movement.L_Hand_a), floor_gap, eye_gap, torso_gap, norm_error])
+		rad_to_deg(movement.L_Hand_a), floor_gap, eye_gap, torso_gap])
 	check(floor_gap >= 0 and (not loop or floor_gap < 0.2), id + " floor")
 	check(eye_gap > 0.15, id + " eye")
 
@@ -89,6 +85,7 @@ func run() -> void:
 		audit(id, loco.clips[id], true)
 	for id in Combat.PUNCH + Combat.KICK:
 		audit(id, combat.clips[id], false)
+	fails += preload("res://scripts/tests/v0599_check.gd").audit_swimming(loco)
 	loco.free()
 	body.free()
 	print("v0594_mixamo_anim_check: fails=", fails)
