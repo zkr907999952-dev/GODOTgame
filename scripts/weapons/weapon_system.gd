@@ -651,6 +651,7 @@ func _fire_once(w: WeaponDef) -> void:
 	for i in maxi(1, w.pellets):
 		var dir := _spread_dir(fwd, spread)
 		shot_fired.emit(origin, dir, current)
+		_water_impact(origin,dir,w.range_m)
 		ballistics.fire_projectile(origin, dir, current, w)
 	if ballistics and ballistics.has_method("end_shot"):
 		ballistics.call("end_shot")
@@ -3381,3 +3382,17 @@ func debug_hand_error() -> Dictionary:
 		var got := _skel_xf() * skeleton.get_bone_global_pose(int(a["ha"])).origin
 		out[s] = want.distance_to(got)
 	return out
+
+
+func _water_impact(origin: Vector3, dir: Vector3, distance: float) -> void:
+	var ocean = get_tree().get_first_node_in_group("ocean_water")
+	if not ocean or not ocean.is_visible_in_tree():
+		return
+	var hit: Dictionary = ocean.raycast_water_surface(origin, origin + dir * distance)
+	if not hit.hit:
+		return
+	var query := PhysicsRayQueryParameters3D.create(origin, hit.position)
+	if player is CollisionObject3D:
+		query.exclude = [player.get_rid()]
+	if camera.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		ocean.spawn_splash(hit.position, 1., "gunshot")

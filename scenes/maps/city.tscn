@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3 uid="uid://ccitymap0001"]
+[gd_scene load_steps=4 format=3 uid="uid://ccitymap0001"]
 
 [ext_resource type="PackedScene" path="res://assets/maps/city.glb" id="1_city"]
 [ext_resource type="Script" path="res://scripts/map_collision.gd" id="2_col"]
+[ext_resource type="Script" path="res://scripts/ocean_water_system.gd" id="3_ocean"]
 
 [node name="City" type="Node3D"]
 script = ExtResource("2_col")
@@ -9,3 +10,6 @@ skip_foliage = true
 build_on_ready = true
 
 [node name="Model" parent="." instance=ExtResource("1_city")]
+
+[node name="OceanWaterSystem" type="Node3D" parent="." groups=["ocean_water"]]
+script = ExtResource("3_ocean")

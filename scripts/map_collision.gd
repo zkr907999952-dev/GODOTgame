@@ -38,6 +38,11 @@ func _build_collisions(root: Node) -> void:
 	var skipped := 0
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
+		if mi.name == "Sea_MAT_Water_0" and has_node("OceanWaterSystem"):
+			mi.hide()
+			continue
+		if has_node("OceanWaterSystem") and $OceanWaterSystem.is_ancestor_of(mi):
+			continue
 		if mi == null or mi.mesh == null:
 			continue
 		if skip_foliage and _is_foliage(_collect_name(mi)):
