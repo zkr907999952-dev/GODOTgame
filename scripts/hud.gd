@@ -142,6 +142,8 @@ var _clone_status: Label
 ## 0.4.07 附身：分身清单 + 附身 / 复原按钮 + 第一人称准星「附身」按钮
 var _clone_list: VBoxContainer
 var _clone_rows: Dictionary = {}  # clone instance_id -> Button
+var _near_companion: Button
+var _list_companion: Button
 var _btn_possess: Button
 var _btn_clone_restore: Button
 var _possess_aim_btn: Button
@@ -550,6 +552,12 @@ func _build_health_ui(root: Control) -> void:
 	_possess_aim_btn.pressed.connect(_on_possess_aim_pressed)
 	_style_button(_possess_aim_btn, true)
 	root.add_child(_possess_aim_btn)
+	_near_companion = Button.new()
+	_near_companion.hide()
+	_near_companion.focus_mode = Control.FOCUS_NONE
+	_near_companion.pressed.connect(func(): _game().run_action("companion_toggle"))
+	_style_button(_near_companion, true)
+	root.add_child(_near_companion)
 
 	_refresh_player_hp()
 
@@ -2782,11 +2790,15 @@ func _build_clone_box(v: VBoxContainer) -> void:
 	_clone_list.add_theme_constant_override("separation", 3)
 	v.add_child(_clone_list)
 	var g2 := GridContainer.new()
-	g2.columns = 2
+	g2.columns = 3
 	g2.add_theme_constant_override("h_separation", 6)
 	v.add_child(g2)
 	_btn_possess = _small_button(g2, "附身", _on_possess_selected)
 	_btn_clone_restore = _small_button(g2, "复原", _on_restore_selected_clone)
+	_list_companion = _small_button(g2, "设为伙伴", func():
+		_game().companion_system.toggle_companion(_possession().selected)
+		_refresh_clone_list(false)
+	)
 	_refresh_clone_list(true)
 
 
@@ -2857,7 +2869,9 @@ func _refresh_clone_list(force: bool = false) -> void:
 	if _btn_possess:
 		_btn_possess.disabled = not (has_sel and bool(pz.call("can_possess", sel)))
 	if _btn_clone_restore:
-		_btn_clone_restore.disabled = not has_sel
+		_btn_clone_restore.disabled = not has_sel or not _game().companion_system.current(sel)
+		_list_companion.disabled = _btn_clone_restore.disabled or (sel.is_dead() and not sel.companion)
+		_list_companion.text = "解除伙伴" if has_sel and sel.companion else "设为伙伴"
 
 
 func _on_clone_row_pressed(c: Node) -> void:
@@ -2908,6 +2922,12 @@ func _refresh_possess_aim(delta: float) -> void:
 		return
 	var pz := _possession()
 	var show := pz != null and pz.get("aimed") != null and not is_panel_open()
+	var candidate: Node = _game().companion_system.companion_candidate() if pz else null
+	_near_companion.visible = candidate != null
+	if candidate:
+		_near_companion.text = ("解除伙伴" if candidate.companion else "招募为伙伴") + " (N)"
+		_near_companion.size = Vector2(166, 52 if touch_ui else 36)
+		_near_companion.position = get_viewport().get_visible_rect().size * 0.5 + Vector2(-83, 104 if show else 44)
 	debug_possess_aim_visible = show
 	_possess_aim_btn.visible = show
 	_possess_aim_btn.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE

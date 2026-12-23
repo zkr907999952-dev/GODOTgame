@@ -71,8 +71,10 @@ func clone_status(c: Node) -> String:
 	if c == null or not is_instance_valid(c):
 		return ""
 	if bool(c.call("is_dead")):
-		return "死亡（布娃娃）"
+		return ("伙伴、" if c.companion else "") + "死亡（布娃娃）"
 	var tags: PackedStringArray = []
+	if c.companion:
+		tags.append("伙伴")
 	if c.has_method("is_on_exam_bed") and bool(c.call("is_on_exam_bed")):
 		tags.append("检查床")
 	var s: Node = c.call("get_surgery") if c.has_method("get_surgery") else null
@@ -82,7 +84,7 @@ func clone_status(c: Node) -> String:
 		elif bool(s.get("cut_open")) or bool(s.get("flap_peeled")) or int(s.get("bullet_holes")) > 0:
 			tags.append("有手术切口")
 	if str(c.get("held_weapon")) != "":
-		tags.append("持枪")
+		tags.append("收枪" if c.companion else "持枪")
 	var st := str(c.call("get_stance")) if c.has_method("get_stance") else "stand"
 	if c.has_method("is_getting_up") and bool(c.call("is_getting_up")):
 		tags.append("起身中")
@@ -106,6 +108,8 @@ func can_possess(c: Node) -> bool:
 func _possess_block_reason(c: Node) -> String:
 	if c == null or not is_instance_valid(c) or c.is_queued_for_deletion():
 		return "请先选择一个分身"
+	if not game.companion_system.current(c):
+		return "分身不在当前地图"
 	if bool(c.call("is_dead")):
 		return "死亡的布娃娃分身暂时无法附身，可先「复原」"
 	if player == null or bool(player.call("is_dead")):
@@ -208,6 +212,8 @@ func restore_selected() -> String:
 	var c := selected
 	if c == null or not is_instance_valid(c):
 		return "请先选择一个分身"
+	if not game.companion_system.current(c):
+		return "分身不在当前地图"
 	c.call("restore_body")
 	last_message = "%s 已复原" % clone_label(c)
 	return last_message

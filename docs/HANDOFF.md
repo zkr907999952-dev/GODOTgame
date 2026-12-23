@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.150 = vc193，见 §11.84）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.151 = vc194，见 §11.85）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1093,3 +1093,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 三踢仅重做双侧肩、上臂、前臂和腕轨道。手腕相对前臂保持静息旋转，护手跟胸腔转动。回旋踢和下劈时右臂后下摆，前踢左前臂小幅下摆。脚、髋、躯干、颈部和腿法事件沿用上一版。
 - 仓库根目录执行 `MELEE_WORK=/workspace/notes/wip/gb118_b3 MELEE_SRC=/workspace/notes/wip/gb118/sources /workspace/notes/wip/gb72/blender/blender --background --factory-startup --python-exit-code 1 --python tools/build_melee_clips.py`。工作目录默认在 /workspace/notes/wip/melee_audit，保存骨架图和审计记录。
 - 串行检查 `v0591_punch_aim_impact_check`、`v0589_melee_combat_check`、`v0590_melee_hitbox_polish_check`、`v0564_check`。新测试用 60 Hz 站立姿势，从第 4 帧到峰值比较手腕沿视线的速度，覆盖俯仰 0°、±35°、±55° 和初始偏航差 0°、45°。手臂与躯干间距用骨段近似。真机复核连续转身出拳、触屏连段、FOV 手感和踢腿时衣物与手臂交叠。
+
+### 11.85 GB-122 伙伴模式第一批（0.4.151，vc194）
+
+- `game_root.gd` 持有 `companion_system.gd`。N 与触屏共用 2.2 m 水平距离和世界层视线检查，列表可操作同地图任意距离的分身。保留 G 收枪和飞机起落架。检查床优先复用普通空闲分身，分身总数仍限 8。
+- `clone_doll.gd` 的 companion 留在节点上，附身交换 rig 时不交换身份。持枪伙伴隐藏挂件、保留武器 ID 并解除持枪冻结，解除伙伴恢复持枪外观，重新附身走原武器交接。死亡暂停，复原起身后重新判定资格。
+- 切图暂关活伙伴碰撞，在玩家脚边逐圈验证地面高度、视线、胶囊净空（层 1 和 2）和队友间距。无安全点时保留隐藏节点并告警。尸体留在原图，异图禁止附身、复原和伙伴操作。
+- 单对互动由 begin_interaction / end_interaction 管理，解除、死亡、附身、切图和移除会发出 interaction_ended。第二批 0.4.152 再接入 WANDER / FOLLOW 移动。串行检查 `v0592_companion_identity_check`、`v0407_check`、`v0426_possess_independence_check`、`v0428_possess_highlight_check`。触屏布局待真机确认。

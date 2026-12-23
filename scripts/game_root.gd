@@ -48,7 +48,7 @@ const MAPS := [
 ## 每个模式的离散按键（与网页 overlay / FP 键位一致）。持续动作见文件头。
 const KEYMAP := {
 	"common": {
-		KEY_TAB: "toggle_mode", KEY_M: "map_menu", KEY_ESCAPE: "escape", KEY_H: "hide_ui",
+		KEY_N: "companion_toggle", KEY_TAB: "toggle_mode", KEY_M: "map_menu", KEY_ESCAPE: "escape", KEY_H: "hide_ui",
 		KEY_X: "xray", KEY_B: "breath", KEY_T: "interact_mode", KEY_Y: "vagina_mode", KEY_R: "reset",
 		KEY_1: "dance", KEY_2: "dance", KEY_3: "dance", KEY_4: "dance",
 		KEY_5: "dance", KEY_6: "dance", KEY_7: "dance", KEY_8: "dance",
@@ -71,6 +71,7 @@ var collision_debug: Node
 var settings: Node
 var bullet_cam: Node
 var vehicle_system: Node
+var companion_system := preload("res://scripts/companion_system.gd").new()
 var possession: Node
 var _player_col_layer: int = 2
 var _player_col_mask: int = 3
@@ -139,6 +140,8 @@ func _ready() -> void:
 	possession.process_priority = 30
 	add_child(possession)
 	possession.call("setup", self, _player)
+	add_child(companion_system)
+	companion_system.setup(self, _player)
 	# City mesh collisions + default vehicles load during init, not on the
 	# first map open (that hitch is what 0.2.31 is fixing).
 	if _city and _city.has_method("ensure_collisions"):
@@ -213,7 +216,7 @@ func action_for_key(key: int, mode: String = "") -> String:
 	if a == "":
 		a = str(KEYMAP["common"].get(key, ""))
 	# While driving / on the exam bed, don't steal Q (yaw) or G (holster) from the vehicle.
-	if in_veh and a in ["weapon_wheel", "holster", "weapon_slot", "prone", "possess_aim"]:
+	if in_veh and a in ["weapon_wheel", "holster", "weapon_slot", "prone", "possess_aim", "companion_toggle"]:
 		return ""
 	# 检查床上，或靠近已躺在检查床上的分身时，T 进入 / 退出手术模式。
 	if key == KEY_Y and (can_toggle_vagina() or can_enter_body_mode_from_observe()):
@@ -348,6 +351,10 @@ func run_action(action: String, key: int = 0) -> void:
 		"vehicle_gear":
 			if vehicle_system and vehicle_system.has_method("toggle_occupied_gear"):
 				vehicle_system.call("toggle_occupied_gear")
+		"companion_toggle":
+			var candidate := companion_system.companion_candidate()
+			if candidate:
+				companion_system.toggle_companion(candidate)
 		"possess_aim":
 			# 0.4.07：第一人称准星对准分身时按 P 立即附身（与屏幕上的「附身」按钮相同）。
 			if possession and possession.get("aimed") != null:
@@ -472,7 +479,7 @@ func switch_map(id: String, spawn_i: int = 0) -> void:
 	# call puts the player down standing and walkable.
 	if vehicle_system and vehicle_system.has_method("release_occupancy"):
 		vehicle_system.call("release_occupancy")
-	# 活着的分身仍随地图清掉；已死亡的布娃娃尸体整局保留，只在非当前地图时冻结隐藏。
+	companion_system.depart()
 	_clear_living_clones()
 	current_map = str(m["id"])
 	_apply_map_visibility(current_map)
@@ -481,6 +488,10 @@ func switch_map(id: String, spawn_i: int = 0) -> void:
 		_place_player(Vector3(float(s["x"]), 0.0, float(s["z"])), float(s["yaw"]))
 	else:
 		await _place_on_ground(float(s["x"]), float(s["z"]), float(s["yaw"]))
+	if current_map == "room" and not companion_system.members.is_empty():
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+	companion_system.arrive()
 	print("game_root: map=", current_map, " spawn=", s["label"], " pos=", _player.global_position)
 	_hud.call("sync")
 
@@ -588,12 +599,15 @@ func overhead_teleport() -> void:
 	close_overhead(false)
 	if vehicle_system and vehicle_system.has_method("release_occupancy"):
 		vehicle_system.call("release_occupancy")
+	companion_system.depart()
 	current_map = "city"
 	_apply_map_visibility("city")
+	_sync_corpse_maps()
 	# Keep the capsule locked until it is sitting on the destination floor.
 	_player.set("input_locked", true)
 	_player.set_physics_process(false)
 	await _place_on_ground(p.x, p.z, float(_player.get("_body_logic_yaw")), p.y + 3.0)
+	companion_system.arrive()
 	_hud.call("sync")
 
 
@@ -778,6 +792,7 @@ func spawn_clone(at: Variant = null) -> String:
 	c.set("source_player", _player)
 	c.set("spawn_map", current_map)
 	_clones_root.add_child(c)
+	companion_system.register(c)
 	var cam := get_viewport().get_camera_3d()
 	var to := cam.global_position - p if cam else Vector3.BACK
 	to.y = 0.0
@@ -819,21 +834,20 @@ func place_clone_on_bed(bed: Node = null) -> String:
 	var b := bed if bed else nearby_exam_bed()
 	if b == null:
 		return "请先对准检查床"
-	if clone_count() >= CLONE_MAX:
-		return "分身已达上限（%d 个），先「清除所有分身」" % CLONE_MAX
 	if not can_place_clone_on_bed(b):
 		return "这张检查床已经有人"
 	# 优先把已有、未占用的分身放上去；没有就新建一个。
 	var c: Node = null
 	for ex in get_clones():
-		if ex.has_method("is_dead") and bool(ex.call("is_dead")):
-			continue
-		if ex.has_method("is_on_exam_bed") and bool(ex.call("is_on_exam_bed")):
+		if not companion_system.idle(ex) or companion_system.interacting_with(ex):
 			continue
 		c = ex
-		break
+		if not ex.companion:
+			break
 	var created := false
 	if c == null:
+		if clone_count() >= CLONE_MAX:
+			return "分身已达上限（%d 个）" % CLONE_MAX
 		var msg := spawn_clone(b.call("seat_global") if b.has_method("seat_global") else b.global_position)
 		if clone_count() < 1:
 			return msg
@@ -1085,6 +1099,8 @@ func _clear_living_clones() -> void:
 		if c.is_queued_for_deletion():
 			continue
 		if c.has_method("is_dead") and bool(c.call("is_dead")):
+			continue
+		if c.companion:
 			continue
 		_clones_root.remove_child(c)
 		c.queue_free()

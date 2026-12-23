@@ -30,6 +30,7 @@ var ragdoll: Node
 var hit_react: Node
 var actions
 var body_hit: StaticBody3D
+var companion: bool = false
 var spawn_map: String = "room"
 var _map_visible: bool = true
 var on_exam_bed: Node = null
@@ -176,8 +177,16 @@ func hold_weapon_visual(id: String, scene: PackedScene, xf: Transform3D) -> void
 		att.add_child(gun)
 		gun.global_transform = xf
 	_held_visual = att
-	if loco:
-		loco.set("frozen", true)
+	stow_weapon(companion)
+
+
+func stow_weapon(stowed: bool) -> void:
+	if held_weapon == "":
+		return
+	if _held_visual:
+		_held_visual.visible = not stowed
+	if loco and not is_dead() and not is_on_exam_bed() and not is_getting_up():
+		loco.frozen = not stowed
 
 
 func drop_weapon_visual() -> String:
@@ -287,6 +296,8 @@ func get_hitboxes() -> Node3D:
 
 func set_map_active(on: bool) -> void:
 	_map_visible = on
+	if body_hit:
+		body_hit.collision_layer = 2 if on and not is_dead() else 0
 	visible = on
 	if hitboxes:
 		hitboxes.call("set_enabled", on and not is_dead())
