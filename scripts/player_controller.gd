@@ -338,7 +338,75 @@ func weapon_armed() -> bool:
 	return first_person and weapon_drawn()
 
 
+var swim := preload("res://scripts/swim_motor.gd").new()
+
+
+func is_swimming() -> bool:
+	return swim.active
+
+
+func is_underwater_diving() -> bool:
+	return swim.diving
+
+
+var _swim_weapon := ""
+var _touch_dive := false
+var _touch_ascend := false
+
+
+func reset_swim() -> void:
+	_touch_dive = false
+	_touch_ascend = false
+	if not swim.active:
+		return
+	swim.reset(_loco)
+	velocity = Vector3.ZERO
+	if _swim_weapon != "" and not is_dead() and occupancy == "":
+		_weapons.select(_swim_weapon)
+	_swim_weapon = ""
+
+
+func _check_water() -> void:
+	if is_dead() or occupancy != "" or _getup or _body_hold_on or not swim.probe(self, get_parent()):
+		reset_swim()
+	elif not swim.active:
+		finish_pose_transition()
+		force_stance("stand")
+		_loco.clear_dance()
+		if _weapons and _weapons.is_armed():
+			_swim_weapon = _weapons.current
+			_weapons.possession_release()
+		swim.active = true
+		_jump_buf = 0.
+		_ledge_support = false
+		velocity.y = 0.
+
+
+func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vector3:
+	var pitch := _pitch if first_person else -_tp_elev
+	var yaw := _yaw if first_person else _tp_yaw
+	var down := stick.y < -.05 and pitch < deg_to_rad(-25.)
+	if not swim.diving and not ascend and (_touch_dive or down or Input.is_action_just_pressed("crouch")):
+		swim.diving = true
+		swim.descend = true
+	_touch_dive = false
+	var wish := Basis.from_euler(Vector3(pitch if swim.diving else 0., yaw, 0.)) * Vector3(stick.x, 0., stick.y)
+	if swim.diving:
+		if ascend:
+			wish.y = 1.
+			wish = wish.limit_length()
+		if wish.y > .05:
+			swim.descend = false
+			if global_position.y >= swim.surface - .06:
+				swim.diving = false
+				wish.y = 0.
+	swim.steer(self, _loco, wish, fast, delta)
+	return Vector3(wish.x, 0., wish.z).normalized()
+
+
 func can_melee() -> bool:
+	if swim.active:
+		return false
 	if not first_person or input_locked or occupancy != "" or _stance != "stand":
 		return false
 	if not _loco or _loco.navel_t >= 0 or is_dead() or is_ragdoll() or _getup:
@@ -595,6 +663,8 @@ func _after_pose_feedback(delta: float) -> void:
 		else:
 			for n in ["L_UpperArm_a", "L_Forearm_a", "L_Hand_a"]:
 				skip.append(n)
+	if swim.active:
+		skip.append("C_Head_a")
 	if _hit_react:
 		_hit_react.call("apply_to_skeleton", delta, skip)
 		if _hit_react.has_method("apply_cover") and not weapon_drawn():
@@ -2660,6 +2730,9 @@ func is_touch_interact_on() -> bool:
 
 
 func touch_crouch_tap() -> void:
+	if swim.active:
+		_touch_dive = true
+		return
 	if play_mode != GameMode.CONTROL:
 		return
 	_set_stance("stand" if (_stance == "crouch" or _stance == "prone") else "crouch")
@@ -3005,6 +3078,8 @@ func _update_crouch_toggle() -> void:
 
 ## Z：切换匍匐（仅角色控制模式，由 game_root 路由）
 func toggle_prone() -> void:
+	if swim.active:
+		return
 	if play_mode != GameMode.CONTROL:
 		return
 	_set_stance("stand" if _stance == "prone" else "prone")
@@ -3227,6 +3302,9 @@ func _update_fp_eye(delta: float, moving: bool, sprinting: bool, airborne: bool)
 	_fp_body_off = -Vector3(fwd.x, 0.0, fwd.z).normalized() * _loco_back
 	_body.position = _body_rest_pos + _fp_body_off
 	var want := _fp_eye_target(moving, sprinting)
+	if swim.active:
+		want.y = 1.34
+		want += fwd * .36
 	if not _fp_eye_init:
 		_fp_eye_smooth = want
 		_fp_eye_init = true
@@ -3418,6 +3496,7 @@ func debug_ledge_supported() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	_check_water()
 	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
 	if first_person and was_punching:
@@ -3447,8 +3526,8 @@ func _physics_process(delta: float) -> void:
 			_apply_camera()
 		return
 	var display := play_mode == GameMode.DISPLAY
-	var can_act := (not display) and not input_locked
-	if can_act:
+	var can_act := (not display or swim.active) and not input_locked
+	if can_act and not swim.active:
 		_update_crouch_toggle()
 	_update_fp_eye_blend(delta)
 	_update_stance_capsule_blend(delta)
@@ -3459,7 +3538,7 @@ func _physics_process(delta: float) -> void:
 	_coyote = COYOTE_TIME if on_floor else maxf(0.0, _coyote - delta)
 	var touch_jump := touch_jump_req
 	touch_jump_req = false
-	if can_act and (Input.is_action_just_pressed("jump") or touch_jump):
+	if can_act and not swim.active and (Input.is_action_just_pressed("jump") or touch_jump):
 		if _stance == "prone" or _stance == "crouch":
 			_set_stance("stand")  # 网页：匍匐中空格 = 站起
 		else:
@@ -3487,7 +3566,7 @@ func _physics_process(delta: float) -> void:
 	if aiming:
 		sprinting = false
 	# 奔跑只允许在前方锥角内；横向跑改成走路或把侧向分量压掉。
-	if sprinting and wish_len > 1e-4:
+	if not swim.active and sprinting and wish_len > 1e-4:
 		var cam_fwd := basis_yaw * Vector3(0, 0, -1)
 		var ang := wish.angle_to(cam_fwd)
 		const SPRINT_CONE := 0.698  # 40 deg
@@ -3517,39 +3596,44 @@ func _physics_process(delta: float) -> void:
 			else:
 				speed = move_speed
 
-	var hv := Vector3(velocity.x, 0.0, velocity.z)
-	if display or input_locked or melee.kicking:
-		# Lock locomotion — stand in place for display / tool interaction.
-		hv = Vector3.ZERO
-		direction = Vector3.ZERO
-		input_dir = Vector2.ZERO
-		sprinting = false
-		_jump_buf = 0.0
+	if swim.active:
+		on_floor = true
+		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not _touch_dive
+		direction = _swim_input(input_dir, sprinting, can_act and (_touch_ascend or Input.is_action_pressed("jump")), delta)
 	else:
-		# 网页同款：地面摩擦（指数减速）+ 朝输入方向加速（地面 12、空中 3.4）
-		if on_floor:
-			var sp := hv.length()
-			if sp > 0.05:
-				hv *= maxf(0.0, sp - sp * FP_FRICTION * delta) / sp
-			elif wish_len < 1e-4:
-				hv = Vector3.ZERO
-		var wish_speed := speed * wish_len
-		if wish_speed > 1e-4:
-			var acc := (FP_ACCEL if on_floor else FP_AIR_ACCEL) * wish_speed * delta
-			var add := wish_speed - hv.dot(direction)
-			if add > 0.0:
-				hv += direction * minf(acc, add)
-	velocity.x = hv.x
-	velocity.z = hv.z
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		if display or input_locked or melee.kicking:
+			# Lock locomotion — stand in place for display / tool interaction.
+			hv = Vector3.ZERO
+			direction = Vector3.ZERO
+			input_dir = Vector2.ZERO
+			sprinting = false
+			_jump_buf = 0.0
+		else:
+			# 网页同款：地面摩擦（指数减速）+ 朝输入方向加速（地面 12、空中 3.4）
+			if on_floor:
+				var sp := hv.length()
+				if sp > 0.05:
+					hv *= maxf(0.0, sp - sp * FP_FRICTION * delta) / sp
+				elif wish_len < 1e-4:
+					hv = Vector3.ZERO
+			var wish_speed := speed * wish_len
+			if wish_speed > 1e-4:
+				var acc := (FP_ACCEL if on_floor else FP_AIR_ACCEL) * wish_speed * delta
+				var add := wish_speed - hv.dot(direction)
+				if add > 0.0:
+					hv += direction * minf(acc, add)
+		velocity.x = hv.x
+		velocity.z = hv.z
 
-	if _jump_buf > 0.0 and _coyote > 0.0 and can_act:
-		velocity.y = jump_velocity
-		_jump_buf = 0.0
-		_coyote = 0.0
-		on_floor = false
-		jumped = true
-	if not on_floor or velocity.y > 0.0:
-		velocity.y = maxf(velocity.y - gravity * delta, -FP_MAX_FALL)
+		if _jump_buf > 0.0 and _coyote > 0.0 and can_act:
+			velocity.y = jump_velocity
+			_jump_buf = 0.0
+			_coyote = 0.0
+			on_floor = false
+			jumped = true
+		if not on_floor or velocity.y > 0.0:
+			velocity.y = maxf(velocity.y - gravity * delta, -FP_MAX_FALL)
 
 	# Visual facing: mesh +Z vs Godot -Z → BODY_YAW_OFFSET (π).
 	# CONTROL/FP: while moving, body faces camera yaw immediately (no deadzone lag).
@@ -3569,14 +3653,17 @@ func _physics_process(delta: float) -> void:
 		_body.rotation.y = lerp_angle(
 			_body.rotation.y, face_yaw, clampf(14.0 * delta, 0.0, 1.0)
 		)
+		if swim.active:
+			_body_logic_yaw = _body.rotation.y - BODY_YAW_OFFSET
 
-	if on_floor and velocity.y <= 0.0:
+	if not swim.active and on_floor and velocity.y <= 0.0:
 		_try_step_up(Vector3(velocity.x, 0.0, velocity.z) * delta)
 	var _want_hv := Vector2(velocity.x, velocity.z).length()
 	var _pos_before := global_position
 	move_and_slide()
 	_update_move_ratio(_pos_before, _want_hv, wish_len, delta)
-	_apply_ledge_support(jumped)
+	if not swim.active:
+		_apply_ledge_support(jumped)
 	# T-15：站姿手术 / 阴道互动期间钉住站立位置（不被切口 / 器官 / 台阶逻辑挪动、不滑走）。
 	if _body_hold_on:
 		global_position = _body_hold_pos
@@ -3636,7 +3723,7 @@ func _physics_process(delta: float) -> void:
 			or (actions and actions.busy()) or (_organs and _organs.is_dragging())
 		var measured := (global_position - _pos_before) / delta
 		measured.y = velocity.y
-		var enabled: bool = not _loco.idle_locked and not _loco.weapon_ik and _stance == "stand" \
+		var enabled: bool = not swim.active and not _loco.idle_locked and not _loco.weapon_ik and _stance == "stand" \
 			and not is_ragdoll() and not _getup and _loco.navel_t < 0 and _loco.dance_override == ""
 		_loco.motion.sample(self, measured, _body.rotation.y, _was_grounded, delta, enabled)
 		_loco.call("apply_pose", fwd, side, mag, airborne, sprinting, delta, actual_spd)

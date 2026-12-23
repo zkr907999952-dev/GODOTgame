@@ -1,0 +1,193 @@
+"""Blender 4.5.18 -b --factory-startup -P tools/build_swim_clips.py -- FBX_DIR
+SoftLoco rest frame and retarget math follow build_melee_clips (+Y up, +Z forward).
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Quaternion as Q, Vector as V
+
+folder = Path('assets/characters/tifa')
+inputs = Path(sys.argv[sys.argv.index('--')+1])
+path = folder/'loco-clips.json'
+original = path.read_text()
+loco = json.loads(original)
+# Refuse to reformat any existing data if the library format changes.
+assert original == json.dumps(loco, separators=(',', ':'))+'\n'
+scene = bpy.context.scene
+bpy.ops.import_scene.gltf(filepath=str((folder/'Tifa_Web_Skinned.glb').resolve()))
+rig = next(o for o in scene.objects if o.type == 'ARMATURE')
+scene.render.fps = 60
+basis = Matrix.Rotation(-math.pi/2, 3, 'X')
+bones = rig.data.bones
+rest = {b.name: basis @ (rig.matrix_world @ b.head_local) for b in bones}
+mapping = dict(C_Hip_a='Hips', C_Spine_a='Spine', C_Spine_b='Spine1',
+               C_Spine_c='Spine2', C_Neck_a='Neck')
+for side in ('Left','Right'):
+    for dst,src in zip('Shoulder UpperArm Forearm Hand UpperLeg Foreleg Foot'.split(),
+                       'Shoulder Arm ForeArm Hand UpLeg Leg Foot'.split()):
+        mapping[side[0]+'_'+dst+'_a'] = side+src
+chain = [b for b in bones if b.name in mapping or b.name=='C_Spine_d']
+
+
+def fk(p):
+    pos, rot = {}, {}
+    for b in chain:
+        k = b.name
+        parent = b.parent.name if b.parent else None
+        r = rot.get(parent,Q())
+        pos[k] = pos[parent]+r@(rest[k]-rest[parent]) if parent else rest[k]
+        rot[k] = r@p.get(k,Q())
+    return pos,rot
+
+
+def retarget(obj, mirror):
+    transform = Matrix.Diagonal((-1,1,1)) @ basis if mirror else basis
+    world = transform @ obj.matrix_world.to_3x3()
+    global_q = {}
+    pose = {}
+    for bone in chain:
+        k = bone.name
+        parent = global_q.get(bone.parent.name if bone.parent else '',Q())
+        if k not in mapping:
+            global_q[k] = parent
+            continue
+        name = mapping[k]
+        if mirror:
+            name = name.replace('Left','Temp').replace('Right','Left').replace('Temp','Right')
+        b = obj.pose.bones['mixamorig:'+name]
+        # Cancel the FBX rest basis before converting absolute rotations
+        # into parent-local SoftLoco deltas. Reflections cancel in the product.
+        bind = world @ b.bone.matrix_local.to_3x3()
+        q = (world @ b.matrix.to_3x3() @ bind.inverted()).to_quaternion()
+        # Transfer swing onto the target link while preserving axial roll.
+        if any(s in k for s in ('UpperArm','Forearm','UpperLeg','Foreleg')):
+            child = next(c for c in bone.children if c.name in mapping)
+            direction = world @ (b.tail-b.head)
+            q = (q @ (rest[child.name]-rest[k])).rotation_difference(direction) @ q
+        if 'Foot' in k:
+            toe = obj.pose.bones["mixamorig:"+name.replace("Foot","ToeBase")]
+            link = world @ (toe.head-b.head)
+            q = (q @ V((0,-.13,.12))).rotation_difference(link) @ q
+        global_q[k] = q
+        pose[k] = parent.inverted() @ q
+    return pose
+
+
+X, Y, Z = V((1,0,0)), V((0,1,0)), V((0,0,1))
+N = 40
+
+
+def crawl(p, side, h, t):
+    # In chest coordinates Y points ahead, Z points down. Keep elbow
+    # outside the wrist, leading it during recovery above the water.
+    upper = side+'UpperArm_a'
+    fore = side+'Forearm_a'
+    hand = side+'Hand_a'
+    shoulder = side+'Shoulder_a'
+    p[shoulder] = Q(Z,.16*h*math.cos(t))
+    elbow = V((h*(.29-.23*math.sin(t)), math.cos(t), .86*math.sin(t)))
+    wrist = V((-.09*h, math.cos(t-.32), .83*math.sin(t)+.39))
+    a = (rest[fore]-rest[upper]).rotation_difference(elbow)
+    b = (rest[hand]-rest[fore]).rotation_difference(wrist)
+    p[upper] = p[shoulder].inverted() @ a
+    p[fore] = a.inverted() @ b
+    p[hand] = Q(Y,h*(.12+.19*math.sin(t-.4)))
+
+
+def sculpt(obj, name, t):
+    p = retarget(obj,False)
+    tread = name == 'swimTread'
+    free = name == 'swimFreestyle'
+    if not tread:
+        mirrored = retarget(obj,True)
+        p = {k:q.slerp(mirrored[k],.5) for k,q in p.items()}
+        p['C_Spine_a'] = Q(X,-.09) @ p['C_Spine_a']
+    roll = (.19 if free else .045 if tread else .012)*math.sin(t)
+    p['C_Hip_a'] = Q(Z,roll) @ p['C_Hip_a']
+    p['C_Spine_c'] = Q(Y,roll if free else -roll*.6) @ p['C_Spine_c']
+    for side,h in [('L_',1),('R_',-1)]:
+        phase = t if h > 0 else t+math.pi
+        if free:
+            crawl(p,side,h,phase)
+            # The underwater capture actually has a bilateral kick. Narrow
+            # its spread and layer three flutter beats per arm revolution.
+            for link,amp,lag in [('UpperLeg',.21,0),('Foreleg',.24,-1),('Foot',.12,-1.5)]:
+                k = side+link+'_a'
+                p[k] = Q(X,amp*math.sin(3*phase+lag)) @ Q().slerp(p[k],.28)
+        else:
+            k = side+'Hand_a'
+            p[k] = Q(Y,h*.16*math.sin(t-.5)) @ Q().slerp(p[k],.58)
+            k = side+'Shoulder_a'
+            p[k] = Q(Z,h*.033*math.sin(t)) @ p[k]
+    return p
+
+
+def build(name,file,start,end,duration):
+    bpy.ops.import_scene.fbx(filepath=str(inputs/(file+'.fbx')))
+    obj = next(o for o in bpy.context.selected_objects if o.type=='ARMATURE')
+    first,last = obj.animation_data.action.frame_range
+    assert first <= start < end <= last and scene.render.fps == 60
+    seq = []
+    for i in range(N):
+        frame = start+(end-start)*i/N
+        scene.frame_set(int(frame),subframe=frame%1)
+        seq.append(sculpt(obj,name,math.tau*i/N))
+    # Circular filter and phase rotation put the wrap in a low-speed glide.
+    for _ in range(5):
+        seq = [{k:q.slerp(seq[i-1][k].slerp(seq[(i+1)%N][k],.5),.5)
+                for k,q in p.items()} for i,p in enumerate(seq)]
+    def step(i):
+        return max(2*math.acos(min(1,abs(q.normalized().dot(seq[i-1][k].normalized()))))
+                   for k,q in seq[i].items())
+    cut = min(range(N),key=step)
+    seq = seq[cut:]+seq[:cut]
+    tracks = {k:[] for k in mapping}
+    pos = []
+    for i,p in enumerate(seq):
+        pos.append(fk(p)[0])
+        for k,q in p.items():
+            q.normalize()
+            if i and q.dot(seq[i-1][k]) < 0:
+                q.negate()
+            tracks[k].append([round(x,7) for x in (q.x,q.y,q.z,q.w)])
+    err = max(abs(math.hypot(*q)-1) for track in tracks.values() for q in track)
+    assert len(tracks)==19 and 'C_Head_a' not in tracks and err<1e-5
+    assert all(len(track)==N for track in tracks.values()) and step(0)<.24
+    def signal(side,link,axis):
+        return np.array([(p[side+'_'+link+'_a']-p['C_Hip_a'])[axis] for p in pos])
+    def corr(link,axis):
+        return np.corrcoef(*(signal(s,link,axis) for s in 'LR'))[0,1]
+    hand_corr, foot_corr = corr('Hand',2), corr('Foot',1)
+    rise = np.mean([p['C_Neck_a'].y-p['C_Hip_a'].y for p in pos])
+    if name == 'swimTread':
+        assert rise > .33 and abs(foot_corr) < .6
+    elif name == 'swimBreast':
+        assert rise < .2 and hand_corr > .98 and foot_corr > .98
+    else:
+        assert rise < .2 and hand_corr < -.95 and foot_corr < -.7
+    # Measure the actual serialized orientations, independent of sign.
+    def wrap(track):
+        a,b = track[0],track[-1]
+        dot = abs(sum(x*y for x,y in zip(a,b))) / (math.hypot(*a)*math.hypot(*b))
+        return 2*math.acos(min(1,dot))
+    seam = max(map(wrap,tracks.values()))
+    assert seam < .24 and max(map(step,range(N))) < .45
+    print(f'{name} {first:g}..{last:g} trim={start}:{end} {len(tracks)}x{N} '
+          f'err={err:.9g} wrap={seam:.9f} maxStep={max(map(step,range(N))):.5f} '
+          f'handZcorr={hand_corr:.4f} footYcorr={foot_corr:.4f} '
+          f'footYrange={np.ptp(signal("L","Foot",1)):.4f} '
+          f'neckRise={rise:.4f}')
+    # Waterline is 1.18 m above capsule base. Keep the neck near it.
+    hip = [round(1.22-p['C_Neck_a'].y,6) for p in pos]
+    loco['clips'][name] = dict(n=N,dur=duration,source='Mixamo '+file,fmt='quat',bones=tracks,hipY=hip)
+
+
+build('swimTread','Treading_Water',1,181,3.)
+# Both hands recover at 76. The subsequent left reach is the pool grab.
+build('swimBreast','Swimming_To_Edge',1,76,1.65)
+build('swimFreestyle','Swimming',1,272,1.32)
+path.write_text(json.dumps(loco,allow_nan=False,separators=(',',':'))+'\n')

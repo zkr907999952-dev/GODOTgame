@@ -137,6 +137,21 @@ func setup(skel: Skeleton3D) -> bool:
 	return true
 
 
+var swim_clip_name := ""
+var swim_pitch := 0.0
+
+
+func get_active_swim_clip() -> String:
+	return swim_clip_name
+
+
+func set_swim(clip: String, pitch: float) -> void:
+	swim_clip_name = clip
+	swim_pitch = pitch
+	if secondary:
+		secondary.swimming = clip != ""
+
+
 func set_mode(m: String) -> void:
 	if m == "stand" or m == "crouch" or m == "prone":
 		mode = m
@@ -443,10 +458,13 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		if perf_start >= 0:
 			PerfMetrics.finish_timing("soft_loco", perf_start)
 		return
-	var clip_name := pick_clip(fwd, side, mag, airborne, sprint)
+	var swimming := swim_clip_name != ""
+	if swimming:
+		airborne = false
+	var clip_name := swim_clip_name if swimming else pick_clip(fwd, side, mag, airborne, sprint)
 	var clip: Dictionary = clips.get(clip_name, {})
 	var dance := dance_override != "" and clip_name.begins_with("dance")
-	var active := dance or airborne or mag > 0.07
+	var active := swimming or dance or airborne or mag > 0.07
 	var clip_changed := last_clip_name != "" and clip_name != last_clip_name
 	var stopped := loco_was_moving and not active
 	if (stopped or clip_changed) and not last_soft_q.is_empty():
@@ -461,7 +479,7 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	current_clip = clip_name
 
 	# Phase advance (mirrors soft-skeleton tickLocomotion).
-	if dance:
+	if dance or swimming:
 		var dur: float = float(clip.get("dur", 4.0))
 		phase += delta / maxf(0.8, dur)
 	elif airborne:
@@ -487,7 +505,7 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	was_air = airborne
 
 	var stance_name := ""
-	if not airborne and not dance:
+	if not airborne and not dance and not swimming:
 		if mode == "crouch":
 			stance_name = "crouchIdle"
 		elif mode == "prone":
@@ -558,7 +576,10 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	if airborne or clip_name == "jump":
 		hip_y *= 0.18
 
-	var free_limbs: bool = not weapon_ik and not idle_locked and navel_t < 0 and not dance and (not face_expression or not face_expression.gesture_preview)
+	if swimming:
+		final_q["C_Hip_a"] = Quaternion(Vector3.RIGHT, -swim_pitch) * final_q["C_Hip_a"]
+
+	var free_limbs: bool = not swimming and not weapon_ik and not idle_locked and navel_t < 0 and not dance and (not face_expression or not face_expression.gesture_preview)
 	var shift := 0.0
 	if free_limbs and SWING_PHASE.has(clip_name):
 		var swing := TAU * u + float(SWING_PHASE[clip_name])
@@ -613,11 +634,12 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	last_clip_name = clip_name
 	loco_was_moving = active
 
-	_apply_navel_pose()
+	if not swimming:
+		_apply_navel_pose()
 
 	# Secondary: hair Verlet + blink + full breath (after loco pose)
 	if secondary != null:
-		var free: bool = IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
+		var free: bool = not swimming and IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
 		var idle := free and mode == "stand" and clip_name == "standIdle" and not airborne and mag < 0.01 and not sprint
 		_update_balance(delta, idle)
 		# Release the visible lean across clip changes even when idle ownership ends.
@@ -631,12 +653,13 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 				var q := Quaternion(Vector3.BACK, -release if shoulder == "L_Shoulder_a" else release)
 				skeleton.set_bone_pose_rotation(bone_idx[shoulder], _soft_to_godot_pose(shoulder, q))
 		secondary.update(delta, sprint, free)
-		motion.apply(skeleton, bone_idx, delta, face_expression != null and face_expression._foot != "relax")
+		if not swimming:
+			motion.apply(skeleton, bone_idx, delta, face_expression != null and face_expression._foot != "relax")
 		if face_expression:
 			face_expression.relaxed_motion = idle
 	# FaceExpression after SoftSecondary; navel pose owns the right hand while active.
 	if face_expression != null and face_expression.has_method("update"):
-		face_expression.set("hand_locked", false)
+		face_expression.set("hand_locked", swimming)
 		face_expression.set("right_locked", navel_t >= 0.0)
 		face_expression.update(delta, sprint)
 		if face_expression.hand_wave != Vector2.ZERO:

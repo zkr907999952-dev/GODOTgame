@@ -386,7 +386,7 @@ func _update_splashes(delta: float):
 			if wet != prev.wet and absf(p.y - SEA) < 2.:
 				spawn_splash(p, 1., "entry")
 				prev.time = clock
-			elif wet and depth < 1.85 and p.distance_to(prev.pos) > .42:
+			elif wet and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
 				spawn_splash(p, 1., "swim")
 				prev.time = clock
 		next[id] = {

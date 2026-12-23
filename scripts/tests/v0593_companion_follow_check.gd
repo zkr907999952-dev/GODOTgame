@@ -12,9 +12,10 @@ func check(ok: bool, label: String) -> void:
 		push_error("FAIL " + label)
 
 
+# Movement distances and stuck timers are measured in 60 Hz physics ticks.
 func frames(n: int) -> void:
 	for i in n:
-		await process_frame
+		await physics_frame
 
 
 func _run() -> void:
@@ -124,7 +125,7 @@ func _run() -> void:
 	check(sys._safe(c, base + Vector3.RIGHT * 1.35) == Vector3.INF, "bed rejected")
 	var ticks := 0
 	while c.global_position.x > 6 and ticks < 260:
-		await process_frame
+		await physics_frame
 		ticks += 1
 	var dist: float = c.global_position.distance_to(base)
 	print("METRIC wall seconds=", (ticks + 3) / 60.0, " landing=", dist)

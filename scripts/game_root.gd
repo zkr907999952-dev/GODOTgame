@@ -479,6 +479,7 @@ func switch_map(id: String, spawn_i: int = 0) -> void:
 	# call puts the player down standing and walkable.
 	if vehicle_system and vehicle_system.has_method("release_occupancy"):
 		vehicle_system.call("release_occupancy")
+	_player.reset_swim()
 	companion_system.depart()
 	_clear_living_clones()
 	current_map = str(m["id"])

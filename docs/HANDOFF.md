@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.154 = vc197，见 §11.88）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.156 = vc199，见 §11.90）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1130,3 +1130,10 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - OceanWaterSystem（组 ocean_water）提供 is_in_water_bounds、get_water_level_at、get_seabed_height_at、get_submersion_depth、is_point_underwater、raycast_water_surface、spawn_splash、is_camera_underwater。范围沿用原海面投影，陆地下方也可能有水，武器先检查实体遮挡。波高与顶点共用时间和双正弦参数，三角形内部由 GPU 插值。
 - 水下相机使用独立 Environment 副本和折射层，出水淡出，切图立即还原。海床与石块共享焦散着色器。水花池上限 16，覆盖枪击、进出水、涉水。游泳动作和移动控制留给 0.4.156。
 - 回归入口为 v0596_ocean_water_check、v0564_check、v0593_companion_follow_check。Android Mobile 画面及性能待真机确认。
+
+### 11.90 水面游泳与潜水（0.4.156，vc199）
+
+- 玩家与活同伴共用 `scripts/swim_motor.gd`。仅在城市且海洋可见时查询脚底浸深，1.05 米进入、0.87 米退出。水面跟随波浪，脚底目标在水下 1.18 米。水花复用海洋节点每人 0.32 秒、0.42 米的节流，潜水时关闭尾流。
+- C / Ctrl / 触屏下蹲或向下看超过 25° 并前进可下潜，向上游或按住空格上浮。水下冲刺仍用蛙泳。切图时清空游泳状态。通过 `is_swimming()`、`is_underwater_diving()` 和 SoftLoco 的 `get_active_swim_clip()` 查询。
+- Blender 4.5.18 用 `-b --factory-startup --python-exit-code 1 -P tools/build_swim_clips.py -- FBX_DIR` 烘焙。三段 60 Hz 源动作各采 40 帧，环形采样不重复终点。蛙泳仅取 Swimming_To_Edge 的 1–76 帧，排除抓边。俯仰叠加在髋骨上，游泳期间停用头骨注视写入。
+- 串行回归用 v0597_swimming_check、v0564_check、v0593_companion_follow_check、v0596_ocean_water_check。真机复核触屏操作、头部出水高度与第一、第三人称切换。

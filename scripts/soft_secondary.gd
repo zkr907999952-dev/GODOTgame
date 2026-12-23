@@ -86,6 +86,7 @@ var breath_in: float = 0.0
 var breath_chest: float = 0.0
 
 ## FP setBodyLook (web soft-skeleton): neck/head follow camera pitch + residual yaw.
+var swimming := false
 var body_look_on: bool = false
 var body_look_yaw: float = 0.0
 var body_look_pitch: float = 0.0
@@ -417,7 +418,9 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 		_nudge_look_bone(eye_l, 0.0, idle_eye_yaw)
 		_nudge_look_bone(eye_r, 0.0, idle_eye_yaw)
 	# FP body-look takes priority over display gaze.
-	if body_look_on:
+	if swimming:
+		clear_gaze_intent()
+	elif body_look_on:
 		_apply_body_look()
 	elif gaze_blend > 0.01 or gaze_eye_blend > 0.01 or gaze_neck_blend > 0.01 or speech_motion:
 		_apply_gaze(speech_motion, on_bed)
@@ -544,6 +547,8 @@ func _reset_look_bones_to_rest() -> void:
 	if skeleton == null:
 		return
 	for nm in ["C_Head_a", eye_l, eye_r]:
+		if swimming and nm == "C_Head_a":
+			continue
 		if not bone_i.has(nm):
 			continue
 		var i: int = bone_i[nm]

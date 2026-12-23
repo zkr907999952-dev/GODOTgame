@@ -341,6 +341,8 @@ func get_hitboxes() -> Node3D:
 
 
 func set_map_active(on: bool) -> void:
+	if not on:
+		reset_swim()
 	_map_visible = on
 	if body_hit:
 		body_hit.collision_layer = 2 if on and not is_dead() else 0
@@ -604,12 +606,31 @@ func _physics_process(delta: float) -> void:
 		_tick_getup(delta)
 		if hit_react:
 			var skip := PackedStringArray(["L_Shoulder_a", "R_Shoulder_a"])
+			if swim.active:
+				skip.append("C_Head_a")
 			hit_react.call("apply_to_skeleton", delta, skip)
 			if hit_react.has_method("apply_cover"):
 				hit_react.call("apply_cover", delta)
 		if actions:
 			actions.step(delta, organs)
 			actions.apply_pose(skeleton, organs)
+
+var swim := preload("res://scripts/swim_motor.gd").new()
+
+
+func is_swimming() -> bool:
+	return swim.active
+
+
+func is_underwater_diving() -> bool:
+	return swim.diving
+
+
+func reset_swim() -> void:
+	if swim.active:
+		swim.reset(loco)
+		velocity = Vector3.ZERO
+
 
 func grounded() -> bool:
 	return is_on_floor() or _ledge_support
@@ -620,6 +641,21 @@ func _shape_r() -> float:
 
 
 func _move_companion(delta: float) -> float:
+	if swim.probe(self, source_player.get_parent()):
+		swim.active = true
+		_ledge_support = false
+		if get_stance() != "stand":
+			set_stance("stand")
+		swim.diving = source_player.is_underwater_diving() or global_position.y < swim.surface - .32
+		var wish := drive.normalized()
+		if not source_player.is_underwater_diving():
+			wish.y = 1. if swim.diving else 0.
+		if Vector2(wish.x, wish.z).length() > .01:
+			rotation.y = lerp_angle(rotation.y, atan2(wish.x, wish.z), 1. - exp(-10. * delta))
+		swim.steer(self, loco, wish.limit_length(), running, delta)
+		move_and_slide()
+		return velocity.length()
+	reset_swim()
 	_was_grounded = grounded()
 	velocity.x = drive.x
 	velocity.z = drive.z

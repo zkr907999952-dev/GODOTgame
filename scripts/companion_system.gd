@@ -217,6 +217,7 @@ func _refresh(c: Node) -> void:
 
 
 func _stop(c, m: Member) -> void:
+	c.reset_swim()
 	c.autonomous = false
 	c.drive = Vector3.ZERO
 	c.running = false
@@ -299,7 +300,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _progress(c, m: Member, d: float, delta: float) -> void:
-	if m.state != State.FOLLOW or not c.grounded() or c.drive == Vector3.ZERO or (d <= 5.5 and not m.broken):
+	if m.state != State.FOLLOW or (not c.grounded() and not c.is_swimming()) or c.drive == Vector3.ZERO or (d <= 5.5 and not m.broken):
 		m.blocked_time = 0
 		m.anchor = Vector3.INF
 		return
@@ -375,6 +376,26 @@ func _steer(c, dir: Vector3) -> Vector3:
 
 func _decide(c, m: Member, d: float) -> void:
 	c.autonomous = true
+	if player.is_swimming() or c.is_swimming():
+		if c.get_stance() != "stand":
+			c.set_stance("stand")
+		var offset: Vector3 = player.global_position - c.global_position
+		if not c.is_swimming() or not player.is_underwater_diving():
+			offset.y = 0.
+		var distance := offset.length()
+		m.waypoint = player.global_position
+		m.broken = false
+		m.sprinting = distance > 4.5 or player.get_loco().get_active_swim_clip() == "swimFreestyle"
+		c.running = m.sprinting and not player.is_underwater_diving()
+		var spacing := 1.4 if player.is_swimming() else .45
+		m.state = State.FOLLOW if distance > spacing else State.IDLE
+		c.drive = Vector3.ZERO
+		if m.state == State.FOLLOW:
+			var direction := offset.normalized()
+			if not c.is_swimming():
+				direction = _steer(c, direction)
+			c.drive = direction * (3.5 if c.running else 2.05)
+		return
 	m.desired_stance = player.get_stance()
 	if c.get_stance() != m.desired_stance:
 		c.set_stance(m.desired_stance)
@@ -492,10 +513,20 @@ func _safe(c, p: Vector3) -> Vector3:
 	for other in members:
 		if other != c and other._map_visible and other.global_position.distance_to(p) < 1.15:
 			return Vector3.INF
-	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.4, p - Vector3.UP * 0.35, 1))
-	if hit.is_empty() or hit.normal.y <= 0.7 or absf(hit.position.y - feet.y) > 0.18:
-		return Vector3.INF
-	p = hit.position + Vector3.UP * 0.025
+	if player.is_swimming():
+		var ocean = get_tree().get_first_node_in_group("ocean_water")
+		if not ocean or not ocean.is_in_water_bounds(p.x, p.z):
+			return Vector3.INF
+		var low: float = ocean.get_seabed_height_at(p.x, p.z) + .15
+		var high: float = ocean.get_water_level_at(p.x, p.z) - 1.08
+		if low > high:
+			return Vector3.INF
+		p.y = clampf(feet.y, low, high)
+	else:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.4, p - Vector3.UP * 0.35, 1))
+		if hit.is_empty() or hit.normal.y <= 0.7 or absf(hit.position.y - feet.y) > 0.18:
+			return Vector3.INF
+		p = hit.position + Vector3.UP * 0.025
 	if not _los(feet, p, minf(0.85, c.capsule.position.y)):
 		return Vector3.INF
 	var query := PhysicsShapeQueryParameters3D.new()

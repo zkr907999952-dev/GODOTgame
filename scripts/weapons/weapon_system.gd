@@ -267,6 +267,8 @@ func is_ready() -> bool:
 # ------------------------------------------------------------------ actions
 ## 选择武器（"" = 收枪）。正在用的武器再选一次 = 不变；切枪 = 先收后取。
 func select(id: String) -> void:
+	if player and player.has_method("is_swimming") and player.is_swimming():
+		return
 	if id != "" and get_def(id) == null:
 		return
 	if id == current and state != "holstering":
@@ -361,6 +363,8 @@ func _bullet_cam_node() -> Node:
 
 
 func _cam_blocks_fire() -> bool:
+	if player and player.has_method("is_swimming") and player.is_swimming():
+		return true
 	if _need_trigger_release:
 		return true
 	var cam := _bullet_cam_node()
