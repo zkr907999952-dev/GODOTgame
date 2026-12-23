@@ -27,6 +27,27 @@ func run():
 	await physics_frame
 	var o = get_first_node_in_group("ocean_water")
 	check(o != null, "ocean group")
+	check(o.banks.size() == 16, "natural ground meshes")
+	# Five metres seaward of sampled GLB lips in Boulevard, Business,
+	# Hotel, Island, Little Havana and Rich Area (one per ground mesh).
+	for coast in [
+		Vector2(241.7,394.1), Vector2(314.4,138.3), Vector2(-1.4,195.8), Vector2(-21.4,-8.6),
+		Vector2(-445.8,453.2), Vector2(-615.7,453.2), Vector2(325.5,8.3), Vector2(-4.3,-116.7),
+		Vector2(447.9,-422.2), Vector2(46,-413.2), Vector2(-219.7,293.1), Vector2(-942.3,-73.2),
+		Vector2(-934.5,19.7), Vector2(-57.7,-90.7), Vector2(-204.3,-42.2), Vector2(-184.2,-369.8)
+	]:
+		var top := Vector3(coast.x, 1., coast.y)
+		var ray := PhysicsRayQueryParameters3D.create(top, top - Vector3.UP * 15., 1)
+		var bank := root.world_3d.direct_space_state.intersect_ray(ray)
+		check(not bank.is_empty() and bank.collider.get_parent() == o.get_node("Seabed")
+			and bank.normal.y >= cos(deg_to_rad(35.)) and bank.position.y > -9.
+			and absf(bank.position.y - o.get_seabed_height_at(coast.x, coast.y)) < .02,
+			"coast %s %s" % [coast, bank])
+	check(o.pool.size() == 16 and o.SPRITES.size() == 7, "prewarmed sprite pool")
+	for key in o.SPRITES:
+		var tex: Texture2D = o.pool[0].material_override.get_shader_parameter(key)
+		check(tex != null and tex.resource_path.begins_with("res://assets/vfx/water/")
+			and tex.get_size() == Vector2(512, 512), "CC0 " + key)
 	var sea = game._city.find_child("Sea_MAT_Water_0", true, false)
 	check(
 		not sea.visible and sea.find_children("*", "StaticBody3D", true, false).is_empty(),
@@ -98,10 +119,11 @@ func run():
 	ws._water_impact(Vector3(42.5, 4, 40.2), Vector3.DOWN, 30.)
 	check(o.active_splash_count == before, "land occludes water")
 	check(ws.fire_along_ray(p, Vector3.DOWN) and o.active_splash_count > before, "gunshot splash")
+	check(o.pool[o.cursor - 1].get_meta("kind") == "gunshot", "impact burst")
 	await frames(2)
 	game._player.global_position = Vector3(500, -5, 100)
 	await frames(2)
-	check(o.active_splash_count > before + 1, "player entry")
+	check(o.active_splash_count > before + 1 and o.pool[o.cursor - 1].get_meta("kind") == "entry", "player entry")
 	cam.position = p - Vector3.UP * 9
 	await frames(5)
 	check(o.is_camera_underwater(), "resubmerge")

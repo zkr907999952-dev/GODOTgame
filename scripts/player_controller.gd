@@ -352,11 +352,14 @@ func is_underwater_diving() -> bool:
 var _swim_weapon := ""
 var _touch_dive := false
 var _touch_ascend := false
+var touch_descend := false
+var _leap_cooldown := 0.
 
 
 func reset_swim() -> void:
 	_touch_dive = false
 	_touch_ascend = false
+	touch_descend = false
 	if not swim.active:
 		return
 	swim.reset(_loco)
@@ -367,7 +370,8 @@ func reset_swim() -> void:
 
 
 func _check_water() -> void:
-	if is_dead() or occupancy != "" or _getup or _body_hold_on or not swim.probe(self, get_parent()):
+	var rising := _leap_cooldown > 0. and velocity.y > 0.
+	if is_dead() or occupancy != "" or _getup or _body_hold_on or rising or not swim.probe(self, get_parent()):
 		reset_swim()
 	elif not swim.active:
 		finish_pose_transition()
@@ -385,15 +389,16 @@ func _check_water() -> void:
 func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vector3:
 	var pitch := _pitch if first_person else -_tp_elev
 	var yaw := _yaw if first_person else _tp_yaw
+	var sink := not input_locked and (touch_descend or _touch_dive or Input.is_action_pressed("crouch"))
 	var down := stick.y < -.05 and pitch < deg_to_rad(-25.)
-	if not swim.diving and not ascend and (_touch_dive or down or Input.is_action_just_pressed("crouch")):
+	if not swim.diving and not ascend and (sink or down):
 		swim.diving = true
 		swim.descend = true
 	_touch_dive = false
 	var wish := Basis.from_euler(Vector3(pitch if swim.diving else 0., yaw, 0.)) * Vector3(stick.x, 0., stick.y)
 	if swim.diving:
-		if ascend:
-			wish.y = 1.
+		if ascend or sink:
+			wish.y = 1. if ascend else -1.
 			wish = wish.limit_length()
 		if wish.y > .05:
 			swim.descend = false
@@ -3496,6 +3501,7 @@ func debug_ledge_supported() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	_leap_cooldown = maxf(0., _leap_cooldown - delta)
 	_check_water()
 	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
@@ -3598,8 +3604,20 @@ func _physics_process(delta: float) -> void:
 
 	if swim.active:
 		on_floor = true
-		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not _touch_dive
-		direction = _swim_input(input_dir, sprinting, can_act and (_touch_ascend or Input.is_action_pressed("jump")), delta)
+		var sinking := _touch_dive or touch_descend or Input.is_action_pressed("crouch")
+		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not sinking
+		if can_act and not swim.diving and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
+			var launch := swim.launch_velocity(input_dir, _yaw if first_person else _tp_yaw)
+			get_tree().get_first_node_in_group("ocean_water").spawn_splash(global_position, 1., "leap")
+			reset_swim()
+			velocity = launch
+			_leap_cooldown = .85
+			_coyote = 0.
+			on_floor = false
+			jumped = true
+		else:
+			var ascend := can_act and (_touch_ascend or Input.is_action_pressed("jump"))
+			direction = _swim_input(input_dir, sprinting, ascend, delta)
 	else:
 		var hv := Vector3(velocity.x, 0.0, velocity.z)
 		if display or input_locked or melee.kicking:

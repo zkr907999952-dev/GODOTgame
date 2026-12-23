@@ -74,6 +74,67 @@ func report(label: String):
 	print(label, " ", p.global_position, " ", p.get_loco().current_clip, " companion ", c.global_position, " ", c.loco.current_clip)
 
 
+func controls_check(game):
+	var ui = preload("res://scripts/ui/touch_controls.gd").new()
+	ui.setup(p, game._hud, game)
+	p.touch_sprint = false
+	p.velocity = Vector3.ZERO
+	p.global_position = Vector3(500, -5.8, 100)
+	await ticks(12)
+	var y: float = p.position.y
+	ui._button("crouch", true)
+	await ticks(55)
+	ui._button("crouch", false)
+	check(p.is_underwater_diving() and p.position.y < y - 1.3, "held touch descent at rest")
+	y = p.position.y
+	ui._button("jump", true)
+	ui._button("jump", false)
+	await ticks(18)
+	check(p.position.y > y + .22, "touch ascent at rest")
+	await ticks(65)
+	check(p.is_swimming() and not p.is_underwater_diving(), "ascent ends at surface")
+	p.touch_move = Vector2.UP
+	y = p.position.y
+	Input.action_press("crouch")
+	await ticks(44)
+	Input.action_release("crouch")
+	check(p.position.y < y - .7, "moving keyboard descent")
+	Input.action_press("jump")
+	await ticks(80)
+	Input.action_release("jump")
+	check(p.is_swimming() and not p.is_underwater_diving(), "held jump ascends without leap")
+	p.touch_move = Vector2.ZERO
+	Input.action_press("jump")
+	await ticks(3)
+	Input.action_release("jump")
+	check(not p.is_swimming() and p.velocity.y > 7., "keyboard leap")
+	var leap := false
+	for fx in o.pool:
+		if fx.visible and fx.get_meta("kind") == "leap":
+			leap = true
+	check(leap, "leap burst")
+	await ticks(20)
+	check(p.position.y > o.get_water_level_at(p.position.x, p.position.z) + .5, "clear water")
+	ui._button("jump", true)
+	ui._button("jump", false)
+	await ticks(3)
+	check(p.velocity.y < 2., "no air jump")
+	await ticks(65)
+	check(p.is_swimming(), "water reentry")
+	p.global_position = Vector3(312.9, -5.8, 100)
+	p._yaw = PI/2
+	await ticks(8)
+	p.touch_move = Vector2.UP
+	ui._button("jump", true)
+	ui._button("jump", false)
+	await ticks(4)
+	check(p.velocity.y > 7. and p.velocity.x < -2., "touch leap with forward assist")
+	await ticks(100)
+	p.touch_move = Vector2.ZERO
+	check(not p.is_swimming() and p.is_on_floor() and p.position.x < 310., "leap onto beach")
+	ui.free()
+
+
 func run():
 	clips_check()
 	var game = load("res://scenes/main.tscn").instantiate()
@@ -92,6 +153,10 @@ func run():
 	game.spawn_clone(p.global_position + Vector3(-2, .55, 0))
 	c = game.get_clones()[0]
 	game.companion_system.set_companion(c, true)
+	var followers = game.companion_system
+	check(followers.SWIM_START >= 5. and followers.SWIM_STOP >= 3.4
+		and followers.DIVE_STOP >= 3.2 and followers.SWIM_SPRINT >= 8.
+		and followers.SWIM_SEPARATION >= 1.8, "wide swim spacing")
 	var ws = p.get_weapons()
 	ws.select("pistol")
 	await ticks(12)
@@ -114,6 +179,7 @@ func run():
 	var cursor: int = o.cursor
 	p.touch_move = Vector2.UP
 	await ticks(55)
+	check(o.pool[o.cursor - 1].get_meta("kind") == "swim", "stroke burst")
 	check(p.get_loco().current_clip == "swimBreast" and o.cursor != cursor, "breast wake")
 	p.touch_sprint = true
 	await ticks(160)
@@ -128,6 +194,8 @@ func run():
 	check(followed, "normal companion follow")
 	report("rest")
 	check(c.loco.current_clip == "swimTread", "idle companion")
+	var gap: float = c.position.distance_to(p.position)
+	check(gap >= 3. and gap <= 3.8, "settled swim gap including braking")
 	var head: int = p.get_skeleton().find_bone("C_Head_a")
 	var local_head: Transform3D = p.get_skeleton().get_bone_pose(head)
 	check(p.get_camera().global_position.y > o.get_water_level_at(p.position.x,p.position.z), "surface FP eye")
@@ -173,6 +241,7 @@ func run():
 	check(p.position.x < 305. and not p.is_swimming() and ws.is_armed(), "land weapon restore")
 	check(not c.is_swimming(), "companion land")
 	p.touch_move = Vector2.ZERO
+	await controls_check(game)
 	p.global_position = Vector3(500,-6,100)
 	await ticks(4)
 	Input.action_press("crouch")

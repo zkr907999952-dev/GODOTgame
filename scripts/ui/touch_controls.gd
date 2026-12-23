@@ -535,7 +535,8 @@ func buttons() -> Dictionary:
 		var mode_rect := _rect_from("mode", item_mode["center"] - item_mode["size"] * 0.5, item_mode["size"])
 		if layout_edit or not _probe_mode_button_covered(mode_rect):
 			out["mode"] = [mode_rect, item_mode["label"]]
-	var walk := layout_edit or (_fp() and not _in_drive() and not _in_endoscope() and not _in_vagina())
+	var swimming: bool = player != null and player.is_swimming()
+	var walk := layout_edit or ((_fp() or swimming) and not _in_drive() and not _in_endoscope() and not _in_vagina())
 	if walk:
 		var crouch_txt := "下蹲"
 		if player and player.has_method("get_stance"):
@@ -544,7 +545,9 @@ func buttons() -> Dictionary:
 			var it := _default_item(id)
 			var label: String = it["label"]
 			if id == "crouch":
-				label = crouch_txt
+				label = "下潜" if swimming else crouch_txt
+			elif id == "jump" and swimming:
+				label = "上浮" if player.is_underwater_diving() else "跃出"
 			out[id] = [_rect_from(id, it["center"] - it["size"] * 0.5, it["size"]), label]
 		if layout_edit or (not _armed() and player and player.can_melee()):
 			for id in ["punch", "kick"]:
@@ -1145,6 +1148,13 @@ func _button(id: String, down: bool) -> void:
 			if down and player and player.has_method("toggle_corpse_drag"):
 				player.call("toggle_corpse_drag")
 		"crouch":
+			if player.is_swimming():
+				_crouch_t0 = -1
+				player.touch_descend = down
+				if down:
+					player.touch_crouch_tap()
+				queue_redraw()
+				return
 			# 网页 CrouchHold：点按 = 蹲下 / 起身；长按 0.5s = 匍匐（切换）
 			if down:
 				_crouch_t0 = Time.get_ticks_msec()

@@ -3,6 +3,12 @@ extends Node
 signal companion_changed(clone: Node, enabled: bool)
 signal interaction_ended(clone: Node, kind: String, reason: String)
 
+const SWIM_START := 5.2
+const SWIM_STOP := 3.6
+const DIVE_STOP := 3.5
+const SWIM_SPRINT := 8.2
+const SWIM_SEPARATION := 1.8
+
 enum State { SUSPENDED, IDLE, WANDER, FOLLOW, INTERACT }
 
 class Member:
@@ -385,9 +391,13 @@ func _decide(c, m: Member, d: float) -> void:
 		var distance := offset.length()
 		m.waypoint = player.global_position
 		m.broken = false
-		m.sprinting = distance > 4.5 or player.get_loco().get_active_swim_clip() == "swimFreestyle"
+		m.sprinting = distance > SWIM_SPRINT
 		c.running = m.sprinting and not player.is_underwater_diving()
-		var spacing := 1.4 if player.is_swimming() else .45
+		var spacing := DIVE_STOP if player.is_underwater_diving() else SWIM_STOP
+		if m.state != State.FOLLOW:
+			spacing = SWIM_START
+		if not player.is_swimming():
+			spacing = .45
 		m.state = State.FOLLOW if distance > spacing else State.IDLE
 		c.drive = Vector3.ZERO
 		if m.state == State.FOLLOW:
@@ -395,6 +405,13 @@ func _decide(c, m: Member, d: float) -> void:
 			if not c.is_swimming():
 				direction = _steer(c, direction)
 			c.drive = direction * (3.5 if c.running else 2.05)
+		if c.is_swimming():
+			for other in members:
+				if other == c or not other.is_swimming():
+					continue
+				var away: Vector3 = (c.global_position - other.global_position) * FLAT
+				if away.length() < SWIM_SEPARATION:
+					c.drive += away.normalized() * (SWIM_SEPARATION - away.length()) * 2.
 		return
 	m.desired_stance = player.get_stance()
 	if c.get_stance() != m.desired_stance:

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.156 = vc199，见 §11.90）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.157 = vc200，见 §11.91）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1137,3 +1137,11 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - C / Ctrl / 触屏下蹲或向下看超过 25° 并前进可下潜，向上游或按住空格上浮。水下冲刺仍用蛙泳。切图时清空游泳状态。通过 `is_swimming()`、`is_underwater_diving()` 和 SoftLoco 的 `get_active_swim_clip()` 查询。
 - Blender 4.5.18 用 `-b --factory-startup --python-exit-code 1 -P tools/build_swim_clips.py -- FBX_DIR` 烘焙。三段 60 Hz 源动作各采 40 帧，环形采样不重复终点。蛙泳仅取 Swimming_To_Edge 的 1–76 帧，排除抓边。俯仰叠加在髋骨上，游泳期间停用头骨注视写入。
 - 串行回归用 v0597_swimming_check、v0564_check、v0593_companion_follow_check、v0596_ocean_water_check。真机复核触屏操作、头部出水高度与第一、第三人称切换。
+
+### 11.91 蓝海、自然岸坡与出水跳跃（0.4.157，vc200）
+
+- 只读检查城市 GLB 后，按海拔 −4.6 米截取与水面相交的非垂直地面三角形。共 16 个网格、1025 个交面，涵盖 Boulevard A–D、Hotel A–D、BusinessDistrict A/B、Island、Little Havana 1/3、RichArea A–C。按 0.5 米端点容差拼接，得到 9 段，截线总长约 6.16 公里（Hotel 与 Boulevard 合计 2 段，BusinessDistrict 2 段，Island 和 Little Havana 各 1 段，RichArea 3 段）。依据地面节点和面法线识别，跳过垂直墙、机场、桥墩、港口和码头。换地图后需复核分类。
+- 海洋初始化时采样交面及相连陡坡，双向传播高度，城市网格间隔 2.5 米。沙底、碰撞和岸边高度查询共用同一网格及三角形对角线。水面双向波与 CPU 查询共用波幅、相位和时钟，片元叠加细波、逆光透射、闪光与泡沫。透光率按海床水深和观察角估计。水下减淡雾与折射，增强焦散及光束。
+- 玩家水面跳跃初速 9.2 米/秒，冷却 0.85 秒，上升段避免重新进入游泳。水下跳跃上浮，按住下蹲持续下潜。触屏游泳使用独立下潜长按和上浮按钮。同伴游泳跟随起步 5.2 米，停止 3.6 米（水下 3.5 米），冲刺 8.2 米，分离半径 1.8 米。
+- 水花池预建 16 份，共用多层四边形网格。使用 assets/vfx/water 内 Kenney CC0 的七张贴图与随附许可。着色器用亮度与透明度合成遮罩。打包需包含 PNG 及对应 .import。
+- 串行测试 v0598_check 遍历海床三角形，v0596_ocean_water_check 抽查 16 处碰撞与贴图，v0597_swimming_check 检查键鼠和触屏按钮、游泳及出水上岸，另跑 v0593_companion_follow_check、v0564_check。OpenGL 兼容模式可用软件渲染检查编译，Android Mobile 的透光、水花、操作与帧率待真机确认。

@@ -31,6 +31,12 @@ func probe(actor, game) -> bool:
 	return climbing or ocean.get_submersion_depth(p) >= (0.87 if active else 1.05)
 
 
+# With 20 m/s² gravity this clears the 1.18 m draft plus a low ledge.
+func launch_velocity(stick: Vector2, yaw: float) -> Vector3:
+	var horizontal := Vector3(stick.x, 0., stick.y).rotated(Vector3.UP, yaw)
+	return Vector3.UP * 9.2 + horizontal * (4.2 if stick.y < 0. else 3.)
+
+
 func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float) -> void:
 	var moving := wish.length_squared() > .0025
 	var clip := "swimTread"

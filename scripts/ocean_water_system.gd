@@ -2,53 +2,6 @@ extends Node3D
 
 const SEA := -4.6
 const BOUNDS := Rect2(-1769, -1471, 3000, 3000)
-# Eastern beach at y=-4, sampled every 20 m from z=-480.
-const EDGE := [
-	397,
-	419,
-	429,
-	433,
-	437,
-	439,
-	443,
-	439,
-	437,
-	437,
-	437,
-	436,
-	436,
-	438,
-	439,
-	439,
-	439,
-	436,
-	433,
-	431,
-	424,
-	410,
-	393,
-	360,
-	311,
-	293,
-	294,
-	298,
-	298,
-	298,
-	301,
-	301,
-	301,
-	297,
-	297,
-	297,
-	298,
-	299,
-	299,
-	296,
-	290,
-	284,
-	268,
-	237
-]
 var clock := 0.0
 var water := ShaderMaterial.new()
 var overlay := ColorRect.new()
@@ -66,6 +19,7 @@ var cursor := 0
 func _ready():
 	_build_basin()
 	_build_effects()
+	_build_splashes()
 	visibility_changed.connect(_visibility)
 	_visibility()
 
@@ -82,18 +36,111 @@ func get_water_level_at(x: float, z: float) -> float:
 	)
 
 
+# Uniform city samples with a coarser outer ocean. Row-major, like PlaneMesh.
+const STEP := 2.5
+const ORIGIN := Vector2(-1000, -560)
+const CITY := Vector2i(608, 428)
+const BORDER := 32
+const WIDTH := CITY.x + BORDER * 2 + 1
+const ROWS := CITY.y + BORDER * 2 + 1
+const GRADE := .36
+var heights := PackedFloat32Array()
+var banks := {}
+
+
+func _axis(i: int, count: int, start: float, low: float, high: float) -> float:
+	if i < 0:
+		return lerpf(start, low, -float(i) / BORDER)
+	if i > count:
+		return lerpf(start + count * STEP, high, float(i - count) / BORDER)
+	return start + i * STEP
+
+
+func _seed_edge(a: Vector3, b: Vector3):
+	var count := maxi(1, ceili(a.distance_to(b)))
+	for i in count + 1:
+		var p := a.lerp(b, float(i) / count)
+		var cell := (Vector2(p.x, p.z) - ORIGIN) / STEP
+		var x := floori(cell.x)
+		var z := floori(cell.y)
+		for dz in 2:
+			for dx in 2:
+				var k := (z + dz + BORDER) * WIDTH + x + dx + BORDER
+				var distance := cell.distance_to(Vector2(x + dx, z + dz)) * STEP
+				# Overlap the submerged lip, but never raise a crest above the bank.
+				var h := p.y - GRADE * maxf(0., distance - 1.6)
+				heights[k] = maxf(heights[k], h)
+
+
+func _seed_triangle(a: Vector3, b: Vector3, c: Vector3):
+	var slices := maxi(1, ceili(maxf(a.distance_to(b), a.distance_to(c))))
+	for j in slices + 1:
+		var f := float(j) / slices
+		_seed_edge(a.lerp(b, f), a.lerp(c, f))
+
+
+func _build_banks():
+	# The atlas also covers concrete. Only sloping ground faces crossing
+	# mean sea level qualify. Vertical quay walls and pier meshes stay intact.
+	for node in get_node("../Model").find_children("*MAT_Miami_Ground_0", "MeshInstance3D", true, false):
+		if not ("Ground" in str(node.name).get_slice("_MAT", 0) or "Little_Havana" in str(node.name)):
+			continue
+		var transform_to_sea: Transform3D = global_transform.affine_inverse() * node.global_transform
+		var faces: PackedVector3Array = node.mesh.get_faces()
+		var rim := {}
+		var upper := PackedVector3Array()
+		for i in range(0, faces.size(), 3):
+			var a: Vector3 = transform_to_sea * faces[i]
+			var b: Vector3 = transform_to_sea * faces[i + 1]
+			var c: Vector3 = transform_to_sea * faces[i + 2]
+			var low := minf(a.y, minf(b.y, c.y))
+			if low > -.4 or maxf(a.y, maxf(b.y, c.y)) < SEA:
+				continue
+			var up := absf((b - a).cross(c - a).normalized().y)
+			if up < .01:
+				continue
+			if low > SEA:
+				if up < .82:
+					upper.append(a)
+					upper.append(b)
+					upper.append(c)
+				continue
+			banks[node.name] = banks.get(node.name, 0) + 1
+			rim[a] = true
+			rim[b] = true
+			rim[c] = true
+			_seed_triangle(a, b, c)
+		# Some banks have a second steep face between the lip and grass.
+		for i in range(0, upper.size(), 3):
+			if rim.has(upper[i]) or rim.has(upper[i + 1]) or rim.has(upper[i + 2]):
+				_seed_triangle(upper[i], upper[i + 1], upper[i + 2])
+	# Two chamfer passes join corners and limit both partial derivatives.
+	# Worst triangle grade is sqrt(2) * GRADE, below 28 degrees.
+	for step in [1, -1]:
+		var row: int = WIDTH * step
+		for j in range(WIDTH + 1, heights.size() - WIDTH - 1):
+			var k := j if step == 1 else heights.size() - 1 - j
+			var axial := maxf(heights[k - step], heights[k - row]) - STEP * GRADE
+			var diagonal := maxf(heights[k - row - 1], heights[k - row + 1]) - STEP * GRADE * sqrt(2.)
+			heights[k] = maxf(heights[k], maxf(axial, diagonal))
+
+
 func get_seabed_height_at(x: float, z: float) -> float:
-	var t := clampf((z + 480.) / 20., 0., EDGE.size() - 1.001)
-	var i := int(t)
-	var shore := lerpf(EDGE[i], EDGE[i + 1], t - i)
-	var deep := SEA - 6.65 + .48 * sin(x * .055 + z * .028) + .32 * cos(z * .082 - x * .021)
-	var ramp := smoothstep(-4., 42., x - shore)
-	var weight := (
-		smoothstep(-500., -460., z)
-		* (1. - smoothstep(350., 400., z))
-		* smoothstep(-35., -8., x - shore)
-	)
-	return lerpf(deep, lerpf(-3.93, deep, ramp), weight)
+	var grid := (Vector2(x, z) - ORIGIN) / STEP
+	if grid.x < 0 or grid.y < 0 or grid.x >= CITY.x or grid.y >= CITY.y:
+		return _deep(x, z)
+	var k := (floori(grid.y) + BORDER) * WIDTH + floori(grid.x) + BORDER
+	var f := grid - grid.floor()
+	# PlaneMesh splits each cell from top right to bottom left.
+	var right := heights[k + 1]
+	var down := heights[k + WIDTH]
+	if f.x + f.y <= 1.:
+		return heights[k] * (1. - f.x - f.y) + right * f.x + down * f.y
+	return heights[k + WIDTH + 1] * (f.x + f.y - 1.) + right * (1. - f.y) + down * (1. - f.x)
+
+
+func _deep(x: float, z: float) -> float:
+	return SEA - 6.65 + .48 * sin(x * .055 + z * .028) + .32 * cos(z * .082 - x * .021)
 
 
 func get_submersion_depth(world_pos: Vector3) -> float:
@@ -157,31 +204,28 @@ func _mesh(label: String, geometry: Mesh, mat: Material) -> MeshInstance3D:
 
 
 func _build_basin():
-	# One continuous indexed grid. Concentrate samples at the beach.
+	# One continuous indexed grid. Build collision and visual geometry once.
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2, 2)
-	plane.subdivide_width = 319
-	plane.subdivide_depth = 399
+	plane.subdivide_width = WIDTH - 2
+	plane.subdivide_depth = ROWS - 2
 	var arrays := plane.get_mesh_arrays()
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	heights.resize(points.size())
 	for i in points.size():
-		var u := points[i].x
-		var v := points[i].z
-		var x := 350. + u * 480. + minf(0., u + .25) * 2185.333333 + maxf(0., u - .4) * 668.333333
-		var z := -50. + v * 600. + minf(0., v + .8) * 4105. + maxf(0., v - .8) * 4895.
-		var y := get_seabed_height_at(x, z)
-		points[i] = Vector3(x, y, z)
-		uv[i] = Vector2(-y, 0)
-		normals[i] = (
-			Vector3(
-				get_seabed_height_at(x - 1, z) - get_seabed_height_at(x + 1, z),
-				2,
-				get_seabed_height_at(x, z - 1) - get_seabed_height_at(x, z + 1)
-			)
-			. normalized()
-		)
+		var x := _axis(i % WIDTH - BORDER, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x)
+		var z := _axis(floori(float(i) / WIDTH) - BORDER, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y)
+		heights[i] = _deep(x, z)
+		points[i] = Vector3(x, 0, z)
+	_build_banks()
+	for i in points.size():
+		points[i].y = heights[i]
+		uv[i] = Vector2(-heights[i], 0)
+		if i >= WIDTH and i < points.size() - WIDTH and i % WIDTH > 0 and i % WIDTH < WIDTH-1:
+			normals[i] = Vector3(heights[i-1] - heights[i+1], 2 * STEP,
+				heights[i-WIDTH] - heights[i+WIDTH]).normalized()
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_VERTEX] = points
 	arrays[Mesh.ARRAY_TEX_UV] = uv
@@ -286,8 +330,8 @@ func _process(delta):
 		var base := original if original else get_world_3d().environment
 		var env := base.duplicate() as Environment if base else Environment.new()
 		env.fog_enabled = true
-		env.fog_light_color = Color(.035, .36, .41)
-		env.fog_sky_affect = .92
+		env.fog_light_color = Color(.14, .56, .91)
+		env.fog_sky_affect = .62
 		cam.environment = env
 		overlay.show()
 	if camera:
@@ -295,7 +339,7 @@ func _process(delta):
 		if not submerged and fade <= 0:
 			_restore()
 			return
-		cam.environment.fog_density = fade * (.065 + .008 * minf(depth, 8.))
+		cam.environment.fog_density = fade * (.023 + .003 * minf(depth, 8.))
 		overlay.material.set_shader_parameter("strength", fade)
 		var forward := -cam.global_basis.z
 		forward.y = 0
@@ -305,51 +349,66 @@ func _process(delta):
 		shafts.rotation.y = atan2(forward.x, forward.z)
 
 
-func _make_splash() -> Node3D:
+const SPRITES := {
+	"ring_a": preload("res://assets/vfx/water/circle_01.png"),
+	"ring_b": preload("res://assets/vfx/water/circle_02.png"),
+	"mist": preload("res://assets/vfx/water/smoke_04.png"),
+	"foam": preload("res://assets/vfx/water/smoke_07.png"),
+	"crown": preload("res://assets/vfx/water/muzzle_02.png"),
+	"drops": preload("res://assets/vfx/water/dirt_01.png"),
+	"sparks": preload("res://assets/vfx/water/spark_05.png")
+}
+# Scale, plume height, lifetime.
+const BURSTS := {
+	"gunshot": Vector3(.72, 2.8, .52),
+	"entry": Vector3(1.28, 1.05, 1.08),
+	"leap": Vector3(1.05, 1.45, .86),
+	"swim": Vector3(.68, .38, .74)
+}
+
+
+func _build_splashes():
+	# One shared draw surface per burst. UV2 selects the sprite and fan offset.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
-		st.set_uv(uv)
-		st.add_vertex(Vector3(uv.x - .5, .035, uv.y - .5) * 3.)
-	for i in 24:
-		var offset := Vector3.RIGHT.rotated(Vector3.UP, i * 2.4) * (.07 + .024 * i)
-		var width := .075 if i < 7 else .034
-		st.set_uv(Vector2(.45 + .5 * absf(sin(i * 7.)), 2))
-		for side in [Vector3.RIGHT, Vector3.BACK]:
-			for point in [-side, side, Vector3.UP * (7 if i < 7 else 3)]:
-				st.add_vertex(offset + point * width)
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/water_splash.gdshader")
-	var fx := _mesh("Splash", st.commit(), mat)
-	fx.extra_cull_margin = 2.
-	return fx
+	for layer in 7:
+		var count := 3 if layer >= 4 else 1
+		for i in count:
+			var side := float(i - 1) if count == 3 else sin(layer * 2.)
+			for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ONE, Vector2.DOWN, Vector2.ZERO]:
+				st.set_uv(uv)
+				st.set_uv2(Vector2(layer, side))
+				st.add_vertex(Vector3(uv.x - .5, .0, uv.y - .5))
+	var mesh := st.commit()
+	for i in 16:
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/water_splash.gdshader")
+		for key in SPRITES:
+			mat.set_shader_parameter(key, SPRITES[key])
+		mat.render_priority = 1
+		var fx := _mesh("Splash", mesh, mat)
+		fx.extra_cull_margin = 4.
+		fx.hide()
+		pool.append(fx)
 
 
-func spawn_splash(world_pos: Vector3, intensity: float = 1., kind: String = "generic") -> void:
+func spawn_splash(world_pos: Vector3, intensity: float = 1., kind: String = "generic", wake := Vector2.ZERO) -> void:
 	if not is_visible_in_tree() or not is_in_water_bounds(world_pos.x, world_pos.z):
 		return
-	if pool.size() < 16:
-		pool.append(_make_splash())
-		pool.back().hide()
 	var fx := pool[cursor]
-	cursor = (cursor + 1) % 16
+	cursor = (cursor + 1) % pool.size()
 	if not fx.visible:
 		active_splash_count += 1
 	fx.show()
 	fx.position = Vector3(world_pos.x, get_water_level_at(world_pos.x, world_pos.z), world_pos.z)
-	var tune: Vector3 = (
-		{
-			"gunshot": Vector3(.78, 1.8, .62),
-			"entry": Vector3(1.3, .82, 1.1),
-			"swim": Vector3(.63, .24, .84)
-		}
-		. get(kind, Vector3.ONE)
-	)
+	var tune: Vector3 = BURSTS.get(kind, Vector3.ONE)
 	fx.scale = Vector3.ONE * tune.x * clampf(intensity, .15, 2.)
+	fx.set_meta("kind", kind)
 	fx.set_meta("age", 0.)
 	fx.set_meta("duration", tune.z)
 	fx.material_override.set_shader_parameter("age", 0.)
 	fx.material_override.set_shader_parameter("height", tune.y)
+	fx.material_override.set_shader_parameter("wake", wake)
 
 
 func _update_splashes(delta: float):
@@ -359,9 +418,9 @@ func _update_splashes(delta: float):
 		var age: float = fx.get_meta("age") + delta / fx.get_meta("duration")
 		fx.set_meta("age", age)
 		fx.material_override.set_shader_parameter("age", age)
-		fx.position.y = get_water_level_at(fx.position.x, fx.position.z)
 		var x := fx.position.x
 		var z := fx.position.z
+		fx.position.y = get_water_level_at(x, z)
 		fx.rotation.z = get_water_level_at(x + .5, z) - get_water_level_at(x - .5, z)
 		fx.rotation.x = get_water_level_at(x, z - .5) - get_water_level_at(x, z + .5)
 		if age >= 1:
@@ -370,26 +429,30 @@ func _update_splashes(delta: float):
 	var game = get_parent().get_parent()
 	if not game or not game.has_method("get_clones"):
 		return
-	var actors := [game._player]
+	_track_actor(game._player)
 	if game.companion_system:
-		actors.append_array(game.companion_system.get_companions())
-	var next := {}
-	for actor in actors:
-		if not is_instance_valid(actor) or not actor.is_visible_in_tree():
-			continue
-		var p: Vector3 = actor.global_position
-		var depth := get_submersion_depth(p)
-		var id: int = actor.get_instance_id()
-		var prev: Dictionary = tracks.get(id, {"wet": false, "time": -1., "pos": p})
-		var wet := depth > .04
-		if clock - prev.time > .32:
-			if wet != prev.wet and absf(p.y - SEA) < 2.:
-				spawn_splash(p, 1., "entry")
-				prev.time = clock
-			elif wet and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
-				spawn_splash(p, 1., "swim")
-				prev.time = clock
-		next[id] = {
-			"wet": wet, "time": prev.time, "pos": p if not wet or prev.time == clock else prev.pos
-		}
-	tracks = next
+		for actor in game.companion_system.members:
+			_track_actor(actor)
+
+
+func _track_actor(actor):
+	if not is_instance_valid(actor) or not actor.is_visible_in_tree():
+		return
+	var p: Vector3 = actor.global_position
+	var depth := get_submersion_depth(p)
+	var id: int = actor.get_instance_id()
+	if not tracks.has(id):
+		tracks[id] = {"wet": false, "time": -1., "pos": p}
+	var prev: Dictionary = tracks[id]
+	var wet := depth > .04
+	if clock - prev.time > .32:
+		if wet and not prev.wet and absf(p.y - SEA) < 2.:
+			spawn_splash(p, 1., "entry")
+			prev.time = clock
+		elif wet and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
+			var drift: Vector3 = prev.pos - p
+			spawn_splash(p, 1., "swim", Vector2(drift.x, drift.z).normalized())
+			prev.time = clock
+	prev.wet = wet
+	if not wet or prev.time == clock:
+		prev.pos = p
