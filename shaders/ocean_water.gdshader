@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, fog_disabled;
+uniform vec3 sun_dir = vec3(.48154,.8427,.24077);
+uniform vec3 solar = vec3(1.);
 uniform float clock;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 varying vec3 pos;
@@ -53,7 +55,7 @@ void fragment() {
 	float fresnel = .025 + .52 * pow(max(0., 1. - mu), 4.);
 	vec3 sky = vec3(.095,.51,1.);
 	// CityLights Sun points from (80,140,40) to the origin.
-	vec3 sun = normalize(vec3(4.,7.,2.));
+	vec3 sun = normalize(sun_dir);
 	float shine = max(dot(reflect(-v, n), sun), 0.);
 	float glitter = 5.5 * pow(shine, 640.) + .28 * pow(shine, 48.);
 	float crest = smoothstep(.12, .31, pos.y + 4.6 + .55 * length(slope));
@@ -70,7 +72,7 @@ void fragment() {
 	float foam = fringe * (.14 + .52 * lace + .45 * smoothstep(.38,.95,surf + .28*fine.y))
 		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
 	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
-	ALBEDO = mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(glitter + foam);
+	ALBEDO = mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + solar * glitter + vec3(foam);
 	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);
 	if (v.y < 0.) {
 		float window = smoothstep(.61, .73, mu);

@@ -559,3 +559,12 @@ func _track_hands(actor, state: Dictionary):
 			arm.armed = false
 		arm.gap = gap
 		arm.y = hand.y
+
+
+var sun_dir := Vector3(4,7,2).normalized()
+
+
+func set_sun(direction: Vector3, solar: Vector3):
+	sun_dir = direction
+	water.set_shader_parameter("sun_dir", direction)
+	water.set_shader_parameter("solar", solar)

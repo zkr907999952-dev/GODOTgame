@@ -44,6 +44,8 @@ static func is_mobile_shadow() -> bool:
 
 var current: String = ""
 var room_env: Environment
+signal map_changed(id: String)
+
 var city_env: Environment
 var _we: WorldEnvironment
 var _room: Node3D
@@ -67,6 +69,7 @@ func set_map(id: String) -> void:
 	_room.visible = in_room
 	_city.visible = not in_room
 	_we.environment = room_env if in_room else city_env
+	map_changed.emit(current)
 
 
 func _base_env() -> Environment:
@@ -94,17 +97,13 @@ func _make_room_env() -> Environment:
 
 func _make_city_env() -> Environment:
 	var env := _base_env()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = CITY_BG
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#8fb3cf")
-	sky_mat.sky_horizon_color = Color("#e3e4df")
-	sky_mat.ground_horizon_color = Color("#b9b2a4")
-	sky_mat.ground_bottom_color = Color("#6b6a58")
-	sky_mat.sun_angle_max = 30.0
+	env.background_mode = Environment.BG_SKY
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = preload("res://shaders/dynamic_sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.34

@@ -133,6 +133,10 @@ func _ready() -> void:
 	vehicle_system.process_priority = 20
 	vehicle_system.process_physics_priority = 20
 	vehicle_system.call("setup", self, _player)
+	var atmosphere := preload("res://scripts/dynamic_sky_system.gd").new()
+	atmosphere.name = "DynamicSkySystem"
+	add_child(atmosphere)
+	atmosphere.setup(_lighting, _city.get_node("OceanWaterSystem"))
 	if _hud and _hud.has_method("setup_vehicles"):
 		_hud.call("setup_vehicles", vehicle_system)
 	possession = PossessionScript.new()
