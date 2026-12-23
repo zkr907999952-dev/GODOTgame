@@ -909,6 +909,7 @@ func _physics_process(delta: float) -> void:
 	_update_nearest()
 	if occupied:
 		_process_occupied(delta)
+	_sync_passenger()
 
 
 func _process(delta: float) -> void:
@@ -1078,6 +1079,7 @@ func try_enter() -> bool:
 	var v := nearest
 	player.pose_transition.begin(player, kind_of(v) == "exam_bed")
 	occupied = v
+	_board_companions(v)
 	var body: Node3D = player.get_node_or_null("Body")
 	_saved_player = {
 		"col_layer": player.collision_layer,
@@ -1154,6 +1156,8 @@ func release_occupancy() -> void:
 
 
 func _finish_exit(dest: Vector3, restore_collision: bool) -> bool:
+	if is_instance_valid(_passenger):
+		unboard(_passenger)
 	var v := occupied
 	if restore_collision and not player.is_dead():
 		player.pose_transition.begin(player, kind_of(v) == "exam_bed")
@@ -2413,3 +2417,124 @@ func default_bed_count() -> int:
 		if is_instance_valid(v) and kind_of(v) == "exam_bed" and bool(v.get("is_default")):
 			n += 1
 	return n
+
+
+# Only the sports car has a second seat. Keep one reservation through door exit.
+var _passenger: Node
+var _passenger_layer: int
+var _passenger_mask: int
+var _passenger_body: Transform3D
+
+
+func passenger_seat_count(v: Node) -> int:
+	return v.passenger_seat_count() if v.has_method("passenger_seat_count") else 0
+
+
+func boarded_companions() -> Array:
+	return [_passenger] if is_instance_valid(_passenger) else []
+
+
+func passenger_seat_index(c: Node) -> int:
+	return 0 if c and c == _passenger else -1
+
+
+func passenger_seat_global() -> Transform3D:
+	return occupied.global_transform * occupied.passenger_seat_local()
+
+
+func _board_companions(v: Node) -> void:
+	if passenger_seat_count(v) == 0:
+		return
+	var sys = game.companion_system
+	var candidates: Array = sys.get_companions()
+	candidates.sort_custom(func(a, b): return sys.members[a].slot_index < sys.members[b].slot_index)
+	for c in candidates:
+		if not sys.idle(c) or sys.members[c].waiting:
+			continue
+		sys.end_interaction(c, "boarding")
+		sys._refresh(c)
+		if is_instance_valid(_passenger):
+			var local: Vector3 = v.to_local(c.global_position)
+			if absf(local.x) < v.visuals.half_w + 0.4 and absf(local.z) < v.visuals.half_l + 0.4 and absf(local.y) < 2:
+				_place_outside(c)
+			continue
+		_passenger = c
+		_passenger_layer = c.collision_layer
+		_passenger_mask = c.collision_mask
+		_passenger_body = c.body.transform
+		c.passenger_vehicle_system = self
+		c.collision_layer = 0
+		c.collision_mask = 0
+		c.velocity = Vector3.ZERO
+		_sync_passenger()
+		c.reset_physics_interpolation()
+
+
+func _sync_passenger() -> void:
+	var c = _passenger
+	if not is_instance_valid(c):
+		return
+	if not is_instance_valid(occupied) or not game.companion_system.current(c) or c.is_ragdoll() or c.is_dead():
+		unboard(c)
+		return
+	var seat := passenger_seat_global()
+	var sk: Skeleton3D = c.skeleton
+	c.global_transform = seat * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+	SeatPose.apply_body(sk, "car")
+	c.body.transform = Transform3D(Basis(Vector3.RIGHT, -SeatPose.CAR.recline), Vector3.ZERO)
+	sk.force_update_transform()
+	c.body.global_position += seat * SEAT_EYE_TRIM.car - ExamPose.eye_world(sk).origin
+	sk.force_update_transform()
+	# Rest each palm along its own thigh.
+	var targets := []
+	for side in ["L", "R"]:
+		var hip := SeatPose.bone_world(sk, side + "_UpperLeg_a")
+		var knee := SeatPose.bone_world(sk, side + "_Foreleg_a")
+		targets.append(hip.lerp(knee, 0.62) + seat.basis.y * 0.09)
+	SeatPose.apply_hands(sk, targets[0], targets[1])
+
+
+func _place_outside(c: Node) -> void:
+	var right: Vector3 = occupied.passenger_exit_offset()
+	right.y = 0
+	if right.length_squared() < 0.01:
+		right = Basis(Vector3.UP, occupied.rotation.y).x
+	right = right.normalized() * (occupied.visuals.half_w + 0.85)
+	var along := right.normalized().cross(Vector3.UP)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = c.capsule.shape
+	query.exclude = [c.get_rid()]
+	query.collision_mask = 3
+	var dest: Vector3 = occupied.global_position + right
+	var found := false
+	var space := get_world_3d().direct_space_state
+	for extra in [0.0, 1.25, 2.5]:
+		for z in [0, 1.25, -1.25, 2.5, -2.5, 3.75, -3.75]:
+			var p: Vector3 = occupied.global_position + right + right.normalized() * extra + along * z
+			var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP, p - Vector3.UP * 3, 1, [occupied.get_rid()])
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty() or hit.normal.y < 0.7:
+				continue
+			p = hit.position + Vector3.UP * 0.025
+			query.transform.origin = p + c.capsule.position
+			if space.intersect_shape(query, 1).is_empty():
+				dest = p
+				found = true
+				break
+		if found:
+			break
+	c.global_transform = Transform3D(Basis(Vector3.UP, occupied.rotation.y + PI), dest)
+	c.finish_relocation()
+
+
+func unboard(c: Node) -> void:
+	if c != _passenger:
+		return
+	_passenger = null
+	c.passenger_vehicle_system = null
+	c.body.transform = _passenger_body
+	SeatPose.clear(c.skeleton)
+	c.collision_layer = _passenger_layer
+	c.collision_mask = _passenger_mask
+	if is_instance_valid(occupied) and c.is_inside_tree() and not c.is_queued_for_deletion():
+		_place_outside(c)

@@ -631,3 +631,7 @@ func on_exit() -> void:
 				_freeze_parked(true)
 	)
 	occupied_changed.emit(false)
+
+
+func passenger_seat_count() -> int:
+	return 0

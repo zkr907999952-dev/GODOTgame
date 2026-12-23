@@ -659,3 +659,18 @@ func on_exit() -> void:
 		if not occupied and linear_velocity.length() < 0.6:
 			_freeze_parked(true)
 	)
+
+
+func passenger_seat_count() -> int:
+	return 1
+
+
+# Front right eye anchor, before the shared seated eye trim.
+func passenger_seat_local() -> Transform3D:
+	var eye := cockpit_offset()
+	eye.x = -eye.x
+	return Transform3D(Basis.IDENTITY, eye)
+
+
+func passenger_exit_offset() -> Vector3:
+	return -exit_offset()

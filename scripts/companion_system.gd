@@ -61,6 +61,8 @@ func register(c: Node) -> void:
 
 
 func _remove(c: Node) -> void:
+	if c.passenger_vehicle_system:
+		c.passenger_vehicle_system.unboard(c)
 	_registered.erase(c)
 	if _near == c:
 		_near = null
@@ -93,6 +95,8 @@ func set_companion(c: Node, enabled: bool) -> bool:
 		return false
 	if enabled == is_companion(c):
 		return true
+	if not enabled and c.passenger_vehicle_system:
+		c.passenger_vehicle_system.unboard(c)
 	c.companion = enabled
 	if enabled:
 		var m := Member.new()
@@ -135,7 +139,7 @@ func _player_ready() -> bool:
 
 
 func idle(c: Node) -> bool:
-	if not current(c) or c.is_dead() or c.is_ragdoll() or c.is_getting_up() or c.is_on_exam_bed():
+	if not current(c) or c.passenger_vehicle_system or c.is_dead() or c.is_ragdoll() or c.is_getting_up() or c.is_on_exam_bed():
 		return false
 	var vm: Node = c.get_vagina_mode()
 	return not (c.surgery.is_active() or c.actions.busy() or c.hit_react.is_active() or c.hit_react.is_covering() \

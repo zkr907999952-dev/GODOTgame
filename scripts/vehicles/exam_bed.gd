@@ -367,3 +367,7 @@ func has_clone_patient() -> bool:
 	if not has_patient():
 		return false
 	return patient.is_in_group("clone_dolls") or patient.get("source_player") != null
+
+
+func passenger_seat_count() -> int:
+	return 0

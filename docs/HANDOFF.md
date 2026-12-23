@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.159 = vc202，见 §11.93）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.160 = vc203，见 §11.94）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1192,3 +1192,7 @@ v0597 在 1280×720 采样，每组 40 帧。头、颈、胸关节均在视锥�
 浪尖按高度与坡度混合值 0.12–0.31 渐显，岸沫按水深和场景接触距离中较小者在 0.03–1.25 米渐隐。同一时空采样下，离线复算无额外遮挡的泡沫项，水深 0.1、0.6、6 米时均值分别为 0.334506、0.178942、0.027759，超过 0.3 的样本数分别为 529、286、37。此数据为公式采样，无法反映实际屏幕覆盖率或水面网格三角形内插误差。
 
 日志目录 `/workspace/notes/wip/gb138_04159/`。Godot 4.7.2 串行无头 v0596、v0597、v0598、v0599、v0564、v0594、v0600 最终均 exit=0、fails=0。部分主场景测试退出仍有 RID/ObjectDB 泄漏提示。OpenGL3 Compatibility（Mesa llvmpipe）轻量探针覆盖 ocean_water、underwater_seabed、underwater_shafts、underwater_screen、water_splash，exit=0，编译错误 0。未截图。掌指蒙皮、海面遮挡、岸沫与水花观感及 Mobile 性能待真机确认。
+
+### 11.94 伙伴同步乘车（0.4.160，vc203）
+
+VehicleSystem 按 slot_index 升序选当前地图可行动伙伴。跑车副驾镜像驾驶眼点，复用 SeatPose，手掌 IK 目标在大腿上。战机、检查床无乘客位。开门结束、切图释放、解散、死亡或移除时清座。回归用 v0601_companion_vehicle_check。

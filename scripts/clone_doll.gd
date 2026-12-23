@@ -19,6 +19,7 @@ const GetupBlendScript := preload("res://scripts/getup_blend.gd")
 const CHAR_LIGHT_LAYER := 1 << 17
 const SEC_SYNC := ["hair_enabled", "hair_damp", "hair_inertia", "hair_gravity", "hair_wind", "blink_enabled", "breath_enabled", "breath_amp", "breath_speed"]
 
+var passenger_vehicle_system: Node
 var source_player: Node = null
 var body: Node3D
 var skeleton: Skeleton3D
@@ -367,6 +368,8 @@ func _set_pose_drivers_frozen(on: bool) -> void:
 
 
 func _on_character_died(info: Dictionary) -> void:
+	if passenger_vehicle_system:
+		passenger_vehicle_system.unboard(self)
 	_getup = null
 	if hitboxes:
 		hitboxes.call("set_enabled", false)
@@ -576,6 +579,8 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if passenger_vehicle_system:
+		return
 	if is_on_exam_bed() and not is_dead():
 		_sync_from_source()
 		_apply_bed_pose(delta)

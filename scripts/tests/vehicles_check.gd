@@ -4,8 +4,8 @@ const TouchLayout := preload("res://scripts/ui/touch_layout.gd")
 ## 0.2.31 载具 / 检查床 / 地图传送 / RoomCollision 自检。
 ##   godot --headless --path . -s res://scripts/tests/vehicles_check.gd
 
-const VERSION_NAME := "0.4.07"
-const VERSION_CODE := 50
+var VERSION_NAME: String = ProjectSettings.get_setting("application/config/version")
+var VERSION_CODE: int = ProjectSettings.get_setting("application/config/version_code")
 
 var fails := 0
 var main: Node
@@ -1051,6 +1051,8 @@ func _check_0219_chase_wheel_gear() -> void:
 		player.reset_physics_interpolation()
 	vs.nearest = car
 	_ok(bool(vs.call("try_enter")), "enter car for chase-cam check")
+	# Measure steady chase geometry after the render-time seat camera blend.
+	await create_timer(player.pose_transition.SEAT_TIME + 0.1).timeout
 	_ok(str(vs.get("vehicle_cam")) == "third", "chase cam defaults to third person")
 	if car.has_method("reset_physics_interpolation"):
 		car.reset_physics_interpolation()
@@ -1530,6 +1532,8 @@ func _check_0221_playtest_fixes() -> void:
 	player.global_position = car_cam.global_position + Vector3(2.0, 0.1, 0.0)
 	vs.nearest = car_cam
 	_ok(bool(vs.call("try_enter")), "enter car for orbit-pivot check")
+	# Both radius samples must use the fully seated camera.
+	await create_timer(player.pose_transition.SEAT_TIME + 0.1).timeout
 	if vs.has_method("toggle_vehicle_cam") and str(vs.get("vehicle_cam")) != "third":
 		vs.call("toggle_vehicle_cam")
 	# Give the car forward speed so follow is motion-based, then drag.
@@ -3680,6 +3684,7 @@ func _door_rear_y(hub: Node3D, wrap: Node3D) -> float:
 	return rear_y
 
 func _finish() -> void:
+	print("vehicles_check: fails=", fails)
 	if fails == 0:
 		print("vehicles: ALL PASSED")
 	else:
