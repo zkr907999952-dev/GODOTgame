@@ -3182,7 +3182,7 @@ func _apply_stance_capsule() -> void:
 
 func _fp_view_pitch() -> float:
 	# Keep steering pitch independent of the slight downward view of the catch.
-	return _pitch - .14 * maxf(0., cos(_pitch)) if swim.active else _pitch
+	return _pitch - .19 * maxf(0., cos(_pitch)) if swim.active else _pitch
 
 
 func _apply_camera() -> void:
@@ -3370,6 +3370,16 @@ func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
 ## 眼点与骨骼的距离不能保证低头时看不到颈部。渲染帧使用已插值的身体和最终镜头
 ## （含平移、台阶、实际 FOV）。让颈到头骨的胶囊整体落在同一个视锥面外。
 func _clear_fp_neck_frustum() -> void:
+	_camera.near = .025 if swim.active else (.1 if camera_bounds.size == Vector3.ZERO else .04)
+	_clear_neck()
+	if swim.active:
+		var lift := swim.eye_lift(_camera, get_tree().get_first_node_in_group("ocean_water"))
+		if lift > 0.:
+			_pivot_off.y += lift
+			_sync_pivot()
+
+
+func _clear_neck() -> void:
 	var skel := get_skeleton()
 	if skel == null:
 		return

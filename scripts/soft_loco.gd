@@ -289,31 +289,6 @@ func _nudge_idle_upright(pose_q: Dictionary) -> void:
 		pose_q[name] = _quat_from_euler_xyz(e.x, e.y, e.z)
 
 
-## Hang idle arms at sides, slightly behind torso (web nudgeIdleArmsBack, z pull -0.22).
-func _nudge_idle_arms_back(pose_q: Dictionary) -> void:
-	_pull_arm_back(pose_q, "L_UpperArm_a", "L_Forearm_a")
-	_pull_arm_back(pose_q, "R_UpperArm_a", "R_Forearm_a")
-
-
-func _pull_arm_back(pose_q: Dictionary, arm: String, child: String) -> void:
-	if not pose_q.has(arm):
-		return
-	if not rest_pos.has(arm) or not rest_pos.has(child):
-		return
-	var from: Vector3 = (rest_pos[child] as Vector3) - (rest_pos[arm] as Vector3)
-	if from.length_squared() < 1e-8:
-		return
-	from = from.normalized()
-	var q: Quaternion = pose_q[arm]
-	var to := q * from
-	var v := Vector3(to.x, to.y, minf(to.z - 0.22, 0.04))
-	if v.length_squared() < 1e-8:
-		return
-	v = v.normalized()
-	var dq := _quat_from_unit_vectors(to, v)
-	pose_q[arm] = (dq * q).normalized()
-
-
 func _quat_from_unit_vectors(from: Vector3, to: Vector3) -> Quaternion:
 	var v_from := from.normalized()
 	var v_to := to.normalized()
@@ -566,7 +541,6 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		final_q["C_Neck_a"] = Quaternion.IDENTITY
 	if clip_name == "standIdle":
 		_nudge_idle_upright(final_q)
-		_nudge_idle_arms_back(final_q)
 
 	var hip_y0: float = float(rest_s["hipY"]) if rest_s != null else 0.0
 	var hip_y1: float = float(move["hipY"]) if move != null else hip_y0
@@ -869,7 +843,7 @@ func _breath_wave(t: float) -> float:
 	return 1.0 - u2 * u2 * (3.0 - 2.0 * u2)
 
 
-## Sample standIdle after upright+arms-back nudges; returns soft quats for arm bones.
+## Sample standIdle after upright correction; returns soft quats for arm bones.
 func debug_sample_idle_arms() -> Dictionary:
 	if not clips.has("standIdle"):
 		return {"ok": false}

@@ -4,5 +4,5 @@ uniform float strength;
 void fragment(){
 	vec2 offset = sin(SCREEN_UV.yx*32.+TIME*2.+sin(SCREEN_UV*16.-TIME))*.0012;
 	vec3 c = textureLod(scene,SCREEN_UV+offset*strength,0.).rgb;
-	COLOR = vec4(mix(c,c*vec3(.76,.95,1.04)+vec3(.01,.054,.115),strength),1.);
+	COLOR = vec4(mix(c,c*vec3(.59,.88,1.08)+vec3(.003,.042,.16),strength),1.);
 }

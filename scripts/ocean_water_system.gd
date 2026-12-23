@@ -83,6 +83,46 @@ func _axis(i: int, count: int, start: float, low: float, high: float) -> float:
 	return start + i * STEP
 
 
+# The outer grid spans tens of metres per cell. Its triangle can bridge a
+# trough. Interpolate the same three displaced vertices as the GPU there.
+func _grid_axis(x: float, count: int, low: float, high: float) -> float:
+	if x < 0.:
+		return x * BORDER / -low
+	if x > count * STEP:
+		return count + (x - count * STEP) * BORDER / (high - count * STEP)
+	return x / STEP
+
+
+func _surface_vertex(cell: Vector2i) -> Vector3:
+	var point := Vector2(_axis(cell.x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
+		_axis(cell.y, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
+	var offset := Vector2.ZERO
+	var y := SEA
+	var scale := smoothstep(0., SHORE, SEA - heights[(cell.y+BORDER)*WIDTH + cell.x+BORDER])
+	for wave: Vector4 in WAVES:
+		var k := Vector2(wave.x,wave.y)
+		var phase := k.dot(point) + wave.z * clock
+		y += scale * wave.w * sin(phase)
+		offset += k.normalized() * (scale * CHOP * wave.w * cos(phase))
+	return Vector3(point.x+offset.x,y,point.y+offset.y)
+
+
+func outer_mesh_height(eye: Vector3) -> float:
+	var p := Vector2(eye.x,eye.z) - ORIGIN
+	if Rect2(Vector2.ZERO, Vector2(CITY)*STEP).grow(-.4).has_point(p):
+		return -INF
+	var grid := Vector2(_grid_axis(p.x,CITY.x,BOUNDS.position.x-ORIGIN.x,BOUNDS.end.x-ORIGIN.x),
+		_grid_axis(p.y,CITY.y,BOUNDS.position.y-ORIGIN.y,BOUNDS.end.y-ORIGIN.y))
+	var cell := Vector2i(grid.floor()).clamp(Vector2i.ONE * -BORDER, CITY+Vector2i.ONE*(BORDER-1))
+	var b := _surface_vertex(cell+Vector2i.RIGHT)
+	var c := _surface_vertex(cell+Vector2i.DOWN)
+	var a := _surface_vertex(cell)
+	if (c-b).cross(eye-b).y > 0.:
+		a = _surface_vertex(cell+Vector2i.ONE)
+	var normal := (b-a).cross(c-a)
+	return eye.y + normal.dot(a-eye) / normal.y
+
+
 func _seed_edge(a: Vector3, b: Vector3):
 	var count := maxi(1, ceili(a.distance_to(b)))
 	for i in count + 1:
@@ -354,14 +394,15 @@ func _process(delta):
 		return
 	var p := cam.global_position
 	var depth := get_submersion_depth(p)
-	submerged = depth > 0
+	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y < get_water_height_at(p) + .015)
 	if submerged and not camera:
 		camera = cam
 		original = cam.environment
 		var base := original if original else get_world_3d().environment
 		var env := base.duplicate() as Environment if base else Environment.new()
 		env.fog_enabled = true
-		env.fog_light_color = Color(.14, .56, .91)
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_light_color = Color(.035, .31, .93)
 		env.fog_sky_affect = .62
 		cam.environment = env
 		overlay.show()

@@ -1,8 +1,8 @@
 extends SceneTree
 
-# SHA-256 of the compact library at 51289d2, excluding the three rebaked entries.
-const KEEP_HASH := "d31c6e848f8943d2e9e0d8c75931638bae220e2d3785fe33b8922632dc39b4ef"
-const UPDATED := ["swimTread", "swimBreast", "swimFreestyle"]
+# Compact 0.4.160 library excluding only the two updated clips.
+const KEEP_HASH := "88bed1b8d12fcd9a399f3ac6109867d263d81be0e88e3e65b61b8177314379af"
+const SWIM_CLIPS := ["swimTread", "swimBreast", "swimFreestyle"]
 
 
 static func unchanged(raw: String, clips: Dictionary) -> bool:
@@ -13,7 +13,7 @@ static func unchanged(raw: String, clips: Dictionary) -> bool:
 		var end := raw.find(',"' + keys[i+1] + '":', start) if i+1 < keys.size() else raw.length()-3
 		if end < start:
 			return false
-		if keys[i] not in UPDATED:
+		if keys[i] not in ["standIdle", "swimBreast"]:
 			kept.append(raw.substr(start, end-start))
 		start = end+1
 	return (raw.get_slice('"clips":{', 0) + '"clips":{' + ",".join(kept) + "}}").sha256_text() == KEEP_HASH
@@ -24,7 +24,7 @@ static func audit_swimming(loco: SoftLoco) -> int:
 	var clips: Dictionary = JSON.parse_string(raw).clips
 	var fails := int(clips.size() != 29 or not unchanged(raw, clips))
 	var sk := loco.skeleton
-	for key in UPDATED:
+	for key in SWIM_CLIPS:
 		var clip: Dictionary = clips[key]
 		fails += int(clip.n != 40 or clip.fmt != "quat" or clip.bones.size() != 19 or clip.bones.has("C_Head_a"))
 		for track in clip.bones.values():

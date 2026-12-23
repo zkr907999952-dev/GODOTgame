@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, unshaded;
+render_mode cull_disabled, unshaded, fog_disabled;
 uniform float clock;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 varying vec3 pos;
@@ -41,21 +41,21 @@ void fragment() {
 	vec2 drift = sin(p * 2.3 + clock * 1.7 + sin(p.yx * 1.4 - clock));
 	vec2 chop = sin(p.yx * 6.7 - clock * 3.2 + drift * 1.8);
 	vec2 fine = sin(p * 16. + p.yx * 7. + clock * vec2(4., -5.) + chop);
-	vec2 ripple = drift + .53 * chop + .26 * fine;
+	vec2 ripple = drift + .53 * chop + .34 * fine + .15 * sin(p.yx * 37. + fine + clock * 5.);
 	vec2 g = slope + ripple * .054;
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
 	// Optical path through the column, capped near the horizon.
 	float path = max(depth_m, 0.) / max(.45, mu);
-	float absorption = 1. - exp(-.085 * path);
-	vec3 sea = mix(vec3(.06,.91,.99), vec3(.012,.22,.95), smoothstep(.2, 7., depth_m));
-	float fresnel = .025 + .8 * pow(max(0., 1. - mu), 4.);
-	vec3 sky = vec3(.48,.8,1.);
+	float absorption = 1. - exp(-.24 * path);
+	vec3 sea = mix(vec3(.025,.88,.99), vec3(.006,.105,.82), smoothstep(.45, 6., depth_m));
+	float fresnel = .025 + .52 * pow(max(0., 1. - mu), 4.);
+	vec3 sky = vec3(.095,.51,1.);
 	// CityLights Sun points from (80,140,40) to the origin.
 	vec3 sun = normalize(vec3(4.,7.,2.));
 	float shine = max(dot(reflect(-v, n), sun), 0.);
-	float glitter = 4. * pow(shine, 480.) + .28 * pow(shine, 48.);
+	float glitter = 5.5 * pow(shine, 640.) + .28 * pow(shine, 48.);
 	float crest = smoothstep(.12, .31, pos.y + 4.6 + .55 * length(slope));
 	float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
 	float cells = ripple.x + ripple.y + .35 * fine.x;
@@ -68,9 +68,10 @@ void fragment() {
 	float surf = sin(contact * 14. - clock * 2.6 + drift.x + .55 * chop.y);
 	float fringe = 1. - smoothstep(.03, 1.25, contact);
 	float foam = fringe * (.14 + .52 * lace + .45 * smoothstep(.38,.95,surf + .28*fine.y))
-		+ crest * (.62 * lace + .65 * smoothstep(.16,1.2,cells));
-	ALBEDO = mix(sea, sky, fresnel) + vec3(.07,.93,.65) * scatter + vec3(glitter + foam);
-	ALPHA = clamp(.1 + .68 * absorption + fresnel + foam + glitter + .19 * scatter, .1, .98);
+		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
+	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
+	ALBEDO = mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(glitter + foam);
+	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);
 	if (v.y < 0.) {
 		float window = smoothstep(.61, .73, mu);
 		ALBEDO = mix(vec3(.016,.39,.84), sky, window) + .04 * ripple.x;

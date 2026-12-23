@@ -8,9 +8,11 @@ var surface := 0.0
 var floor_y := 0.0
 var descend := false
 var climbing := false
+var camera_lift := 0.
 
 
 func reset(loco) -> void:
+	camera_lift = 0.
 	climbing = false
 	active = false
 	diving = false
@@ -38,6 +40,8 @@ func launch_velocity(stick: Vector2, yaw: float) -> Vector3:
 
 
 func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float) -> void:
+	# Release over several ticks on a falling wave or when diving.
+	camera_lift *= exp(-16. * delta)
 	var moving := wish.length_squared() > .0025
 	var clip := "swimTread"
 	if moving:
@@ -72,3 +76,22 @@ func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float)
 		var v := body.velocity
 		pitch = clampf(atan2(v.y, Vector2(v.x, v.z).length()), -1.05, 1.05)
 	loco.set_swim(clip, lerpf(loco.swim_pitch, pitch, 1. - exp(-7. * delta)))
+
+
+# Sample the actual projection, including portrait aspect and camera pan.
+func eye_lift(cam: Camera3D, ocean) -> float:
+	if not active or not ocean:
+		return 0.
+	if diving:
+		return camera_lift
+	var eye := cam.global_position
+	var floor_height: float = ocean.get_water_height_at(eye)
+	for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		floor_height = maxf(floor_height, ocean.get_water_height_at(eye + offset * .22))
+	var size := cam.get_viewport().get_visible_rect().size
+	for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE, Vector2(.5, 1.)]:
+		var point := cam.project_position(size * uv, cam.near)
+		floor_height = maxf(floor_height, ocean.get_water_height_at(point) + eye.y - point.y)
+	floor_height = maxf(floor_height, ocean.outer_mesh_height(eye) + cam.near * 1.6)
+	camera_lift = maxf(camera_lift, floor_height + .045 - eye.y)
+	return camera_lift

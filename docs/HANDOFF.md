@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.160 = vc203，见 §11.94）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.161 = vc204，见 §11.95）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1196,3 +1196,9 @@ v0597 在 1280×720 采样，每组 40 帧。头、颈、胸关节均在视锥�
 ### 11.94 伙伴同步乘车（0.4.160，vc203）
 
 VehicleSystem 按 slot_index 升序选当前地图可行动伙伴。跑车副驾镜像驾驶眼点，复用 SeatPose，手掌 IK 目标在大腿上。战机、检查床无乘客位。开门结束、切图释放、解散、死亡或移除时清座。回归用 v0601_companion_vehicle_check。
+
+### 11.95 蛙泳、海面与站姿（0.4.161，vc204）
+
+- Blender 4.5.18 用 `-b --factory-startup -P tools/build_swim_clips.py -- /workspace/notes/wip/mixamo_ocean --arms-only` 重烘 swimBreast（Swimming_To_Edge）和 standIdle（Catwalk_Idle）。掌向用指骨静止坐标确定。SoftLoco 移除上臂后拉，保留躯干直立修正。v0599 校验其余 27 段不变。
+- 海面禁用城市距离雾，自行混合蓝色地平线。水下相机改用指数雾。第一人称游泳 near 0.025 m，水面模式按眼点、邻域及近裁面采样抬升，潜水时释放。低头并前进仍按原操作潜水。
+- v0602_check 覆盖双臂、掌向、海色、三档低头和潜水。移动端水色与浪面过渡待真机确认。

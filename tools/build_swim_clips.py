@@ -1,4 +1,5 @@
 """Blender 4.5.18 -b --factory-startup -P tools/build_swim_clips.py -- FBX_DIR
+Append --arms-only to preserve all clips except standIdle and swimBreast.
 SoftLoco rest frame and retarget math follow build_melee_clips (+Y up, +Z forward).
 """
 import json
@@ -100,6 +101,59 @@ def crawl(p, side, h, t):
     p[hand] = Q(Y,h*(.12+.19*math.sin(t-.4)))
 
 
+def frame(axis, normal):
+    x = axis.normalized()
+    z = x.cross(normal).normalized()
+    return Matrix((x,z.cross(x),z)).transposed().to_quaternion()
+
+
+def arms(p, side, h, t, idle=False):
+    u,f,w = [side+k+'_a' for k in ('UpperArm','Forearm','Hand')]
+    parent = fk(p)[1][side+'Shoulder_a']
+    if idle:
+        upper = V((h*.28,-1,-.05))
+        lower = V((h*.17,-1,.31+.035*math.sin(t)))
+        palm = V((-h,0,.12))
+    else:
+        # Upper and lower link directions, then palm normal in world axes.
+        keys = [
+            (.02,-.04,1, -.10,-.09,1, .18,-1,0),
+            (.05,-.04,1, -.10,-.09,1, .23,-1,0),
+            (.55,-.02,.9, .49,-.24,.9, .85,-1,-.6),
+            (1,.02,.32, .31,-.78,.51, .55,-.5,-1),
+            (.91,-.22,-.26, -.53,-.72,.19, .12,-.32,-1),
+            (.54,-.64,-.25, -.59,-.24,.7, -.35,-1,-.7),
+            (.32,-.66,.48, -.37,.13,1, -.44,-1,0),
+            (.09,-.24,1, -.15,.03,1, -.18,-1,0)]
+        i = (t-.35*math.sin(t))*len(keys)/math.tau
+        a,b = int(i), (int(i)+1)%len(keys)
+        data = np.array(keys[a])*(1-i%1)+np.array(keys[b])*(i%1)
+        data[::3] *= h
+        upper,lower,palm = map(V,np.split(data,3))
+    fingers = rest[side+'Middle_a']-rest[w]
+    inward = h*fingers.cross(rest[side+'Index_a']-rest[side+'Pinky_a'])
+    target = frame(lower,palm)
+    fore = target @ frame(rest[w]-rest[f],inward).inverted()
+    arm = (rest[f]-rest[u]).rotation_difference(upper)
+    p[u] = parent.inverted() @ arm
+    p[f] = arm.inverted() @ fore
+    flex = .024*math.sin(t-.3) if idle else .075*math.sin(t-.6)
+    p[w] = fore.inverted() @ Q(target @ Z, flex) @ target @ frame(fingers,inward).inverted()
+
+
+def idle_arms():
+    clip = loco['clips']['standIdle']
+    for i in range(clip['n']):
+        tracks = clip['bones']
+        p = {k:Q((w,x,y,z)) for k,v in tracks.items() for x,y,z,w in [v[i]]}
+        for side,h in [('L_',1),('R_',-1)]:
+            arms(p,side,h,math.tau*i/clip['n'],True)
+            for link in ('UpperArm','Forearm','Hand'):
+                k = side+link+'_a'
+                q = p[k].normalized()
+                tracks[k][i] = [round(x,7) for x in (q.x,q.y,q.z,q.w)]
+
+
 def sculpt(obj, name, t):
     p = retarget(obj,False)
     tread = name == 'swimTread'
@@ -121,8 +175,6 @@ def sculpt(obj, name, t):
                 k = side+link+'_a'
                 p[k] = Q(X,amp*math.sin(3*phase+lag)) @ Q().slerp(p[k],.28)
         else:
-            k = side+'Hand_a'
-            p[k] = Q(Y,h*.13*math.sin(t-.5)) @ Q(X,.09)
             k = side+'Shoulder_a'
             p[k] = Q(Z,h*.033*math.sin(t)) @ p[k]
             # Scull near the surface, opening the elbows before the catch.
@@ -132,8 +184,11 @@ def sculpt(obj, name, t):
             spread = (.5-.5*math.cos(angle))**(1.2 if tread else 2.6)
             if not tread:
                 p[k] = Q(Z,h*.50*(1-spread)) @ p[k]
-            elbow = V((h*(.125+.65*spread), (.11 if tread else -.025)-.45*spread, 1-.93*spread))
-            wrist = V((h*((-.10 if tread else -.09)+.53*spread+.09*math.sin(angle)), .085*math.sin(angle)+.04, 1-.50*spread))
+                arms(p,side,h,t)
+                continue
+            p[w] = Q(Y,h*.13*math.sin(t-.5)) @ Q(X,.09)
+            elbow = V((h*(.125+.65*spread), .11-.45*spread, 1-.93*spread))
+            wrist = V((h*(-.10+.53*spread+.09*math.sin(angle)), .085*math.sin(angle)+.04, 1-.50*spread))
             parent = fk(p)[1][k]
             a = (rest[f]-rest[u]).rotation_difference(elbow)
             b = (rest[w]-rest[f]).rotation_difference(wrist)
@@ -225,8 +280,11 @@ def build(name,file,start,end,duration):
 
 
 if __name__ == '__main__':
-    build('swimTread','Treading_Water',1,181,3.)
+    idle_arms()
+    if '--arms-only' not in sys.argv:
+        build('swimTread','Treading_Water',1,181,3.)
     # Both hands recover at 76. The subsequent left reach is the pool grab.
     build('swimBreast','Swimming_To_Edge',1,76,1.65)
-    build('swimFreestyle','Swimming',1,272,1.32)
+    if '--arms-only' not in sys.argv:
+        build('swimFreestyle','Swimming',1,272,1.32)
     path.write_text(json.dumps(loco,allow_nan=False,separators=(',',':'))+'\n')
