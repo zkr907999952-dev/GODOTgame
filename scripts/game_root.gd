@@ -55,7 +55,7 @@ const KEYMAP := {
 		KEY_9: "dance_clear", KEY_0: "dance_clear",
 	},
 	"display": {KEY_F: "focus", KEY_E: "corpse_drag"},
-	"control": {KEY_Z: "prone", KEY_G: "holster", KEY_Q: "weapon_wheel", KEY_E: "corpse_drag", KEY_P: "possess_aim",
+	"control": {KEY_J: "control_view", KEY_Z: "prone", KEY_G: "holster", KEY_Q: "weapon_wheel", KEY_E: "corpse_drag", KEY_P: "possess_aim",
 		KEY_1: "weapon_slot", KEY_2: "weapon_slot", KEY_3: "weapon_slot", KEY_4: "weapon_slot", KEY_5: "weapon_slot",
 		KEY_6: "weapon_slot", KEY_7: "weapon_slot", KEY_8: "weapon_slot", KEY_9: "weapon_slot"},
 	## 俯视地图打开时只响应这两个
@@ -324,6 +324,8 @@ func run_action(action: String, key: int = 0) -> void:
 				_player.call("reset_view_and_belly")
 		"weapon_slot":
 			_player.call("get_weapons").call("select_slot", key - KEY_1)
+		"control_view":
+			_player.call("toggle_control_view")
 		"holster":
 			var ws: Node = _player.call("get_weapons")
 			if ws.call("is_armed"):

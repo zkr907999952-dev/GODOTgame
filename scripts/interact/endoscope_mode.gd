@@ -350,7 +350,7 @@ func set_target(t: Node) -> bool:
 
 ## t170u：第一人称、视线近距离对准的分身（活着、有脏器），没有 = null。
 func aimed_clone() -> Node:
-	if player == null or not bool(player.get("first_person")):
+	if player == null or not bool(player.call("is_control_mode")):
 		return null
 	var cam: Camera3D = player.call("get_camera") if player.has_method("get_camera") else null
 	var g := _game()

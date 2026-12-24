@@ -97,7 +97,7 @@ func _release_all() -> void:
 
 
 func _fp() -> bool:
-	return player != null and bool(player.get("first_person"))
+	return player != null and bool(player.call("is_control_mode"))
 
 
 func _blocked() -> bool:
@@ -618,7 +618,7 @@ func fire_slot_rect() -> Rect2:
 
 
 func zoom_visible() -> bool:
-	return _fp() and hud != null and hud.has_method("camera_panel_open") and bool(hud.call("camera_panel_open"))
+	return player != null and bool(player.call("is_control_first_person")) and hud != null and hud.has_method("camera_panel_open") and bool(hud.call("camera_panel_open"))
 
 
 func zoom_rect() -> Rect2:

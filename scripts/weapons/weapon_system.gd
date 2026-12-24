@@ -1096,7 +1096,7 @@ func _center_aim_point() -> Vector3:
 		var hit := w3.direct_space_state.intersect_ray(q)
 		if not hit.is_empty():
 			dist = from.distance_to(hit["position"])
-	dist = clampf(dist, 2.0, 60.0)
+	dist = clampf(dist, .05 if player and player.call("is_control_third_person") else 2., 60.)
 	_aim_dist = dist
 	_aim_pt_frame = fr
 	return from + fwd * dist
@@ -1250,6 +1250,8 @@ func _tp_view_xf(w: WeaponDef, pose: Dictionary) -> Transform3D:
 
 
 func _tp_aim_point(fwd: Vector3, pocket: Vector3) -> Vector3:
+	if player and player.call("is_control_third_person"):
+		return _center_aim_point()
 	## 观察/第三人称：角色视线目标。若镜头准心射线命中点在角色前方 ±55° 内且 ≥1.5m，就指向它；
 	## 否则沿身体朝向、眼睛高度平视 20m（镜头在看角色本人时不应让枪乱指）。
 	var eye := pocket + Vector3(0.0, 0.16, 0.0)
@@ -2044,7 +2046,7 @@ func _process(delta: float) -> void:
 		if is_armed() and has_method("holster"):
 			holster()
 		return
-	# 射击 / 开镜 / 后坐只在第一人称。持枪切到观察模式时仍保持持枪姿势（不自动收枪）。
+	# 两种角色视角均可射击，第一人称单独处理机瞄与镜头后坐。持枪切到观察模式时仍保持持枪姿势（不自动收枪）。
 	# 观察模式：点角色身体仍走互动工具；开火键隐藏，扳机在此模式无效。
 	var fp := bool(player.get("first_person")) and not bool(player.get("input_locked"))
 	var show := is_armed()
@@ -2061,7 +2063,7 @@ func _process(delta: float) -> void:
 		"reloading":
 			_step_reload_eject()
 			_step_reload()
-	if fp:
+	if player and player.call("is_control_mode") and not player.get("input_locked"):
 		_try_fire(delta)
 	else:
 		# 观察模式不开火，但保持开镜/瞄准姿势（不要一切视角就收回腰射）。

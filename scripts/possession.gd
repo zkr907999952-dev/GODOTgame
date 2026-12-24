@@ -427,7 +427,7 @@ func _process(delta: float) -> void:
 
 func _update_aim() -> void:
 	aimed = null
-	if player == null or not bool(player.get("first_person")) or _cam != null:
+	if player == null or not bool(player.call("is_control_mode")) or _cam != null:
 		return
 	if str(player.get("occupancy")) != "":
 		return

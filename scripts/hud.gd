@@ -114,6 +114,7 @@ var _ui_scale_value: Label
 var _section_cap_slider: HSlider
 var _section_cap_value: Label
 var _cam_sens_slider: HSlider
+var _quick_view: Button
 var _btn_fp: Button
 var _btn_play_mode: Button
 var _interact_status: Label
@@ -348,6 +349,9 @@ func _build_ui() -> void:
 	_btn_camera = _make_chrome_button("摄像机")
 	_btn_camera.pressed.connect(func(): _toggle_panel(PanelId.CAMERA))
 	right_bar.add_child(_btn_camera)
+	_quick_view = _make_chrome_button("切视角")
+	_quick_view.pressed.connect(_on_toggle_fp)
+	right_bar.add_child(_quick_view)
 
 	_btn_interact = _make_chrome_button("互动")
 	_btn_interact.pressed.connect(func(): _toggle_panel(PanelId.INTERACT))
@@ -2039,7 +2043,7 @@ func _build_interact_panel() -> PanelContainer:
 	v.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "左键点腹部：拖拽=按住拖动软组织，打击=点击释放环状冲击；拳交=按住拖动手臂（往里推=深入，左右=倾斜）；刺刀/长刺刀=先点腹部选入口，再按住刀柄往里推；肚脐=按住往里拖让她的手指插入肚脐。观察视角用光标点，第一人称以屏幕中心为准；本体和分身都能互动。T 循环模式，R 复位。"
+	hint.text = "左键点腹部：拖拽=按住拖动软组织，打击=点击释放环状冲击；拳交=按住拖动手臂（往里推=深入，左右=倾斜）；刺刀/长刺刀=先点腹部选入口，再按住刀柄往里推；肚脐=按住往里拖让她的手指插入肚脐。观察视角用光标点，角色控制以屏幕中心为准；本体和分身都能互动。T 循环模式，R 复位。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(210, 0)
 	hint.add_theme_font_size_override("font_size", 12)
@@ -2952,6 +2956,34 @@ func set_clone_message(msg: String) -> void:
 		_status.text = msg
 
 
+func _build_view_options(v: VBoxContainer) -> void:
+	var settings := _settings()
+	if settings:
+		var pref := OptionButton.new()
+		pref.name = "DefaultControlView"
+		pref.add_item("默认第一人称")
+		pref.add_item("默认第三人称")
+		pref.select(int(settings.get("default_third_person")))
+		pref.item_selected.connect(func(i: int):
+			settings.set("default_third_person", i == 1)
+			settings.call("save_cfg"))
+		v.add_child(pref)
+		var label := Label.new()
+		var slider := HSlider.new()
+		slider.name = "OTSDistance"
+		slider.min_value = 1.4
+		slider.max_value = 4.5
+		slider.step = .1
+		slider.value = settings.get("ots_distance")
+		label.text = "第三人称视距 %.1f m" % slider.value
+		slider.value_changed.connect(func(d: float):
+			label.text = "第三人称视距 %.1f m" % d
+			settings.set("ots_distance", d)
+			settings.call("save_cfg"))
+		v.add_child(label)
+		v.add_child(slider)
+
+
 func _build_camera_panel() -> PanelContainer:
 	var p := PanelContainer.new()
 	p.custom_minimum_size = Vector2(240, 0)
@@ -2987,7 +3019,7 @@ func _build_camera_panel() -> PanelContainer:
 	v.add_child(_btn_play_mode)
 
 	var mode_hint := Label.new()
-	mode_hint.text = "Tab 切换 · 展示=第三人称观察（右键环绕 / 中键或 Shift+右键平移 / 滚轮缩放 / 左键互动）· 控制=第一人称移动"
+	mode_hint.text = "Tab 切换 · 展示=第三人称观察（右键环绕 / 中键或 Shift+右键平移 / 滚轮缩放 / 左键互动）· 控制=角色移动（J 切换视角）"
 	mode_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	mode_hint.custom_minimum_size = Vector2(200, 0)
 	mode_hint.add_theme_font_size_override("font_size", 11)
@@ -2999,8 +3031,11 @@ func _build_camera_panel() -> PanelContainer:
 	_btn_fp.custom_minimum_size = Vector2(200, 32)
 	_style_button(_btn_fp, false)
 	_btn_fp.pressed.connect(_on_toggle_fp)
-	_btn_fp.visible = false  # superseded by play mode; keep for sync safety
+
 	v.add_child(_btn_fp)
+	var options := VBoxContainer.new()
+	v.add_child(options)
+	_build_view_options.call_deferred(options)
 
 	# ---- 观察视角控制（网页 CameraMenu：视角预设 / 视觉中心 / 缩放 / 平移）
 	_tp_box = VBoxContainer.new()
@@ -3323,7 +3358,6 @@ func _sync_from_systems() -> void:
 	_sync_section_cap_ui()
 	_sync_flight_mode_ui()
 	if "first_person" in _player and _btn_fp:
-		_btn_fp.text = "第一人称" if bool(_player.first_person) else "第三人称"
 		_style_button(_btn_fp, bool(_player.first_person))
 	if _btn_play_mode and _player.has_method("is_display_mode"):
 		var disp: bool = bool(_player.call("is_display_mode"))
@@ -3333,7 +3367,7 @@ func _sync_from_systems() -> void:
 			_status.text = (
 				("展示互动（观察）· 右键环绕 · 中键/Shift+右键平移 · 滚轮缩放 · 左键互动 · F 视觉中心 · R 复位 · Tab 切换")
 				if disp
-				else ("角色控制 · 第一人称 · WASD 移动 · Shift 奔跑 · 空格跳 · Ctrl/C 蹲 · Z 匍匐 · Esc 释放鼠标 · M 地图 · Tab 切换")
+				else ("角色控制 · J 切视角 · WASD 移动 · Shift 奔跑 · 空格跳 · Ctrl/C 蹲 · Z 匍匐 · Esc 释放鼠标 · M 地图 · Tab 切换")
 			)
 			if touch_ui:
 				_status.text = "触屏观察：单指点身体=互动 · 双击后拖=环绕 · 双指=平移/缩放" if disp else "触屏控制：左下摇杆（外圈奔跑）· 右侧拖动转视角 · 右下 互动/跳跃/下蹲 · 瞄准/开火/武器"
@@ -3636,12 +3670,12 @@ func reticle_mode() -> String:
 	## 手机和电脑同一套逻辑。载具第三人称不显示中心圆点。
 	if _vehicle_system and _vehicle_system.has_method("is_drive_third") and bool(_vehicle_system.call("is_drive_third")):
 		return "hidden"
-	if _player == null or not bool(_player.get("first_person")):
+	if _player == null or not bool(_player.call("is_control_mode")):
 		return "hidden"
 	if not _player.has_method("weapon_drawn") or not bool(_player.call("weapon_drawn")):
 		return "dot"
 	var ws: Node = _player.call("get_weapons") if _player.has_method("get_weapons") else null
-	if ws and (bool(ws.get("ads")) or float(ws.get("_ads_k")) > 0.45):
+	if _player.first_person and ws and (bool(ws.get("ads")) or float(ws.get("_ads_k")) > 0.45):
 		return "hidden"
 	return "cross"
 
@@ -3662,6 +3696,11 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _player and _btn_fp and _quick_view:
+		var available: bool = bool(_player.call("is_control_mode")) and _player.occupancy == ""
+		_btn_fp.disabled = not available
+		_btn_fp.text = "角色视角切换 · " + ("第三人称" if _player.first_person else "第一人称")
+		_quick_view.visible = available and _player.touch_active and _btn_camera.visible
 	if _speech_status and _speech_status.is_visible_in_tree():
 		_refresh_speech()
 	_tick_debug_status(_delta)
@@ -3913,11 +3952,8 @@ func _on_reset_camera() -> void:
 
 
 func _on_toggle_fp() -> void:
-	if _player and _player.has_method("toggle_play_mode"):
-		_player.call("toggle_play_mode")
-		_sync_from_systems()
-	elif _player and _player.has_method("toggle_first_person"):
-		_player.call("toggle_first_person")
+	if _player:
+		_player.call("toggle_control_view")
 		_sync_from_systems()
 
 
@@ -5549,11 +5585,7 @@ func _refresh_surgery_ui() -> void:
 		_btn_surgery_putback.position = Vector2(rx + rw + 8.0, st)
 	if _btn_surgery_view:
 		_btn_surgery_view.visible = active
-		var first := false
-		if _player and "first_person" in _player:
-			first = bool(_player.first_person)
-		elif _player and _player.has_method("is_display_mode"):
-			first = not bool(_player.call("is_display_mode"))
+		var first: bool = _player != null and _player.call("is_control_mode")
 		_btn_surgery_view.text = "切换·第三人称" if first else "切换·第一人称"
 		_btn_surgery_view.position = Vector2(v.x * 0.5 - 70.0, st)
 	if _surgery_bar:

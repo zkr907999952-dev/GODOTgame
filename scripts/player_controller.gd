@@ -41,7 +41,7 @@ var screen_orientation_request: String = "sensor"
 @export var camera_distance: float = 2.8
 @export var camera_height: float = 1.4
 @export var first_person: bool = false
-## 默认展示互动：第三人称、锁移动、注视相机。Tab / HUD 切换到角色控制（第一人称可移动）。
+## 默认展示互动：第三人称、锁移动、注视相机。Tab / HUD 切换到角色控制（第一人称或肩后）。
 @export var play_mode: GameMode = GameMode.DISPLAY
 @export var fp_eye_height: float = 1.52  # web stand stanceEye.y
 @export var fp_fov: float = 62.0
@@ -333,9 +333,9 @@ func get_weapons() -> Node:
 	return _weapons
 
 
-## 第一人称且持枪（左键射击、右键开镜、滚轮切枪；身体随视线转）
+## 角色控制且持枪（左键射击、右键开镜、滚轮切枪；身体随视线转）
 func weapon_armed() -> bool:
-	return first_person and weapon_drawn()
+	return is_control_mode() and weapon_drawn()
 
 
 var swim := preload("res://scripts/swim_motor.gd").new()
@@ -387,8 +387,8 @@ func _check_water() -> void:
 
 
 func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vector3:
-	var pitch := _pitch if first_person else -_tp_elev
-	var yaw := _yaw if first_person else _tp_yaw
+	var pitch := _pitch if is_control_mode() else -_tp_elev
+	var yaw := _yaw if is_control_mode() else _tp_yaw
 	var sink := not input_locked and (touch_descend or _touch_dive or Input.is_action_pressed("crouch"))
 	var down := stick.y < -.05 and pitch < deg_to_rad(-25.)
 	if not swim.diving and not ascend and (sink or down):
@@ -412,7 +412,7 @@ func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vect
 func can_melee() -> bool:
 	if swim.active:
 		return false
-	if not first_person or input_locked or occupancy != "" or _stance != "stand":
+	if not is_control_mode() or input_locked or occupancy != "" or _stance != "stand":
 		return false
 	if not _loco or _loco.navel_t >= 0 or is_dead() or is_ragdoll() or _getup:
 		return false
@@ -605,7 +605,7 @@ func _on_character_died(info: Dictionary) -> void:
 	if _ragdoll:
 		_ragdoll.call("start", imp, hit, col)
 	# 切到观察相机并跟随尸体，菜单仍可用；不允许再进第一人称走动。
-	if first_person:
+	if is_control_mode():
 		set_play_mode(GameMode.DISPLAY)
 	if has_method("set_tp_view"):
 		var yaw := float(_yaw)
@@ -821,7 +821,7 @@ var _pinch_until := -1
 
 
 func _face_input_allowed(observing := false) -> bool:
-	if first_person or occupancy != "" or input_locked or is_dead() or weapon_drawn() or _interact_held:
+	if is_control_mode() or occupancy != "" or input_locked or is_dead() or weapon_drawn() or _interact_held:
 		return false
 	if _rmb_down or _mmb_down or _pan_drag or endoscope_active():
 		return false
@@ -865,7 +865,7 @@ func try_face_tap(screen: Vector2) -> bool:
 
 
 func observe_tap_fire(screen: Vector2) -> bool:
-	if first_person or not weapon_drawn() or is_dead() or input_locked:
+	if is_control_mode() or not weapon_drawn() or is_dead() or input_locked:
 		return false
 	if _weapons == null:
 		return false
@@ -1523,7 +1523,7 @@ func get_face_expression() -> RefCounted:
 func reset_camera() -> void:
 	fp_fov = _default_fp_fov
 	tp_fov = _default_tp_fov
-	if first_person:
+	if is_control_mode():
 		_pitch = 0.0
 		_yaw = _body_logic_yaw
 	else:
@@ -1537,7 +1537,7 @@ func set_facing(logic_yaw: float) -> void:
 	_yaw = _body_logic_yaw
 	_pitch = 0.0
 	_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET
-	if not first_person:
+	if not is_control_mode():
 		tp_home(true)
 	_apply_camera()
 
@@ -1593,7 +1593,7 @@ func tp_home(snap: bool = false) -> void:
 	tp_fov = _default_tp_fov
 	if snap:
 		_tp_snap_to_goal()
-	if not first_person:
+	if not is_control_mode():
 		_update_tp_camera(0.0, snap)
 
 
@@ -1886,9 +1886,11 @@ func _process(delta: float) -> void:
 		var follow: Vector3 = _ragdoll.call("get_follow_point")
 		_tp_target_goal = follow - _base_origin()
 		_tp_target = _tp_target_goal
-	if not first_person:
+	if not is_control_mode():
 		_update_tp_camera(delta)
 		_push_view_spin(delta)
+	elif is_control_third_person():
+		_update_ots(delta)
 	else:
 		_push_view_spin(0.0)
 		_step_smooth *= exp(-14.0 * delta)
@@ -1947,6 +1949,8 @@ func _push_spin_to(br: RefCounted, yaw_v: float, pitch_v: float) -> void:
 func set_first_person(enabled: bool) -> void:
 	# Prefer set_play_mode; kept for HUD backward-compat → maps to CONTROL/DISPLAY.
 	set_play_mode(GameMode.CONTROL if enabled else GameMode.DISPLAY)
+	if enabled and is_control_third_person():
+		toggle_control_view()
 
 
 func toggle_first_person() -> void:
@@ -1961,12 +1965,38 @@ func is_display_mode() -> bool:
 	return play_mode == GameMode.DISPLAY
 
 
+func is_control_mode() -> bool:
+	return play_mode == GameMode.CONTROL
+
+
+func is_control_first_person() -> bool:
+	return is_control_mode() and first_person
+
+
+func is_control_third_person() -> bool:
+	return is_control_mode() and not first_person
+
+
+func toggle_control_view() -> void:
+	if not is_control_mode() or occupancy != "":
+		return
+	first_person = not first_person
+	_ots_height = 0.
+	_apply_fp_mesh_visibility()
+	_apply_camera()
+
+
 func set_play_mode(mode: GameMode) -> void:
 	if is_dead() and mode == GameMode.CONTROL:
 		mode = GameMode.DISPLAY
 	var prev := play_mode
 	play_mode = mode
-	first_person = mode == GameMode.CONTROL
+	if mode == GameMode.DISPLAY:
+		first_person = false
+	elif prev != mode:
+		_ots_height = 0.
+		var settings := _game_settings()
+		first_person = not (settings and settings.get("default_third_person"))
 	if mode == GameMode.DISPLAY:
 		# 观察视角以「当前角色」为中心：相机从第一人称眼位平滑飞出到正面展示位。
 		var from_cam := _camera.global_position
@@ -2089,7 +2119,7 @@ func apply_saved_look_settings() -> void:
 
 func apply_screen_orientation() -> void:
 	# 手机：角色控制（第一人称）强制横屏；观察模式允许竖屏或横屏。
-	if first_person:
+	if is_control_mode():
 		screen_orientation_request = "landscape"
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	else:
@@ -2193,7 +2223,7 @@ func _apply_fp_mesh_visibility() -> void:
 			pass  # t154u：脏器（ORGAN_LIGHT_LAYER）只留在脏器层，不加补光层 → 每个脏器实例配对的全向灯 ≤ 1（HANDOFF §7 顶部）
 		else:
 			mesh_i.layers |= CHAR_LIGHT_LAYER
-	if first_person:
+	if first_person or (occupancy == "exam_bed" and is_control_mode()):
 		_camera.cull_mask &= ~FP_HEAD_LAYER
 	else:
 		_camera.cull_mask |= FP_HEAD_LAYER
@@ -2613,14 +2643,14 @@ func look_pan_enabled() -> bool:
 		if not _is_touch_ui_mode():
 			return true
 		return false
-	if not first_person:
+	if not is_control_mode():
 		return true
 	return false
 
 
 func _fp_pan_pixels(rel: Vector2) -> void:
 	var vh := maxf(1.0, get_viewport().get_visible_rect().size.y)
-	var per_px := 0.0018 * (tp_fov / 50.0) if not first_person else (0.0011)
+	var per_px := 0.0018 * (tp_fov / 50.0) if not is_control_mode() else (0.0011)
 	_fp_pan.x -= rel.x * per_px
 	_fp_pan.y += rel.y * per_px
 	_fp_pan.x = clampf(_fp_pan.x, -0.55, 0.55)
@@ -2634,7 +2664,7 @@ func _look_pan_pixels(rel: Vector2) -> void:
 		if vs and vs.has_method("pan_look"):
 			vs.call("pan_look", rel, 0.0025)
 		return
-	if first_person:
+	if is_control_mode():
 		_fp_pan_pixels(rel)
 		return
 	_tp_pan_pixels(rel)
@@ -2821,7 +2851,7 @@ func _should_dolly_wheel() -> bool:
 	if input_locked:
 		return false
 	# Armed first-person / captured mouse: wheel cycles weapons.
-	if first_person and has_method("weapon_armed") and weapon_armed() \
+	if is_control_mode() and has_method("weapon_armed") and weapon_armed() \
 			and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or touch_active):
 		return false
 	return true
@@ -2917,7 +2947,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var lb := event as InputEventMouseButton
 		# 观察模式持枪：单击屏幕点沿视线向内开火，拖动不在这里处理（右键才环绕）。
-		if not first_person and weapon_drawn():
+		if not is_control_mode() and weapon_drawn():
 			if lb.pressed:
 				_observe_fire_from = lb.position
 				_observe_fire_moved = false
@@ -2965,7 +2995,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if not first_person and weapon_drawn() and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) and _observe_fire_from.x > -900.0:
+		if not is_control_mode() and weapon_drawn() and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) and _observe_fire_from.x > -900.0:
 			if mm.position.distance_to(_observe_fire_from) > 14.0:
 				_observe_fire_moved = true
 		# 0.3.9：中键拖拽平移在所有观察场景都可用（含检查床、手术中已选工具）——工具只用左键。
@@ -2982,7 +3012,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if surgery_look_locked():
 			get_viewport().set_input_as_handled()
 			return
-		if first_person:
+		if is_control_mode():
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 				_yaw -= mm.relative.x * mouse_sensitivity
 				_pitch -= mm.relative.y * mouse_sensitivity
@@ -3008,14 +3038,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		# 电脑第一人称收枪后：按住右键拖尸体，松开放下（与 E 切换共存）。
-		if first_person and mb.button_index == MOUSE_BUTTON_RIGHT and not weapon_drawn():
+		if is_control_mode() and mb.button_index == MOUSE_BUTTON_RIGHT and not weapon_drawn():
 			set_rmb_corpse_drag(mb.pressed)
 			get_viewport().set_input_as_handled()
 			return
 		if _try_handle_observe_wheel(mb):
 			return
-		if not first_person or look_pan_enabled():
-			if mb.button_index == MOUSE_BUTTON_RIGHT and not first_person:
+		if not is_control_mode() or look_pan_enabled():
+			if mb.button_index == MOUSE_BUTTON_RIGHT and not is_control_mode():
 				_rmb_down = mb.pressed
 				_pan_drag = mb.pressed and (mb.shift_pressed or mb.ctrl_pressed or mb.meta_pressed)
 				get_viewport().set_input_as_handled()
@@ -3032,7 +3062,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func escape_mouse() -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif first_person and not ui_blocks_capture:
+	elif is_control_mode() and not ui_blocks_capture:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -3049,7 +3079,7 @@ func reset_view_and_belly() -> void:
 
 ## F（仅观察视角）：视觉中心 面部→胸部→腹部→阴部
 func cycle_tp_focus() -> void:
-	if first_person:
+	if is_control_mode():
 		return
 	var order := ["face", "chest", "belly", "groin"]
 	var i := order.find(_tp_focus)
@@ -3185,7 +3215,66 @@ func _fp_view_pitch() -> float:
 	return _pitch - .19 * maxf(0., cos(_pitch)) if swim.active else _pitch
 
 
+var _camera_ball := SphereShape3D.new()
+var _arm_fraction := 1.0
+var _ots_distance := 2.4
+var _ots_height := 0.0
+
+
+# Enclose the complete near rectangle for any pitch, including ultrawide screens.
+func _clear_camera(goal: Vector3, spring_delta := 0.0) -> void:
+	var size := _camera.get_viewport().get_visible_rect().size
+	var aspect := size.x / maxf(size.y, 1.)
+	var slope := tan(deg_to_rad(_camera.fov * .5))
+	var factor := sqrt(1. + slope * slope * (1. + aspect * aspect))
+	_camera.near = minf(_camera.near, .105 / factor)
+	var radius := _camera.near * factor + .012
+	if not is_equal_approx(_camera_ball.radius, radius):
+		_camera_ball.radius = radius
+	var anchor := _col.global_position
+	var limit := maxf(0., _shape_h() * .5 - radius - .02)
+	anchor.y += clampf(_pivot.global_position.y - anchor.y, -limit, limit)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _camera_ball
+	q.transform = Transform3D(Basis.IDENTITY, anchor)
+	q.motion = goal - anchor
+	q.exclude = [get_rid()]
+	q.collision_mask = collision_mask
+	var fraction := get_world_3d().direct_space_state.cast_motion(q)[0]
+	if is_control_third_person():
+		# Clamp instantly on contact. Only the render clock advances recovery.
+		if fraction > _arm_fraction:
+			fraction = lerpf(_arm_fraction, fraction, 1. - exp(-12. * spring_delta))
+		_arm_fraction = fraction
+	_camera.global_position = anchor + q.motion * fraction
+
+
+func _update_ots(delta: float) -> void:
+	var settings := _game_settings()
+	var distance := float(settings.get("ots_distance")) if settings else 2.4
+	var zoom := float(_weapons.get("_ads_k")) if weapon_drawn() else 0.
+	var height := maxf(.25, _fp_eye_pivot_pos().y - .12)
+	if swim.active and not swim.diving:
+		height = maxf(height, swim.DRAFT + .34)
+	if _ots_height == 0.:
+		_ots_height = height
+		_ots_distance = distance
+		_arm_fraction = 1.
+	_ots_height = lerpf(_ots_height, height, 1. - exp(-16. * delta))
+	_pivot_rot = Vector3(_pitch, _yaw, 0.)
+	_pivot_off = Vector3.UP * (_ots_height - _step_smooth)
+	_sync_pivot()
+	_camera.near = .04
+	_camera.fov = lerpf(68., 47., zoom)
+	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-12. * delta))
+	var offset := Vector3(.41, 0., _ots_distance * lerpf(1., .52, zoom))
+	_clear_camera(_pivot.to_global(offset), delta)
+
+
 func _apply_camera() -> void:
+	if is_control_third_person() and occupancy == "":
+		_update_ots(0.)
+		return
 	_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
 	if first_person:
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
@@ -3291,7 +3380,7 @@ func _fp_eye_target(moving: bool, sprinting: bool) -> Vector3:
 
 ## 物理帧里更新：locoBack（身体后移）+ jumpEyeU + 眼位平滑。
 func _update_fp_eye(delta: float, moving: bool, sprinting: bool, airborne: bool) -> void:
-	if not first_person:
+	if not is_control_mode():
 		_loco_back = 0.0
 		_jump_eye_u = 0.0
 		_fp_eye_init = false
@@ -3371,12 +3460,14 @@ func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
 ## （含平移、台阶、实际 FOV）。让颈到头骨的胶囊整体落在同一个视锥面外。
 func _clear_fp_neck_frustum() -> void:
 	_camera.near = .025 if swim.active else (.1 if camera_bounds.size == Vector3.ZERO else .04)
+	_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.)
 	_clear_neck()
 	if swim.active:
 		var lift := swim.eye_lift(_camera, get_tree().get_first_node_in_group("ocean_water"))
 		if lift > 0.:
 			_pivot_off.y += lift
 			_sync_pivot()
+	_clear_camera(_camera.global_position)
 
 
 func _clear_neck() -> void:
@@ -3592,23 +3683,6 @@ func _physics_process(delta: float) -> void:
 		aiming = bool(_weapons.get("ads")) or float(_weapons.get("_ads_k")) > 0.35
 	if aiming:
 		sprinting = false
-	# 奔跑只允许在前方锥角内；横向跑改成走路或把侧向分量压掉。
-	if not swim.active and sprinting and wish_len > 1e-4:
-		var cam_fwd := basis_yaw * Vector3(0, 0, -1)
-		var ang := wish.angle_to(cam_fwd)
-		const SPRINT_CONE := 0.698  # 40 deg
-		if ang > 1.222:  # 70 deg：纯侧向/后退，不允许奔跑
-			sprinting = false
-		elif ang > SPRINT_CONE:
-			# 压掉侧向，只保留向前的分量再奔跑（必要时略转向输入）。
-			var fwd_amt := wish.dot(cam_fwd)
-			if fwd_amt > 0.12:
-				var flat := (cam_fwd * fwd_amt).normalized()
-				wish = flat
-				wish_len = minf(1.0, wish.length())
-				direction = wish
-			else:
-				sprinting = false
 	var speed := move_speed
 	match _stance:
 		"crouch":
@@ -3617,7 +3691,8 @@ func _physics_process(delta: float) -> void:
 			speed = prone_speed
 		_:
 			if sprinting:
-				speed = sprint_speed
+				var forward := -input_dir.normalized().y
+				speed = sprint_speed * (.88 + .10 * forward + .02 * forward * forward)
 			elif aiming:
 				speed = ads_speed
 			else:
@@ -3628,7 +3703,7 @@ func _physics_process(delta: float) -> void:
 		var sinking := _touch_dive or touch_descend or Input.is_action_pressed("crouch")
 		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not sinking
 		if can_act and not swim.diving and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
-			var launch := swim.launch_velocity(input_dir, _yaw if first_person else _tp_yaw)
+			var launch := swim.launch_velocity(input_dir, _yaw if is_control_mode() else _tp_yaw)
 			get_tree().get_first_node_in_group("ocean_water").spawn_splash(global_position, 1., "leap")
 			reset_swim()
 			velocity = launch
@@ -3677,7 +3752,7 @@ func _physics_process(delta: float) -> void:
 	# Visual facing: mesh +Z vs Godot -Z → BODY_YAW_OFFSET (π).
 	# CONTROL/FP: while moving, body faces camera yaw immediately (no deadzone lag).
 	# Idle free-look keeps ±60° / ~120° deadzone; DISPLAY keeps current facing.
-	if first_person:
+	if is_control_mode():
 		var look_yaw := _yaw
 		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed() or melee.current != ""
 		if melee.current != "" and not melee.kicking and melee.elapsed < melee.windup():
@@ -3716,7 +3791,7 @@ func _physics_process(delta: float) -> void:
 	# CONTROL/FP: body look BEFORE apply_pose. DISPLAY: gaze at active camera.
 	_observe_face(delta)
 	var sec2 := get_secondary()
-	if first_person:
+	if is_control_mode():
 		if sec2:
 			var rel_yaw := wrapf(_yaw - _body_logic_yaw, -PI, PI)
 			sec2.call("set_body_look", rel_yaw, _pitch)
@@ -3781,6 +3856,9 @@ func _physics_process(delta: float) -> void:
 		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
 		_sync_pivot()
 		_clear_fp_neck_frustum()
+	elif is_control_third_person() and melee.current != "":
+		_update_ots(0.)
+	if is_control_mode():
 		melee.sweep(self, _loco)
 
 	_update_corpse_drag_aim()

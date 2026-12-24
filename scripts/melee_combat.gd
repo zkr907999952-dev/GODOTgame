@@ -171,13 +171,13 @@ func _limit_clavicle(link: Vector3) -> Vector3:
 	return link
 
 
-func _strike(sk: Skeleton3D, cam: Camera3D, side: String) -> void:
+func _strike(sk: Skeleton3D, cam: Transform3D, side: String) -> void:
 	var shoulder := sk.find_bone(side+"Shoulder_a")
 	# Bone-local axes are oblique. Undo the bind rotation for anatomical +Y up, +Z forward.
 	var parent := sk.get_bone_parent(shoulder)
 	var rest := sk.get_bone_global_rest(parent).basis.orthonormalized()
 	var chest := sk.global_transform * sk.get_bone_global_pose(parent) * Transform3D(rest.inverse(), Vector3.ZERO)
-	var view := chest.affine_inverse() * cam.global_transform
+	var view := chest.affine_inverse() * cam
 	var ray := -view.basis.z.normalized()
 	var sign_x := 1.0 if side == "L_" else -1.0
 	var arm := sk.find_bone(side+"UpperArm_a")
@@ -270,7 +270,14 @@ func sweep(player, loco) -> void:
 	var limb: String = events.limb + "_a"
 	var sk: Skeleton3D = loco.skeleton
 	if not kicking:
-		_strike(sk, player._camera, limb.left(2))
+		var aim: Transform3D = player._camera.global_transform
+		if player.is_control_third_person():
+			var q := PhysicsRayQueryParameters3D.create(aim.origin, aim.origin - aim.basis.z * 8., 3, [player.get_rid()])
+			var hit := sk.get_world_3d().direct_space_state.intersect_ray(q)
+			var target: Vector3 = hit.get("position", aim.origin - aim.basis.z * 8.)
+			aim.origin = player.global_position + player._fp_eye_pivot_pos()
+			aim = aim.looking_at(target)
+		_strike(sk, aim, limb.left(2))
 	_clear_guard(sk, player._camera.global_position)
 	var point := sk.global_transform * sk.get_bone_global_pose(loco.bone_idx[limb]).origin
 	var start := _previous if _previous.is_finite() else point

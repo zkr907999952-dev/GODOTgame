@@ -4,6 +4,9 @@ const PATH := "user://settings.cfg"
 
 signal changed
 
+var default_third_person := false
+var ots_distance := 2.4
+
 var bullet_cam_enabled: bool = true
 var bullet_cam_chance: float = 0.20  # 0..1
 ## PC 鼠标视角灵敏度（弧度 / 像素）。默认保持原值。
@@ -75,6 +78,8 @@ func load_cfg() -> void:
 	if is_equal_approx(touch_raw, TOUCH_LOOK_LEGACY_DEFAULT):
 		touch_raw = TOUCH_LOOK_DEFAULT
 	touch_look_sensitivity = clampf(touch_raw, 0.001, 0.04)
+	default_third_person = bool(c.get_value("camera", "third", false))
+	ots_distance = clampf(float(c.get_value("camera", "distance", 2.4)), 1.4, 4.5)
 	ads_toggle = bool(c.get_value("ads", "toggle", true))
 	infinite_reserve = bool(c.get_value("ammo", "infinite_reserve", true))
 	no_reload = bool(c.get_value("ammo", "no_reload", false))
@@ -111,6 +116,8 @@ func save_cfg() -> void:
 	c.set_value("bullet_cam", "chance", bullet_cam_chance)
 	c.set_value("look", "mouse", mouse_sensitivity)
 	c.set_value("look", "touch", touch_look_sensitivity)
+	c.set_value("camera", "third", default_third_person)
+	c.set_value("camera", "distance", ots_distance)
 	c.set_value("ads", "toggle", ads_toggle)
 	c.set_value("ammo", "infinite_reserve", infinite_reserve)
 	c.set_value("ammo", "no_reload", no_reload)

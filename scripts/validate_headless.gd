@@ -376,10 +376,10 @@ func _run() -> void:
 		push_error("validate: DISPLAY should show head/hair/eyes, hidden=%d" % head_hidden)
 		quit(1)
 		return
-	player.call("set_play_mode", 1)  # CONTROL
+	player.call("set_first_person", true)  # Explicit FP for the head-layer check.
 	await process_frame
 	if not bool(player.first_person) or bool(player.call("is_display_mode")):
-		push_error("validate: CONTROL should be first_person")
+		push_error("validate: could not select first person")
 		quit(1)
 		return
 	# FP hides head via render layer 19 (main cam culls it; mirror cam still renders the face).

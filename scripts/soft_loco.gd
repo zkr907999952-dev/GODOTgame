@@ -184,11 +184,15 @@ func pick_clip(fwd: float, side: float, mag: float, airborne: bool, sprint: bool
 	if not moving:
 		return "standIdle"
 	var run := sprint and clips.has("run")
-	if af >= as_:
+	# Hysteresis keeps diagonal stick noise from alternating gait every frame.
+	var lateral_last := current_clip in ["runRight", "runLeft", "walkRight", "walkLeft"]
+	if af >= as_ + (.04 if lateral_last else -.04):
 		if fwd >= 0.0:
 			return "run" if run else "walk"
 		return "runBack" if run and clips.has("runBack") else "walkBack"
-	# 不能横向奔跑：侧向只用走路 strafing，不用 runLeft/runRight。
+	var lateral := "runRight" if side >= 0. else "runLeft"
+	if run and clips.has(lateral):
+		return lateral
 	return "walkRight" if side >= 0.0 else "walkLeft"
 
 

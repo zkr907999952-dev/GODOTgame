@@ -1113,6 +1113,7 @@ func try_enter() -> bool:
 		v.set("patient", player)
 	var k := kind_of(v)
 	if k == "exam_bed":
+		player.call("_apply_fp_mesh_visibility")
 		# Keep the current play mode. Observation must keep the pose.
 		# Start the first-person look at the default (toward the feet) so
 		# the head and camera share a common zero.
@@ -1179,6 +1180,7 @@ func _finish_exit(dest: Vector3, restore_collision: bool) -> bool:
 		player.collision_mask = 0
 	player.set("occupancy", "")
 	player.set("occupier", null)
+	player.call("_apply_fp_mesh_visibility")
 	player.reset_physics_interpolation()
 	occupied = null
 	_board_phase = 0
@@ -1688,7 +1690,7 @@ func _apply_exam_pose(delta: float = 0.016) -> void:
 		_exam_eye_ready = true
 		# First-person: the visible head follows the camera look (after IK
 		# and breath). Aim at the same world-forward the camera uses.
-		var fp_now := bool(player.get("first_person")) and not (player.has_method("is_display_mode") and bool(player.call("is_display_mode")))
+		var fp_now := bool(player.call("is_control_mode"))
 		if fp_now:
 			var yp := _clamp_exam_look()
 			var look_dir := -lie.y * 0.80 - lie.z * 0.48
@@ -1724,8 +1726,6 @@ func _exam_camera(_delta: float) -> void:
 		return
 	# Observation / display mode keeps the pose and uses the normal orbit camera.
 	if player.has_method("is_display_mode") and bool(player.call("is_display_mode")):
-		return
-	if not bool(player.get("first_person")):
 		return
 	var skel: Skeleton3D = player.call("get_skeleton") if player.has_method("get_skeleton") else null
 	if skel == null or not player.has_node("CameraPivot/Camera3D"):

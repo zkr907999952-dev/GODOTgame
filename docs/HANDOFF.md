@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.166 = vc209，见 §11.100）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.167 = vc210，见 §11.101）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1224,3 +1224,11 @@ VehicleSystem 按 slot_index 升序选当前地图可行动伙伴。跑车副驾
 ### 11.100 城市泳池（0.4.166，vc209）
 
 OceanWaterSystem 在地图生成碰撞前调用 city_pool_system.gd。按水面实例和高度拆出 17 处，在池体局部坐标中裁切共享网格的实例副本，异形池取外接矩形。Villa 3 与 Hotel E 顶层按池沿旋转。高层池深 1.6 米，其余 2 米。水面独立于海潮，镜头与角色通过三维浸没深度排除池底以下空间。回归用 v0607_city_pools_check，移动端水面折射与池沿接缝待真机确认。
+
+### 11.101 角色控制视角与全向奔跑（0.4.167，vc210）
+
+控制输入用 is_control_mode()。第一人称隐藏头发、机瞄与肩后持枪分别看 is_control_first_person() / is_control_third_person()。旧 set_first_person(false) 仍进入观察。J 和触屏「切视角」调用 toggle_control_view()，不重置角色或装备。V 留给载具。GameSettings 的 camera 分组保存默认视角与肩后纵向视距，右偏 0.41 米另计。
+
+_clear_camera 从碰撞体中轴扫球，按近面半对角线与 near 计算包围半径，再留 12 毫米。第一人称先做颈部和泳姿水面修正，肩后碰撞立即收臂、离墙平滑恢复。奔跑按输入与前向夹角的余弦连续调速，按实际速度推进步态。
+
+聚焦测试 v0608_camera_3p_move_check。PM 复核手机横屏按钮、贴墙转向、泳池出入水、肩后持枪与载具上下车，尤其关注近墙遮挡和真机手感。
