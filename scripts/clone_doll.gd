@@ -646,6 +646,14 @@ func _shape_r() -> float:
 
 
 func _move_companion(delta: float) -> float:
+	if swim.active and is_on_wall() and not source_player.is_swimming() and drive.length_squared() > .01:
+		var ocean = get_tree().get_first_node_in_group("ocean_water")
+		if ocean and ocean.city_pools.at(global_position.x,global_position.z) and global_position.y >= swim.surface-.1:
+			reset_swim()
+			velocity = drive.normalized()*4.2 + Vector3.UP*9.2
+			ocean.spawn_splash(global_position,1.,"leap")
+			move_and_slide()
+			return velocity.length()
 	if swim.probe(self, source_player.get_parent()):
 		swim.active = true
 		_ledge_support = false

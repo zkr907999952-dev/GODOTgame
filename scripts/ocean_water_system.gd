@@ -1,4 +1,5 @@
 extends Node3D
+var city_pools := preload("res://scripts/city_pool_system.gd").new()
 
 const SEA := -4.6
 const BOUNDS := Rect2(-1769, -1471, 3000, 3000)
@@ -39,6 +40,7 @@ var cursor := 0
 
 func _ready():
 	_build_basin()
+	city_pools.build(self,get_node("../Model"))
 	_build_effects()
 	_build_splashes()
 	visibility_changed.connect(_visibility)
@@ -62,6 +64,13 @@ func get_water_height_at(point: Vector3) -> float:
 
 
 func get_water_level_at(x: float, z: float) -> float:
+	var basin := city_pools.at(x,z)
+	if basin:
+		return basin.frame.origin.y
+	return _sea_level(x,z)
+
+
+func _sea_level(x: float,z: float) -> float:
 	return _mesh_height(Vector2(x,z))
 
 
@@ -207,6 +216,9 @@ func _build_banks():
 
 
 func get_seabed_height_at(x: float, z: float) -> float:
+	var basin := city_pools.at(x,z)
+	if basin:
+		return basin.frame.origin.y-basin.depth
 	var grid := (Vector2(x, z) - ORIGIN) / STEP
 	if grid.x < 0 or grid.y < 0 or grid.x >= CITY.x or grid.y >= CITY.y:
 		return _deep(x, z)
@@ -225,6 +237,9 @@ func _deep(x: float, z: float) -> float:
 
 
 func get_submersion_depth(world_pos: Vector3) -> float:
+	var basin := city_pools.at(world_pos.x,world_pos.z)
+	if basin and world_pos.y < basin.frame.origin.y-basin.depth-.05:
+		return 0.
 	if not is_in_water_bounds(world_pos.x, world_pos.z):
 		return 0.
 	return maxf(0., get_water_level_at(world_pos.x, world_pos.z) - world_pos.y)
@@ -240,6 +255,20 @@ func is_camera_underwater() -> bool:
 
 func raycast_water_surface(from: Vector3, to: Vector3) -> Dictionary:
 	var dir := from.direction_to(to)
+	var best := _raycast_sea(from,to)
+	if absf(dir.y) > .000001:
+		for basin in city_pools.basins:
+			var distance := (basin.frame.origin.y-from.y)/dir.y
+			if distance < 0. or distance > best.get("distance",from.distance_to(to)):
+				continue
+			var p := from+dir*distance
+			if basin.contains(p.x,p.z):
+				best = {"hit":true,"position":p,"normal":Vector3.UP,"distance":distance}
+	return best
+
+
+func _raycast_sea(from: Vector3, to: Vector3) -> Dictionary:
+	var dir := from.direction_to(to)
 	var start := 0.
 	var end := from.distance_to(to)
 	if absf(dir.y) > .000001:
@@ -253,17 +282,17 @@ func raycast_water_surface(from: Vector3, to: Vector3) -> Dictionary:
 		var next := minf(start + .5, end)
 		var p := from + dir * start
 		var q := from + dir * next
-		var high := p.y >= get_water_level_at(p.x, p.z)
-		if high != (q.y >= get_water_level_at(q.x, q.z)):
+		var high := p.y >= _sea_level(p.x, p.z)
+		if high != (q.y >= _sea_level(q.x, q.z)):
 			for j in 15:
 				var m := (p + q) * .5
-				if high == (m.y >= get_water_level_at(m.x, m.z)):
+				if high == (m.y >= _sea_level(m.x, m.z)):
 					p = m
 				else:
 					q = m
-			if BOUNDS.has_point(Vector2(p.x,p.z)) and is_in_water_bounds(p.x, p.z):
-				var dx := get_water_level_at(p.x - .05, p.z) - get_water_level_at(p.x + .05, p.z)
-				var dz := get_water_level_at(p.x, p.z - .05) - get_water_level_at(p.x, p.z + .05)
+			if BOUNDS.has_point(Vector2(p.x,p.z)) and not city_pools.at(p.x,p.z) and is_in_water_bounds(p.x, p.z):
+				var dx := _sea_level(p.x - .05, p.z) - _sea_level(p.x + .05, p.z)
+				var dz := _sea_level(p.x, p.z - .05) - _sea_level(p.x, p.z + .05)
 				return {
 					"hit": true,
 					"position": p,
@@ -419,7 +448,7 @@ func _process(delta):
 	if cam.far >= 1000. and cam.far < 25000. and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
 		cam.far = 25000.
 	var depth := get_submersion_depth(p)
-	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y < get_water_height_at(p) + .015)
+	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y >= get_seabed_height_at(p.x,p.z)-.05 and p.y < get_water_height_at(p) + .015)
 	if submerged and not camera:
 		camera = cam
 		original = cam.environment
@@ -442,7 +471,7 @@ func _process(delta):
 		forward.y = 0
 		shafts.visible = forward.length_squared() > .01
 		shafts.position = p + forward.normalized() * 7.
-		shafts.position.y = SEA - 4.
+		shafts.position.y = get_water_height_at(p) - 4. if city_pools.at(p.x,p.z) else SEA - 4.
 		shafts.rotation.y = atan2(forward.x, forward.z)
 
 
@@ -519,8 +548,10 @@ func _update_splashes(delta: float):
 		var x := fx.position.x
 		var z := fx.position.z
 		fx.position.y = get_water_level_at(x, z)
-		fx.rotation.z = get_water_level_at(x + .5, z) - get_water_level_at(x - .5, z)
-		fx.rotation.x = get_water_level_at(x, z - .5) - get_water_level_at(x, z + .5)
+		fx.rotation = Vector3.ZERO
+		if not city_pools.at(x,z):
+			fx.rotation.z = _sea_level(x+.5,z)-_sea_level(x-.5,z)
+			fx.rotation.x = _sea_level(x,z-.5)-_sea_level(x,z+.5)
 		if age >= 1:
 			fx.hide()
 			active_splash_count -= 1
@@ -549,7 +580,7 @@ func _track_actor(actor):
 		prev.erase("arms")
 		prev.erase("last_side")
 	if clock - prev.time > .32:
-		if wet and not prev.wet and absf(p.y - SEA) < 2.:
+		if wet and not prev.wet and absf(p.y - get_water_height_at(p)) < 2.:
 			spawn_splash(p, 1., "entry")
 			prev.time = clock
 		elif wet and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
@@ -593,6 +624,8 @@ var sun_dir := Vector3(4,7,2).normalized()
 
 func set_sun(direction: Vector3, solar: Vector3):
 	sun_dir = direction
+	city_pools.water.set_shader_parameter("sun_dir",direction)
+	city_pools.water.set_shader_parameter("solar",solar)
 	water.set_shader_parameter("sun_dir", direction)
 	water.set_shader_parameter("solar", solar)
 	horizon_mat.set_shader_parameter("sun_dir", direction)
