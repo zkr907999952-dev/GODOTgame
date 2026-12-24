@@ -92,6 +92,8 @@ func eye_lift(cam: Camera3D, ocean) -> float:
 	for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE, Vector2(.5, 1.)]:
 		var point := cam.project_position(size * uv, cam.near)
 		floor_height = maxf(floor_height, ocean.get_water_height_at(point) + eye.y - point.y)
-	floor_height = maxf(floor_height, ocean.outer_mesh_height(eye) + cam.near * 1.6)
+	# The sampled height now includes the displaced triangles even on the coarse grid.
+	if not Rect2(ocean.ORIGIN, Vector2(ocean.CITY)*ocean.STEP).grow(-.4).has_point(Vector2(eye.x,eye.z)):
+		floor_height = maxf(floor_height, ocean.outer_mesh_height(eye) + cam.near * 1.6)
 	camera_lift = maxf(camera_lift, floor_height + .045 - eye.y)
 	return camera_lift

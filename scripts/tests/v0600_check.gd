@@ -10,13 +10,20 @@ func _initialize():
 	var error := 0.
 	# Forward displace a vertex, then ask the CPU for height at the shifted XZ.
 	for depth in [0., .3, 1.2, 6.]:
-		ocean.heights.fill(Ocean.SEA - depth)
 		var low := INF
 		var high := -INF
 		var drift := 0.
 		for frame in 1200:
 			ocean.clock = frame / 60.
+			# Keep the fixture depth relative to the moving sea and isolate Gerstner motion.
+			var mean := Ocean.SEA + ocean.tide_offset
+			var swash := .245*sin(.93*ocean.clock+.85*depth)*(1.-smoothstep(.25,2.,depth))
 			var p := Vector2(360, 100)
+			var grid := Vector2i((p-Ocean.ORIGIN)/Ocean.STEP)+Vector2i.ONE*Ocean.BORDER
+			var index := grid.y*Ocean.WIDTH+grid.x
+			for row in range(-1,2):
+				for col in range(-1,2):
+					ocean.heights[index+row*Ocean.WIDTH+col] = mean-depth
 			var displaced := p
 			var rise := 0.
 			for wave: Vector4 in Ocean.WAVES:
@@ -25,7 +32,7 @@ func _initialize():
 				var amplitude := wave.w * smoothstep(0., Ocean.SHORE, depth)
 				displaced += k.normalized() * (Ocean.CHOP * amplitude * cos(phase))
 				rise += amplitude * sin(phase)
-			var sampled := ocean.get_water_level_at(displaced.x, displaced.y) - Ocean.SEA
+			var sampled := ocean.get_water_level_at(displaced.x, displaced.y) - mean - swash
 			error = maxf(error, absf(sampled - rise))
 			low = minf(low, sampled)
 			high = maxf(high, sampled)

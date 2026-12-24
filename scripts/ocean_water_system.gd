@@ -2,7 +2,28 @@ extends Node3D
 
 const SEA := -4.6
 const BOUNDS := Rect2(-1769, -1471, 3000, 3000)
-var clock := 0.0
+var tide_offset := 0.0
+var swash_high_water := SEA
+var sand := ShaderMaterial.new()
+var horizon_mat := ShaderMaterial.new()
+var horizon: MeshInstance3D
+var clock := 0.0:
+	set(value):
+		clock = value
+		tide_offset = -.275*sin(TAU*clock/64.) + .055*sin(TAU*clock/29.) + .025*sin(.71*clock)
+		var high := SEA + tide_offset
+		for i in 17:
+			high = maxf(high, SEA + tide_offset + _swash(0., clock-i*.5) - i*.012)
+		swash_high_water = high
+		for mat in [water, sand, horizon_mat]:
+			mat.set_shader_parameter("clock", clock)
+			mat.set_shader_parameter("tide_offset", tide_offset)
+			mat.set_shader_parameter("sea_level", SEA)
+		sand.set_shader_parameter("swash_high_water", high)
+
+
+func _swash(depth: float, t: float) -> float:
+	return .245 * sin(.93*t + .85*depth) * (1.-smoothstep(.25,2.,absf(depth)))
 var water := ShaderMaterial.new()
 var overlay := ColorRect.new()
 var shafts := MeshInstance3D.new()
@@ -25,7 +46,7 @@ func _ready():
 
 
 func is_in_water_bounds(x: float, z: float) -> bool:
-	return BOUNDS.has_point(Vector2(x, z)) and get_seabed_height_at(x, z) < get_water_level_at(x, z)
+	return get_seabed_height_at(x, z) < get_water_level_at(x, z)
 
 
 # Wave vector, angular frequency and vertical amplitude. Shared with Surface.
@@ -41,29 +62,9 @@ func get_water_height_at(point: Vector3) -> float:
 
 
 func get_water_level_at(x: float, z: float) -> float:
-	# Invert horizontal Gerstner displacement to sample at world XZ.
-	var target := Vector2(x,z)
-	var source := target
-	for iteration in 4:
-		var fade_depth := smoothstep(0., SHORE, SEA - get_seabed_height_at(source.x, source.y))
-		if fade_depth == 0.:
-			return SEA
-		var offset := Vector2.ZERO
-		var height := 0.
-		for wave: Vector4 in WAVES:
-			var k := Vector2(wave.x,wave.y)
-			var phase := k.dot(source) + wave.z * clock
-			if iteration == 3:
-				height += wave.w * sin(phase)
-			else:
-				offset += k.normalized() * (wave.w * cos(phase))
-		if iteration == 3:
-			return SEA + height * fade_depth
-		source = target - offset * CHOP * fade_depth
-	return SEA
+	return _mesh_height(Vector2(x,z))
 
 
-# Uniform city samples with a coarser outer ocean. Row-major, like PlaneMesh.
 const STEP := 2.5
 const ORIGIN := Vector2(-1000, -560)
 const CITY := Vector2i(608, 428)
@@ -97,8 +98,9 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 	var point := Vector2(_axis(cell.x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
 		_axis(cell.y, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
 	var offset := Vector2.ZERO
-	var y := SEA
-	var scale := smoothstep(0., SHORE, SEA - heights[(cell.y+BORDER)*WIDTH + cell.x+BORDER])
+	var depth := SEA + tide_offset - heights[(cell.y+BORDER)*WIDTH + cell.x+BORDER]
+	var y := SEA + tide_offset + _swash(depth,clock)
+	var scale := smoothstep(0., SHORE, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
 	for wave: Vector4 in WAVES:
 		var k := Vector2(wave.x,wave.y)
 		var phase := k.dot(point) + wave.z * clock
@@ -108,19 +110,31 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 
 
 func outer_mesh_height(eye: Vector3) -> float:
-	var p := Vector2(eye.x,eye.z) - ORIGIN
-	if Rect2(Vector2.ZERO, Vector2(CITY)*STEP).grow(-.4).has_point(p):
-		return -INF
+	return get_water_height_at(eye)
+
+
+func _mesh_height(point: Vector2) -> float:
+	if point.distance_to(BOUNDS.get_center()) >= 1440.:
+		return SEA + tide_offset
+	var p := point - ORIGIN
 	var grid := Vector2(_grid_axis(p.x,CITY.x,BOUNDS.position.x-ORIGIN.x,BOUNDS.end.x-ORIGIN.x),
 		_grid_axis(p.y,CITY.y,BOUNDS.position.y-ORIGIN.y,BOUNDS.end.y-ORIGIN.y))
 	var cell := Vector2i(grid.floor()).clamp(Vector2i.ONE * -BORDER, CITY+Vector2i.ONE*(BORDER-1))
-	var b := _surface_vertex(cell+Vector2i.RIGHT)
-	var c := _surface_vertex(cell+Vector2i.DOWN)
-	var a := _surface_vertex(cell)
-	if (c-b).cross(eye-b).y > 0.:
-		a = _surface_vertex(cell+Vector2i.ONE)
-	var normal := (b-a).cross(c-a)
-	return eye.y + normal.dot(a-eye) / normal.y
+	# Horizontal chop can move the containing triangle across a cell edge.
+	for shift in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN,
+			Vector2i(1,1),Vector2i(-1,1),Vector2i(1,-1),Vector2i(-1,-1)]:
+		var k: Vector2i = cell + shift
+		if k.x < -BORDER or k.y < -BORDER or k.x >= CITY.x+BORDER or k.y >= CITY.y+BORDER:
+			continue
+		var b := _surface_vertex(k+Vector2i.RIGHT)
+		var c := _surface_vertex(k+Vector2i.DOWN)
+		var q := Vector3(point.x,0,point.y)
+		var a := _surface_vertex(k+Vector2i.ONE if (c-b).cross(q-b).y > 0. else k)
+		var weights := Geometry3D.get_triangle_barycentric_coords(q, Vector3(a.x,0,a.z),
+			Vector3(b.x,0,b.z),Vector3(c.x,0,c.z))
+		if weights[weights.min_axis_index()] >= -.00001:
+			return weights.dot(Vector3(a.y,b.y,c.y))
+	return SEA + tide_offset
 
 
 func _seed_edge(a: Vector3, b: Vector3):
@@ -229,11 +243,11 @@ func raycast_water_surface(from: Vector3, to: Vector3) -> Dictionary:
 	var start := 0.
 	var end := from.distance_to(to)
 	if absf(dir.y) > .000001:
-		var mid := (SEA - from.y) / dir.y
+		var mid := (SEA + tide_offset - from.y) / dir.y
 		var radius := SWELL / absf(dir.y)
 		start = maxf(start, mid - radius)
 		end = minf(end, mid + radius)
-	elif absf(from.y - SEA) > SWELL:
+	elif absf(from.y - SEA - tide_offset) > SWELL:
 		return {"hit": false}
 	while start < end:
 		var next := minf(start + .5, end)
@@ -247,7 +261,7 @@ func raycast_water_surface(from: Vector3, to: Vector3) -> Dictionary:
 					p = m
 				else:
 					q = m
-			if is_in_water_bounds(p.x, p.z):
+			if BOUNDS.has_point(Vector2(p.x,p.z)) and is_in_water_bounds(p.x, p.z):
 				var dx := get_water_level_at(p.x - .05, p.z) - get_water_level_at(p.x + .05, p.z)
 				var dz := get_water_level_at(p.x, p.z - .05) - get_water_level_at(p.x, p.z + .05)
 				return {
@@ -298,7 +312,6 @@ func _build_basin():
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	var bed := ArrayMesh.new()
 	bed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var sand := ShaderMaterial.new()
 	sand.shader = preload("res://shaders/underwater_seabed.gdshader")
 	_mesh("Seabed", bed, sand).create_trimesh_collision()
 	water.shader = preload("res://shaders/ocean_water.gdshader")
@@ -308,6 +321,16 @@ func _build_basin():
 	water.set_shader_parameter("shore_depth", SHORE)
 	var surface := _mesh("Surface", bed, water)
 	surface.extra_cull_margin = 9
+	var disc := CylinderMesh.new()
+	disc.top_radius = 23000.
+	disc.bottom_radius = 23000.
+	disc.radial_segments = 128
+	disc.cap_bottom = false
+	disc.height = .01
+	horizon_mat.shader = preload("res://shaders/ocean_horizon.gdshader")
+	horizon = _mesh("OceanHorizon",disc,horizon_mat)
+	horizon.extra_cull_margin = 6.
+	clock = 0.
 	var basalt := sand.duplicate() as ShaderMaterial
 	basalt.set_shader_parameter("sand", Vector3(.13, .16, .14))
 	var rocks := MultiMesh.new()
@@ -385,7 +408,6 @@ func _visibility():
 
 func _process(delta):
 	clock += delta
-	water.set_shader_parameter("clock", clock)
 	_update_splashes(delta)
 	var cam := get_viewport().get_camera_3d()
 	if (camera != cam or not is_instance_valid(camera)) and overlay.visible:
@@ -393,6 +415,9 @@ func _process(delta):
 	if not cam:
 		return
 	var p := cam.global_position
+	horizon.global_position = Vector3(p.x,0,p.z)
+	if cam.far >= 1000. and cam.far < 25000. and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
+		cam.far = 25000.
 	var depth := get_submersion_depth(p)
 	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y < get_water_height_at(p) + .015)
 	if submerged and not camera:
@@ -522,6 +547,7 @@ func _track_actor(actor):
 		_track_hands(actor, prev)
 	else:
 		prev.erase("arms")
+		prev.erase("last_side")
 	if clock - prev.time > .32:
 		if wet and not prev.wet and absf(p.y - SEA) < 2.:
 			spawn_splash(p, 1., "entry")
@@ -549,11 +575,12 @@ func _track_hands(actor, state: Dictionary):
 		var hand := sk.global_transform * sk.get_bone_global_pose(arm.bone).origin
 		var level := get_water_height_at(hand)
 		var gap := hand.y - level
-		if gap > .025:
+		if gap > .005:
 			arm.armed = true
 		elif gap <= 0. and arm.gap > 0.:
-			if arm.armed and hand.y < arm.y and clock >= arm.until and is_in_water_bounds(hand.x, hand.z):
+			if arm.armed and state.get("last_side","") != side and hand.y < arm.y and clock >= arm.until and is_in_water_bounds(hand.x, hand.z):
 				spawn_splash(hand, 1., "stroke")
+				state.last_side = side
 				arm.until = clock + .4
 				stroke_entry.emit(actor, side, pool[cursor - 1].global_position)
 			arm.armed = false
@@ -568,3 +595,5 @@ func set_sun(direction: Vector3, solar: Vector3):
 	sun_dir = direction
 	water.set_shader_parameter("sun_dir", direction)
 	water.set_shader_parameter("solar", solar)
+	horizon_mat.set_shader_parameter("sun_dir", direction)
+	horizon_mat.set_shader_parameter("solar", solar)

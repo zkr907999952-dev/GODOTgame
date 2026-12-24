@@ -1,5 +1,9 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
+## 0.4.163（vc206）海洋
+
+潮汐、岸浪与湿沙同步，水位按位移后三角面采样。远海圆盘随相机移动，高空衰减细纹，水下加入斯涅尔窗与全反射。回归见 `v0604_ocean_tide_horizon_check`。
+
 > **接手的机器人 / 新开发者请先读 [`docs/HANDOFF.md`](docs/HANDOFF.md)**（目录地图、环境、测试、发布流程、铁律、消化道与渲染陷阱、已知老失败）。下面的版本记录按倒序，只在查某版改了什么时翻。
 
 Godot **4.7.2** 项目（桌面 Forward+，Android 实际走 **Mobile 渲染器**）。角色与地图来自网页原型 [rouchangmoniqi3](https://github.com/zkr907999952-dev/rouchangmoniqi3)。
