@@ -409,7 +409,12 @@ func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vect
 	return Vector3(wish.x, 0., wish.z).normalized()
 
 
+var parkour := preload("res://scripts/parkour_system.gd").new()
+
+
 func can_melee() -> bool:
+	if parkour.state != "":
+		return false
 	if swim.active:
 		return false
 	if not is_control_mode() or input_locked or occupancy != "" or _stance != "stand":
@@ -2765,6 +2770,9 @@ func is_touch_interact_on() -> bool:
 
 
 func touch_crouch_tap() -> void:
+	if parkour.state != "":
+		parkour.release = parkour.hanging()
+		return
 	if swim.active:
 		_touch_dive = true
 		return
@@ -3615,6 +3623,8 @@ func debug_ledge_supported() -> bool:
 func _physics_process(delta: float) -> void:
 	_leap_cooldown = maxf(0., _leap_cooldown - delta)
 	_check_water()
+	if occupancy != "" or is_dead():
+		parkour.tick(self,Vector2.ZERO,false,false,delta)
 	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
 	if first_person and was_punching:
@@ -3645,7 +3655,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var display := play_mode == GameMode.DISPLAY
 	var can_act := (not display or swim.active) and not input_locked
-	if can_act and not swim.active:
+	if can_act and not swim.active and parkour.state == "":
 		_update_crouch_toggle()
 	_update_fp_eye_blend(delta)
 	_update_stance_capsule_blend(delta)
@@ -3673,6 +3683,18 @@ func _physics_process(delta: float) -> void:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		if touch_move.length_squared() > 1e-6:
 			input_dir = touch_move.limit_length(1.0)
+	if parkour.tick(self,input_dir,touch_jump or Input.is_action_just_pressed("jump"),on_floor,delta):
+		melee.tick(_loco,0.,false)
+		_body_logic_yaw = atan2(-parkour.forward.x,-parkour.forward.z)
+		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET
+		_was_grounded = false
+		_fti_tick()
+		_loco.apply_pose(0.,0.,0.,false,false,delta,0.)
+		if parkour.state != "":
+			parkour.pose(self)
+		_update_fp_eye(delta,false,false,false)
+		_apply_camera()
+		return
 	var basis_yaw := Basis(Vector3.UP, _yaw)
 	var wish := basis_yaw * Vector3(input_dir.x, 0.0, input_dir.y)
 	var wish_len := minf(1.0, wish.length())
@@ -3741,7 +3763,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = hv.z
 
 		if _jump_buf > 0.0 and _coyote > 0.0 and can_act:
-			velocity.y = jump_velocity
+			velocity.y = parkour.jump_speed
 			_jump_buf = 0.0
 			_coyote = 0.0
 			on_floor = false

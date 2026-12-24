@@ -2049,7 +2049,11 @@ func _process(delta: float) -> void:
 	# 两种角色视角均可射击，第一人称单独处理机瞄与镜头后坐。持枪切到观察模式时仍保持持枪姿势（不自动收枪）。
 	# 观察模式：点角色身体仍走互动工具；开火键隐藏，扳机在此模式无效。
 	var fp := bool(player.get("first_person")) and not bool(player.get("input_locked"))
-	var show := is_armed()
+	var suspended: bool = player.parkour.state != ""
+	var show := is_armed() and not suspended
+	if suspended:
+		_ik_w = 0.
+		_ik_dirty = false
 	hidden_by_mode = not show
 	# ---- 状态机（观察模式也走完换弹 / 拔枪，这样切回去姿势连续）
 	state_t += delta
@@ -2063,7 +2067,7 @@ func _process(delta: float) -> void:
 		"reloading":
 			_step_reload_eject()
 			_step_reload()
-	if player and player.call("is_control_mode") and not player.get("input_locked"):
+	if not suspended and player and player.call("is_control_mode") and not player.get("input_locked"):
 		_try_fire(delta)
 	else:
 		# 观察模式不开火，但保持开镜/瞄准姿势（不要一切视角就收回腰射）。
@@ -2076,7 +2080,7 @@ func _process(delta: float) -> void:
 		recoil = Vector2.ZERO
 	_kick *= exp(-18.0 * delta)
 	spread_extra = maxf(0.0, spread_extra - (w.spread_recover if w else 8.0) * delta)
-	var want_ads := ads and state == "ready" and not _sprinting()
+	var want_ads := not suspended and ads and state == "ready" and not _sprinting()
 	_ads_k = move_toward(_ads_k, 1.0 if want_ads else 0.0, delta * 6.0)
 	_step_shells(delta)
 	_step_ejects(delta)
