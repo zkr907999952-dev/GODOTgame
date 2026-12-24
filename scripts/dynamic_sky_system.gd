@@ -1,7 +1,8 @@
 extends Node3D
 
-const COUNT := 120
-const PERIOD := 2240.
+const ISLANDS := 12
+const COUNT := ISLANDS * 5
+const PERIOD := 5000.
 const WIND := Vector2(5., 1.7)
 var rig
 var ocean
@@ -10,8 +11,12 @@ var puff := ShaderMaterial.new()
 var optics := ShaderMaterial.new()
 var clouds := MultiMeshInstance3D.new()
 var screen := ColorRect.new()
+var rest := PackedVector3Array()
 var positions := PackedVector3Array()
 var centers := PackedVector3Array()
+var anchors := PackedVector3Array()
+var sizes := PackedVector3Array()
+var sectors: Array[Vector2i] = []
 var sun: DirectionalLight3D
 var sun_dir := Vector3.ZERO
 var wind_time := 0.
@@ -29,6 +34,7 @@ func setup(lighting, water):
 	optics.shader = preload("res://shaders/sun_god_rays.gdshader")
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
 	batch.mesh = QuadMesh.new()
 	batch.instance_count = COUNT
 	positions.resize(COUNT)
@@ -38,10 +44,23 @@ func setup(lighting, water):
 	add_child(clouds)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 603
-	for i in COUNT / 4:
-		var center := Vector3(rng.randf()*PERIOD, 175.+130.*(i%3), rng.randf()*PERIOD)
-		for j in 4:
-			centers.append(center+Vector3(rng.randf_range(-85,85),rng.randf_range(-35,35),rng.randf_range(-85,85)))
+	# Toroidal spacing leaves 300 m for two opposing sector displacements.
+	for i in ISLANDS:
+		var point := Vector2.ZERO
+		while true:
+			point = Vector2(rng.randf(),rng.randf())*PERIOD
+			var valid := true
+			for a in anchors:
+				if _wrapped(point-Vector2(a.x,a.z)).length()<950.:
+					valid = false
+					break
+			if valid:
+				break
+		anchors.append(Vector3(point.x,210.+i*25.,point.y))
+		sectors.append(Vector2i.MAX)
+	centers.resize(ISLANDS)
+	sizes.resize(COUNT)
+	rest.resize(COUNT)
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
@@ -51,6 +70,27 @@ func setup(lighting, water):
 	screen.material = optics
 	rig.map_changed.connect(_map_changed)
 	_map_changed(rig.current)
+
+
+func _wrapped(v: Vector2) -> Vector2:
+	return (v+Vector2.ONE*PERIOD*.5).posmod(PERIOD)-Vector2.ONE*PERIOD*.5
+
+
+func _place(k: int, cell: Vector2i):
+	sectors[k] = cell
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(cell.x,k,cell.y))
+	var origin := anchors[k]+Vector3(cell.x,0,cell.y)*PERIOD
+	centers[k] = origin+Vector3.RIGHT.rotated(Vector3.UP,rng.randf()*TAU)*rng.randf_range(55,145)
+	var radius := rng.randf_range(95,185)
+	for j in 5:
+		var i := k*5+j
+		var spread := Vector3.RIGHT.rotated(Vector3.UP,rng.randf()*TAU)*radius*rng.randf()
+		spread.y = rng.randf_range(-28,28)
+		rest[i] = centers[k]+spread
+		var width := rng.randf_range(265,435)
+		sizes[i] = Vector3(width,width*rng.randf_range(.34,.62),1)
+		clouds.multimesh.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),rng.randf(),1))
 
 
 func _map_changed(id):
@@ -86,14 +126,19 @@ func _process(delta):
 	clouds.show()
 	var xz := Vector2(eye.x,eye.z)
 	cloud_immersion = 0.
+	var drift := WIND*wind_time
+	for k in ISLANDS:
+		var a := anchors[k]
+		var cell := Vector2i(((xz-drift-Vector2(a.x,a.z))/PERIOD).round())
+		if cell != sectors[k]:
+			_place(k,cell)
 	for i in COUNT:
-		var c := centers[i]
-		var offset := (Vector2(c.x,c.z)+WIND*wind_time-xz+Vector2.ONE*PERIOD*.5).posmod(PERIOD)-Vector2.ONE*PERIOD*.5
-		var pos := Vector3(eye.x+offset.x,c.y,eye.z+offset.y)
-		var size := Vector3(280, 55 if c.y<210 else 135, 1)
+		var pos := rest[i]+Vector3(drift.x,0,drift.y)
+		var offset := Vector2(pos.x,pos.z)-xz
+		var size := sizes[i]
 		positions[i] = pos
 		clouds.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(size),pos))
-		var dist := Vector2(offset.length()/size.x,(eye.y-c.y)/size.y).length()
+		var dist := Vector2(offset.length()/size.x,(eye.y-pos.y)/size.y).length()
 		cloud_immersion = maxf(cloud_immersion,1.-smoothstep(.06,.53,dist))
 	for mat in [sky,puff,optics]:
 		mat.set_shader_parameter("sun_dir",sun_dir)
@@ -110,6 +155,7 @@ func _process(delta):
 		query.hit_from_inside = true
 		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
 			target = 0.
+			strength = 0.
 		var viewport_size := cam.get_viewport().get_visible_rect().size
 		optics.set_shader_parameter("sun_uv",cam.unproject_position(eye+sun_dir*100.)/viewport_size)
 		var projection := cam.get_camera_projection()

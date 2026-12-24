@@ -17,7 +17,7 @@ vec3 offshore(vec3 p, vec3 eye) {
 	blue += solar*.38*pow(shine,96.);
 	// Match dynamic_sky's downward rays, including the flight-altitude dip.
 	float mu = clamp(dot(d,sun_dir),-1.,1.);
-	vec3 haze = mix(vec3(.29,.62,1.)*(.88+.12*mu*mu),vec3(.94,.82,.66),exp(-10.*abs(d.y)));
+	vec3 haze = mix(vec3(.235,.63,1.08)*(.88+.12*mu*mu),vec3(.81,.905,.99),exp(-10.*abs(d.y)));
 	haze = mix(haze,vec3(.18,.24,.27),smoothstep(0.,.32,-d.y));
 	haze += solar*.00816/pow(max(.09,1.49-1.4*mu),1.5);
 	return mix(blue,haze,smoothstep(2600.,21800.,distance(eye,p)));

@@ -36,13 +36,13 @@ void fragment(){
 			float t = (h-camera_altitude)/max(.08,ray.y);
 			gaps += density(eye_xz+ray.xz*t,h);
 		}
-		float shafts = exp(-1.2*gaps)*.105*exp(-2.6*r)*(1.-smoothstep(350.,480.,camera_altitude));
+		float shafts = smoothstep(0.,.65,gaps)*exp(-.92*gaps)*.135*exp(-2.6*r)*(1.-smoothstep(350.,480.,camera_altitude));
 		vec2 axis = (.5-sun_uv)*aspect;
 		float spike = pow(abs(cos(6.*atan(p.y,p.x+.00001))),28.)*.16;
 		float glow = (.46+spike)*exp(-14.*r)+.13*exp(-170.*abs(p.y)-6.*r);
 		vec3 ghosts = vec3(.06,.13,.14)*ghost(p-axis*1.54,.046)
 			+vec3(.11,.054,.023)*ghost(p-axis*2.23,.098);
-		result += strength*(solar*shafts+visibility_sun*(solar*glow+ghosts));
+		result += strength*visibility_sun*(solar*(shafts+glow)+ghosts);
 	}
 	COLOR = vec4(result,1.);
 }
