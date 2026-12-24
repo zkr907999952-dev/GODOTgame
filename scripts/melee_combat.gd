@@ -4,6 +4,7 @@ const PUNCH := ["punch_jab_l", "punch_cross_r", "punch_hook_l", "punch_uppercut_
 const STRAIGHTS := ["punch_jab_l", "punch_cross_r"]
 const KICK := ["kick_roundhouse_r", "kick_front_l", "kick_spin_axe"]
 const FADE := 0.10
+const KICK_RELEASE := 0.21
 const RESET := 0.9
 static var clips: Dictionary = {}
 var current := ""
@@ -125,7 +126,10 @@ func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
 	var pose: Dictionary = sample.poseQ
 	var sk: Skeleton3D = loco.skeleton
 	var blend := smoothstep(0, FADE if kicking else 0.06, elapsed)
-	var release := smoothstep(0, FADE if kicking else 0.06, clip.dur - elapsed)
+	var release := smoothstep(0, KICK_RELEASE if kicking else 0.06, clip.dur - elapsed)
+	if kicking:
+		# Damp residual foot travel when the last sample falls between physics ticks.
+		release *= smoothstep(0.0, 0.04, clip.dur - elapsed)
 	for bone in pose:
 		if not kicking and (bone == "C_Hip_a" or "Leg" in bone or "Foreleg" in bone or "Foot" in bone):
 			continue

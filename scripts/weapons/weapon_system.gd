@@ -33,8 +33,7 @@ const POLE_L := Vector3(-0.75, -1.0, 0.15)
 const LEFT_HAND_ADJUST := Vector3(0.0, -0.012, 0.006)
 ## 右手略向握把靠拢、下移，掌心贴握把而不是悬空。
 const RIGHT_HAND_ADJUST := Vector3(0.006, -0.012, 0.008)
-## 把动画手腕往真实握持点拉近的混合量。
-const GRIP_BLEND := 0.48
+
 var grip_curl := 0.5
 ## 持枪姿势整体下移（视模型 / 手臂），开镜时少移一点以免机瞄对不齐。
 const ARM_DOWN_HIP := 0.04
@@ -2506,6 +2505,24 @@ func _pull_gun_into_reach(pose: Dictionary) -> void:
 		_align_iron_sights(cur_def())
 		_seat_stock_on_shoulder(cur_def())
 
+	# Sight alignment can push the weapon forward again. Keep both wrists
+	# reachable along the optical axis, in the same scaled frame as the IK.
+	if _lgrip_w > 0.999:
+		var pull := 0.0
+		for side in ["L", "R"]:
+			var arm: Dictionary = _arm[side]
+			var parent := skeleton.get_bone_parent(arm.sh)
+			var inv := (skx * skeleton.get_bone_global_pose(parent)).affine_inverse()
+			var axis := inv.basis * camera.global_basis.z
+			var goal := view.to_global(_wrist_cam(side, pose[side], arm))
+			var d := inv * goal - inv * (skx * skeleton.get_bone_global_pose(arm.ua).origin)
+			var limit: float = (arm.l1 + arm.l2) * _stretch_max_for(side == "L") * 0.997
+			var along := -d.dot(axis.normalized())
+			var room := limit * limit - d.length_squared() + along * along
+			pull = maxf(pull, (along - sqrt(maxf(room, 0.0))) / axis.length())
+		view.position.z += pull
+		debug_last_pull += pull
+
 
 func _left_hand_adjust() -> Vector3:
 	var w: WeaponDef = cur_def()
@@ -2517,94 +2534,13 @@ func _left_hand_adjust() -> Vector3:
 	return base * k
 
 
-var _gun_ext_cache: Dictionary = {}
-
-
-func _gun_x_extent() -> Vector2:
-	## 枪局部 X（+X 朝枪口）的最小 / 最大值，按武器缓存。忽略闪光/阴影。
-	var id := current
-	if _gun_ext_cache.has(id):
-		return _gun_ext_cache[id]
-	var lo := 1e9
-	var hi := -1e9
-	if gun:
-		for mi in gun.find_children("*", "MeshInstance3D", true, false):
-			if (mi as MeshInstance3D).mesh == null:
-				continue
-			var n := String(mi.name).to_lower()
-			if "shadow" in n or "flash" in n or "muzzle" in n:
-				continue
-			var a: AABB = (mi as MeshInstance3D).mesh.get_aabb()
-			var xf: Transform3D = gun.global_transform.affine_inverse() * (mi as MeshInstance3D).global_transform
-			for k in 8:
-				var q: Vector3 = xf * a.get_endpoint(k)
-				lo = minf(lo, q.x)
-				hi = maxf(hi, q.x)
-	var out := Vector2(lo, hi) if hi > lo else Vector2(-0.2, 0.6)
-	if gun:
-		_gun_ext_cache[id] = out
-	return out
-
-
-func _grip_target_x(s: String) -> float:
-	## 手腕（手骨原点）沿枪身应在的位置：右手握把、左手护木/泵动前托。按枪长比例，适配不同模型。
-	var w: WeaponDef = cur_def()
-	var ext := _gun_x_extent()
-	var L := ext.y - ext.x
-	if w == null or not _is_long_gun(w):
-		# 手枪：右手握把；左手包在右手前侧，不伸到套筒前面。
-		return ext.x + L * (0.02 if s == "R" else 0.10)
-	if str(w.category) == "shotgun":
-		# 左手更靠前，落在泵动护木上，避开机匣/弹仓穿模。
-		return ext.x + L * (0.20 if s == "R" else 0.58)
-	# 步枪左手略前移到护木，不要停在弹匣井里。
-	return ext.x + L * (0.17 if s == "R" else 0.52)
-
-
-func _grip_anchor_gun(s: String) -> Vector3:
-	# 兼容：返回枪局部的握持参考点（x 为握持位置，y/z 为枪轴附近）。
-	return Vector3(_grip_target_x(s), 0.0, 0.0)
-
-
-func _foregrip_gun() -> Vector3:
-	# 左手应落在护木 / 泵动前托：沿枪 X 取该处网格包围盒，掌心托在管身下缘，不要穿进机匣中线。
-	var x := _grip_target_x("L")
-	var y_lo := 1e9
-	var y_hi := -1e9
-	var z_lo := 1e9
-	var z_hi := -1e9
-	var found := false
-	if gun:
-		for mi in gun.find_children("*", "MeshInstance3D", true, false):
-			if (mi as MeshInstance3D).mesh == null:
-				continue
-			var n := String(mi.name).to_lower()
-			if "shadow" in n or "flash" in n or "muzzle" in n or "magazine" in n or n.ends_with("mag"):
-				continue
-			var a: AABB = (mi as MeshInstance3D).mesh.get_aabb()
-			var xf: Transform3D = gun.global_transform.affine_inverse() * (mi as MeshInstance3D).global_transform
-			for k in 8:
-				var q: Vector3 = xf * a.get_endpoint(k)
-				if q.x > x - 0.07 and q.x < x + 0.07:
-					found = true
-					y_lo = minf(y_lo, q.y)
-					y_hi = maxf(y_hi, q.y)
-					z_lo = minf(z_lo, q.z)
-					z_hi = maxf(z_hi, q.z)
-	if not found:
-		return Vector3(x, 0.0, 0.0)
-	# 托在护木下缘稍上方，Z 取截面中心。
-	var y := lerpf(y_lo, y_hi, 0.28)
-	var z := (z_lo + z_hi) * 0.5
-	return Vector3(x, y, z)
-
-
 # ---- 左手握护木（0.2.12 t25u）：按枪模型顶点截面求护木/泵动前托下缘，掌心包在下方 ----
 ## 掌心骨线到护木表面的距离（米，世界尺度）：手掌软组织厚度。
 const PALM_GAP := 0.014
 ## 掌心法线在枪截面里的角度：0 = 正上方托住；正值偏向射手右侧（左手从左下方包住）。
-const PALM_TILT_DEG := 38.0
+const PALM_TILT_DEG := 14.0
 var _sect_cache: Dictionary = {}
+const GRIP_BLEND_RATE := 9.0
 var _lgrip_w := 0.0
 
 
@@ -2712,7 +2648,7 @@ func _foregrip_info() -> Dictionary:
 			break
 		rear = xx
 		xx -= 0.01
-	var f := Vector3(0.45, -sin(a), cos(a)).normalized()
+	var f := Vector3(0.67, -sin(a), cos(a)).normalized()
 	f = (f - n * f.dot(n)).normalized()
 	var info := {"attach": attach, "center": c, "rz": rz, "n": n, "f": f, "rear_x": rear, "x": x, "y_lo": y_lo, "y_hi": float(sec[1]), "z_lo": zl, "z_hi": zh}
 	_sect_cache[key] = info
@@ -2724,12 +2660,19 @@ func _left_grip_allowed() -> bool:
 		return false
 	if state == "reloading" or state == "drawing" or state == "holstering":
 		return false
-	return not _foregrip_info().is_empty()
+	return not _is_long_gun(cur_def()) or not _foregrip_info().is_empty()
 
 
 func _step_left_grip_weight(delta: float) -> void:
 	# 换弹/拔枪时交给动画（手要去拿弹匣），结束后平滑回到护木，避免跳变。
-	_lgrip_w = move_toward(_lgrip_w, 1.0 if _left_grip_allowed() else 0.0, delta * 9.0)
+	_lgrip_w = move_toward(_lgrip_w, 1.0 if _left_grip_allowed() else 0.0, delta * GRIP_BLEND_RATE)
+
+
+func _foregrip_gun() -> Vector3:
+	var info := _foregrip_info()
+	# Leave space for the knuckles below the rail, especially on the narrow SMG.
+	var gap := PALM_GAP + (0.009 if current == "smg" else 0.004)
+	return info.attach + _pump_offset_gun() - info.n * (gap / gun.global_basis.get_scale().x)
 
 
 func _left_grip_pose(a: Dictionary) -> Dictionary:
@@ -2744,7 +2687,7 @@ func _left_grip_pose(a: Dictionary) -> Dictionary:
 	var f: Vector3 = info["f"]
 	var flen: float = float(a.get("flen", 0.09))
 	# 泵动：掌心跟着前托一起前后滑（同一帧的枪骨姿势）。
-	var palm: Vector3 = (info["attach"] as Vector3) + _pump_offset_gun() - n * (PALM_GAP / sc)
+	var palm: Vector3 = _foregrip_gun()
 	var wrist_g: Vector3 = palm - f * (flen * 0.5 / sc)
 	var gxf: Transform3D = gun.transform
 	var sem_g := Basis(f, n.cross(f), n)
@@ -2753,6 +2696,30 @@ func _left_grip_pose(a: Dictionary) -> Dictionary:
 		"q": (gxf.basis.orthonormalized() * sem_g).get_rotation_quaternion(),
 		"palm_g": palm,
 	}
+
+
+# Gun-local grip centres at middle-finger height. +X muzzle, +Z shooter right.
+const GRIP_CENTER := {
+	"pistol": Vector3(0.004, 0.043, 0),
+	"rifle": Vector3(0.014, 0.057, 0),
+	"smg": Vector3(-0.006, 0.094, 0),
+	"shotgun": Vector3(-0.050, 0.026, 0),
+}
+
+
+func _grip_anchor_gun(s: String) -> Vector3:
+	var offset := Vector3(0.016, -0.006, -0.029) if s == "L" else Vector3(-0.008, 0, 0.024)
+	return GRIP_CENTER[current] + offset / gun.global_basis.get_scale().x
+
+
+func _side_grip(s: String, a: Dictionary) -> Dictionary:
+	var left := s == "L"
+	var f := Vector3(1, 0.12 if left else 0.26, 0).normalized()
+	var sem := Basis(f, Vector3.BACK.cross(f), Vector3.BACK)
+	var sc := gun.global_basis.get_scale().x
+	var palm := _grip_anchor_gun(s)
+	return {"wrist": gun.transform * (palm - f * (0.5 * float(a.flen) / sc)),
+		"q": (gun.transform.basis.orthonormalized() * sem).get_rotation_quaternion(), "palm_g": palm}
 
 
 func _wrist_cam(s: String, h: Dictionary, a: Dictionary) -> Vector3:
@@ -2769,26 +2736,8 @@ func _wrist_cam(s: String, h: Dictionary, a: Dictionary) -> Vector3:
 			if not lg.is_empty():
 				return wrist.lerp(lg["wrist"], _lgrip_w)
 		return wrist
-	# 换弹时手要跟弹匣/拉机柄动画走，不要再把手腕硬拉回护木导致手脚不同步。
-	var grip_ok := gun and view and GRIP_BLEND > 0.0 and gun.get_parent() == view
-	if state == "reloading" or state == "drawing" or state == "holstering":
-		grip_ok = false
-	if grip_ok:
-		var gxf: Transform3D = gun.transform  # view 局部
-		var wg: Vector3 = gxf.affine_inverse() * wrist
-		if wg.is_finite():
-			var want := wg
-			if s == "L":
-				if not _is_long_gun(cur_def()):
-					var attach := _foregrip_gun()
-					var b := clampf(GRIP_BLEND * 1.55, 0.0, 0.88)
-					return gxf * wg.lerp(attach, b)
-				return wrist
-			else:
-				var tx := _grip_target_x(s)
-				want.x = lerpf(wg.x, tx, clampf(GRIP_BLEND * 1.6, 0.0, 0.90))
-				want.y -= 0.004
-			wrist = gxf * want
+	if _lgrip_w > 0 and gun and GRIP_CENTER.has(current):
+		return wrist.lerp(_side_grip(s, a).wrist, _lgrip_w)
 	return wrist
 
 
@@ -2817,6 +2766,8 @@ func _apply_ik(pose: Dictionary, w: float) -> void:
 				var info := _foregrip_info()
 				var scl := gun.global_transform.basis.get_scale().x
 				_slide_max = lerpf(0.42, maxf(0.0, (float(info["x"]) - float(info["rear_x"])) * scl), gw)
+		elif _lgrip_w > 0 and gun and GRIP_CENTER.has(current):
+			sem_cam = Basis((h.q as Quaternion).slerp(_side_grip(s, a).q, _lgrip_w))
 		var sem_sk := (to_sk.basis * vx.basis * sem_cam).orthonormalized()
 		# 手腕：让「指根」对齐素材手的指根（我们的手掌更短）；左手再略下调避免穿模。
 		var wrist_cam: Vector3 = _wrist_cam(s, h, a)
@@ -2839,13 +2790,59 @@ func _apply_ik(pose: Dictionary, w: float) -> void:
 				ang += gc * (0.35 if (i % 3) == 0 else 1.0)
 				# 左手握护木：四指合拢包住护木（绝对弯曲角，不随动画张开）。
 				if gw > 0.0:
-					ang = lerpf(ang, float(LGRIP_CURL[i % 3]), gw)
-				elif s == "R" and _is_long_gun(cur_def()) and i >= 3:
-					# 右手中/无名/小指扣紧握把
-					ang = maxf(ang, float(RGRIP_CURL[i % 3]))
+					var wrap: float = LGRIP_CURL[i]
+					if current == "smg" and i % 3 == 0:
+						wrap += 0.064
+					ang = lerpf(ang, wrap, gw)
+				else:
+					var profile := TRIGGER_CURL if s == "R" and i < 3 else RGRIP_CURL
+					ang = lerpf(ang, profile[i % 3], _lgrip_w)
+			else:
+				ang = lerpf(ang, [0.24, 0.32, 0.38][i - 12], _lgrip_w)
 			var q: Quaternion = (fd["rest"] as Quaternion) * Quaternion(fd["ax"] as Vector3, ang)
 			_set_rot(int(fd["i"]), q, w)
 	_align_thumbs_to_slide(pose, w)
+	if gun and _lgrip_w > 0 and TRIGGER_PAD.has(current):
+		_place_trigger_finger(w * _lgrip_w)
+
+
+# Gun-local pad targets on the forward face of each Trigger_Mesh.
+const TRIGGER_PAD := {
+	"pistol": Vector3(0.071, 0.079, 0),
+	"rifle": Vector3(0.110, 0.093, 0),
+	"smg": Vector3(0.055, 0.126, 0),
+	"shotgun": Vector3(0.026, 0.041, 0),
+}
+
+
+func _place_trigger_finger(weight: float) -> void:
+	var chain: Array = _arm.R.fingers
+	var a := skeleton.get_bone_global_pose(chain[0].i)
+	var b := skeleton.get_bone_global_pose(chain[1].i)
+	var c := skeleton.get_bone_global_pose(chain[2].i)
+	var xf := _skel_xf().affine_inverse() * gun.global_transform
+	var forward := xf.basis.x.normalized()
+	var right := xf.basis.z.normalized()
+	var goal: Vector3 = xf * TRIGGER_PAD[current] + right * 0.006 + forward * 0.004
+	var d := goal - a.origin
+	var l1 := a.origin.distance_to(b.origin)
+	var l2 := b.origin.distance_to(c.origin)
+	var dist := clampf(d.length(), absf(l1-l2)+0.001, l1+l2-0.0001)
+	var axis := d.normalized()
+	var along := (l1*l1 - l2*l2 + dist*dist) / (2.0*dist)
+	var pole := (forward + right).slide(axis).normalized()
+	var first := axis * along + pole * sqrt(maxf(0.0, l1*l1-along*along))
+	var directions := [first, axis * dist - first, -right - forward * 0.45]
+	for i in 3:
+		var idx: int = chain[i].i
+		var rest := skeleton.get_bone_global_rest(idx)
+		var link := skeleton.get_bone_global_rest(chain[mini(i+1,2)].i).origin - rest.origin
+		if i == 2:
+			link = rest.origin - skeleton.get_bone_global_rest(chain[1].i).origin
+		var from := (rest.basis.inverse() * link).normalized()
+		var to: Vector3 = (skeleton.get_bone_global_pose(idx).basis.inverse() * directions[i]).normalized()
+		var q := skeleton.get_bone_pose_rotation(idx)
+		skeleton.set_bone_pose_rotation(idx, q.slerp(q * Quaternion(from, to), weight))
 
 
 func _align_thumbs_to_slide(pose: Dictionary, ik_w: float) -> void:
@@ -3094,8 +3091,9 @@ func debug_thumb_slide() -> Dictionary:
 
 
 ## 左手握护木四指弯曲（弧度，近/中/远节）。
-const LGRIP_CURL := [0.80, 1.00, 0.70]
-const RGRIP_CURL := [0.85, 1.05, 0.75]
+const LGRIP_CURL := [1.21, 0.75, 0.38, 1.38, 0.66, 0.38, 1.48, 0.62, 0.38, 1.54, 0.62, 0.38]
+const TRIGGER_CURL := [0.10, 0.46, 0.38]
+const RGRIP_CURL := [1.28, 1.42, 0.64]
 var _slide_max := 0.42
 var _grab_solving := false
 ## 第一人称长枪：肩膀在镜头后下方约 0.3–0.6m（为不露出自己身体），开镜时手臂需要更长才能握到护木。
@@ -3162,7 +3160,14 @@ func _solve_arm(a: Dictionary, P: Vector3, pole: Vector3, hand_basis: Basis, sli
 	var par_g := skeleton.get_bone_global_pose(sh_par) if sh_par >= 0 else Transform3D()
 	var sh_base := Basis(_base_rot(sh))
 	_set_rot(sh, sh_base.get_rotation_quaternion(), w)
-	var sh_g := par_g * Transform3D(sh_base, skeleton.get_bone_pose_position(sh))
+	# Solve in the parent frame so spine scale does not stretch the solved links.
+	var inv := par_g.affine_inverse()
+	P = inv * P
+	pole = (inv.basis * pole).normalized()
+	hand_basis = (inv.basis * hand_basis).orthonormalized()
+	if slide_axis != Vector3.ZERO:
+		slide_axis = (inv.basis * slide_axis).normalized()
+	var sh_g := Transform3D(sh_base, skeleton.get_bone_pose_position(sh))
 	var ua_g := sh_g * ua_local
 	var A := ua_g.origin
 	var d := P - A

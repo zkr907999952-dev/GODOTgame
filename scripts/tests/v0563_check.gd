@@ -15,12 +15,14 @@ func _run() -> void:
 	root.add_child(model)
 	root.add_child(loco)
 	sk = model.find_children("*", "Skeleton3D", true, false)[0]
-	_check(loco.setup(sk) and loco.clips.size() == 26, "clip set")
+	_check(loco.setup(sk), "setup")
 	var expected := ["standIdle", "walk", "walkBack", "walkLeft", "walkRight",
 		"run", "runBack", "runLeft", "runRight", "jump", "crouchIdle",
-		"crouchWalk", "crouchBack", "crouchLeft", "crouchRight", "crawl", "proneIdle", "proneWalk"]
+		"crouchWalk", "crouchBack", "crouchLeft", "crouchRight", "crawl", "proneIdle", "proneWalk",
+		"swimTread", "swimBreast", "swimFreestyle"]
 	for i in range(1, 9):
 		expected.append("dance%d" % i)
+	_check(loco.clips.size() == expected.size(), "clip set")
 	for key in expected:
 		_check(loco.clips.has(key), "missing " + key)
 	for key in loco.clips:
@@ -32,6 +34,7 @@ func _run() -> void:
 
 
 func _clip(key: String, c: Dictionary) -> void:
+	_check(not c.bones.has("C_Head_a"), key+" head track")
 	var n := int(c.n)
 	_check(c.hipY.size() == n and c.dur > 0, key)
 	for bone in c.bones:
@@ -72,7 +75,13 @@ func _motion() -> void:
 	loco.apply_pose(0,0,0,false,false,0.016)
 	print("metric idle ", _width("Foot"), " ", _width("Foreleg"), " ", _width("Forearm"))
 	_check(_width("Foot") > 0.16 and _width("Foot") < 0.24 and _width("Foreleg") < 0.24, "idle stance")
-	_check(_width("Forearm") < 0.375, "elbows")
+	# 0.4.161 standIdle uses captured arms. Match the bilateral v0602 idle limits.
+	for side in ["L_", "R_"]:
+		var upper := sk.get_bone_global_pose(loco.bone_idx[side+"UpperArm_a"]).origin
+		var elbow := sk.get_bone_global_pose(loco.bone_idx[side+"Forearm_a"]).origin
+		var hand := sk.get_bone_global_pose(loco.bone_idx[side+"Hand_a"]).origin
+		var bend := rad_to_deg((elbow-upper).angle_to(hand-elbow))
+		_check(bend > 9 and bend < 35 and absf(hand.z-sk.get_bone_global_pose(loco.bone_idx.C_Hip_a).origin.z) < 0.09,side+" idle elbow")
 	for side in ["L_Shoulder_a", "R_Shoulder_a"]:
 		var q := Quaternion(Vector3.BACK, -0.016 if side == "L_Shoulder_a" else 0.016)
 		_check(sk.get_bone_pose_rotation(loco.bone_idx[side]).angle_to(loco._soft_to_godot_pose(side,q)) < 0.002, "shoulder release")
@@ -104,7 +113,11 @@ func _motion() -> void:
 		print("metric gait ", peak, " ", feet, " yaw ", yaw_peak, " counter ", counter)
 		_check(yaw_peak > 0.025 and counter < 0, "hip and chest counter-rotation")
 		_check(peak > 0.007 and peak < 0.014 and feet < 0.14, "gait")
-		_check(absf(loco.last_soft_q.L_Hand_a.get_angle()-0.067)<0.001, "wrist")
+		# Mixamo walk supplies wrist tracks. Run still uses the procedural fallback.
+		var sample := loco.sample_clip(loco.clips[loco.current_clip],loco.phase,true)
+		for side in ["L_Hand_a","R_Hand_a"]:
+			var expected: Quaternion = sample.poseQ.get(side,Quaternion(Vector3.RIGHT,0.067))
+			_check(loco.last_soft_q[side].angle_to(expected) < 0.001, loco.current_clip+" "+side)
 	loco.weapon_ik = true
 	loco.apply_pose(1,0,1,false,true,0.016)
 	_check(loco._hip_x == 0 and loco.last_soft_q.L_Hand_a.angle_to(Quaternion(Vector3.RIGHT,0.067)) > 0.01, "weapon gate")

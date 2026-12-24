@@ -3197,6 +3197,8 @@ func _toggle_panel(id: PanelId) -> void:
 		_touchify(_panel_vehicle, touch_ui)
 	if id == PanelId.INTERACT:
 		_refresh_clone_list(true)
+		# Embedded weapon cards skip ammo updates while hidden.
+		_wui.call("refresh")
 	_sync_possess_menu()
 	_set_mouse_for_ui(true)
 	_apply_layout()

@@ -255,9 +255,8 @@ func _run() -> void:
 	var wb: Vector2 = (bs["weapon"][0] as Rect2).get_center()
 	await _touch(3, wb, true)
 	_ok(bool(hud.call("is_wheel_open")), "touch: 武器 button opens wheel")
-	c = wheel.call("center")
-	a = -PI * 0.5 + TAU * 1.0 / 4.0  # 第 2 格 = rifle
-	var tgt := c + Vector2(cos(a), sin(a)) * r * 0.8
+	# TouchControls passes the displacement from the button press to set_vec.
+	var tgt := wb + Vector2.RIGHT * r * 0.8  # 第 2 格 = rifle
 	await _drag(3, wb, tgt)
 	await _touch(3, tgt, false)
 	await _frames(2)
