@@ -42,13 +42,19 @@ func _run() -> void:
 	await _phys(12)
 	var speeds := []
 	for d in [Vector2.UP, Vector2.UP, Vector2(1,-1), Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]:
+		# 0.4.169：每段从起点重新出发，避免前一段跑到北墙前被挡住导致测速偏低。
+		player.touch_move = Vector2.ZERO
+		player.velocity = Vector3.ZERO
+		player.global_position = BASE
+		await _phys(10)
 		player.touch_sprint = not speeds.is_empty()
 		player.touch_move = d.normalized()
 		await _phys(27)
 		speeds.append(Vector2(player.velocity.x,player.velocity.z).length())
 	print("MET walk forward diagonal left right back ", speeds)
 	for i in range(1,6):
-		_ok(speeds[i] >= speeds[1] * [0.,1.,.93,.85,.85,.76][i] and speeds[i] > speeds[0]*2., "speed %d"%i)
+		# 0.4.169：前进奔跑 5.80；斜前 ~5.39；横移 4.40；后退 4.00（其他方向不加速）。
+		_ok(absf(speeds[i] - [0.,5.80,5.39,4.40,4.40,4.00][i]) < .06 and speeds[i] > speeds[0]*2., "speed %d"%i)
 	player.touch_move = Vector2.ZERO
 	player.touch_sprint = false
 	player.velocity = Vector3.ZERO
@@ -121,6 +127,108 @@ func _run() -> void:
 	_ok(player.is_control_first_person(),"return FP")
 	player.toggle_control_view()
 	_ok(state == [player.global_position,player._yaw,player._pitch,ws.current,ws.ammo,ws.ads],"switch state")
+	# ---- 0.4.169 全向奔跑：前进 5.80，横移/后退不变；八向 2D 混合；3P 空手转向移动方向 ----
+	ws.set_ads(false)
+	ws.holster()
+	for i in 6:
+		ws.debug_finish_state()
+		await process_frame
+	_ok(not player.weapon_drawn(),"holstered for loco check")
+	var loco = player.get_loco()
+	var dirs := {"F":Vector2.UP,"FL":Vector2(-1,-1).normalized(),"L":Vector2.LEFT,"BL":Vector2(-1,1).normalized(),"B":Vector2.DOWN,"R":Vector2.RIGHT,"FR":Vector2(1,-1).normalized()}
+	var order := ["F","FL","L","BL","B","R","FR"]
+	for fp in [true,false]:
+		if player.first_person != fp:
+			player.toggle_control_view()
+		if not fp:
+			ws.select(ws.weapon_ids()[0])
+			for i in 6:
+				ws.debug_finish_state()
+				await process_frame
+			_ok(player.weapon_drawn(),"3P armed")
+		for d in order:
+			player.global_position = BASE
+			player.velocity = Vector3.ZERO
+			player.set_facing(0.)
+			player.touch_move = Vector2.ZERO
+			await _phys(20)
+			player.touch_sprint = true
+			player.touch_move = dirs[d]
+			await _phys(50)
+			var spd := Vector2(player.velocity.x,player.velocity.z).length()
+			var tag: String = ("1P " if fp else "3P armed ") + d
+			print("MET 04169 ",tag," speed=",snappedf(spd,0.001)," clip=",loco.current_clip," prim=",loco.blend_primary," sec=",loco.blend_secondary," lat_w=",snappedf(loco.blend_lat_w,0.001)," stride=",snappedf(loco.effective_stride,0.001)," bodyYaw=",snappedf(player._body_logic_yaw,0.01))
+			if d == "F":
+				_ok(spd > 5.5 and absf(spd-5.8)<.05 and loco.current_clip=="run" and loco.blend_lat_w < .01, tag+" forward sprint")
+			elif d in ["L","R"]:
+				_ok(spd <= 4.55 and spd > 4.2 and loco.current_clip==("runLeft" if d=="L" else "runRight") and loco.blend_lat_w > .99, tag+" strafe sprint")
+			elif d == "B":
+				_ok(spd <= 4.15 and spd > 3.8 and loco.current_clip=="runBack" and loco.blend_lat_w < .01, tag+" back sprint")
+			else:
+				var want_lat: String = "runLeft" if d in ["FL","BL"] else "runRight"
+				var want_lon: String = "run" if d in ["FL","FR"] else "runBack"
+				_ok(loco.blend_lat_w > .35 and loco.blend_lat_w < .65 and loco.blend_primary==want_lon and loco.blend_secondary==want_lat, tag+" diagonal blend")
+				var ls: float = float(loco.clips[want_lon].stride)
+				var rs: float = float(loco.clips[want_lat].stride)
+				_ok(absf(loco.effective_stride - lerpf(ls,rs,loco.blend_lat_w)) < .001, tag+" blended stride")
+				var du: float = fposmod(loco.blend_secondary_u - fposmod(loco.phase,1.0) - (loco.SWING_PHASE[want_lon]-loco.SWING_PHASE[want_lat])/TAU + .5, 1.0) - .5
+				_ok(absf(du) < .001, tag+" phase sync")
+			_ok(absf(wrapf(player._body_logic_yaw, -PI, PI)) < .02, tag+" body faces camera")
+		if not fp:
+			ws.holster()
+			for i in 6:
+				ws.debug_finish_state()
+				await process_frame
+	player.touch_move = Vector2.ZERO
+	player.touch_sprint = false
+	# 3P 空手探索
+	if player.first_person:
+		player.toggle_control_view()
+	_ok(player.is_control_third_person() and not player.weapon_drawn(),"3P unarmed")
+	var want_yaw := {"F":0.0,"FL":PI*.25,"L":PI*.5,"BL":PI*.75,"B":PI,"R":-PI*.5,"FR":-PI*.25}
+	for d in order:
+		player.global_position = BASE
+		player.velocity = Vector3.ZERO
+		player.set_facing(0.)
+		player.touch_move = Vector2.ZERO
+		await _phys(20)
+		player.touch_sprint = true
+		player.touch_move = dirs[d]
+		await _phys(50)
+		var spd := Vector2(player.velocity.x,player.velocity.z).length()
+		var lv: Vector3 = player._body.global_transform.basis.inverse() * Vector3(player.velocity.x,0,player.velocity.z)
+		var fwd_ratio := lv.z / maxf(spd,.01)
+		var yaw_err: float = absf(wrapf(player._body_logic_yaw - float(want_yaw[d]), -PI, PI))
+		print("MET 04169 3P unarmed ",d," speed=",snappedf(spd,0.001)," clip=",loco.current_clip," fwd_ratio=",snappedf(fwd_ratio,0.001)," bodyYaw=",snappedf(player._body_logic_yaw,0.01)," yawErr=",snappedf(yaw_err,0.001))
+		_ok(loco.current_clip=="run" and fwd_ratio > .85 and yaw_err < .05, "3P unarmed "+d+" turns to move and runs forward")
+		if d == "F":
+			_ok(spd > 5.5, "3P unarmed forward sprint")
+		elif d in ["L","R","B"]:
+			_ok(spd <= (4.15 if d=="B" else 4.55), "3P unarmed "+d+" keeps directional cap")
+	# 中途拔枪：回到面向镜头的八向奔跑
+	player.global_position = BASE
+	player.velocity = Vector3.ZERO
+	player.set_facing(0.)
+	player.touch_move = Vector2.LEFT
+	player.touch_sprint = true
+	await _phys(40)
+	ws.select(ws.weapon_ids()[0])
+	for i in 6:
+		ws.debug_finish_state()
+		await process_frame
+	await _phys(20)
+	print("MET 04169 3P draw while strafing clip=",loco.current_clip," bodyYaw=",snappedf(player._body_logic_yaw,0.01)," lat_w=",loco.blend_lat_w)
+	_ok(player.weapon_drawn() and loco.current_clip=="runLeft" and absf(wrapf(player._body_logic_yaw,-PI,PI))<.02,"draw weapon returns to camera-facing strafe")
+	ws.set_ads(true)
+	await _phys(20)
+	_ok(absf(wrapf(player._body_logic_yaw,-PI,PI))<.02,"ADS keeps camera facing")
+	ws.set_ads(false)
+	ws.holster()
+	for i in 6:
+		ws.debug_finish_state()
+		await process_frame
+	player.touch_move = Vector2.ZERO
+	player.touch_sprint = false
 	await main.switch_map("city")
 	await _phys(6)
 	player.set_play_mode(1)

@@ -3522,6 +3522,17 @@ func debug_fp_eye_y(stance: String = "") -> float:
 
 
 ## Moving: snap to camera yaw. Idle: keep ±BODY_LOOK_DEAD (π/3) free-look, then catch up.
+## 3P 控制、空手、未开镜、未近战、未游泳、不在载具：探索式转向移动方向。
+func is_3p_explore_turn() -> bool:
+	if not is_control_third_person() or occupancy != "" or swim.active:
+		return false
+	if weapon_drawn() or melee.current != "":
+		return false
+	if _weapons and (bool(_weapons.get("ads")) or float(_weapons.get("_ads_k")) > 0.35):
+		return false
+	return true
+
+
 func debug_next_body_yaw(look_yaw: float, body_yaw: float, moving: bool) -> float:
 	var ang_delta := wrapf(look_yaw - body_yaw, -PI, PI)
 	if moving:
@@ -3714,7 +3725,11 @@ func _physics_process(delta: float) -> void:
 		_:
 			if sprinting:
 				var forward := -input_dir.normalized().y
-				speed = sprint_speed * (.88 + .10 * forward + .02 * forward * forward)
+				# 0.4.169：前进奔跑 5.80 m/s；横移 4.40、后退 4.00 m/s 保持 0.4.167 不变（按镜头相对输入方向）。
+				if forward >= 0.0:
+					speed = sprint_speed * (.88 + .28 * forward)
+				else:
+					speed = sprint_speed * (.88 + .10 * forward + .02 * forward * forward)
 			elif aiming:
 				speed = ads_speed
 			else:
@@ -3781,6 +3796,13 @@ func _physics_process(delta: float) -> void:
 			# Close free-look lag over the wind-up, then track yaw exactly.
 			var remaining := melee.windup() - melee.elapsed + delta
 			_body_logic_yaw = lerp_angle(_body_logic_yaw, look_yaw, delta / remaining)
+		elif is_3p_explore_turn():
+			# 0.4.169 方案 B：3P 空手探索时身体平滑转向移动方向（停下后保持朝向，交给待机自由视角死区）。
+			if direction != Vector3.ZERO and not swim.active:
+				var move_yaw := atan2(-direction.x, -direction.z)
+				_body_logic_yaw = wrapf(lerp_angle(_body_logic_yaw, move_yaw, clampf(13.0 * delta, 0.0, 1.0)), -PI, PI)
+			elif direction == Vector3.ZERO:
+				_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, false)
 		else:
 			_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
 		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET

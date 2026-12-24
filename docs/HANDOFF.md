@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.168 = vc211，见 §11.102）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.169 = vc212，见 §11.103）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1236,3 +1236,10 @@ _clear_camera 从碰撞体中轴扫球，按近面半对角线与 near 计算包
 ### 11.102 地形跑酷（0.4.168，vc211）
 
 ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓沿。挂沿时左右移动，前进或跳跃上台，下蹲松手。向前高落自动翻滚。回归用 v0609_parkour_check。
+
+### 11.103 全向奔跑动作与前进奔跑提速（0.4.169，vc212）
+
+- `scripts/soft_loco.gd`：站姿地面走/跑改为八向 2D 同步相位混合。`directional_blend()` 按 `atan2(|side|,|fwd|)` 经死区 `smoothstep(0.10, 0.90)` 得到侧向权重 `blend_lat_w`，正方向保持纯片段，45° 斜向约 50/50。纵向片段在 `phase` 上采样，侧向片段按 `SWING_PHASE` 差对齐摆腿相位后采样，再逐骨 slerp；步幅按同一权重混合为 `effective_stride`，相位按实际速度推进以防滑步。同一走/跑族内主片段切换不再触发 0.5 秒交叉淡化。调试字段：`blend_primary`、`blend_secondary`、`blend_lat_w`、`effective_stride`、`blend_secondary_u`。蹲伏、匍匐、游泳、跳跃、舞蹈不变。
+- `scripts/player_controller.gd`：`is_3p_explore_turn()` 为真（3P 控制、空手、未开镜、未近战、未游泳、不在载具）且有移动输入时，`_body_logic_yaw` 以 `13/s` 平滑转向移动方向；其余情况身体仍随镜头 yaw。奔跑速度按镜头相对输入方向计算：前进方向 `sprint_speed * (.88 + .28 * forward)`（正前 5.80），后退方向沿用 `.88 + .10f + .02f²`（横移 4.40、后退 4.00）。
+- `v0608_camera_3p_move_check` 增加速度、1P/3P 持枪八向混合、斜向相位与步幅、3P 空手转向与拔枪回正检查。
+- 树叶/植被重做仍留给 Codex 额度恢复后处理。

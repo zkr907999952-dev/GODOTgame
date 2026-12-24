@@ -418,6 +418,35 @@ const SWING_PHASE := {"walk": 0.400, "walkBack": -0.009, "walkLeft": 0.294, "wal
 var _hip_x := 0.0
 var _hold_x := 0.0
 
+## 0.4.169 八向 2D 同步相位混合（站姿走/跑，地面）。blend_lat_w：侧向片段权重 0..1。
+const DIR_BLEND_CLIPS := ["walk", "walkBack", "walkLeft", "walkRight", "run", "runBack", "runLeft", "runRight"]
+const DIR_DEADZONE := 0.10
+var blend_primary: String = ""
+var blend_secondary: String = ""
+var blend_lat_w: float = 0.0
+var effective_stride: float = 0.0
+var blend_secondary_u: float = 0.0
+
+
+## 返回 [long_clip, lat_clip, lat_w]；不适用时返回空数组。
+func directional_blend(fwd: float, side: float, mag: float, airborne: bool, sprint: bool) -> Array:
+	if mode != "stand" or airborne or mag <= 0.07 or dance_override != "" or swim_clip_name != "":
+		return []
+	var af := absf(fwd)
+	var as_ := absf(side)
+	if af + as_ < 1e-4:
+		return []
+	var run := sprint and clips.has("run")
+	var lon := ("run" if run else "walk") if fwd >= 0.0 else ("runBack" if run and clips.has("runBack") else "walkBack")
+	var lat := ("runRight" if side >= 0.0 else "runLeft") if run else ("walkRight" if side >= 0.0 else "walkLeft")
+	if not clips.has(lat):
+		lat = "walkRight" if side >= 0.0 else "walkLeft"
+	if not clips.has(lon) or not clips.has(lat):
+		return []
+	var ang := atan2(as_, af) / (PI * 0.5)
+	var w := smoothstep(DIR_DEADZONE, 1.0 - DIR_DEADZONE, ang)
+	return [lon, lat, w]
+
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
@@ -441,6 +470,14 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	if swimming:
 		airborne = false
 	var clip_name := swim_clip_name if swimming else pick_clip(fwd, side, mag, airborne, sprint)
+	var dir_blend: Array = [] if swimming else directional_blend(fwd, side, mag, airborne, sprint)
+	var lat_w := 0.0
+	if not dir_blend.is_empty():
+		lat_w = float(dir_blend[2])
+		clip_name = str(dir_blend[1]) if lat_w > 0.5 else str(dir_blend[0])
+	blend_lat_w = lat_w
+	blend_primary = str(dir_blend[0]) if not dir_blend.is_empty() else clip_name
+	blend_secondary = str(dir_blend[1]) if not dir_blend.is_empty() else ""
 	var clip: Dictionary = clips.get(clip_name, {})
 	var dance := dance_override != "" and clip_name.begins_with("dance")
 	var active := swimming or dance or airborne or mag > 0.07
@@ -451,7 +488,8 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		if stopped:
 			loco_settle = 0.0
 			clip_blend = 1.0
-		else:
+		elif not (clip_name in DIR_BLEND_CLIPS and last_clip_name in DIR_BLEND_CLIPS and clip_name.begins_with("run") == last_clip_name.begins_with("run")):
+			# 同一步态族内主片段切换（前跑↔斜跑↔横跑）由连续混合过渡，不做 0.5s 交叉淡化。
 			clip_blend = 0.0
 	if active:
 		loco_settle = 1.0
@@ -475,6 +513,11 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 				stride = float(clip.get("stride", 0.55))
 			elif mode == "crouch":
 				stride = float(clip.get("stride", 0.72))
+			if not dir_blend.is_empty():
+				var lon_stride := float(clips[str(dir_blend[0])].get("stride", stride))
+				var lat_stride := float(clips[str(dir_blend[1])].get("stride", stride))
+				stride = lerpf(lon_stride, lat_stride, lat_w)
+			effective_stride = stride
 			# speed_mps = 实际水平速度（米/秒），不要再乘输入幅度，否则加速阶段会滑步。
 			var dist := maxf(0.0, speed_mps) * delta
 			phase += dist / maxf(0.28, stride)
@@ -495,6 +538,10 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	var loop := clip_name != "jump"
 	var u: float = fposmod(phase, 1.0) if loop else clampf(phase, 0.0, 0.999)
 	var move: Variant = sample_clip(clip, u, loop) if not clip.is_empty() else null
+	if not dir_blend.is_empty():
+		# phase 始终是纵向片段的时间轴；侧向片段按摆腿相位对齐后采样。
+		var lon_move: Dictionary = sample_clip(clips[str(dir_blend[0])], u, true)
+		move = lon_move if lat_w <= 0.0 else _blend_directional(lon_move, dir_blend, lat_w, u)
 	var rest_s: Variant = null
 	if stance_name != "" and clips.has(stance_name):
 		rest_s = sample_clip(clips[stance_name], u, true)
@@ -561,8 +608,11 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	var shift := 0.0
 	if free_limbs and SWING_PHASE.has(clip_name):
 		var swing := TAU * u + float(SWING_PHASE[clip_name])
+		if not dir_blend.is_empty():
+			swing = TAU * u + float(SWING_PHASE[str(dir_blend[0])])
 		shift = -cos(swing) * (0.008 if clip_name.begins_with("run") else 0.013) * k
-	if free_limbs and not clip.get("bones", {}).has("L_Hand_a") and (not face_expression or face_expression.pose_for_side("both") == "relax"):
+	var hand_src: Dictionary = clip if dir_blend.is_empty() else clips[str(dir_blend[0] if lat_w < 0.5 else dir_blend[1])]
+	if free_limbs and not hand_src.get("bones", {}).has("L_Hand_a") and (not face_expression or face_expression.pose_for_side("both") == "relax"):
 		for prefix in ["L_", "R_"]:
 			var wrist := Quaternion(Vector3.RIGHT, 0.036 if mode == "prone" else 0.067)
 			var base: Quaternion = final_q.get(prefix + "Hand_a", wrist)
@@ -673,6 +723,38 @@ var navel_t: float = -1.0
 var navel_stir: Vector2 = Vector2.ZERO
 var _navel_was_on: bool = false
 var _point_q: Dictionary = {}  # bone → soft-space quat（右手 point 手势）
+
+
+## 纵向片段在纵向时间轴 u 上采样；侧向片段按其 SWING_PHASE 对齐到同一摆腿相位后采样，再按 lat_w 球面插值。
+func _blend_directional(lon_move: Dictionary, dir_blend: Array, lat_w: float, u: float) -> Dictionary:
+	var lon := str(dir_blend[0])
+	var lat := str(dir_blend[1])
+	var base: Dictionary = lon_move
+	var u_lat := fposmod(u + (float(SWING_PHASE.get(lon, 0.0)) - float(SWING_PHASE.get(lat, 0.0))) / TAU, 1.0)
+	blend_secondary_u = u_lat
+	var lat_move: Dictionary = sample_clip(clips[lat], u_lat, true)
+	var out_q: Dictionary = {}
+	var a_q: Dictionary = base["poseQ"]
+	var b_q: Dictionary = lat_move["poseQ"]
+	var keys: Dictionary = {}
+	for n in a_q.keys():
+		keys[n] = true
+	for n in b_q.keys():
+		keys[n] = true
+	for n in keys.keys():
+		var qa = a_q.get(n)
+		var qb = b_q.get(n)
+		if qa == null:
+			# 片段缺失的轨道（如侧向片段没有手腕/颈部）回到软骨架中性。
+			qa = Quaternion.IDENTITY
+		if qb == null:
+			qb = Quaternion.IDENTITY
+		var a: Quaternion = qa
+		var b: Quaternion = qb
+		if a.dot(b) < 0.0:
+			b = Quaternion(-b.x, -b.y, -b.z, -b.w)
+		out_q[n] = a.slerp(b, lat_w).normalized()
+	return {"hipY": lerpf(float(base["hipY"]), float(lat_move["hipY"]), lat_w), "poseQ": out_q}
 
 
 func _set_soft_any(name: String, soft_q: Quaternion) -> void:
