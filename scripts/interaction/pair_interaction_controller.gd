@@ -11,6 +11,15 @@ const Clips = preload("pair_clip_player.gd")
 enum State { IDLE, ALIGN, ENTER, ACTIVE, EXIT, ABORT }
 signal changed(state: State)
 
+var interaction_control_mode := false
+var control_xy := Vector2.ZERO:
+	set(value):
+		control_xy = value.clamp(Vector2(-1,-1),Vector2.ONE)
+var control_depth := 0.:
+	set(value):
+		control_depth = clampf(value,-1,1)
+var offset := Vector3.ZERO
+
 var stomp: Stomp
 var navel: Navel
 var fist: Fisting
@@ -146,7 +155,20 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	return true
 
 
+func reset_control() -> void:
+	control_xy = Vector2.ZERO
+	control_depth = 0.
+	offset = Vector3.ZERO
+
+
+func set_control_mode(enabled: bool) -> void:
+	interaction_control_mode = enabled and state in [State.ALIGN,State.ENTER,State.ACTIVE]
+
+
 func _change(next: State) -> void:
+	if next in [State.EXIT,State.ABORT,State.IDLE]:
+		set_control_mode(false)
+		reset_control()
 	state = next
 	_elapsed = 0
 	changed.emit(next)
@@ -316,6 +338,9 @@ func _focus_camera(blend: float) -> void:
 
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
+	var control_target := Vector3(control_xy.x,control_xy.y,control_depth)
+	if offset != control_target:
+		offset = offset.lerp(control_target,1.-exp(-24.*delta))
 	var hands := [_config.get("A",[]),_config.get("B",[])]
 	var phases := [phase,fposmod(phase+float(_config.get("phase_offset",0)),1.0)]
 	for i in 2:
@@ -343,7 +368,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*breath)
 	for i in 2:
 		if interaction_id=="mutual_caress_1":
-			preload("mutual_caress.gd").knead(feedback[i].secondary,i,phase,weight)
+			preload("mutual_caress.gd").knead(feedback[i].secondary,i,phase,weight,offset.z)
 		var keys := ["navel"] if stomp and i==1 else []
 		for hand in hands[1-i]:
 			if Resolver.Data.TRIANGLES.has(hand.region):
@@ -353,17 +378,17 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	if fist:
 		if state==State.ACTIVE:
 			fist.cycle = phase
-		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight))
+		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight,offset))
 	for i in 2:
 		for hand in hands[i]:
 			if navel and hand.region=="navel":
-				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT)
+				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT,offset)
 				continue
 			if hand.region=="knee":
 				fist.knee(surfaces[i],hand,weight)
 				continue
 			if hand.has("stroke"):
-				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight,surfaces[1-i].rig)
+				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight,surfaces[1-i].rig,offset)
 				continue
 			Arm.solve(surfaces[i].skeleton,hand.side,snapshots[1-i][hand.region],hand,weight)
 	var hits := [[],[]]

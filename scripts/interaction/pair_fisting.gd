@@ -32,7 +32,7 @@ static func install(core, pairs: Dictionary) -> void:
 				{"side":"L_","region":"support","pole":Vector3(.65,-1,0)}]})
 
 
-func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
+func targets(rig, sk: Skeleton3D, hands: Array, weight: float, offset := Vector3.ZERO) -> Dictionary:
 	rig._update_frame()
 	origin = rig.anus_world()
 	var front: Vector3 = rig._frame.basis.z
@@ -42,6 +42,9 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 	var angle := cycle*TAU
 	pulse = .5-.5*cos(angle+.19*sin(angle))
 	var right: Vector3 = rig._frame.basis.x
+	# Keep diagonal shifts inside the contact radius. Measure depth from the shifted entry.
+	var entry := right.slide(axis).normalized()
+	var shift := (entry*offset.x+axis.cross(entry)*offset.y).limit_length(1.)*.032
 	var side := right if sk.global_basis.x.dot(right)>0 else -right
 	hands[0].tangent = sk.global_basis.inverse()*axis
 	# Bias the elbow toward the outside continuation of the canal.
@@ -51,8 +54,10 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 		hands[0].axial = true
 		hands[0].distribute_roll = true
 	hands[1].tangent = sk.global_basis.inverse()*rig._frame.basis.y
-	return {"insert":{"p":origin+axis*lerpf(-.07,.012+(.21 if variant==2 else .126)*pulse,weight),"n":side},
-		"support":{"p":origin+side*.135+rig._frame.basis.y*.091,"n":side}}
+	var support: Vector3 = origin+side*.135+rig._frame.basis.y*.091
+	origin += shift
+	return {"insert":{"p":origin+axis*lerpf(-.07,.012+.055*offset.z+(.21 if variant==2 else .126)*pulse,weight),"n":side},
+		"support":{"p":support,"n":side}}
 
 
 func drive(rig, sk: Skeleton3D, anchors: Dictionary, weight: float, delta: float) -> void:

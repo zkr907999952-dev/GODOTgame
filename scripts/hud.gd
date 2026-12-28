@@ -3322,7 +3322,21 @@ func toggle_map_panel() -> void:
 		_touch.queue_redraw()
 
 
+func set_pair_control_ui(enabled: bool) -> void:
+	if enabled:
+		pair_menu.reparent(self,false)
+		_touch._release_all()
+	else:
+		pair_menu.reparent(_root_ui,false)
+	_root_ui.visible = not enabled and not _ui_hidden
+	_touch.visible = not enabled and pair_menu.touch_was_visible
+	_player.pair_controlling = enabled
+	_player._pair_drag = false
+
+
 func toggle_ui_hidden() -> void:
+	if _player and _player.pair_controlling:
+		return
 	_ui_hidden = not _ui_hidden
 	if _root_ui:
 		_root_ui.visible = not _ui_hidden
@@ -5554,7 +5568,9 @@ func _refresh_surgery_ui() -> void:
 	if _touch:
 		# 手术中仍要处理划屏（无工具转视角、选工具后切割），只是不画摇杆等无关触控铬。
 		# 整层隐藏会导致 TouchControls._input 直接返回，手机上手术刀完全无法交互。
-		if special and touch_ui:
+		if _player and _player.pair_controlling:
+			_touch.hide()
+		elif special and touch_ui:
 			_touch.visible = true
 		else:
 			_touch.visible = show_chrome

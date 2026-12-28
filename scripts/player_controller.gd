@@ -121,6 +121,7 @@ var pair_framing := 0.0
 var pair_partner: Node3D
 var _pair_angles := Vector3.ZERO
 var _pair_return := 0.0
+var pair_controlling := false
 var _pair_drag := false
 var _pair_captured := false
 var _pair_fp_base := Vector3.ZERO
@@ -3080,6 +3081,8 @@ func _try_handle_observe_wheel(event: InputEvent) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if pair_controlling:
+		return
 	# Handle the wheel before GUI so an overlay / exam-bed HUD cannot swallow
 	# observation dolly. Open scrollable panels still receive it via the HUD check.
 	if _try_handle_observe_wheel(event):
@@ -3087,6 +3090,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if pair_controlling:
+		return
 	if is_instance_valid(pair_partner) and event is InputEventMouse:
 		if event.device == InputEvent.DEVICE_ID_EMULATION:
 			return

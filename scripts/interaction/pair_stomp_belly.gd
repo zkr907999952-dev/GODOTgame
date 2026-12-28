@@ -47,6 +47,8 @@ static func leg(sk: Skeleton3D, side: String, ankle: Vector3, foot: Basis, toe: 
 func solve(core, hits: Array) -> void:
 	var sk: Skeleton3D = core.surfaces[0].skeleton
 	var hit: Dictionary = core.snapshots[1].navel
+	var offset: Vector3 = core.offset
+	hit.p += sk.global_basis*Vector3(offset.x,0,-offset.y).limit_length(1.)*.08
 	navel = hit.p
 	if core.state==core.State.ACTIVE:
 		_cycle = core.phase
@@ -62,12 +64,13 @@ func solve(core, hits: Array) -> void:
 	var toe := yaw*Basis(Vector3.RIGHT,.20*hover-.06*press)
 	var toe_id := sk.find_bone("R_Toe_a")
 	var span := sk.get_bone_global_rest(toe_id).origin-sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin
-	var target := sk.to_local(navel)+Vector3(.025*lift,.15*hover+.46*lift-.016*press,-.095*lift)
+	var target := sk.to_local(navel)+Vector3(.025*lift,.15*hover+.46*lift-(.016+.011*offset.z)*press,-.095*lift)
 	var pad := Vector3.DOWN*.042
 	var ankle := target-foot*span-toe*pad
 	leg(sk,"L_",Vector3(.104,.11655,.003),Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
 	leg(sk,"R_",ankle,foot,toe,core.weight)
 	ball = sk.to_global(sk.get_bone_global_pose(toe_id)*(sk.get_bone_global_rest(toe_id).basis.inverse()*pad))
+	var intensity := press*(1.+.45*offset.z)
 	if press>0 and ball.distance_to(navel)<.035:
-		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.024*press})
-		hits.append({"region":"navel","p":navel+sk.global_basis*toe.z*.055,"n":hit.n,"radius":.048,"depth":.012*press})
+		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.024*intensity})
+		hits.append({"region":"navel","p":navel+sk.global_basis*toe.z*.055,"n":hit.n,"radius":.048,"depth":.012*intensity})

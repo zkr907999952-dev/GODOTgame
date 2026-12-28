@@ -641,7 +641,7 @@ func _hit_button(p: Vector2) -> String:
 
 # ------------------------------------------------------------------ input
 func _input(event: InputEvent) -> void:
-	if not enabled or not is_visible_in_tree():
+	if not enabled or not is_visible_in_tree() or (player and player.pair_controlling):
 		return
 	if event is InputEventScreenTouch:
 		_screen_touch_until = Time.get_ticks_msec() + 120

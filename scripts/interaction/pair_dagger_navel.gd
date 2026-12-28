@@ -49,7 +49,7 @@ func clear() -> void:
 		dagger.queue_free()
 
 
-func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weight: float, active: bool, exiting: bool) -> void:
+func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weight: float, active: bool, exiting: bool, offset := Vector3.ZERO) -> void:
 	if exiting:
 		if _release<0:
 			_release = pulse
@@ -57,7 +57,9 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 	else:
 		pulse = .5-.5*cos(TAU*phase) if active else 0.
 	var axis: Vector3 = -hit.n
-	goal = hit.p+axis*(lerpf(-.018,.113 if dagger else .032,pulse)-.025*(1-weight))
+	var up := Vector3.UP.slide(axis).normalized()
+	hit.p += (axis.cross(up)*offset.x+up*offset.y).limit_length(1.)*.07
+	goal = hit.p+axis*(lerpf(-.018,.113 if dagger else .032,pulse)+offset.z*(.045 if dagger else .018)-.025*(1-weight))
 	Fingers.pose(sk,"R_",hand.pose,weight)
 	var wrist := sk.find_bone("R_Hand_a")
 	var inv := sk.get_bone_global_pose(wrist).affine_inverse()

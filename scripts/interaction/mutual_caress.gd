@@ -25,13 +25,13 @@ const Arm = preload("arm_contact_ik.gd")
 const Fingers = preload("finger_pose_solver.gd")
 
 
-static func knead(secondary, index: int, phase: float, weight: float) -> void:
+static func knead(secondary, index: int, phase: float, weight: float, depth := 0.) -> void:
 	if not secondary or not secondary.breasts:
 		return
 	var physics: BreastPhysics = secondary.breasts
 	var t := phase*TAU*2 + (2.1 if index==0 else .2)
 	var offset := Vector3(.004*cos(t),.007*sin(t),-.007*(1+cos(t)))
-	physics.set_external_knead("L" if index==0 else "R",physics.skeleton.global_basis*offset*weight)
+	physics.set_external_knead("L" if index==0 else "R",physics.skeleton.global_basis*offset*weight*(1.+.4*depth))
 
 
 # The cached skinned fit can still describe locomotion in the current frame.
@@ -43,7 +43,7 @@ static func canal(rig) -> PackedVector3Array:
 	return PackedVector3Array([hip*rig.introitus_rest(),hip*rig._canal_rest.cervix_rest])
 
 
-static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: float, weight: float, rig) -> void:
+static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: float, weight: float, rig, offset := Vector3.ZERO) -> void:
 	var side: String = hand.side
 	var sign_x := 1. if side=="L_" else -1.
 	var upper: bool = hand.region!="pelvis_front"
@@ -68,11 +68,15 @@ static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: flo
 	if upper:
 		var n: Vector3 = hit.n
 		var up := Vector3.UP.slide(n).normalized().rotated(n,-.35)
+		var shift := (up.cross(n)*offset.x+up*offset.y).limit_length(1.)*.035
 		var arc := .23 if sign_x>0 else .36
 		var apex: Vector3 = hit.p-n*.082
 		n = n*cos(arc)+up*sin(arc)
 		up = up.slide(n).normalized()
-		hit.p = apex+n*.082
+		if shift != Vector3.ZERO:
+			n = (n+shift/.082).normalized()
+			up = up.slide(n).normalized()
+		hit.p = apex+n*(.082-.009*offset.z)
 		hit.n = n
 		var chord := tip-pad
 		var half_span := chord.length()*.5
@@ -86,6 +90,7 @@ static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: flo
 		var tangent: Vector3 = rig._anal_pose().basis.z.slide(axis).normalized()
 		var travel := .018+.009*sin(t)
 		var target := line[0]+tangent*travel-axis*(.0096+.003*cos(t))
+		target += (axis.cross(tangent)*offset.x+tangent*offset.y).limit_length(1.)*.022+axis*.009*offset.z
 		var shoulder := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"UpperArm_a")).origin)
 		var reach: Vector3 = ((target-shoulder).normalized()+sk.global_basis*hand.bias).normalized()
 		var normal := Vector3.UP.slide(reach).normalized()
