@@ -23,6 +23,7 @@ var _start: Transform3D
 var _base := []
 var _output := []
 var _locked := false
+var _exceptions := []
 var _exit_weight := 0.0
 var weight := 0.0
 
@@ -32,11 +33,22 @@ func setup(host: Node) -> void:
 	process_priority = 900000
 	set_process(false)
 	host.interaction_ended.connect(_ended)
+	preload("mutual_caress.gd").install(self,Clips.load_pairs("res://assets/characters/tifa/pair-clips.json"))
+
+
+func list_interactions() -> Array:
+	var items := []
+	for id in registry:
+		items.append({"id":id,"label":registry[id].label})
+	return items
 
 
 func register(id: String, label: String, config: Dictionary) -> bool:
-	if id.is_empty() or (config.has("clip") and not Clips.valid(config.clip)):
+	if id.is_empty():
 		return false
+	for key in ["clip","enter","exit"]:
+		if config.has(key) and (not config.has("clip") or not Clips.valid(config[key])):
+			return false
 	for role in ["A","B"]:
 		var sides := []
 		var count := 0
@@ -65,6 +77,11 @@ func begin(id: String, partner: Node3D) -> bool:
 	_config = config
 	actors = [_host.player,partner]
 	_start = partner.global_transform
+	# Overlapping locomotion capsules would shove both actors on every physics tick.
+	for i in 2:
+		if actors[1-i] not in actors[i].get_collision_exceptions():
+			actors[i].add_collision_exception_with(actors[1-i])
+			_exceptions.append(i)
 	_locked = actors[0].input_locked
 	actors[0].input_locked = true
 	speed = config.get("speed",1.0)
@@ -136,6 +153,11 @@ func _cleanup(reason: String) -> void:
 		feedback[i].clear()
 	if is_instance_valid(actors[0]):
 		actors[0].input_locked = _locked
+		actors[0].pair_framing = 0
+	for i in _exceptions:
+		if is_instance_valid(actors[i]) and is_instance_valid(actors[1-i]):
+			actors[i].remove_collision_exception_with(actors[1-i])
+	_exceptions.clear()
 	var partner = actors[1]
 	actors.clear()
 	feedback.clear()
@@ -169,10 +191,18 @@ func _process(delta: float) -> void:
 	var facing: Basis = surfaces[0].skeleton.global_basis.orthonormalized()
 	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),actors[0].global_position)
 	var goal: Transform3D = root_frame*Transform3D(Basis(Vector3.UP,yaw),Vector3(root_offset[0],root_offset[1],root_offset[2]))
-	var t := clampf(_elapsed/.22,0,1)
+	var stage: Dictionary = _config.get("enter" if state==State.ENTER else "exit",{}) if state in [State.ENTER,State.EXIT] else {}
+	var t := clampf(_elapsed/float(stage.get("dur",.22)),0,1)
+	if not stage.is_empty():
+		clip = stage
+		phase = t
 	if state==State.ALIGN:
 		actors[1].global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
 		if t>=1:
+			# Root alignment is scripted displacement, not an impulse.
+			var secondary = feedback[1].secondary
+			if secondary and secondary.breasts:
+				secondary.breasts.reset()
 			_change(State.ENTER)
 		return
 	if state!=State.EXIT:
@@ -180,12 +210,18 @@ func _process(delta: float) -> void:
 	if state==State.ENTER:
 		weight = smoothstep(0,1,t)
 		if t>=1:
+			if not stage.is_empty():
+				phase = 0
+				clip = _config.clip
 			_change(State.ACTIVE)
 	elif state==State.EXIT:
 		weight = _exit_weight*(1-smoothstep(0,1,t))
+		if not stage.is_empty() and _exit_weight>0:
+			actors[1].global_position = goal.origin + root_frame.basis.z*.23*smoothstep(.35,1,t)
 		if t>=1:
 			_cleanup("finished")
 			return
+	actors[0].pair_framing = weight
 	_solve(clip)
 
 
@@ -198,7 +234,7 @@ func _solve(clip: Dictionary) -> void:
 		for bone in _base[i]:
 			_base[i][bone] = sk.get_bone_pose(bone)
 		if not clip.is_empty():
-			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight)
+			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight,is_same(clip,_config.get("clip")))
 	snapshots.clear()
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
@@ -213,12 +249,15 @@ func _solve(clip: Dictionary) -> void:
 		snapshots.append(surfaces[i].snapshot(keys))
 	for i in 2:
 		for hand in hands[i]:
+			if hand.has("stroke"):
+				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight)
 			Arm.solve(surfaces[i].skeleton,hand.side,snapshots[1-i][hand.region],hand,weight)
 	var hits := [[],[]]
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		for hand in hands[i]:
-			Fingers.pose(sk,hand.side,hand.get("pose",{}),weight)
+			if not hand.has("stroke"):
+				Fingers.pose(sk,hand.side,hand.get("pose",{}),weight)
 			var targets: Dictionary = hand.get("pads",{}).duplicate()
 			targets[hand.get("digit","Hand")] = hand.region
 			for digit in targets:

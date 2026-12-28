@@ -117,6 +117,7 @@ var _jump_buf: float = 0.0
 var _step_smooth: float = 0.0
 ## 俯视地图打开时锁定一切输入（game_root 设置）
 var input_locked: bool = false
+var pair_framing := 0.0
 ## Set by VehicleSystem while the player is in a car / plane / exam bed.
 var occupancy: String = ""
 var occupier: Node = null
@@ -3221,6 +3222,8 @@ func _apply_stance_capsule() -> void:
 
 
 func _fp_view_pitch() -> float:
+	if pair_framing > 0:
+		return lerpf(_pitch,-.36,pair_framing)
 	# Keep steering pitch independent of the slight downward view of the catch.
 	return _pitch - .19 * maxf(0., cos(_pitch)) if swim.active else _pitch
 
@@ -3271,13 +3274,13 @@ func _update_ots(delta: float) -> void:
 		_ots_distance = distance
 		_arm_fraction = 1.
 	_ots_height = lerpf(_ots_height, height, 1. - exp(-16. * delta))
-	_pivot_rot = Vector3(_pitch, _yaw, 0.)
-	_pivot_off = Vector3.UP * (_ots_height - _step_smooth)
+	_pivot_rot = Vector3(lerpf(_pitch,-.09,pair_framing), _yaw+.92*pair_framing, 0.)
+	_pivot_off = Vector3.UP * (_ots_height - _step_smooth - .28*pair_framing)
 	_sync_pivot()
 	_camera.near = .04
 	_camera.fov = lerpf(68., 47., zoom)
 	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-12. * delta))
-	var offset := Vector3(.41, 0., _ots_distance * lerpf(1., .52, zoom))
+	var offset := Vector3(.41*(1.-pair_framing), 0., _ots_distance * lerpf(1., .52, zoom))
 	_clear_camera(_pivot.to_global(offset), delta)
 
 
@@ -3469,7 +3472,7 @@ func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
 ## 眼点与骨骼的距离不能保证低头时看不到颈部。渲染帧使用已插值的身体和最终镜头
 ## （含平移、台阶、实际 FOV）。让颈到头骨的胶囊整体落在同一个视锥面外。
 func _clear_fp_neck_frustum() -> void:
-	_camera.near = .025 if swim.active else (.1 if camera_bounds.size == Vector3.ZERO else .04)
+	_camera.near = .025 if swim.active or pair_framing>0 else (.1 if camera_bounds.size == Vector3.ZERO else .04)
 	_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.)
 	_clear_neck()
 	if swim.active:

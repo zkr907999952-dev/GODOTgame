@@ -48,7 +48,7 @@ const MAPS := [
 ## 每个模式的离散按键（与网页 overlay / FP 键位一致）。持续动作见文件头。
 const KEYMAP := {
 	"common": {
-		KEY_N: "companion_toggle", KEY_TAB: "toggle_mode", KEY_M: "map_menu", KEY_ESCAPE: "escape", KEY_H: "hide_ui",
+		KEY_I: "pair_menu", KEY_N: "companion_toggle", KEY_TAB: "toggle_mode", KEY_M: "map_menu", KEY_ESCAPE: "escape", KEY_H: "hide_ui",
 		KEY_X: "xray", KEY_B: "breath", KEY_T: "interact_mode", KEY_Y: "vagina_mode", KEY_R: "reset",
 		KEY_1: "dance", KEY_2: "dance", KEY_3: "dance", KEY_4: "dance",
 		KEY_5: "dance", KEY_6: "dance", KEY_7: "dance", KEY_8: "dance",
@@ -297,7 +297,11 @@ func run_action(action: String, key: int = 0) -> void:
 			_player.call("toggle_play_mode")
 		"map_menu":
 			_hud.call("toggle_map_panel")
+		"pair_menu":
+			_hud.pair_menu.toggle()
 		"escape":
+			if _hud.pair_menu.stop():
+				return
 			if _hud.call("close_panels"):
 				pass
 			else:

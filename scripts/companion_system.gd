@@ -162,7 +162,7 @@ func companion_can_follow(c: Node) -> bool:
 	return is_companion(c) and c != _partner and idle(c) and _player_ready()
 
 
-func companion_candidate() -> Node:
+func companion_candidate(pair_only := false) -> Node:
 	var focus := get_viewport().gui_get_focus_owner()
 	if _registered.is_empty() or _partner or not _player_ready() or player.input_locked \
 			or game._hud.is_panel_open() or game._hud.is_wheel_open() or focus is LineEdit or focus is TextEdit:
@@ -175,6 +175,8 @@ func companion_candidate() -> Node:
 	for c in _registered:
 		if not current(c) or c.is_dead():
 			continue
+		if pair_only and (not is_companion(c) or c.get_stance()!="stand" or player.get_stance()!="stand" or player.is_swimming() or c.is_swimming()):
+			continue
 		var target: Vector3 = c.global_position + Vector3.UP
 		var offset := (target - origin) * Vector3(1, 0, 1)
 		if offset.length() > 2.2 or absf(target.y - origin.y) > 1.6:
@@ -186,7 +188,8 @@ func companion_candidate() -> Node:
 		if player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
 			best = c
 			score = cost
-	_near = best
+	if not pair_only:
+		_near = best
 	return best
 
 

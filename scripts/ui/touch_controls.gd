@@ -707,6 +707,10 @@ func _on_down(idx: int, p: Vector2) -> void:
 		f["role"] = "ui"
 		return
 	if _blocked():
+		if _pair_stick() and p.distance_to(stick_center()) <= stick_radius()+8 and not _has_role("stick"):
+			f.role = "stick"
+			_stick_to(p)
+			get_viewport().set_input_as_handled()
 		return
 	var bid := _hit_button(p)
 	if bid != "":
@@ -1196,10 +1200,17 @@ func _drag_layout(id: String, p: Vector2) -> void:
 		hud.call("_refresh_vehicle_touch")
 
 
+func _pair_stick() -> bool:
+	return hud and hud.pair_menu.finish_button.is_visible_in_tree() and _show_stick()
+
+
 func _draw() -> void:
 	if not enabled:
 		return
 	if _blocked() and not layout_edit:
+		if _pair_stick():
+			draw_circle(stick_center(),stick_radius(),Color(.14,.16,.2,.45))
+			draw_circle(stick_center()+stick_vec*stick_radius(),KNOB*.5,Color(.28,.48,.78,.95))
 		return
 	# 与 HUD 按钮统一：圆角矩形、深底、选中偏蓝。摇杆仍是圆的。
 	var fg := Color(0.95, 0.96, 0.98, 0.95)

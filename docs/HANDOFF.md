@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.171 = vc214，见 §11.105）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.172 = vc215，见 §11.106）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1257,3 +1257,10 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - `config.A/B` 是手约束数组，每项含 `side`（L_ / R_）、对方的 `region`，可选 `digit`、`pose`（按指名给 curl、splay、opposition）、骨架空间 pole 与 tangent。默认掌心接触。pads 字典可附加各指目标（指名映射到区域名），每角色合计最多四点。offset 为相对 A 身体朝向的米制三元数组，yaw 为弧度，phase_offset 为 B 的周期偏移，duration 单位秒，speed 为倍率。
 - `PairClipPlayer.load_pairs(path)` 读取以 ID 为键的 JSON，各项含 A、B 两套 SoftLoco 19 骨片段和 offset、yaw、dur，可直接作为 config.clip。头部不入轨。注册新 JSON 时记得保证导出包含该文件。
 - GLB 共 187 骨。用 Blender 执行 `tools/rig_upgrade_tifa.py -- --contacts --input <原185骨GLB>` 同步生成 contact_data.gd。上身绑定 PurpleDress_0，Skin_0 仅覆盖下身。变更模型需重标定。皮肤压缩由各自 UniformFlush 写入，真机 Mobile 表现待确认。
+
+### 11.106 伙伴互动菜单（0.4.172，vc215）
+
+- HUD 的 pair_menu.gd 每次打开都读控制器的 list_interactions()。新增动作在控制器 setup 中注册，切换时等 EXIT 清理完再开始。I 打开菜单，Esc、移动或结束按钮退出。触摸走 HUD 命中检测，锁定期间保留摇杆退出。
+- 在项目根运行 `python3 tools/build_pair_clips.py` 生成 pair-clips.json。三个导出预设都要包含该文件。enter / exit 采样一次，clip 循环。双方间距 0.43 m，相对朝向 π。保留 19 轨，不写头骨。
+- mutual_caress.gd 在对方的蒙皮快照切平面生成轨迹，先预弯手指再算腕偏移，最后微调中指指腹。反馈和释放沿用 contact_feedback.gd。镜头过渡使用 player.pair_framing，退出归零。
+- 回归跑 v0612_pair_interaction_menu_check 和 v0611_pair_interaction_core_check。真机复核触摸拖出、切换视角、靠墙镜头和接触外观。

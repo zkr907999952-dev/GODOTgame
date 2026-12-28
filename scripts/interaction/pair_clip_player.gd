@@ -32,10 +32,10 @@ static func valid(pair: Dictionary) -> bool:
 	return true
 
 
-static func apply(actor: Node, clip: Dictionary, phase: float, weight: float) -> void:
+static func apply(actor: Node, clip: Dictionary, phase: float, weight: float, loop := true) -> void:
 	var sk: Skeleton3D = actor.get_skeleton()
 	var loco = actor.get_loco()
-	var sample: Dictionary = loco.sample_clip(clip,phase,true)
+	var sample: Dictionary = loco.sample_clip(clip,phase if loop else phase*(clip.n-1)/clip.n,loop)
 	for bone in sample.poseQ:
 		var i := sk.find_bone(bone)
 		var q: Quaternion = loco._soft_to_godot_pose(bone,sample.poseQ[bone])

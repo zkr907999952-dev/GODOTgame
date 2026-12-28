@@ -52,7 +52,10 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 	var fa: Basis
 	var roll := 0.0
 	var axis := (h.origin-f.origin).normalized()
-	for iteration in 4:
+	# A fingertip has a longer lever than the palm. Dampen the wrist
+	# iteration to avoid alternating across the roll limit.
+	var steps := 10 if cfg.has("stroke") else 4
+	for iteration in steps:
 		var d := target-wrist*local-a
 		var length := clampf(d.length(),absf(l-r)+.0001,l+r-.0001)
 		var dir := d.normalized() if d.length_squared()>1e-10 else Vector3.BACK
@@ -75,7 +78,11 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		var q := (desired*h.basis.inverse()*swing.inverse()).orthonormalized().get_rotation_quaternion()
 		var angle := wrapf(2*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
 		roll = clampf(angle,-1.65,1.65)
-		wrist = Basis(lower,roll-angle)*desired
+		var limited := Basis(lower,roll-angle)*desired
+		if (limited*local).distance_squared_to(wrist*local)<1e-8:
+			wrist = limited
+			break
+		wrist = wrist.slerp(limited,.6) if cfg.has("stroke") and iteration+1<steps else limited
 	orient(sk,upper,ua,weight)
 	orient(sk,fore,fa,weight)
 	orient(sk,hand,wrist,weight)

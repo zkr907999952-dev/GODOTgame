@@ -143,6 +143,7 @@ var _clone_status: Label
 ## 0.4.07 附身：分身清单 + 附身 / 复原按钮 + 第一人称准星「附身」按钮
 var _clone_list: VBoxContainer
 var _clone_rows: Dictionary = {}  # clone instance_id -> Button
+var pair_menu := preload("res://scripts/ui/pair_menu.gd").new()
 var _near_companion: Button
 var _list_companion: Button
 var _btn_possess: Button
@@ -562,6 +563,8 @@ func _build_health_ui(root: Control) -> void:
 	_near_companion.pressed.connect(func(): _game().run_action("companion_toggle"))
 	_style_button(_near_companion, true)
 	root.add_child(_near_companion)
+	root.add_child(pair_menu)
+	pair_menu.setup(self)
 
 	_refresh_player_hp()
 
@@ -2928,6 +2931,8 @@ func _refresh_possess_aim(delta: float) -> void:
 	var show := pz != null and pz.get("aimed") != null and not is_panel_open()
 	var candidate: Node = _game().companion_system.companion_candidate() if pz else null
 	_near_companion.visible = candidate != null
+	if pz:
+		pair_menu.refresh(_game().companion_system)
 	if candidate:
 		_near_companion.text = ("解除伙伴" if candidate.companion else "招募为伙伴") + " (N)"
 		_near_companion.size = Vector2(166, 52 if touch_ui else 36)
