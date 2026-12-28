@@ -32,13 +32,13 @@ static func install(core, pairs: Dictionary) -> void:
 				{"side":"R_","region":"shoulder_l","pole":Vector3(-1,-.24,0)}]})
 
 
-func _init(player: Node, armed: bool) -> void:
+func _init(actor: Node, armed: bool) -> void:
 	if armed:
 		dagger = MeshInstance3D.new()
 		dagger.name = "PairDagger"
 		dagger.mesh = Props.bayonet_mesh(false)
 		dagger.hide()
-		player.add_child(dagger)
+		actor.add_child(dagger)
 
 
 func clear() -> void:

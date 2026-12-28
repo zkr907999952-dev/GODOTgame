@@ -7,6 +7,8 @@ var open_button: Button
 var finish_button: Button
 var panel := PanelContainer.new()
 var choices := VBoxContainer.new()
+var role_button: Button
+var player_role := "actor"
 var pending := ""
 var captured := false
 
@@ -42,6 +44,7 @@ func setup(owner_hud: Node) -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size",22)
 	column.add_child(title)
+	role_button = button("模式：攻（主控实施）",column,toggle_role)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(246,232)
 	column.add_child(scroll)
@@ -95,11 +98,18 @@ func close() -> void:
 		captured = false
 
 
+func toggle_role() -> void:
+	player_role = "receiver" if player_role=="actor" else "actor"
+	role_button.text = "模式：攻（主控实施）" if player_role=="actor" else "模式：受（同伴实施）"
+	if core.state in [core.State.ALIGN,core.State.ENTER,core.State.ACTIVE]:
+		choose(core.interaction_id)
+
+
 func choose(id: String) -> void:
 	close()
 	if core.state == 0:
 		if target and target == core._host.companion_candidate(true):
-			core.begin(id,target)
+			core.begin(id,target,player_role)
 	else:
 		pending = id
 		core.finish()
@@ -114,7 +124,7 @@ func _changed(state: int) -> void:
 			var id := pending
 			pending = ""
 			if is_instance_valid(target):
-				core.begin(id,target)
+				core.begin(id,target,player_role)
 
 
 func stop() -> bool:

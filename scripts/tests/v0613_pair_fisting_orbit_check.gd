@@ -45,7 +45,7 @@ func run() -> void:
 	check(not FileAccess.get_file_as_string("res://assets/characters/tifa/pair-clips.json").contains("C_Head_a"),"head")
 	if p.first_person:
 		p.toggle_control_view()
-	var rig = p.get_organs()
+	var rig = c.get_organs()
 	core.changed.connect(func(state):
 		if state==Core.State.IDLE:
 			clean(rig))
@@ -106,13 +106,13 @@ func run() -> void:
 			p.toggle_control_view()
 			p.touch_look(Vector2(13,80))
 			await process_frame
-			check(p._pivot_rot.is_equal_approx(p._pair_angles),"first person")
+			check(p._pivot_rot.is_equal_approx(p._view_angles(0.)),"first person")
 			p.toggle_control_view()
 			continue
 		check(sys._kind=="pair_fisting_%d" % index,"switch")
 		var offset: Array = core._config.clip.offset
-		var expected: Vector3 = p.global_position+p.get_skeleton().global_basis*Vector3(offset[0],offset[1],offset[2])
-		check(expected.distance_to(c.global_position)<.01,"alignment")
+		var expected: Vector3 = c.global_position+c.get_skeleton().global_basis*Vector3(offset[0],offset[1],offset[2])
+		check(expected.distance_to(p.global_position)<.01,"alignment")
 		var low := INF
 		var high := 0.
 		var bulge := 0.
@@ -122,7 +122,7 @@ func run() -> void:
 		for i in 105:
 			await physics_frame
 			var f = core.fist
-			var sk: Skeleton3D = c.get_skeleton()
+			var sk: Skeleton3D = p.get_skeleton()
 			low = minf(low,f.depth)
 			high = maxf(high,f.depth)
 			contact = contact.max(Vector2(f.error,f.support_error))
@@ -147,7 +147,7 @@ func run() -> void:
 					print("heights ",heights)
 					check(heights[3]>.005 and heights[3]<.08,"toe height")
 					if index>1:
-						check(heights[4]>.004 and heights[4]<.09 if actor==p else heights[1]<.10,"support")
+						check(heights[4]>.004 and heights[4]<.09 if actor==c else heights[1]<.10,"support")
 		print("metrics ",index," depth ",low,"..",high," bulge ",bulge," open ",opening," errors ",contact," flips ",flips)
 		check(high-low>.1 and bulge>0 and opening>0 and flips==0 and contact.length()<.025,"motion")
 	core.finish()
@@ -163,6 +163,7 @@ func run() -> void:
 	core.abort()
 	clean(rig)
 	check(rig.tools.anus.is_equal_approx(saved_entry),"tool anchor restored")
+	rig = p.get_organs()
 	var mode = rig.interact_mode
 	rig.set_interact_mode("fist")
 	rig.tool_set_depth01(.7)

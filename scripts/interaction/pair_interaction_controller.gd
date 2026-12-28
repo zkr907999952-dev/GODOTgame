@@ -16,6 +16,11 @@ var state := State.IDLE
 var registry := {}
 var phase := 0.0
 var speed := 1.0
+var actor: Node3D
+var receiver: Node3D
+var partner: Node3D
+var interaction_id := ""
+# Parallel arrays always follow authored A/B order, including IK and feedback.
 var actors := []
 var surfaces := []
 var feedback := []
@@ -81,34 +86,39 @@ func register(id: String, label: String, config: Dictionary) -> bool:
 	return true
 
 
-func begin(id: String, partner: Node3D) -> bool:
+func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	if state!=State.IDLE or not registry.has(id) or _host.player.weapon_drawn():
 		return false
 	var config: Dictionary = registry[id].config
-	if not is_instance_valid(partner) or not _host.begin_interaction(partner,id):
+	if player_role not in ["actor","receiver"] or not is_instance_valid(companion) or not _host.begin_interaction(companion,id):
 		return false
+	partner = companion
+	interaction_id = id
+	actor = _host.player if player_role=="actor" else partner
+	receiver = partner if player_role=="actor" else _host.player
+	actors = [actor,receiver]
 	if config.get("paired_fist",false):
+		actors.reverse() # These clips put the active hands on B.
 		fist = Fisting.new()
-		_host.player.get_organs().begin_pair_fist()
+		receiver.get_organs().begin_pair_fist()
 	if config.has("dagger"):
-		navel = Navel.new(_host.player,config.dagger)
+		navel = Navel.new(actor,config.dagger)
 	_config = config
-	actors = [_host.player,partner]
 	_start = partner.global_transform
 	# Overlapping locomotion capsules would shove both actors on every physics tick.
 	for i in 2:
 		if actors[1-i] not in actors[i].get_collision_exceptions():
 			actors[i].add_collision_exception_with(actors[1-i])
 			_exceptions.append(i)
-	_locked = actors[0].input_locked
-	actors[0].input_locked = true
-	actors[0].pair_camera_begin(partner)
+	_locked = _host.player.input_locked
+	_host.player.input_locked = true
+	_host.player.pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
 	for i in 2:
-		var actor = actors[i]
-		var sk: Skeleton3D = actor.get_skeleton()
-		surfaces.append(Resolver.new(sk,actor.get_organs()))
-		feedback.append(Feedback.new(actor))
+		var participant = actors[i]
+		var sk: Skeleton3D = participant.get_skeleton()
+		surfaces.append(Resolver.new(sk,participant.get_organs()))
+		feedback.append(Feedback.new(participant))
 		var owned := {sk.find_bone("C_Spine_d"):true}
 		var role: String = ["A","B"][i]
 		if config.has("clip"):
@@ -136,13 +146,13 @@ func _change(next: State) -> void:
 func finish() -> void:
 	if state in [State.ALIGN, State.ENTER, State.ACTIVE]:
 		_exit_weight = weight
-		_exit_framing = actors[0].pair_framing
+		_exit_framing = _host.player.pair_framing
 		_landing = Vector3.INF
 		_change(State.EXIT)
 
 
 func _ended(c, _id, reason) -> void:
-	if not actors.is_empty() and actors[1]==c:
+	if not actors.is_empty() and partner==c:
 		abort(reason)
 
 
@@ -172,9 +182,9 @@ func _cleanup(reason: String) -> void:
 	for i in 2:
 		_restore(i)
 		feedback[i].clear()
-	if is_instance_valid(actors[0]):
-		actors[0].input_locked = _locked
-		actors[0].pair_camera_end()
+	if is_instance_valid(_host.player):
+		_host.player.input_locked = _locked
+		_host.player.pair_camera_end()
 	if fist and is_instance_valid(surfaces[0].rig):
 		surfaces[0].rig.end_pair_fist()
 	fist = null
@@ -185,7 +195,11 @@ func _cleanup(reason: String) -> void:
 		if is_instance_valid(actors[i]) and is_instance_valid(actors[1-i]):
 			actors[i].remove_collision_exception_with(actors[1-i])
 	_exceptions.clear()
-	var partner = actors[1]
+	var previous := partner
+	partner = null
+	actor = null
+	receiver = null
+	interaction_id = ""
 	actors.clear()
 	feedback.clear()
 	surfaces.clear()
@@ -196,46 +210,47 @@ func _cleanup(reason: String) -> void:
 	phase = 0
 	weight = 0
 	speed = 1
-	if is_instance_valid(_host) and is_instance_valid(partner) and _host.interacting_with(partner):
-		_host.end_interaction(partner,reason)
+	if is_instance_valid(_host) and is_instance_valid(previous) and _host.interacting_with(previous):
+		_host.end_interaction(previous,reason)
 	_change(State.IDLE)
 
 
 func _process(delta: float) -> void:
 	if state==State.IDLE:
 		return
-	if not is_instance_valid(actors[0]) or not is_instance_valid(actors[1]) or not _host.interacting_with(actors[1]) \
-			or not _host._player_ready() or not _host.idle(actors[1]) or actors[0].weapon_drawn() \
-			or actors[0].global_position.distance_to(actors[1].global_position)>_config.get("break_distance",2.5):
+	if not is_instance_valid(_host.player) or not is_instance_valid(partner) or not _host.interacting_with(partner) \
+			or not _host._player_ready() or not _host.idle(partner) or _host.player.weapon_drawn() \
+			or _host.player.global_position.distance_to(partner.global_position)>_config.get("break_distance",2.5):
 		abort("unavailable")
 		return
-	actors[1].velocity = Vector3.ZERO
+	partner.velocity = Vector3.ZERO
 	_elapsed += delta
 	var clip: Dictionary = _config.get("clip",{})
 	var duration: float = _config.get("duration",clip.get("dur",1.0))
 	phase = fposmod(phase + delta*speed/maxf(duration,.001),1.0)
 	var root_offset: Array = _config.get("offset",clip.get("offset",[0,0,.45]))
 	var yaw: float = _config.get("yaw",clip.get("yaw",PI))
-	var facing: Basis = surfaces[0].skeleton.global_basis.orthonormalized()
-	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),actors[0].global_position)
-	var goal: Transform3D = root_frame*Transform3D(Basis(Vector3.UP,yaw),Vector3(root_offset[0],root_offset[1],root_offset[2]))
+	var facing: Basis = _host.player.get_skeleton().global_basis.orthonormalized()
+	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),_host.player.global_position)
+	var relative := Transform3D(Basis(Vector3.UP,yaw),Vector3(root_offset[0],root_offset[1],root_offset[2]))
+	var goal := root_frame * (relative if actors[0]==_host.player else relative.affine_inverse())
 	var stage: Dictionary = _config.get("enter" if state==State.ENTER else "exit",{}) if state in [State.ENTER,State.EXIT] else {}
 	var t := clampf(_elapsed/float(stage.get("dur",.22)),0,1)
 	if not stage.is_empty():
 		clip = stage
 		phase = t
 	if state==State.ALIGN:
-		actors[1].global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
+		partner.global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
 		_focus_camera(smoothstep(0,1,t))
 		if t>=1:
 			# Root alignment is scripted displacement, not an impulse.
-			var secondary = feedback[1].secondary
+			var secondary = feedback[actors.find(partner)].secondary
 			if secondary and secondary.breasts:
 				secondary.breasts.reset()
 			_change(State.ENTER)
 		return
 	if state!=State.EXIT:
-		actors[1].global_transform = goal
+		partner.global_transform = goal
 	if state==State.ENTER:
 		weight = smoothstep(0,1,t)
 		if t>=1:
@@ -247,10 +262,10 @@ func _process(delta: float) -> void:
 		weight = _exit_weight*(1-smoothstep(0,1,t))
 		if not stage.is_empty() and _exit_weight>0:
 			if _landing == Vector3.INF:
-				_landing = goal.origin + root_frame.basis.z*.23
+				_landing = goal.origin + (goal.origin-root_frame.origin).normalized()*.23
 				if fist:
 					_landing = _release_position(goal.origin)
-			actors[1].global_position = goal.origin.lerp(_landing,smoothstep(.35,1,t))
+			partner.global_position = goal.origin.lerp(_landing,smoothstep(.35,1,t))
 		if t>=1:
 			_cleanup("finished")
 			return
@@ -260,21 +275,27 @@ func _process(delta: float) -> void:
 # Behind the player a straight step back can cross a wall or ledge.
 # Reuse the companion landing checks once, before releasing the capsules.
 func _release_position(at: Vector3) -> Vector3:
-	var feet: Vector3 = actors[0].global_position
+	var feet: Vector3 = _host.player.global_position
 	var direction := (at-feet).slide(Vector3.UP).normalized()
 	for turn in [0,1,-1,2,-2,3,-3,4]:
-		var spot: Vector3 = _host._safe(actors[1],feet+direction.rotated(Vector3.UP,turn*PI/4)*.81)
+		var spot: Vector3 = _host._safe(partner,feet+direction.rotated(Vector3.UP,turn*PI/4)*.81)
 		if spot.is_finite():
 			return spot
 	return _start.origin
 
 
 func _focus_camera(blend: float) -> void:
-	actors[0].pair_framing = blend
+	_host.player.pair_framing = blend
 	var a: Vector3 = surfaces[0].coarse("C_Spine_b",Vector3.ZERO)
 	var b: Vector3 = surfaces[1].coarse("C_Spine_b",Vector3.ZERO)
-	actors[0].pair_focus = (a+b)*.5-actors[0].global_position
-	actors[0].pair_eye = surfaces[0].coarse("C_Head_a",Vector3.ZERO)-actors[0].global_position+Vector3.UP*.06
+	_host.player.pair_focus = (a+b)*.5-_host.player.global_position
+	var other = surfaces[actors.find(partner)]
+	var target: Vector3 = other.coarse("C_Head_a",Vector3.ZERO)
+	if fist:
+		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)
+	elif navel and actor==_host.player:
+		target = b
+	_host.player.update_pair_eye(target)
 
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
@@ -287,13 +308,13 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 			_base[i][bone] = sk.get_bone_pose(bone)
 		if not clip.is_empty():
 			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight,is_same(clip,_config.get("clip")))
-	_focus_camera(framing)
 	snapshots.clear()
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		var spine := sk.find_bone("C_Spine_d")
 		var breath := Quaternion(Vector3.RIGHT,.004*sin(TAU*phases[i])*weight)
 		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*breath)
+	_focus_camera(framing)
 	for i in 2:
 		var keys := []
 		for hand in hands[1-i]:
