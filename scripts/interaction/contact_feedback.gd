@@ -19,7 +19,7 @@ func _init(actor: Node) -> void:
 			"target":secondary.gaze_target,"curve":face._curve if face else 0.0}
 
 
-func update(contacts: Array, gaze: Vector3, weight: float, pulse := 0., delta := 0., impact := false) -> void:
+func update(contacts: Array, gaze: Vector3, weight: float, pulse := 0., delta := 0., impact := false, exact_gaze := false) -> void:
 	var points := PackedVector4Array()
 	var forces := PackedVector4Array()
 	points.resize(4)
@@ -38,7 +38,7 @@ func update(contacts: Array, gaze: Vector3, weight: float, pulse := 0., delta :=
 		if blink_in<=0.:
 			secondary.blink_now()
 			blink_in = 3.1
-		secondary.set_gaze_target(gaze-Vector3.UP*(.025+.075*pulse)*weight)
+		secondary.set_gaze_target(gaze if exact_gaze else gaze-Vector3.UP*(.025+.075*pulse)*weight)
 		secondary.set_breath_boost(maxf(saved.boost,(.16+.48*pulse)*weight))
 		if face:
 			face.pair_response = (.12+.72*pulse)*weight

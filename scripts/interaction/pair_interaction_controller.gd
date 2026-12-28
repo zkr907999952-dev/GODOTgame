@@ -12,6 +12,7 @@ enum State { IDLE, ALIGN, ENTER, ACTIVE, EXIT, ABORT }
 signal changed(state: State)
 
 var interaction_control_mode := false
+var auto_thrust := true
 var control_xy := Vector2.ZERO:
 	set(value):
 		control_xy = value.clamp(Vector2(-1,-1),Vector2.ONE)
@@ -135,6 +136,9 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		surfaces.append(Resolver.new(sk,participant.get_organs()))
 		feedback.append(Feedback.new(participant))
 		var owned := {sk.find_bone("C_Spine_d"):true}
+		if fist and fist.variant==2 and participant==receiver and receiver==partner:
+			owned[sk.find_bone("C_Neck_a")] = true
+			owned[sk.find_bone("C_Head_a")] = true
 		if (stomp and i==0) or navel or id=="mutual_caress_1":
 			owned[sk.find_bone("R_Toe_a")] = true
 			owned[sk.find_bone("L_Toe_a")] = true
@@ -156,6 +160,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 
 
 func reset_control() -> void:
+	auto_thrust = true
 	control_xy = Vector2.ZERO
 	control_depth = 0.
 	offset = Vector3.ZERO
@@ -339,10 +344,16 @@ func _focus_camera(blend: float) -> void:
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var control_target := Vector3(control_xy.x,control_xy.y,control_depth)
-	if offset != control_target:
+	var manual := not auto_thrust and state==State.ACTIVE and (fist!=null or navel!=null)
+	var amount := (control_depth+1.)*.5 if manual else -1.
+	if manual:
+		offset = control_target
+	elif offset != control_target:
 		offset = offset.lerp(control_target,1.-exp(-24.*delta))
 	var hands := [_config.get("A",[]),_config.get("B",[])]
-	var phases := [phase,fposmod(phase+float(_config.get("phase_offset",0)),1.0)]
+	# Sample the advancing half of the clip at the commanded depth.
+	var pose_phase := acos(1.-2.*amount)/TAU if manual else phase
+	var phases := [pose_phase,fposmod(pose_phase+float(_config.get("phase_offset",0)),1.0)]
 	for i in 2:
 		_restore(i)
 		var sk: Skeleton3D = surfaces[i].skeleton
@@ -355,7 +366,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 				var toe := sk.find_bone(side+"Toe_a")
 				sk.set_bone_pose_rotation(toe,sk.get_bone_pose_rotation(toe).slerp(sk.get_bone_rest(toe).basis.get_rotation_quaternion(),weight))
 	snapshots.clear()
-	var pulse := .5-.5*cos(TAU*phase*(3 if interaction_id=="mutual_caress_1" else 1))
+	var pulse := .5-.5*cos(TAU*pose_phase*(3 if interaction_id=="mutual_caress_1" else 1))
 	if stomp:
 		pulse = smoothstep(.49,.54,phase)*(1-smoothstep(.69,.81,phase))
 	if state!=State.ACTIVE:
@@ -378,11 +389,11 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	if fist:
 		if state==State.ACTIVE:
 			fist.cycle = phase
-		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight,offset))
+		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight,offset,amount))
 	for i in 2:
 		for hand in hands[i]:
 			if navel and hand.region=="navel":
-				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT,offset)
+				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT,offset,amount,delta)
 				continue
 			if hand.region=="knee":
 				fist.knee(surfaces[i],hand,weight)
@@ -391,6 +402,11 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight,surfaces[1-i].rig,offset)
 				continue
 			Arm.solve(surfaces[i].skeleton,hand.side,snapshots[1-i][hand.region],hand,weight)
+	var look_down := fist!=null and fist.variant==2 and receiver==partner
+	var belly := Vector3.ZERO
+	if look_down:
+		belly = surfaces[0].snapshot(["navel"]).navel.p
+		fist.look_down(surfaces[0].skeleton,belly,weight)
 	var hits := [[],[]]
 	if stomp:
 		stomp.solve(self,hits[1])
@@ -425,8 +441,10 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		for bone in _base[i]:
 			_output[i][bone] = sk.get_bone_pose(bone)
 	for i in 2:
-		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight,pulse,delta,
-			actors[i]==receiver and (stomp!=null or (navel!=null and navel.dagger!=null)))
+		var own_belly := look_down and i==0
+		var gaze: Vector3 = belly if own_belly else surfaces[1-i].coarse("C_Head_a",Vector3.ZERO)
+		feedback[i].update(hits[i],gaze,weight,pulse,delta,
+			actors[i]==receiver and (stomp!=null or (navel!=null and navel.dagger!=null)),own_belly)
 		if feedback[i].secondary and ((fist and fist.variant in [1,3]) or (stomp and i==1)):
 			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,feedback[1-i].secondary)
 	# Sample the final pose after every driver, before uniform flush.

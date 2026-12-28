@@ -8,7 +8,18 @@ const HANDLE := .052
 
 var dagger: MeshInstance3D
 var pulse := 0.
-var _puncture_attempted := false
+const STAB_THRESHOLD := .5
+const NAVEL_CENTER_EPS := .05
+var _navel_hold_sec := 0.
+var navel_punctured := false
+var punctured := false
+var puncture_point := Vector3.ZERO
+var penetration := 0.
+var indent := 0.
+var _shift := Vector2.ZERO
+var _above_threshold := false
+var _seated := false
+var _holes: Array[Vector2] = []
 var tip: Vector3
 var grip: Vector3
 var goal: Vector3
@@ -49,17 +60,37 @@ func clear() -> void:
 		dagger.queue_free()
 
 
-func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weight: float, active: bool, exiting: bool, offset := Vector3.ZERO) -> void:
+func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weight: float, active: bool, exiting: bool, offset := Vector3.ZERO, amount := -1., delta := 0.) -> void:
 	if exiting:
 		if _release<0:
 			_release = pulse
 		pulse = _release*(1-smoothstep(0,.32,phase))
 	else:
-		pulse = .5-.5*cos(TAU*phase) if active else 0.
+		pulse = amount if amount>=0 else (.5-.5*cos(TAU*phase) if active else 0.)
+	_shift = Vector2(offset.x,offset.y).limit_length(1.)
 	var axis: Vector3 = -hit.n
 	var up := Vector3.UP.slide(axis).normalized()
 	hit.p += (axis.cross(up)*offset.x+up*offset.y).limit_length(1.)*.07
-	goal = hit.p+axis*(lerpf(-.018,.113 if dagger else .032,pulse)+offset.z*(.045 if dagger else .018)-.025*(1-weight))
+	var bias := 0. if amount>=0 else offset.z*(.045 if dagger else .018)
+	var reach := .113 if dagger else .032
+	var pressure := pulse+bias/reach
+	# In automatic playback the hand approaches from outside the skin.
+	var approach := 0. if amount>=0 else .018*(1.-smoothstep(0.,.15,pressure))
+	_above_threshold = dagger!=null and pressure>=STAB_THRESHOLD
+	if active and not dagger and _shift.length()<=NAVEL_CENTER_EPS and pressure>=.95:
+		_navel_hold_sec += delta
+	else:
+		_navel_hold_sec = 0.
+	navel_punctured = _navel_hold_sec>=3.-1e-6
+	penetration = 0.
+	if dagger:
+		indent = .007*smoothstep(0.,STAB_THRESHOLD,pressure)
+		penetration = maxf(0.,pressure-STAB_THRESHOLD)*(.113-.007)/(1.-STAB_THRESHOLD)
+	else:
+		indent = .024*clampf(pressure,0.,1.)
+		if navel_punctured:
+			penetration = .008
+	goal = hit.p+axis*(minf(0.,pressure*reach)-approach+indent+penetration-.025*(1-weight))
 	Fingers.pose(sk,"R_",hand.pose,weight)
 	var wrist := sk.find_bone("R_Hand_a")
 	var inv := sk.get_bone_global_pose(wrist).affine_inverse()
@@ -100,11 +131,38 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 
 
 func contact(rig: Node, hit: Dictionary, hits: Array, active: bool) -> void:
-	if depth<=0 or tip.distance_to(goal)>.012:
+	if not active or not _above_threshold:
+		_seated = false
+		punctured = false
+	if not active or tip.distance_to(goal)>.012:
+		_navel_hold_sec = 0.
+		navel_punctured = false
 		return
-	if active and dagger and not _puncture_attempted:
-		_puncture_attempted = true
-		if not rig.navel_pierced:
-			rig.navel_pierced = rig._apply_puncture_hole(hit.p,-hit.n,rig.NAVEL_PIERCE_R)
-	hits.append({"region":"navel","p":hit.p,"n":hit.n,"radius":.045 if dagger else .054,
-		"depth":minf(depth,.007 if dagger else .024)})
+	if depth<=0:
+		return
+	if navel_punctured and not rig.navel_pierced:
+		rig._pierce_navel()
+	if _above_threshold:
+		puncture_point = hit.p
+		# Cut once on entry. Never rebuild the skin while dragging a seated blade.
+		if not _seated:
+			punctured = _cut(rig,hit)
+			_seated = true
+	var radius := .045+.009*clampf(penetration/.106,0.,1.) if dagger else .054
+	hits.append({"region":"navel","p":hit.p,"n":hit.n,"radius":radius,
+		"depth":minf(depth,indent)})
+
+
+func _cut(rig: Node, hit: Dictionary) -> bool:
+	for location in _holes:
+		if location.distance_to(_shift)*.07<rig.NAVEL_PIERCE_R:
+			return true
+	var center := _shift.length()<=NAVEL_CENTER_EPS
+	if center and rig.navel_pierced:
+		return true
+	if not rig._apply_puncture_hole(hit.p,-hit.n,rig.NAVEL_PIERCE_R):
+		return false
+	_holes.append(_shift)
+	if center:
+		rig.navel_pierced = true
+	return true

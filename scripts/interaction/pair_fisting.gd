@@ -32,7 +32,7 @@ static func install(core, pairs: Dictionary) -> void:
 				{"side":"L_","region":"support","pole":Vector3(.65,-1,0)}]})
 
 
-func targets(rig, sk: Skeleton3D, hands: Array, weight: float, offset := Vector3.ZERO) -> Dictionary:
+func targets(rig, sk: Skeleton3D, hands: Array, weight: float, offset := Vector3.ZERO, amount := -1.) -> Dictionary:
 	rig._update_frame()
 	origin = rig.anus_world()
 	var front: Vector3 = rig._frame.basis.z
@@ -40,7 +40,7 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float, offset := Vector3
 	if variant==1:
 		axis = axis.slerp(front,.43).normalized()
 	var angle := cycle*TAU
-	pulse = .5-.5*cos(angle+.19*sin(angle))
+	pulse = amount if amount>=0 else .5-.5*cos(angle+.19*sin(angle))
 	var right: Vector3 = rig._frame.basis.x
 	# Keep diagonal shifts inside the contact radius. Measure depth from the shifted entry.
 	var entry := right.slide(axis).normalized()
@@ -56,7 +56,9 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float, offset := Vector3
 	hands[1].tangent = sk.global_basis.inverse()*rig._frame.basis.y
 	var support: Vector3 = origin+side*.135+rig._frame.basis.y*.091
 	origin += shift
-	return {"insert":{"p":origin+axis*lerpf(-.07,.012+.055*offset.z+(.21 if variant==2 else .126)*pulse,weight),"n":side},
+	var stroke := .21 if variant==2 else .126
+	var along := lerpf(-.045,.012+stroke,amount) if amount>=0 else .012+.055*offset.z+stroke*pulse
+	return {"insert":{"p":origin+axis*lerpf(-.07,along,weight),"n":side},
 		"support":{"p":support,"n":side}}
 
 
@@ -75,3 +77,14 @@ func knee(surface, hand: Dictionary, weight: float) -> void:
 	var n := sk.global_basis * Vector3(.35 if hand.side=="L_" else -.35,.25,1).normalized()
 	var target: Vector3 = surface.coarse(hand.side+"Foreleg_a",Vector3.ZERO)+n*.057
 	preload("arm_contact_ik.gd").solve(sk,hand.side,{"p":target,"n":n},hand,weight)
+
+
+func look_down(sk: Skeleton3D, belly: Vector3, weight: float) -> void:
+	# Split sagittal flexion across both joints, without yaw or roll.
+	var head := sk.find_bone("C_Head_a")
+	for joint in [sk.find_bone("C_Neck_a"),head]:
+		var frame := sk.global_transform*sk.get_bone_global_pose(head)
+		var aim := frame.affine_inverse()*belly
+		var pitch := clampf(atan2(-aim.y,aim.z),0.,1.35)
+		var share := .46 if joint!=head else 1.
+		sk.set_bone_pose_rotation(joint,sk.get_bone_pose_rotation(joint)*Quaternion(Vector3.RIGHT,pitch*share*weight))

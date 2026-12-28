@@ -21,6 +21,7 @@ class Indicator extends Control:
 var control_button: Button
 var indicator := Indicator.new()
 var depth_slider := HSlider.new()
+var thrust_button: Button
 var reset_button: Button
 var touch_was_visible := false
 var control_captured := false
@@ -77,6 +78,10 @@ func setup(owner_hud: Node) -> void:
 	reset_button = button("复位",indicator,_reset_control)
 	reset_button.position = Vector2(16,226)
 	reset_button.custom_minimum_size = Vector2(176,48)
+	thrust_button = button("",indicator,_toggle_thrust)
+	thrust_button.position = Vector2(75,226)
+	thrust_button.custom_minimum_size = Vector2(117,48)
+	thrust_button.add_theme_font_size_override("font_size",15)
 	add_child(panel)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(.065,.095,.15,.94)
@@ -248,7 +253,16 @@ func _reset_control() -> void:
 	_sync_control_values()
 
 
+func _toggle_thrust() -> void:
+	core.auto_thrust = not core.auto_thrust
+	_sync_control_values()
+
+
 func _sync_control_values() -> void:
+	thrust_button.visible = core.fist!=null or core.navel!=null
+	thrust_button.text = "自动抽插: 开" if core.auto_thrust else "自动抽插: 关"
+	reset_button.custom_minimum_size.x = 55 if thrust_button.visible else 176
+	reset_button.size.x = reset_button.custom_minimum_size.x
 	depth_slider.set_value_no_signal(core.control_depth)
 	indicator.xy = core.control_xy
 	indicator.queue_redraw()
