@@ -706,6 +706,15 @@ func _on_down(idx: int, p: Vector2) -> void:
 	elif hud and hud.has_method("point_over_ui") and bool(hud.call("point_over_ui", p)):
 		f["role"] = "ui"
 		return
+	if player and is_instance_valid(player.pair_partner):
+		if _pair_stick() and p.distance_to(stick_center()) <= stick_radius()+8:
+			if not _has_role("stick"):
+				f.role = "stick"
+				_stick_to(p)
+		else:
+			f.role = "look"
+		get_viewport().set_input_as_handled()
+		return
 	if _blocked():
 		if _pair_stick() and p.distance_to(stick_center()) <= stick_radius()+8 and not _has_role("stick"):
 			f.role = "stick"

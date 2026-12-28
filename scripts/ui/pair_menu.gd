@@ -43,7 +43,7 @@ func setup(owner_hud: Node) -> void:
 	title.add_theme_font_size_override("font_size",22)
 	column.add_child(title)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(246,124)
+	scroll.custom_minimum_size = Vector2(246,232)
 	column.add_child(scroll)
 	choices.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(choices)
@@ -113,7 +113,8 @@ func _changed(state: int) -> void:
 		if pending != "":
 			var id := pending
 			pending = ""
-			choose.call_deferred(id)
+			if is_instance_valid(target):
+				core.begin(id,target)
 
 
 func stop() -> bool:

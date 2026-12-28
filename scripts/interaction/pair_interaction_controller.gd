@@ -1,5 +1,6 @@
 extends Node
 
+const Fisting = preload("pair_fisting.gd")
 const Resolver = preload("surface_anchor_resolver.gd")
 const Arm = preload("arm_contact_ik.gd")
 const Fingers = preload("finger_pose_solver.gd")
@@ -8,6 +9,7 @@ const Clips = preload("pair_clip_player.gd")
 enum State { IDLE, ALIGN, ENTER, ACTIVE, EXIT, ABORT }
 signal changed(state: State)
 
+var fist: Fisting
 var state := State.IDLE
 var registry := {}
 var phase := 0.0
@@ -25,6 +27,8 @@ var _output := []
 var _locked := false
 var _exceptions := []
 var _exit_weight := 0.0
+var _exit_framing := 0.0
+var _landing := Vector3.INF
 var weight := 0.0
 
 
@@ -33,7 +37,9 @@ func setup(host: Node) -> void:
 	process_priority = 900000
 	set_process(false)
 	host.interaction_ended.connect(_ended)
-	preload("mutual_caress.gd").install(self,Clips.load_pairs("res://assets/characters/tifa/pair-clips.json"))
+	var pairs := Clips.load_pairs("res://assets/characters/tifa/pair-clips.json")
+	preload("mutual_caress.gd").install(self,pairs)
+	Fisting.install(self,pairs)
 
 
 func list_interactions() -> Array:
@@ -53,7 +59,11 @@ func register(id: String, label: String, config: Dictionary) -> bool:
 		var sides := []
 		var count := 0
 		for hand in config.get(role,[]):
-			if hand.get("side","") not in ["L_","R_"] or hand.side in sides or not Resolver.Data.TRIANGLES.has(hand.get("region","")):
+			var region: String = hand.get("region","")
+			var dynamic_anchor: bool = config.get("paired_fist",false) and role=="B" and region in ["insert","support"]
+			if hand.get("side","") not in ["L_","R_"] or hand.side in sides:
+				return false
+			if not dynamic_anchor and not Resolver.Data.TRIANGLES.has(region):
 				return false
 			if hand.has("digit") and hand.digit not in Fingers.DIGITS:
 				return false
@@ -74,6 +84,9 @@ func begin(id: String, partner: Node3D) -> bool:
 	var config: Dictionary = registry[id].config
 	if not is_instance_valid(partner) or not _host.begin_interaction(partner,id):
 		return false
+	if config.get("paired_fist",false):
+		fist = Fisting.new()
+		_host.player.get_organs().begin_pair_fist()
 	_config = config
 	actors = [_host.player,partner]
 	_start = partner.global_transform
@@ -84,6 +97,7 @@ func begin(id: String, partner: Node3D) -> bool:
 			_exceptions.append(i)
 	_locked = actors[0].input_locked
 	actors[0].input_locked = true
+	actors[0].pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
 	for i in 2:
 		var actor = actors[i]
@@ -117,6 +131,8 @@ func _change(next: State) -> void:
 func finish() -> void:
 	if state in [State.ALIGN, State.ENTER, State.ACTIVE]:
 		_exit_weight = weight
+		_exit_framing = actors[0].pair_framing
+		_landing = Vector3.INF
 		_change(State.EXIT)
 
 
@@ -153,7 +169,10 @@ func _cleanup(reason: String) -> void:
 		feedback[i].clear()
 	if is_instance_valid(actors[0]):
 		actors[0].input_locked = _locked
-		actors[0].pair_framing = 0
+		actors[0].pair_camera_end()
+	if fist and is_instance_valid(surfaces[0].rig):
+		surfaces[0].rig.end_pair_fist()
+	fist = null
 	for i in _exceptions:
 		if is_instance_valid(actors[i]) and is_instance_valid(actors[1-i]):
 			actors[i].remove_collision_exception_with(actors[1-i])
@@ -182,6 +201,7 @@ func _process(delta: float) -> void:
 			or actors[0].global_position.distance_to(actors[1].global_position)>_config.get("break_distance",2.5):
 		abort("unavailable")
 		return
+	actors[1].velocity = Vector3.ZERO
 	_elapsed += delta
 	var clip: Dictionary = _config.get("clip",{})
 	var duration: float = _config.get("duration",clip.get("dur",1.0))
@@ -198,6 +218,7 @@ func _process(delta: float) -> void:
 		phase = t
 	if state==State.ALIGN:
 		actors[1].global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
+		_focus_camera(smoothstep(0,1,t))
 		if t>=1:
 			# Root alignment is scripted displacement, not an impulse.
 			var secondary = feedback[1].secondary
@@ -217,15 +238,38 @@ func _process(delta: float) -> void:
 	elif state==State.EXIT:
 		weight = _exit_weight*(1-smoothstep(0,1,t))
 		if not stage.is_empty() and _exit_weight>0:
-			actors[1].global_position = goal.origin + root_frame.basis.z*.23*smoothstep(.35,1,t)
+			if _landing == Vector3.INF:
+				_landing = goal.origin + root_frame.basis.z*.23
+				if fist:
+					_landing = _release_position(goal.origin)
+			actors[1].global_position = goal.origin.lerp(_landing,smoothstep(.35,1,t))
 		if t>=1:
 			_cleanup("finished")
 			return
-	actors[0].pair_framing = weight
-	_solve(clip)
+	_solve(clip,delta,_exit_framing*(1-smoothstep(0,1,t)) if state==State.EXIT else 1.)
 
 
-func _solve(clip: Dictionary) -> void:
+# Behind the player a straight step back can cross a wall or ledge.
+# Reuse the companion landing checks once, before releasing the capsules.
+func _release_position(at: Vector3) -> Vector3:
+	var feet: Vector3 = actors[0].global_position
+	var direction := (at-feet).slide(Vector3.UP).normalized()
+	for turn in [0,1,-1,2,-2,3,-3,4]:
+		var spot: Vector3 = _host._safe(actors[1],feet+direction.rotated(Vector3.UP,turn*PI/4)*.81)
+		if spot.is_finite():
+			return spot
+	return _start.origin
+
+
+func _focus_camera(blend: float) -> void:
+	actors[0].pair_framing = blend
+	var a: Vector3 = surfaces[0].coarse("C_Spine_b",Vector3.ZERO)
+	var b: Vector3 = surfaces[1].coarse("C_Spine_b",Vector3.ZERO)
+	actors[0].pair_focus = (a+b)*.5-actors[0].global_position
+	actors[0].pair_eye = surfaces[0].coarse("C_Head_a",Vector3.ZERO)-actors[0].global_position+Vector3.UP*.06
+
+
+func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var hands := [_config.get("A",[]),_config.get("B",[])]
 	var phases := [phase,fposmod(phase+float(_config.get("phase_offset",0)),1.0)]
 	for i in 2:
@@ -235,6 +279,7 @@ func _solve(clip: Dictionary) -> void:
 			_base[i][bone] = sk.get_bone_pose(bone)
 		if not clip.is_empty():
 			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight,is_same(clip,_config.get("clip")))
+	_focus_camera(framing)
 	snapshots.clear()
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
@@ -244,9 +289,14 @@ func _solve(clip: Dictionary) -> void:
 	for i in 2:
 		var keys := []
 		for hand in hands[1-i]:
-			keys.append(hand.region)
+			if Resolver.Data.TRIANGLES.has(hand.region):
+				keys.append(hand.region)
 			keys.append_array(hand.get("pads",{}).values())
 		snapshots.append(surfaces[i].snapshot(keys))
+	if fist:
+		if state==State.ACTIVE:
+			fist.cycle = phase
+		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight))
 	for i in 2:
 		for hand in hands[i]:
 			if hand.has("stroke"):
@@ -258,6 +308,9 @@ func _solve(clip: Dictionary) -> void:
 		for hand in hands[i]:
 			if not hand.has("stroke"):
 				Fingers.pose(sk,hand.side,hand.get("pose",{}),weight)
+			if fist and hand.side=="R_":
+				fist.drive(surfaces[0].rig,sk,snapshots[0],weight,delta)
+				continue
 			var targets: Dictionary = hand.get("pads",{}).duplicate()
 			targets[hand.get("digit","Hand")] = hand.region
 			for digit in targets:
@@ -275,4 +328,4 @@ func _solve(clip: Dictionary) -> void:
 		for bone in _base[i]:
 			_output[i][bone] = sk.get_bone_pose(bone)
 	for i in 2:
-		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight)
+		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight*(.65+.35*fist.pulse) if fist else weight)

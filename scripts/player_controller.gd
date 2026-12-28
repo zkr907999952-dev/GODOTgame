@@ -118,6 +118,46 @@ var _step_smooth: float = 0.0
 ## 俯视地图打开时锁定一切输入（game_root 设置）
 var input_locked: bool = false
 var pair_framing := 0.0
+var pair_partner: Node3D
+var _pair_angles := Vector3.ZERO
+var _pair_return := 0.0
+var _pair_drag := false
+var pair_eye := Vector3.ZERO
+var pair_focus := Vector3.ZERO
+var _pair_release := 0.
+
+
+func pair_camera_begin(partner: Node3D) -> void:
+	_pair_release = 0.
+	pair_partner = partner
+	_pair_angles = _pivot_rot
+	_pair_return = 1.
+
+
+func pair_camera_end() -> void:
+	_pair_release = pair_framing
+	pair_partner = null
+	_pair_drag = false
+	pair_framing = 0.
+
+
+func _pair_look(rel: Vector2, sensitivity: float) -> void:
+	_pair_angles.y -= rel.x*sensitivity
+	_pair_angles.x = clampf(_pair_angles.x-rel.y*sensitivity,-deg_to_rad(70),deg_to_rad(70))
+	_apply_camera()
+
+
+func _pair_blend() -> float:
+	return pair_framing if is_instance_valid(pair_partner) else _pair_release*_pair_return
+
+
+func _view_angles(pitch: float) -> Vector3:
+	if is_instance_valid(pair_partner):
+		return _pair_angles
+	var yaw := _yaw if is_control_mode() else _tp_yaw
+	return Vector3(lerpf(pitch,_pair_angles.x,_pair_return),lerp_angle(yaw,_pair_angles.y,_pair_return),0.)
+
+
 ## Set by VehicleSystem while the player is in a car / plane / exam bed.
 var occupancy: String = ""
 var occupier: Node = null
@@ -1783,6 +1823,8 @@ func _tp_collide(origin: Vector3, dir: Vector3, dist: float) -> float:
 	if is_inside_tree() and _cam_shape != null:
 		var space := get_world_3d().direct_space_state
 		var exclude: Array = [get_rid()]
+		if is_instance_valid(pair_partner):
+			exclude.append(pair_partner.get_rid())
 		if occupier is CollisionObject3D:
 			exclude.append((occupier as CollisionObject3D).get_rid())
 		# 0.4.02：被切下 / 拖走的皮瓣、外露肠子、拉钩不触发镜头避让。
@@ -1832,15 +1874,15 @@ func _update_tp_camera(delta: float, snap: bool = false) -> void:
 	_tp_elev += (_tp_elev_goal - _tp_elev) * k
 	_tp_dist = exp(lerpf(log(maxf(_tp_dist, 0.01)), log(maxf(_tp_dist_goal, 0.01)), k))
 	_tp_target = _tp_target.lerp(_tp_target_goal, k)
-	var target_w := _base_origin() + _tp_target
-	var dir := _tp_dir(_tp_yaw, _tp_elev)
+	_pivot_off = _tp_target.lerp(pair_focus,_pair_blend())
+	_pivot_rot = _view_angles(-_tp_elev)
+	var target_w := _base_origin() + _pivot_off
+	var dir := _tp_dir(_pivot_rot.y,-_pivot_rot.x)
 	var want := _tp_collide(target_w, dir, _tp_dist)
 	if snap or want < _tp_dist_eff:
 		_tp_dist_eff = want  # 撞墙立刻收回，不穿模
 	else:
 		_tp_dist_eff += (want - _tp_dist_eff) * (1.0 - exp(-8.0 * delta))
-	_pivot_off = _tp_target
-	_pivot_rot = Vector3(-_tp_elev, _tp_yaw, 0.0)
 	_sync_pivot()
 	_camera.position = Vector3(0.0, 0.0, _tp_dist_eff)
 	_camera.near = clampf(_tp_dist_eff * 0.15, 0.02, 0.1)
@@ -1859,6 +1901,8 @@ func debug_tp_state() -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	if not is_instance_valid(pair_partner):
+		_pair_return = move_toward(_pair_return,0.,delta*2.8)
 	pose_transition.restore()
 	if not pose_transition.source.is_empty() and (is_dead() or is_ragdoll() or _interact_held or _vagina_drag or weapon_drawn()):
 		finish_pose_transition()
@@ -1902,8 +1946,8 @@ func _process(delta: float) -> void:
 	else:
 		_push_view_spin(0.0)
 		_step_smooth *= exp(-14.0 * delta)
-		_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
-		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
+		_pivot_rot = _view_angles(_fp_view_pitch())
+		_pivot_off = (_fp_eye_pivot_pos() - Vector3.UP*_step_smooth).lerp(pair_eye,_pair_blend())
 		_sync_pivot()
 		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 		_clear_fp_neck_frustum()
@@ -2592,6 +2636,9 @@ const FP_TOUCH_SENS_LEGACY := 0.00305 * 0.9
 
 
 func touch_look(rel: Vector2) -> void:
+	if is_instance_valid(pair_partner):
+		_pair_look(rel,touch_look_sensitivity)
+		return
 	if surgery_look_locked():
 		return
 	var vs := _vehicle_system_node()
@@ -2611,6 +2658,9 @@ func touch_look(rel: Vector2) -> void:
 
 
 func touch_orbit(rel: Vector2) -> void:
+	if is_instance_valid(pair_partner):
+		_pair_look(rel,touch_look_sensitivity)
+		return
 	if surgery_look_locked():
 		return
 	var vs := _vehicle_system_node()
@@ -2917,6 +2967,15 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(pair_partner) and event is InputEventMouse:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+			_pair_drag = event.pressed
+		if event is InputEventMouseMotion and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or
+				(_pair_drag and event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT))):
+			_pair_look(event.relative,mouse_sensitivity)
+		return
 	# 只处理鼠标；离散按键统一由 game_root.run_action 路由（每个键只在一处处理）。
 	if input_locked:
 		return
@@ -3222,8 +3281,6 @@ func _apply_stance_capsule() -> void:
 
 
 func _fp_view_pitch() -> float:
-	if pair_framing > 0:
-		return lerpf(_pitch,-.36,pair_framing)
 	# Keep steering pitch independent of the slight downward view of the catch.
 	return _pitch - .19 * maxf(0., cos(_pitch)) if swim.active else _pitch
 
@@ -3252,6 +3309,8 @@ func _clear_camera(goal: Vector3, spring_delta := 0.0) -> void:
 	q.transform = Transform3D(Basis.IDENTITY, anchor)
 	q.motion = goal - anchor
 	q.exclude = [get_rid()]
+	if is_instance_valid(pair_partner):
+		q.exclude = [get_rid(),pair_partner.get_rid()]
 	q.collision_mask = collision_mask
 	var fraction := get_world_3d().direct_space_state.cast_motion(q)[0]
 	if is_control_third_person():
@@ -3274,13 +3333,13 @@ func _update_ots(delta: float) -> void:
 		_ots_distance = distance
 		_arm_fraction = 1.
 	_ots_height = lerpf(_ots_height, height, 1. - exp(-16. * delta))
-	_pivot_rot = Vector3(lerpf(_pitch,-.09,pair_framing), _yaw+.92*pair_framing, 0.)
-	_pivot_off = Vector3.UP * (_ots_height - _step_smooth - .28*pair_framing)
+	_pivot_rot = _view_angles(_pitch)
+	_pivot_off = (Vector3.UP * (_ots_height - _step_smooth)).lerp(pair_focus,_pair_blend())
 	_sync_pivot()
 	_camera.near = .04
 	_camera.fov = lerpf(68., 47., zoom)
 	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-12. * delta))
-	var offset := Vector3(.41*(1.-pair_framing), 0., _ots_distance * lerpf(1., .52, zoom))
+	var offset := Vector3(.41*(1.-_pair_blend()), 0., _ots_distance * lerpf(1., .52, zoom))
 	_clear_camera(_pivot.to_global(offset), delta)
 
 
@@ -3288,9 +3347,9 @@ func _apply_camera() -> void:
 	if is_control_third_person() and occupancy == "":
 		_update_ots(0.)
 		return
-	_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
+	_pivot_rot = _view_angles(_fp_view_pitch())
 	if first_person:
-		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
+		_pivot_off = (_fp_eye_pivot_pos() - Vector3.UP*_step_smooth).lerp(pair_eye,_pair_blend())
 		_sync_pivot()
 		_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.0)
 		# 网页 syncFpProjection：身体视角 near 0.04（城市 0.12，远景精度）；头/发/眼由图层隐藏，
@@ -3493,7 +3552,7 @@ func _clear_neck() -> void:
 		return
 	var neck := skel.global_transform * skel.get_bone_global_pose(ni).origin
 	var head := skel.global_transform * skel.get_bone_global_pose(hi).origin
-	var forward := Basis(Vector3.UP, _yaw) * Vector3.FORWARD
+	var forward := Basis(Vector3.UP, _pivot_rot.y) * Vector3.FORWARD
 	var push := INF
 	for plane in _camera.get_frustum():
 		var gap := minf(plane.distance_to(neck), plane.distance_to(head))
@@ -3914,8 +3973,8 @@ func _physics_process(delta: float) -> void:
 	# FP: stable stance eye (no head-bone bob); refresh after body yaw catch-up.
 	_update_fp_eye(delta, direction != Vector3.ZERO, sprinting, not on_floor)
 	if first_person:
-		_pivot_rot = Vector3(_fp_view_pitch(), _yaw, 0.0)
-		_pivot_off = _fp_eye_pivot_pos() - Vector3(0.0, _step_smooth, 0.0)
+		_pivot_rot = _view_angles(_fp_view_pitch())
+		_pivot_off = (_fp_eye_pivot_pos() - Vector3.UP*_step_smooth).lerp(pair_eye,_pair_blend())
 		_sync_pivot()
 		_clear_fp_neck_frustum()
 	elif is_control_third_person() and melee.current != "":

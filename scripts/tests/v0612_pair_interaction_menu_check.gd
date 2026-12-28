@@ -123,7 +123,7 @@ func run() -> void:
 	core._process(.5)
 	menu.refresh(sys)
 	menu.toggle()
-	menu.choices.get_child(1).pressed.emit()
+	menu.choices.get_child(-1).pressed.emit()
 	core._process(.5)
 	await process_frame
 	await process_frame

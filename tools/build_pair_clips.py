@@ -52,4 +52,67 @@ for stage, duration in (("enter", .48), ("loop", 3.2), ("exit", .44)):
     pairs["mutual_caress_1_" + stage] = dict(
         A=bake(stage, 0, duration), B=bake(stage, 1, duration),
         offset=[0, 0, .43], yaw=math.pi, dur=duration)
+
+# Absolute sagittal angles in the bind frame. Positive X tips the torso
+# forward and carries the shin backward. Convert to parent-local deltas.
+# hip height, pelvis, torso, thigh, shin, spread, foot, arm pitch, arm roll
+poses = [
+    ([.914, .23, .31, -.15, .15, .28, 0, -.24, -.55],
+     [.665, .68, .85, -.86, .78, .20, 0, -.4, -.58], [.08, 0, -.54], 0),
+    ([.165, -.96, -.96, -2.45, -.99, -.87, 0, .75, -.61],
+     [.37, 1.31, 1.49, -.75, 1.48, .18, 2.31, -.25, -.56], [0, 0, .59], math.pi),
+    ([.454, 1.37, 1.73, -.12, 1.52, .25, 2.22, -.05, -.67],
+     [.41, 1.03, 1.23, -.55, 1.49, .22, 2.34, -.38, -.5], [0, 0, -.59], 0),
+]
+
+
+def rotation(x, z=0):
+    c, s = math.cos(x/2), math.sin(x/2)
+    a, b = math.cos(z/2), math.sin(z/2)
+    return s*a, s*b, c*b, c*a
+
+
+def relative(parent, child):
+    x, y, z, w = parent
+    a, b, c, d = child
+    return [round(v, 8) for v in (w*a-x*d-y*c+z*b, w*b-y*d-z*a+x*c,
+                                   w*c-z*d-x*b+y*a, w*d+x*a+y*b+z*c)]
+
+
+def supported(pose, stage, duration):
+    height, pelvis, torso, thigh, shin, spread, foot, arm, roll = pose
+    loop = stage == "loop"
+    n = 60 if loop else 20
+    tracks = {key: [] for key in idle}
+    heights = []
+    for i in range(n):
+        t = i/(n if loop else n-1)
+        k = 1 if loop else (t if stage == "enter" else 1-t)
+        wave = math.sin(math.tau*t) if loop else 0
+        heights.append(round(k*(height-.94511+.003*wave), 7))
+        hip = rotation(k*(pelvis+.012*wave))
+        tracks["C_Hip_a"].append(relative(rotation(0), hip))
+        spine = hip
+        for j, link in enumerate("abc", 1):
+            nxt = rotation(k*(pelvis+(torso-pelvis)*j/3+.014*wave))
+            tracks["C_Spine_"+link].append(relative(spine, nxt))
+            spine = nxt
+        tracks["C_Neck_a"].append(relative(spine, rotation(k*torso*.58)))
+        for side, sign in (("L_", 1), ("R_", -1)):
+            upper = rotation(k*thigh, k*sign*spread)
+            lower = rotation(k*shin, k*sign*spread*.35)
+            reach = rotation(k*arm, k*sign*roll)
+            for bone, parent, child in (
+                    ("UpperLeg", hip, upper), ("Foreleg", upper, lower),
+                    ("Foot", lower, rotation(k*foot)), ("Shoulder", spine, spine),
+                    ("UpperArm", spine, reach), ("Forearm", reach, reach), ("Hand", reach, reach)):
+                tracks[side+bone+"_a"].append(relative(parent, child))
+    return dict(n=n, dur=duration, hipY=heights, bones=tracks)
+
+
+for number, (a, b, offset, yaw) in enumerate(poses, 1):
+    for stage, duration in (("enter", .72), ("loop", 1.65), ("exit", .62)):
+        pairs[f"pair_fisting_{number}_{stage}"] = dict(
+            A=supported(a, stage, duration), B=supported(b, stage, duration),
+            offset=offset, yaw=yaw, dur=duration)
 (folder / "pair-clips.json").write_text(json.dumps(pairs, separators=(",", ":")) + "\n")

@@ -3798,6 +3798,9 @@ func _ensure_flush_node() -> void:
 
 
 func flush_uniforms() -> void:
+	if _pair_dirty:
+		_pair_dirty = false
+		_push_uniforms()
 	if _sphere_dirty:
 		_sync_xray_windows()
 	if _dilate_dirty or _link_dirty:
@@ -7629,7 +7632,8 @@ func step(delta: float) -> void:
 	if _warm_stage < 3:
 		_prewarm_skin_step()
 	_tick_dilate_recoil(dt)
-	_tick_anus(dt)
+	if not _paired_fist:
+		_tick_anus(dt)
 	sync_cervix_canal()
 	if frozen:
 		_apply_organ_visibility()
@@ -7676,7 +7680,8 @@ func step(delta: float) -> void:
 	sensation.step(delta, self)
 	_apply_organ_visibility()
 	_update_frame()
-	_push_uniforms()
+	if not _paired_fist:
+		_push_uniforms()
 	_update_fx()
 	_update_props()
 	_update_skin_bullet_marks()
@@ -7764,11 +7769,60 @@ func _step_navel(dt: float) -> void:
 		secondary.set("breath_boost", maxf(float(secondary.get("breath_boost")), u1 * 0.4))
 
 
+var _paired_fist := false
+var _pair_dirty := false
+var _saved_entry: Vector3
+
+
+func begin_pair_fist() -> void:
+	_saved_entry = tools.anus
+	_paired_fist = true
+	tools.fist_reset()
+	_reset_fist_soft()
+
+
+# The solved palm is the fist centre. Use the same local rod, soft response
+# and material path as the handheld tool, without its autonomous motion.
+func drive_pair_fist(axis: Vector3, depth: float, dt: float) -> void:
+	tools.set_fist_enabled(depth>.012)
+	tools.anus = anus_origin_ab()
+	tools.fist_dir = (_frame.basis.inverse()*axis).normalized()
+	tools.fist_depth = minf(depth,tools._reach())
+	tools.fist_tip = tools.anus + tools.fist_dir*(tools.fist_depth-.045)
+	var radii := tools.fist_physical_radii()
+	set_anus_insert(depth-.045,radii.x,radii.y,smoothstep(.012,.046,depth))
+	_tick_anus(dt)
+	_step_fist_soft(dt)
+	_pair_dirty = true
+
+
+func end_pair_fist() -> void:
+	_paired_fist = false
+	tools.anus = _saved_entry
+	tools.set_fist_enabled(false)
+	tools.fist_reset()
+	if interact_mode!="fist":
+		tools.fist_depth = 0.
+	_rod_dir_s = Vector3.UP
+	_uter_tilt_ax = Vector3.RIGHT
+	_reset_fist_soft()
+	set_anus_insert(0,0,0,0)
+	_anus_open = 0.
+	_anus_open_v = 0.
+	_tick_anus(0.)
+	_update_frame()
+	_pair_dirty = false
+	_push_uniforms()
+	tools.set_fist_enabled(interact_mode=="fist")
+
+
 func _step_tools(dt: float) -> void:
-	tools.fist_step(dt)
+	if not _paired_fist:
+		tools.fist_step(dt)
 	var gut := clampf(tools.fist_gut, 0.0, 2.0)
 	tools.blade_step(dt, _tool_grab, gut)
-	_step_fist_soft(dt)
+	if not _paired_fist:
+		_step_fist_soft(dt)
 	if tools.puncture_event:
 		tools.puncture_event = false
 		# 网页 puncture：一次无圆环的冲击 + 肠道兴奋
@@ -10821,7 +10875,7 @@ func _make_prop(mesh: Mesh, nm: String) -> MeshInstance3D:
 func _update_props() -> void:
 	if _arm == null:
 		return
-	var fist_on := interact_mode == "fist" and tools.fist_enabled
+	var fist_on := not _paired_fist and interact_mode == "fist" and tools.fist_enabled
 	_arm.visible = fist_on and _arm.mesh != null
 	if _arm.visible:
 		_arm.global_transform = _frame * tools.fist_arm_xform()

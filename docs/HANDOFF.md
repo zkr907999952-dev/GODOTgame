@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.172 = vc215，见 §11.106）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.173 = vc216，见 §11.107）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1264,3 +1264,10 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - 在项目根运行 `python3 tools/build_pair_clips.py` 生成 pair-clips.json。三个导出预设都要包含该文件。enter / exit 采样一次，clip 循环。双方间距 0.43 m，相对朝向 π。保留 19 轨，不写头骨。
 - mutual_caress.gd 在对方的蒙皮快照切平面生成轨迹，先预弯手指再算腕偏移，最后微调中指指腹。反馈和释放沿用 contact_feedback.gd。镜头过渡使用 player.pair_framing，退出归零。
 - 回归跑 v0612_pair_interaction_menu_check 和 v0611_pair_interaction_core_check。真机复核触摸拖出、切换视角、靠墙镜头和接触外观。
+
+### 11.107 双人自由镜头与拳交动作（0.4.173，vc216）
+
+- player_controller.gd 在 ALIGN 前保存当前镜头朝向。互动中的鼠标和触摸只改变独立角度，水平不限，俯仰范围为 ±70°。第三人称以两人脊柱中点为目标，第一人称跟随头部。结束后约 0.36 秒恢复普通视角。切换动作沿用当前伙伴。
+- tools/build_pair_clips.py 生成两套角色各 19 骨的三阶段轨道。调整支撑点时看 v0613 的 heights，依次为髋、膝、踝、脚趾、手腕、肩的离地高度（米）。站姿、半躺、四肢支撑都用髋骨位移，角色胶囊留在地面。
+- pair_fisting.gd 在骨骼动画后获取入口和腹部坐标，解算右手及支撑手。右手掌垫沿轴投影加 0.045 米为工具深度。organ_rig.gd 的 drive_pair_fist 复用物理半径、扩张、软响应及帧末材质写入。配对期间停用独立工具的自动运动和额外手臂。清理由 end_pair_fist 和 contact_feedback.clear 负责。
+- 回归用 v0613_pair_fisting_orbit_check、v0612_pair_interaction_menu_check 和 v0611_pair_interaction_core_check。真机复核多指操作、贴墙视角、支撑外观和动作切换。
