@@ -226,6 +226,21 @@ vec3 navel_offset(vec3 l) {
 	return vec3(t - l.xy, pz - along - l.z);
 }
 
+uniform highp vec4 contact_pos_rad[4];
+uniform highp vec4 contact_dir_strength[4];
+
+highp vec3 contact_offset(highp vec3 world) {
+    highp vec3 total = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        highp vec4 sphere = contact_pos_rad[i];
+        if (sphere.w <= 0.0) break;
+        highp vec4 force = contact_dir_strength[i];
+        highp float falloff = 1.0 - smoothstep(0.0, sphere.w, distance(world, sphere.xyz));
+        total += force.xyz * force.w * falloff;
+    }
+    return total * (0.008 / max(length(total), 0.008));
+}
+
 void vertex() {
 	highp vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	highp vec3 l = to_ab(wp);
@@ -253,7 +268,10 @@ void vertex() {
 	}
 	l += off;
 	highp vec3 off_w = ab_dir_to_world(off);
-	wp += off_w;
+	if (contact_pos_rad[0].w > 0.0) {
+        off_w += contact_offset(wp + off_w);
+    }
+    wp += off_w;
 	VERTEX += inv_basis * off_w;
 	v_ab = l;
 	v_wp = wp;

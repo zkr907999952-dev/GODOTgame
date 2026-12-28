@@ -6,6 +6,10 @@ var fails := 0
 
 func _initialize() -> void:
 	var model := (load("res://scenes/characters/tifa.tscn") as PackedScene).instantiate()
+	var sk: Skeleton3D = model.find_children("*","Skeleton3D",true,false)[0]
+	for side in ["L_", "R_"]:
+		var twist := sk.find_bone(side + "ForearmTwist")
+		_check(twist >= 0 and sk.get_bone_parent(twist) == sk.find_bone(side + "Forearm_a"), side + "twist")
 	var speech := ["jawOpen", "mouthClose", "mouthFunnel", "mouthPucker"]
 	for vowel in ["aa", "ee", "ih", "oh", "oo", "fv", "mbp"]:
 		speech.append("viseme_" + vowel)

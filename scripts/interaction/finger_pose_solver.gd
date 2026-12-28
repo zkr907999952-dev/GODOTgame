@@ -1,0 +1,41 @@
+extends RefCounted
+
+const Data = preload("contact_data.gd")
+const DIGITS = ["Thumb","Index","Middle","Ring","Pinky"]
+
+
+static func pad(sk: Skeleton3D, bone: String) -> Vector3:
+	var a: Array = Data.PADS[bone]
+	return sk.get_bone_global_pose(sk.find_bone(bone)) * Vector3(a[0],a[1],a[2])
+
+
+static func pose(sk: Skeleton3D, side: String, controls: Dictionary, weight: float) -> void:
+	var mirror := 1.0 if side == "L_" else -1.0
+	for digit in DIGITS:
+		var c: Dictionary = controls.get(digit,{})
+		for link in ["a","b","c"]:
+			var i := sk.find_bone(side+digit+"_"+link)
+			var rest := sk.get_bone_rest(i).basis.get_rotation_quaternion()
+			var bend := clampf(c.get("curl",0),0,1) * (1.35 if link=="b" else .9)
+			var q := Quaternion(Vector3(-.55,0,.835*mirror).normalized(),bend)
+			if link == "a":
+				q = Quaternion(Vector3.RIGHT,clampf(c.get("splay",0),-.45,.45))*q
+				if digit == "Thumb":
+					q = Quaternion(Vector3(0,.7,.714).normalized(),mirror*clampf(c.get("opposition",0),0,1.1))*q
+			sk.set_bone_pose_rotation(i,sk.get_bone_pose_rotation(i).slerp(rest*q,weight))
+
+
+static func refine(sk: Skeleton3D, side: String, digit: String, world: Vector3, weight: float) -> void:
+	var target := sk.to_local(world)
+	var prefix := side+digit+"_"
+	for iteration in 3:
+		for link in ["c","b","a"]:
+			var i := sk.find_bone(prefix+link)
+			var inv := sk.get_bone_global_pose(i).affine_inverse()
+			var a: Vector3 = inv*pad(sk,prefix+"c")
+			var b := inv*target
+			if a.distance_to(b)<.0003 or b.length_squared()<1e-10:
+				return
+			var delta := Quaternion(a.normalized(),b.normalized())
+			var step := minf(1,.09/maxf(delta.get_angle(),.00001))*weight
+			sk.set_bone_pose_rotation(i,sk.get_bone_pose_rotation(i)*Quaternion.IDENTITY.slerp(delta,step))

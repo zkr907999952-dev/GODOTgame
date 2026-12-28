@@ -45,6 +45,17 @@ const FLAT := Vector3(1, 0, 1)
 var travelling := false
 
 
+var pair_core: Node
+
+
+func pair_interactions() -> Node:
+	if not pair_core:
+		pair_core = load("res://scripts/interaction/pair_interaction_controller.gd").new()
+		add_child(pair_core)
+		pair_core.setup(self)
+	return pair_core
+
+
 func setup(g: Node, p: Node) -> void:
 	game = g
 	player = p

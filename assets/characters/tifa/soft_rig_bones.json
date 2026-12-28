@@ -1,6 +1,6 @@
 {
   "source": "rouchangmoniqi3/src/lib/softbody/nude-rig-data.json",
-  "bone_count": 185,
+  "bone_count": 187,
   "bones": [
     {
       "name": "C_Hip_a",
@@ -40,6 +40,11 @@
     {
       "name": "L_Forearm_a",
       "parent": "L_UpperArm_a",
+      "group": "body"
+    },
+    {
+      "name": "L_ForearmTwist",
+      "parent": "L_Forearm_a",
       "group": "body"
     },
     {
@@ -135,6 +140,11 @@
     {
       "name": "R_Forearm_a",
       "parent": "R_UpperArm_a",
+      "group": "body"
+    },
+    {
+      "name": "R_ForearmTwist",
+      "parent": "R_Forearm_a",
       "group": "body"
     },
     {

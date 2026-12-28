@@ -11476,6 +11476,9 @@ func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
 	var T := _skin_tri_visible(mi, i0, i1, i2)
 	if T.size() != 3:
 		return {}
+	if _flush_node and not _flush_node.centers.is_empty() and _flush_node.centers[0].w > 0:
+		for k in 3:
+			T[k] = _flush_node.displace_mark(T[k])
 	var by: Vector3 = m["bary"]
 	var p := T[0] * by.x + T[1] * by.y + T[2] * by.z
 	var n := (T[1] - T[0]).cross(T[2] - T[0])

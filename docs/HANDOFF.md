@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.170 = vc213，见 §11.104）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.171 = vc214，见 §11.105）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1250,3 +1250,10 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - `scripts/soft_loco.gd` 在纵向参考片段变化时补偿摆腿相位。角度权重只在两端各 10% 缓入缓出，步幅按同一权重插值。前、后、左、右跑按本骨架落脚轨迹校准为每周期 2.65、1.76、2.56、1.98 米。先对齐两段脚踝轨迹再混合，转动大腿并补偿脚掌和上身，保留武器瞄准。动画源文件不变。
 - `scripts/player_controller.gd` 在空手第三人称用前跑配合身体转向，切换控制方式时先按身体相对方向混合，再恢复对应模式。转向上限 14 弧度/秒。v0608 补齐右后方向、反向转身、切第一人称和纯横移相位检查，使用干净 XDG_DATA_HOME 和固定 60 FPS。
 - 轻量 OpenGL3 Compatibility 检查覆盖植被、天空、泳池、海面和水下着色器。未截图。Android Mobile 的叶缘远景闪烁、逆光亮度、风摆和跑步接地观感待真机确认。
+
+### 11.105 双人互动核心（0.4.171，vc214）
+
+- 通过 `companion_system.pair_interactions()` 延迟创建控制器。调用 `register(id, label, config)`、`begin(id, clone)`、`finish()` 或 `abort(reason)`。本版不注册具体动作。
+- `config.A/B` 是手约束数组，每项含 `side`（L_ / R_）、对方的 `region`，可选 `digit`、`pose`（按指名给 curl、splay、opposition）、骨架空间 pole 与 tangent。默认掌心接触。pads 字典可附加各指目标（指名映射到区域名），每角色合计最多四点。offset 为相对 A 身体朝向的米制三元数组，yaw 为弧度，phase_offset 为 B 的周期偏移，duration 单位秒，speed 为倍率。
+- `PairClipPlayer.load_pairs(path)` 读取以 ID 为键的 JSON，各项含 A、B 两套 SoftLoco 19 骨片段和 offset、yaw、dur，可直接作为 config.clip。头部不入轨。注册新 JSON 时记得保证导出包含该文件。
+- GLB 共 187 骨。用 Blender 执行 `tools/rig_upgrade_tifa.py -- --contacts --input <原185骨GLB>` 同步生成 contact_data.gd。上身绑定 PurpleDress_0，Skin_0 仅覆盖下身。变更模型需重标定。皮肤压缩由各自 UniformFlush 写入，真机 Mobile 表现待确认。
