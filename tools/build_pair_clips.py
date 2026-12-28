@@ -8,7 +8,7 @@ idle = json.loads((folder / "loco-clips.json").read_text())["clips"]["standIdle"
 assert len(idle) == 19 and "C_Head_a" not in idle
 
 
-def bake(stage, role, duration):
+def bake(stage, role, duration, navel=False):
     loop = stage == "loop"
     n = 60 if loop else 16
     tracks = {name: [] for name in idle}
@@ -38,6 +38,18 @@ def bake(stage, role, duration):
                 pitch = -.6
             elif "Forearm" in name:
                 pitch = -.49
+            if navel:
+                # Press from the pelvis, counter-rotate the thighs and arch on release.
+                cycle = math.tau*t if loop else 0
+                press = .5 - .5*math.cos(cycle)
+                tilt = .015 + (.145 if role else .052)*press
+                roll = 0
+                if name == "C_Hip_a":
+                    pitch = tilt
+                elif "UpperLeg" in name:
+                    pitch = -tilt
+                elif "Spine" in name:
+                    pitch = (-.012-.031*press+.006*math.sin(cycle)) if role else .013
             x, y, z, w = frames[0]
             c, s = math.cos(k * pitch / 2), math.sin(k * pitch / 2)
             x, y, z, w = c*x+s*w, c*y-s*z, c*z+s*y, c*w-s*x
@@ -115,4 +127,9 @@ for number, (a, b, offset, yaw) in enumerate(poses, 1):
         pairs[f"pair_fisting_{number}_{stage}"] = dict(
             A=supported(a, stage, duration), B=supported(b, stage, duration),
             offset=offset, yaw=yaw, dur=duration)
+for stage, duration in (("enter", .64), ("loop", 1.52), ("exit", .52)):
+    pairs["dagger_belly_" + stage] = dict(
+        A=bake(stage, 0, duration, True), B=bake(stage, 1, duration, True),
+        offset=[0, 0, .494], yaw=math.pi, dur=duration)
+
 (folder / "pair-clips.json").write_text(json.dumps(pairs, separators=(",", ":")) + "\n")

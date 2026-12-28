@@ -56,5 +56,14 @@ func snapshot(keys: Array, bary := Vector3.ONE / 3.0) -> Dictionary:
 			t = rig.belly_skin_displace_world(t)
 		# glTF winding, before Godot's index reversal. Keep normals attached through turns.
 		var n := (t[1]-t[0]).cross(t[2]-t[0]).normalized()
+		if key=="navel":
+			# Vertex zero is organs_meta.navel. The tiny dimple walls have
+			# opposite slopes. Skin their common outward axis at the seam.
+			n = Vector3.ZERO
+			for influence in triangles[key][0]:
+				var bone: int = influence[0]
+				n += poses[bone].basis * skeleton.get_bone_global_rest(bone).basis.inverse().z * influence[2]
+			result[key] = {"p":t[0],"n":n.normalized()}
+			continue
 		result[key] = {"p":t[0]*bary.x+t[1]*bary.y+t[2]*bary.z, "n":n}
 	return result

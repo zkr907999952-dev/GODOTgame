@@ -1,5 +1,6 @@
 extends Node
 
+const Navel = preload("pair_dagger_navel.gd")
 const Fisting = preload("pair_fisting.gd")
 const Resolver = preload("surface_anchor_resolver.gd")
 const Arm = preload("arm_contact_ik.gd")
@@ -9,6 +10,7 @@ const Clips = preload("pair_clip_player.gd")
 enum State { IDLE, ALIGN, ENTER, ACTIVE, EXIT, ABORT }
 signal changed(state: State)
 
+var navel: Navel
 var fist: Fisting
 var state := State.IDLE
 var registry := {}
@@ -40,6 +42,7 @@ func setup(host: Node) -> void:
 	var pairs := Clips.load_pairs("res://assets/characters/tifa/pair-clips.json")
 	preload("mutual_caress.gd").install(self,pairs)
 	Fisting.install(self,pairs)
+	Navel.install(self,pairs)
 
 
 func list_interactions() -> Array:
@@ -87,6 +90,8 @@ func begin(id: String, partner: Node3D) -> bool:
 	if config.get("paired_fist",false):
 		fist = Fisting.new()
 		_host.player.get_organs().begin_pair_fist()
+	if config.has("dagger"):
+		navel = Navel.new(_host.player,config.dagger)
 	_config = config
 	actors = [_host.player,partner]
 	_start = partner.global_transform
@@ -173,6 +178,9 @@ func _cleanup(reason: String) -> void:
 	if fist and is_instance_valid(surfaces[0].rig):
 		surfaces[0].rig.end_pair_fist()
 	fist = null
+	if navel:
+		navel.clear()
+		navel = null
 	for i in _exceptions:
 		if is_instance_valid(actors[i]) and is_instance_valid(actors[1-i]):
 			actors[i].remove_collision_exception_with(actors[1-i])
@@ -299,6 +307,9 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		snapshots[0].merge(fist.targets(surfaces[0].rig,surfaces[1].skeleton,hands[1],weight))
 	for i in 2:
 		for hand in hands[i]:
+			if navel and hand.region=="navel":
+				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT)
+				continue
 			if hand.has("stroke"):
 				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight)
 			Arm.solve(surfaces[i].skeleton,hand.side,snapshots[1-i][hand.region],hand,weight)
@@ -306,6 +317,9 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		for hand in hands[i]:
+			if navel and hand.region=="navel":
+				navel.contact(surfaces[1].rig,snapshots[1].navel,hits[1],state==State.ACTIVE)
+				continue
 			if not hand.has("stroke"):
 				Fingers.pose(sk,hand.side,hand.get("pose",{}),weight)
 			if fist and hand.side=="R_":
@@ -328,4 +342,9 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		for bone in _base[i]:
 			_output[i][bone] = sk.get_bone_pose(bone)
 	for i in 2:
-		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight*(.65+.35*fist.pulse) if fist else weight)
+		var response := weight*(.65+.35*fist.pulse) if fist else weight
+		if navel:
+			response *= .8+.2*navel.pulse
+		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),response)
+		if navel and i==1 and feedback[i].face:
+			feedback[i].face.set_lip_curve(feedback[i].saved.curve+(.22+.24*navel.pulse)*weight)

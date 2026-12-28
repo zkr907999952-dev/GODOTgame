@@ -44,6 +44,10 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 	var desired := frame(tangent,-n)*frame(fingers,palm).transposed()*h.basis
 	var bone := side+str(cfg.get("digit","Hand"))+("_c" if cfg.has("digit") else "_a")
 	var local: Vector3 = sk.get_bone_global_pose(hand).affine_inverse()*Fingers.pad(sk,bone)
+	# A rigid grip or two extended digits constrain the entire wrist frame.
+	if cfg.has("wrist"):
+		desired = cfg.wrist
+		local = cfg.offset
 	var pole: Vector3 = cfg.get("pole",Vector3(mirror*.55,-1,0))
 	var hip := sk.get_bone_global_pose(sk.find_bone("C_Hip_a")).origin
 	var chest := sk.get_bone_global_pose(sk.find_bone("C_Spine_d")).origin
@@ -78,7 +82,7 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		var q := (desired*h.basis.inverse()*swing.inverse()).orthonormalized().get_rotation_quaternion()
 		var angle := wrapf(2*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
 		roll = clampf(angle,-1.65,1.65)
-		var limited := Basis(lower,roll-angle)*desired
+		var limited := desired if cfg.has("wrist") else Basis(lower,roll-angle)*desired
 		if (limited*local).distance_squared_to(wrist*local)<1e-8:
 			wrist = limited
 			break

@@ -41,7 +41,7 @@ func run() -> void:
 	var labels := []
 	for b in menu.choices.get_children():
 		labels.append(b.text)
-	check(labels==["手淫1","拳交1","拳交2","拳交3"],"menu")
+	check(labels==["手淫1","拳交1","拳交2","拳交3","匕首刺腹","手指插脐"],"menu")
 	check(not FileAccess.get_file_as_string("res://assets/characters/tifa/pair-clips.json").contains("C_Head_a"),"head")
 	if p.first_person:
 		p.toggle_control_view()

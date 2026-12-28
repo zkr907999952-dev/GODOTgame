@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.173 = vc216，见 §11.107）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.174 = vc217，见 §11.108）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1271,3 +1271,10 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - tools/build_pair_clips.py 生成两套角色各 19 骨的三阶段轨道。调整支撑点时看 v0613 的 heights，依次为髋、膝、踝、脚趾、手腕、肩的离地高度（米）。站姿、半躺、四肢支撑都用髋骨位移，角色胶囊留在地面。
 - pair_fisting.gd 在骨骼动画后获取入口和腹部坐标，解算右手及支撑手。右手掌垫沿轴投影加 0.045 米为工具深度。organ_rig.gd 的 drive_pair_fist 复用物理半径、扩张、软响应及帧末材质写入。配对期间停用独立工具的自动运动和额外手臂。清理由 end_pair_fist 和 contact_feedback.clear 负责。
 - 回归用 v0613_pair_fisting_orbit_check、v0612_pair_interaction_menu_check 和 v0611_pair_interaction_core_check。真机复核多指操作、贴墙视角、支撑外观和动作切换。
+
+### 11.108 双人肚脐互动（0.4.174，vc217）
+
+- 两个动作共用 build_pair_clips.py 生成的 dagger_belly 三阶段站姿轨道。骨盆前倾与大腿反向旋转同步，肩部和腰部由双臂 IK 跟随。
+- contact_data.gd 的 navel 三角形首顶点与 organs_meta.json 的肚脐重合。surface_anchor_resolver.gd 用该点的髋和腰椎权重更新位置与腹部朝向，避免凹坑侧壁令法线偏向一边。
+- pair_dagger_navel.gd 用短刺刀缓存网格，首次穿过皮肤时调用伙伴的 _apply_puncture_hole。会话标记阻止重复调用，navel_pierced 记录已有穿孔。手指模式以食指、中指指垫中点定位。退出和中止统一由控制器清理。
+- 用 v0614_pair_dagger_navel_check 检查切换、握持、进深、开孔与退出。真机复核握姿、双臂间距和腹部压痕。

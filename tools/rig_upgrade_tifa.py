@@ -901,7 +901,7 @@ def contact_upgrade(src, output):
     prim = src.meshes[0]['primitives'][0]
     p, j, w = [src.array(prim['attributes'][k]) for k in ('POSITION','JOINTS_0','WEIGHTS_0')]
     proxies = {}
-    regions = dict(pelvis_front=[0,.935,.12], upper_back=[0,1.29,-.06])
+    regions = dict(navel=[-.0000032,1.060308,.1137849], pelvis_front=[0,.935,.12], upper_back=[0,1.29,-.06])
     def origin(name):
         return rest[names.index(name),:3,3]
     for sign, _, side in SIDES:
