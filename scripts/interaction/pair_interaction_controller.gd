@@ -344,7 +344,7 @@ func _focus_camera(blend: float) -> void:
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var control_target := Vector3(control_xy.x,control_xy.y,control_depth)
-	var manual := not auto_thrust and state==State.ACTIVE and (fist!=null or navel!=null)
+	var manual := not auto_thrust and state==State.ACTIVE and (fist!=null or navel!=null or stomp!=null)
 	var amount := (control_depth+1.)*.5 if manual else -1.
 	if manual:
 		offset = control_target
@@ -353,6 +353,10 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var hands := [_config.get("A",[]),_config.get("B",[])]
 	# Sample the advancing half of the clip at the commanded depth.
 	var pose_phase := acos(1.-2.*amount)/TAU if manual else phase
+	if stomp:
+		stomp.sample(self,amount)
+		if state==State.ACTIVE:
+			pose_phase = stomp.depth*.5
 	var phases := [pose_phase,fposmod(pose_phase+float(_config.get("phase_offset",0)),1.0)]
 	for i in 2:
 		_restore(i)
@@ -368,7 +372,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	snapshots.clear()
 	var pulse := .5-.5*cos(TAU*pose_phase*(3 if interaction_id=="mutual_caress_1" else 1))
 	if stomp:
-		pulse = smoothstep(.49,.54,phase)*(1-smoothstep(.69,.81,phase))
+		pulse = stomp.press
 	if state!=State.ACTIVE:
 		pulse = 0.
 	for i in 2:

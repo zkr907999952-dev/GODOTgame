@@ -95,7 +95,7 @@ func run() -> void:
 			var knee := bone(a,"L_Foreleg_a")
 			var left := bone(a,"L_UpperLeg_a")
 			var right := bone(a,"R_UpperLeg_a")
-			record("level",absf(left.y-right.y),0,.008)
+			record("pelvis_tilt",absf(left.y-right.y),0,.016)
 			record("support_bend",rad_to_deg((knee-left).angle_to(ankle-knee)),2,18)
 			record("support_forward",forward.dot(a.global_basis.z.normalized()),.98,1.001)
 			var strike := (toe-foot).slide(Vector3.UP).normalized()
@@ -104,7 +104,7 @@ func run() -> void:
 			record("shin_gap",limb_gap(b,ankle,knee),.001,INF)
 			record("arm_gap",minf(limb_gap(b,heel_pos,tip,true),limb_gap(b,ankle,knee,true)),.001,INF)
 			if frame==32:
-				check(ball.y-hit.p.y>.48 and bone(a,"R_Foreleg_a").y-hit.p.y>.55,"lift")
+				check(ball.y-hit.p.y>.08 and bone(a,"R_Foreleg_a").y-hit.p.y>.55,"lift")
 			if frame in range(51,73):
 				record("error",ball.distance_to(hit.p),0,.024)
 				# Estimate the underside of the heel in the rest foot frame.

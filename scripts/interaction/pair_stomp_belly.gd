@@ -4,7 +4,11 @@ const Arm = preload("arm_contact_ik.gd")
 var press := 0.
 var ball := Vector3.ZERO
 var navel := Vector3.ZERO
-var _cycle := 0.
+const CONTACT := .62
+const SUPPORT := Vector3(.104,.11655,.003)
+var depth := .36
+var _last_depth := .36
+var _force := 1.
 
 
 static func install(core, pairs: Dictionary) -> void:
@@ -14,7 +18,7 @@ static func install(core, pairs: Dictionary) -> void:
 
 
 func focus(acting: bool) -> Vector3:
-	return navel.lerp(ball,.5 if acting else .32)+Vector3.UP*(.04 if acting else .11)
+	return navel.lerp(ball,.5 if acting else .32)+Vector3.UP*(.04 if acting else .16)
 
 
 # Solve the knee on the intersection circle of the two fixed-length links.
@@ -32,7 +36,7 @@ static func leg(sk: Skeleton3D, side: String, ankle: Vector3, foot: Basis, toe: 
 	var axis := (ankle-hip).normalized()
 	var d := clampf(ankle.distance_to(hip),.04,upper.length()+lower.length()-.00001)
 	var along := (upper.length_squared()-lower.length_squared()+d*d)/(2*d)
-	var pole := Vector3(.08,.58,1) if side=="R_" else Vector3(.12,0,1)
+	var pole := Vector3(.035,0,1) if side=="R_" else Vector3(.12,0,1)
 	var bend := pole.slide(axis).normalized()
 	var knee := axis*along+bend*sqrt(maxf(0,upper.length_squared()-along*along))
 	var calf := axis*d-knee
@@ -44,33 +48,63 @@ static func leg(sk: Skeleton3D, side: String, ankle: Vector3, foot: Basis, toe: 
 	Arm.orient(sk,digit,toe*sk.get_bone_global_rest(digit).basis,weight)
 
 
+# The clock supplies only the timing. Clip, balance, IK and contacts share depth.
+func sample(core, manual: float) -> void:
+	if core.state==core.State.ACTIVE:
+		var t: float = core.phase
+		if manual>=0:
+			depth = manual
+		elif t<.34:
+			depth = .36*(1.-smoothstep(0,.31,t))
+		elif t<.54:
+			depth = smoothstep(.34,.54,t)
+		else:
+			depth = 1.-.64*smoothstep(.69,.94,t)
+		_last_depth = depth
+		_force = 1. if manual>=0 else 1.+.45*core.offset.z
+	elif core.state==core.State.EXIT:
+		depth = lerpf(_last_depth,.36,smoothstep(0,.32,core.phase))
+	press = maxf(0.,(depth-CONTACT)/(1.-CONTACT))*_force
+
+
+# Set pelvis height from the requested support flexion and the fixed ankle.
+func balance(sk: Skeleton3D, weight: float) -> void:
+	var root := sk.find_bone("C_Hip_a")
+	var thigh := sk.find_bone("L_UpperLeg_a")
+	var knee := sk.get_bone_global_rest(sk.find_bone("L_Foreleg_a")).origin
+	var a := knee.distance_to(sk.get_bone_global_rest(thigh).origin)
+	var b := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("L_Foot_a")).origin)
+	var flex := deg_to_rad(11.+4.*depth+2.8*minf(press,1.))
+	var reach_sq := a*a+b*b+2*a*b*cos(flex)
+	var hip := sk.get_bone_global_pose(thigh).origin
+	var shift := Vector3(.094-.056*depth,0,-.02+.055*depth+.03*press)
+	var planar := (hip+shift-SUPPORT).slide(Vector3.UP)
+	shift.y = SUPPORT.y+sqrt(reach_sq-planar.length_squared())-hip.y
+	var parent := sk.get_bone_parent(root)
+	if parent>=0:
+		shift = sk.get_bone_global_pose(parent).basis.inverse()*shift
+	sk.set_bone_pose_position(root,sk.get_bone_pose_position(root)+shift*weight)
+
+
 func solve(core, hits: Array) -> void:
 	var sk: Skeleton3D = core.surfaces[0].skeleton
 	var hit: Dictionary = core.snapshots[1].navel
 	var offset: Vector3 = core.offset
 	hit.p += sk.global_basis*Vector3(offset.x,0,-offset.y).limit_length(1.)*.08
 	navel = hit.p
-	if core.state==core.State.ACTIVE:
-		_cycle = core.phase
-	var t := _cycle
-	var release := 0.
-	if core.state==core.State.EXIT:
-		release = smoothstep(0,.32,core.phase)
-	press = smoothstep(.49,.54,t)*(1-smoothstep(.69,.81,t))*(1-release)
-	var lift := smoothstep(0,.32,t)*(1-smoothstep(.34,.51,t))*(1-release)
-	var hover := lerpf(1-smoothstep(.34,.51,t)+smoothstep(.78,1,t),1.,release)
+	balance(sk,core.weight)
+	var lift := maxf(0.,1.-depth/CONTACT)
 	var yaw := Basis(Vector3.UP,-.04)
-	var foot := yaw*Basis(Vector3.RIGHT,.53+.13*press-.23*lift)
-	var toe := yaw*Basis(Vector3.RIGHT,.20*hover-.06*press)
+	var foot := yaw*Basis(Vector3.RIGHT,.53+.13*press-.35*lift)
+	var toe := yaw*Basis(Vector3.RIGHT,.20*lift-.06*press)
 	var toe_id := sk.find_bone("R_Toe_a")
 	var span := sk.get_bone_global_rest(toe_id).origin-sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin
-	var target := sk.to_local(navel)+Vector3(.025*lift,.15*hover+.46*lift-(.016+.011*offset.z)*press,-.095*lift)
+	var target := sk.to_local(navel)+Vector3(-.025*lift,.086*lift-.016*press,-.053*lift)
 	var pad := Vector3.DOWN*.042
 	var ankle := target-foot*span-toe*pad
-	leg(sk,"L_",Vector3(.104,.11655,.003),Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
+	leg(sk,"L_",SUPPORT,Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
 	leg(sk,"R_",ankle,foot,toe,core.weight)
 	ball = sk.to_global(sk.get_bone_global_pose(toe_id)*(sk.get_bone_global_rest(toe_id).basis.inverse()*pad))
-	var intensity := press*(1.+.45*offset.z)
 	if press>0 and ball.distance_to(navel)<.035:
-		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.024*intensity})
-		hits.append({"region":"navel","p":navel+sk.global_basis*toe.z*.055,"n":hit.n,"radius":.048,"depth":.012*intensity})
+		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.024*press})
+		hits.append({"region":"navel","p":navel+sk.global_basis*toe.z*.055,"n":hit.n,"radius":.048,"depth":.012*press})

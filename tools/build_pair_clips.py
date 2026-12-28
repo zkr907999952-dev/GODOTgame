@@ -145,16 +145,22 @@ def stomp(stage, duration, supine):
     tracks = clip["bones"]
     for i in range(clip["n"]):
         t = i / clip["n"] if stage == "loop" else 0
-        impact = math.exp(-((t-.54)/.049)**2)
-        load = math.exp(-((t-.63)/.16)**2)
-        # The player already blends the overlay on entry and release.
+        # Sample the same stroke in both directions. Runtime owns the timing.
+        depth = 1 - abs(2*t-1) if stage == "loop" else .36
+        impact = max(0., (depth-.62)/.38)
         if not supine:
-            clip["hipY"][i] = -.004 - .003*load
-            tracks["C_Spine_a"][i] = rotation(.078 + .095*load)
-            tracks["C_Neck_a"][i] = rotation(.49)
+            roll = -.08*(1-depth)
+            lean = -.07 + .23*depth + .15*impact
+            clip["hipY"][i] = 0
+            tracks["C_Hip_a"][i] = rotation(0, roll)
+            tracks["C_Spine_a"][i] = relative(rotation(0, roll), rotation(lean, .045*(1-depth)))
+            tracks["C_Neck_a"][i] = rotation(1.04-.34*depth)
+            for side, sign in (("L_", 1), ("R_", -1)):
+                tracks[side+"UpperArm_a"][i] = rotation(.08*sign-.16*depth, sign*(.48-.15*depth))
+                tracks[side+"Forearm_a"][i] = rotation(-.43-.34*depth)
             continue
         down = -math.pi/2
-        bounce = .001*math.sin(math.tau*t) - .002*impact
+        bounce = -.002*impact
         clip["hipY"][i] = -.829 + bounce
         # Counter hip motion using the vertical travel per radian at 28 degrees.
         settle = bounce / .74
@@ -165,7 +171,7 @@ def stomp(stage, duration, supine):
             child = rotation(down + angle + .044*impact)
             tracks["C_Spine_"+link][i] = relative(parent, child)
             parent = child
-        tracks["C_Neck_a"][i] = relative(parent, rotation(down+.34))
+        tracks["C_Neck_a"][i] = relative(parent, rotation(down+1.13))
         for side, sign in (("L_", 1), ("R_", -1)):
             roll = sign * math.radians(28)
             upper = spread(down+.076+settle, roll)
