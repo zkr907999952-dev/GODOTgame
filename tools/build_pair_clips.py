@@ -55,8 +55,8 @@ def bake(stage, role, duration, navel=False):
                 pitch = -.055 if navel else -.10
             elif "Shoulder" in name:
                 pitch = -.08 + .02 * breath
-                if not navel and name.startswith("R_" if role == 0 else "L_"):
-                    roll = .33 if role == 0 else -.33
+                if not navel and name.startswith("R_"):
+                    roll = .33
             elif "UpperArm" in name:
                 pitch = -.6
             elif "Forearm" in name:

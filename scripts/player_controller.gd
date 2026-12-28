@@ -185,6 +185,8 @@ func pair_camera_end() -> void:
 		_pair_angles = _pivot_rot
 	_pair_release = pair_framing
 	pair_partner = null
+	if first_person:
+		_clear_fp_neck_frustum()
 	if _pair_captured and not ui_blocks_capture:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_pair_captured = false
@@ -194,6 +196,57 @@ func pair_camera_end() -> void:
 
 # Called after the clip overlay, later than the regular camera update.
 const PAIR_EYE_CLEARANCE := .043
+
+
+# Capsules follow the final bone poses, including secondary motion and IK.
+# Each triple stores endpoints and radius in metres.
+func _pair_capsules(sk: Skeleton3D) -> Array:
+	var world := sk.global_transform
+	var head := world*sk.get_bone_global_pose(sk.find_bone("C_Head_a"))
+	var neck := world*sk.get_bone_global_pose(sk.find_bone("C_Neck_a")).origin
+	var spine := world*sk.get_bone_global_pose(sk.find_bone("C_Spine_d")).origin
+	var hip := world*sk.get_bone_global_pose(sk.find_bone("C_Hip_a")).origin
+	var volumes := [[head.origin,head*Vector3(0,.08,0),.092],
+		[neck,head.origin,.066],[hip,spine,.145],[spine,neck,.094]]
+	for side in ["L_","R_"]:
+		var shoulder := world*sk.get_bone_global_pose(sk.find_bone(side+"UpperArm_a")).origin
+		var elbow := world*sk.get_bone_global_pose(sk.find_bone(side+"Forearm_a")).origin
+		var wrist := world*sk.get_bone_global_pose(sk.find_bone(side+"Hand_a")).origin
+		var breast := world*sk.get_bone_global_pose(sk.find_bone(side+"Breast_b_Phy")).origin
+		volumes.append_array([[spine,breast,.094],[neck,shoulder,.069],
+			[shoulder,elbow,.061],[elbow,wrist,.048],[wrist,world*sk.get_bone_global_pose(sk.find_bone(side+"Middle_c")).origin,.046]])
+	return volumes
+
+
+func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
+	var bodies := [_pair_capsules(get_skeleton()),_pair_capsules(pair_partner.get_skeleton())]
+	# Reserve the near rectangle's half diagonal for any pitch or yaw.
+	var aspect := get_viewport().get_visible_rect().size.aspect()
+	var margin := maxf(.032,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
+	var start := eye
+	for step in 32:
+		var moved := false
+		for i in 2:
+			for volume in bodies[i]:
+				var center := Geometry3D.get_closest_point_to_segment(eye,volume[0],volume[1])
+				var radial := eye-center
+				var radius: float = volume[2]+(margin if i==0 else maxf(.062,margin))
+				if radial.length_squared()<radius*radius:
+					eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.0005)
+					moved = true
+		if not moved:
+			return eye
+		# Opposing surfaces may trap alternating projections in a narrow gap.
+		if step%4==3:
+			eye = start+up*(step+1)*.016
+	# Last resort for intersecting rigs. Beyond all capsule projections
+	# along the head's up axis even the near-plane corners are clear.
+	var lift := 0.
+	for body in bodies:
+		for volume in body:
+			for end in [volume[0],volume[1]]:
+				lift = maxf(lift,up.dot(end-start)+volume[2]+maxf(.062,margin))
+	return start+up*lift
 
 
 func _sample_pair_eye() -> Vector3:
@@ -207,6 +260,8 @@ func _sample_pair_eye() -> Vector3:
 		eyes = sk.to_global((sk.get_bone_global_pose(left).origin+sk.get_bone_global_pose(right).origin)*.5)
 	_pair_eye_forward = forward
 	var eye := eyes+forward*PAIR_EYE_CLEARANCE
+	if first_person and is_instance_valid(pair_partner):
+		eye = _clear_pair_eye(eye,head.basis.y.normalized())
 	pair_eye = eye-_base_origin()
 	return eye
 
@@ -2059,7 +2114,6 @@ func _process(delta: float) -> void:
 		_pivot_rot = _view_angles(_fp_view_pitch())
 		_pivot_off = pair_eye if is_instance_valid(pair_partner) else _fp_eye_pivot_pos()-Vector3.UP*_step_smooth
 		_sync_pivot()
-		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 		_clear_fp_neck_frustum()
 	pose_transition.render(delta)
 	if _touch_interact and _interact_held:
@@ -2361,7 +2415,7 @@ func _fp_should_hide_mesh(mi: MeshInstance3D) -> bool:
 	var low := n.to_lower()
 	if "_eye_" in low or low.ends_with("_eye_0"):
 		return true
-	if "_head_" in low or "head_0" in low:
+	if "_head_" in low or "head_0" in low or "_neck_" in low:
 		return true
 	if "mouth" in low:
 		return true
@@ -3489,10 +3543,11 @@ func _apply_camera() -> void:
 		_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.0)
 		# 网页 syncFpProjection：身体视角 near 0.04（城市 0.12，远景精度）；头/发/眼由图层隐藏，
 		# 颈部近处由皮肤 shader 的第一人称近裁球处理（只对主相机生效，镜子里完整）。
-		_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 		_camera.fov = fp_fov + melee.fov_impulse()
 		if occupancy == "":
 			_clear_fp_neck_frustum()
+		else:
+			_camera.near = 0.1 if camera_bounds.size == Vector3.ZERO else 0.04
 	else:
 		_update_tp_camera(0.0)
 
@@ -3672,7 +3727,7 @@ func _clear_fp_neck_frustum() -> void:
 		_camera.position = Vector3.ZERO
 		_camera.set_cull_mask_value(20,false)
 		_camera.cull_mask &= ~FP_HEAD_LAYER
-		_clear_neck()
+		_camera.near = .02
 		return
 	_clear_neck()
 	if swim.active:
@@ -3695,14 +3750,6 @@ func _clear_neck() -> void:
 	var neck := skel.global_transform * skel.get_bone_global_pose(ni).origin
 	var head := skel.global_transform * skel.get_bone_global_pose(hi).origin
 	var forward := Basis(Vector3.UP, _pivot_rot.y) * Vector3.FORWARD
-	if is_instance_valid(pair_partner):
-		# Looking back under the torso, pushing along the sight line can
-		# move the eye into the chest. Clip the neck capsule in place.
-		var eye := _camera.global_position
-		var gaze := -_camera.global_basis.z
-		var depth := maxf(gaze.dot(neck-eye),gaze.dot(head-eye))
-		_camera.near = maxf(_camera.near,depth+FP_HEAD_CLEAR)
-		return
 	var push := INF
 	for plane in _camera.get_frustum():
 		var gap := minf(plane.distance_to(neck), plane.distance_to(head))

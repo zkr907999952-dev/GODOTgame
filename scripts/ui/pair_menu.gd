@@ -103,6 +103,11 @@ func setup(owner_hud: Node) -> void:
 
 
 func refresh(sys: Node) -> void:
+	if hud.is_map_open():
+		hide()
+		for b in [control_button,observe_button,open_button,finish_button]:
+			b.hide()
+		return
 	var active: bool = core != null and core.state != 0
 	if not active:
 		target = sys.companion_candidate(true) if not sys.members.is_empty() and not sys.player.weapon_drawn() else null
@@ -112,24 +117,40 @@ func refresh(sys: Node) -> void:
 	visible = active or target != null
 	if not visible:
 		close()
+		_layout_actions()
 		return
 	var center := get_viewport_rect().size*.5
 	var controlling: bool = active and core.interaction_control_mode
 	control_button.visible = active and core.state in [core.State.ALIGN,core.State.ENTER,core.State.ACTIVE]
-	control_button.position = center+Vector2(92,-76)
-	indicator.position = Vector2(size.x-224,16)
-	if controlling:
-		control_button.position = indicator.position+Vector2(36,294)
+	indicator.position = Vector2(size.x-hud._safe.z-224,hud._safe.y+16)
 	open_button.visible = not controlling
-	open_button.position = center + Vector2(92,44)
-	finish_button.position = center + Vector2(92,104)
 	finish_button.visible = active and not controlling
 	observe_button.visible = active and not controlling
-	observe_button.position = center + Vector2(92,-16)
+	_layout_actions()
 	observe_button.text = "退出观察" if sys.player.pair_observing else "观察模式"
 	panel.position = center - panel.size*.5
 	if active and (Input.get_vector("move_left","move_right","move_forward","move_back").length()>.1 or sys.player.touch_move.length()>.1):
 		stop()
+
+
+func _layout_actions() -> void:
+	var touch: bool = hud.touch_ui
+	var extent := Vector2(112,40) if touch else Vector2(104,34)
+	var viewport := get_viewport_rect().size
+	var right: float = viewport.x-hud._safe.z-16
+	var row: float = indicator.position.y+294 if indicator.visible else maxf(hud._safe.y+64,viewport.y*.28)
+	var buttons := [control_button,observe_button,open_button,finish_button,hud._possess_aim_btn,hud._near_companion]
+	# Pack active actions first, keeping distinct slots even during visibility changes.
+	for shown in [true,false]:
+		for b: Button in buttons:
+			if (b.visible and b.get_parent().visible) != shown:
+				continue
+			b.clip_text = true
+			b.add_theme_font_size_override("font_size",16 if touch else 13)
+			b.custom_minimum_size = extent
+			b.size = extent
+			b.position = Vector2(right-extent.x,roundf(row))
+			row += extent.y+6
 
 
 func toggle() -> void:

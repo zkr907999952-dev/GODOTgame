@@ -35,6 +35,13 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 	var h := sk.get_bone_global_rest(hand)
 	var f := sk.get_bone_global_rest(fore)
 	var u := sk.get_bone_global_rest(upper)
+	# Carry the bind frame with the clavicle before measuring humeral twist.
+	var anatomical: bool = cfg.get("anatomical",false)
+	var parent := sk.get_bone_parent(upper)
+	var shoulder := Basis.IDENTITY
+	if anatomical:
+		shoulder = (sk.get_bone_global_pose(parent).basis*sk.get_bone_global_rest(parent).basis.inverse()).orthonormalized()
+	var rest_axis := (f.origin-u.origin).normalized()
 	var fingers := sk.get_bone_global_rest(sk.find_bone(side+"Middle_a")).origin-h.origin
 	var across := sk.get_bone_global_rest(sk.find_bone(side+"Index_a")).origin-sk.get_bone_global_rest(sk.find_bone(side+"Pinky_a")).origin
 	var palm := fingers.cross(across).normalized()*mirror
@@ -92,7 +99,17 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 			if not correction.is_zero_approx():
 				elbow = center+correction*radius
 		var lower := (dir*length-elbow).normalized()
-		ua = Basis(Quaternion((f.origin-u.origin).normalized(),elbow.normalized()))*u.basis
+		var arm := elbow.normalized()
+		var transport := Basis(Quaternion(shoulder*rest_axis,arm))*shoulder
+		if anatomical:
+			# The straight bind arm flexes toward skeleton +Z. Align that
+			# direction with the solved bend plane without rolling the socket.
+			var flex := (transport*Vector3.BACK).slide(arm).normalized()
+			var bend_axis := lower.slide(arm)
+			var twist_limit := deg_to_rad(64.9)
+			var turn := flex.signed_angle_to(bend_axis.normalized(),arm)
+			transport = Basis(arm,clampf(turn,-twist_limit,twist_limit))*transport
+		ua = transport*u.basis
 		var swing := Basis(Quaternion(axis,lower))
 		fa = swing*f.basis
 		var q := (desired*h.basis.inverse()*swing.inverse()).orthonormalized().get_rotation_quaternion()

@@ -1088,10 +1088,18 @@ func set_overhead(on: bool) -> void:
 			if not mv.is_connected("marker_changed", _on_overhead_marker):
 				mv.connect("marker_changed", _on_overhead_marker)
 		_on_overhead_marker(null)
+	_refresh_map_actions()
 	_refresh_player_hp()
 	_refresh_vehicle_touch()
 	if _touch:
 		_touch.queue_redraw()
+
+
+func _refresh_map_actions() -> void:
+	if _btn_vagina_enter and _btn_surgery_enter:
+		_refresh_surgery_ui()
+		_refresh_vagina_ui()
+		_refresh_possess_aim(0.)
 
 
 func _on_overhead_marker(m: Variant) -> void:
@@ -2928,25 +2936,19 @@ func _refresh_possess_aim(delta: float) -> void:
 	if _possess_aim_btn == null:
 		return
 	var pz := _possession()
-	var show := pz != null and pz.get("aimed") != null and not is_panel_open()
-	var candidate: Node = _game().companion_system.companion_candidate() if pz else null
+	var available := not is_map_open()
+	var show := available and pz != null and pz.get("aimed") != null and not is_panel_open()
+	var candidate: Node = _game().companion_system.companion_candidate() if available and pz else null
 	_near_companion.visible = candidate != null
-	if pz:
-		pair_menu.refresh(_game().companion_system)
 	if candidate:
-		_near_companion.text = ("解除伙伴" if candidate.companion else "招募为伙伴") + " (N)"
-		_near_companion.size = Vector2(166, 52 if touch_ui else 36)
-		_near_companion.position = get_viewport().get_visible_rect().size * 0.5 + Vector2(-83, 104 if show else 44)
+		_near_companion.text = ("解除伙伴" if candidate.companion else "招募伙伴") + ("" if touch_ui else " (N)")
 	debug_possess_aim_visible = show
 	_possess_aim_btn.visible = show
 	_possess_aim_btn.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE
 	if show:
 		_possess_aim_btn.text = "附身" if touch_ui else "附身 (P)"
-		var vp := get_viewport().get_visible_rect().size
-		var sz := Vector2(120, 52) if touch_ui else Vector2(96, 34)
-		_possess_aim_btn.custom_minimum_size = sz
-		_possess_aim_btn.size = sz
-		_possess_aim_btn.position = Vector2(vp.x * 0.5 - sz.x * 0.5, vp.y * 0.5 + 44.0)
+	if pz:
+		pair_menu.refresh(_game().companion_system)
 	if _panel_interact and _panel_interact.visible:
 		_clone_list_t -= delta
 		if _clone_list_t <= 0.0:
@@ -3212,6 +3214,7 @@ func _toggle_panel(id: PanelId) -> void:
 	if _open == id:
 		_close_all_panels()
 		return
+	var map_changed := _open == PanelId.MAP or id == PanelId.MAP
 	_open = id
 	_panel_settings.visible = id == PanelId.SETTINGS
 	_panel_interact.visible = id == PanelId.INTERACT
@@ -3243,9 +3246,12 @@ func _toggle_panel(id: PanelId) -> void:
 	_set_mouse_for_ui(true)
 	_apply_layout()
 	_sync_from_systems()
+	if map_changed:
+		_refresh_map_actions()
 
 
 func _close_all_panels() -> void:
+	var was_map := _open == PanelId.MAP
 	_open = PanelId.NONE
 	if _panel_settings:
 		_panel_settings.visible = false
@@ -3263,6 +3269,8 @@ func _close_all_panels() -> void:
 		_btn_sheet_close.visible = false
 	_sync_possess_menu()
 	_set_mouse_for_ui(false)
+	if was_map:
+		_refresh_map_actions()
 
 
 ## t103u：分身描边只在附身切换菜单（互动面板的分身清单）打开时显示，关闭即清除。

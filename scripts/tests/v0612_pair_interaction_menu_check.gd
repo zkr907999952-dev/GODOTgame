@@ -90,8 +90,8 @@ func run() -> void:
 		for i in 2:
 			var sk: Skeleton3D = core.surfaces[i].skeleton
 			for side in ["L_","R_"]:
-				var chest: bool = (side=="L_") == (i==0)
-				var region := ("nipple_r" if i==0 else "nipple_l") if chest else "pelvis_front"
+				var chest: bool = side=="L_"
+				var region := "nipple_r" if chest else "pelvis_front"
 				var hit: Dictionary = core.snapshots[1-i][region]
 				var tip := sk.to_global(Pads.pad(sk,side+"Middle_c"))
 				var elbow := sk.get_bone_global_pose(sk.find_bone(side+"Forearm_a")).origin

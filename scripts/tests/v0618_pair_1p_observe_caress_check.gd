@@ -58,15 +58,17 @@ func run() -> void:
 			var error := 0.
 			var clearance := INF
 			var recoil := 0.
-			# physics_frame precedes the next locomotion write, after idle overlays.
+			# Wait for the idle pair solve before sampling at the next physics boundary.
+			# Headless frames can run several physics ticks per idle update.
 			for j in 12:
 				core.phase = j/12.
+				await process_frame
 				await physics_frame
 				var sk: Skeleton3D = p.get_skeleton()
 				var cam: Camera3D = p._camera
 				var head := sk.global_transform*sk.get_bone_global_pose(sk.find_bone("C_Head_a"))
 				var eye := (bone(sk,"L_Eye")+bone(sk,"R_Eye"))*.5
-				var expected := eye+head.basis.z.normalized()*.043
+				var expected: Vector3 = p._clear_pair_eye(eye+head.basis.z.normalized()*.043,head.basis.y.normalized())
 				error = maxf(error,expected.distance_to(cam.global_position))
 				clearance = minf(clearance,(cam.global_position-bone(sk,"C_Neck_a")).dot(head.basis.y.normalized()))
 				check(not cam.get_cull_mask_value(20) and not cam.get_cull_mask_value(19),label+" layers")
@@ -101,6 +103,7 @@ func run() -> void:
 			touch._on_drag(45,pt+Vector2(210,35),Vector2(60,35))
 			touch._on_up(45,pt)
 			touch._on_up(44,pt)
+			await process_frame
 			await physics_frame
 			check(yaw!=p._tp_yaw_goal and pan!=p._tp_target_goal and zoom!=p._tp_dist_goal,label+" gestures")
 			check(start.distance_to(p._camera.global_position)>.001 and core.state==Core.State.ACTIVE,label+" orbit")
@@ -141,7 +144,7 @@ func standing(core: Core,i: int) -> void:
 	for key in ["C_Hip_a","C_Spine_a","C_Spine_b","C_Spine_c"]:
 		var idx := sk.find_bone(key)
 		measure("waist_deg",rad_to_deg(sk.get_bone_pose_rotation(idx).angle_to(sk.get_bone_rest(idx).basis.get_rotation_quaternion())),10.)
-	var side := "R_" if i==0 else "L_"
+	var side := "R_"
 	var hand := bone(sk,side+"Hand_a")
 	measure("wrist_deg",rad_to_deg((hand-bone(sk,side+"Forearm_a")).angle_to(bone(sk,side+"Middle_a")-hand)),45.)
 	var line := preload("res://scripts/interaction/mutual_caress.gd").canal(core.surfaces[1-i].rig)

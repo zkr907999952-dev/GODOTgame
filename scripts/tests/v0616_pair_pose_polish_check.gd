@@ -43,7 +43,7 @@ func run() -> void:
 			var baseline := []
 			if id=="mutual_caress_1":
 				for i in 2:
-					baseline.append(breast_position(core.actors[i],SIDES[i]))
+					baseline.append(breast_position(core.actors[i],"R_"))
 			core._process(.8)
 			check(core.state==Core.State.ACTIVE,id+" active")
 			metrics.clear()
@@ -52,7 +52,7 @@ func run() -> void:
 				core._solve(core._config.clip,1./60,1.)
 				measure(core)
 				for i in baseline.size():
-					var travel := breast_position(core.actors[i],SIDES[i]).distance_to(baseline[i])
+					var travel := breast_position(core.actors[i],"R_").distance_to(baseline[i])
 					record("bone"+str(i),travel,0,.019)
 			if id=="mutual_caress_1":
 				for i in 2:
@@ -67,7 +67,7 @@ func run() -> void:
 			core._process(.8)
 			if id=="mutual_caress_1":
 				for i in 2:
-					record("bone_reset",breast_position(participants[i],SIDES[i]).distance_to(baseline[i]),0,.00001)
+					record("bone_reset",breast_position(participants[i],"R_").distance_to(baseline[i]),0,.00001)
 				for actor in [p,c]:
 					for side in actor.get_secondary().breasts.debug_state().values():
 						record("reset",side.knead.length(),0,.00001)
@@ -158,19 +158,19 @@ func measure(core: Core) -> void:
 	for i in 2:
 		var s = core.surfaces[i]
 		var other = core.surfaces[1-i]
-		var side: String = SIDES[i]
-		var key := "nipple_r" if i==0 else "nipple_l"
+		var side := "L_"
+		var key := "nipple_r"
 		var hit: Dictionary = other.snapshot([key])[key]
 		var center: Vector3 = hit.p-hit.n*.082
 		for name in ["Hand_a","Index_c","Middle_c","Ring_c","Pinky_c"]:
 			record("surface_"+name,absf(pad(s,side+name).distance_to(center)-.082),0,.016)
 		var state: Dictionary = core.feedback[1-i].secondary.breasts.debug_state()
-		record("knead"+str(i),state["R" if i==0 else "L"].knead.length(),0,.018)
+		record("knead"+str(i),state["R"].knead.length(),0,.018)
 		var hip: Transform3D = other.rig._anal_pose()
 		var mouth: Vector3 = hip*other.rig.introitus_rest()
 		var axis: Vector3 = (hip.basis*other.rig._canal_rest.axis_ab).normalized()
 		for digit in ["Index_c","Middle_c"]:
-			var delta := pad(s,SIDES[1-i]+digit)-mouth
+			var delta := pad(s,"R_"+digit)-mouth
 			record("external",delta.dot(axis),-.026,.001)
 			record("radial",delta.slide(axis).length(),0,.04)
 	arms(core)

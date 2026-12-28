@@ -8,16 +8,15 @@ static func install(core, pairs: Dictionary) -> void:
 		return
 	var config := {"clip":pairs[ID+"_loop"],"enter":pairs[ID+"_enter"],"exit":pairs[ID+"_exit"]}
 	for role in ["A","B"]:
-		var left: bool = role=="A"
-		# Stagger elbow planes so the two forearms can pass each other.
+		var first: bool = role=="A"
 		config[role] = [
-			{"side":"L_" if left else "R_", "region":"nipple_r" if left else "nipple_l",
-			 "digit":"Middle","stroke":true,"cycles":2,"lag":.2 if left else 2.1,
-			 "pole":Vector3(.43,1.874,.996) if left else Vector3(.1,3.657,-1.475)},
-			{"side":"R_" if left else "L_", "region":"pelvis_front","digit":"Middle",
-			 "stroke":true,"cycles":3,"lag":1.4 if left else .1,
-			 "bias":Vector3(.1184,.0108,.0058) if left else Vector3(.1522,-.2329,.0166),
-			 "pole":Vector3(-.465,-.232,-.152) if left else Vector3(-.323,-1.022,1.592)}]
+			{"side":"L_", "region":"nipple_r", "digit":"Middle",
+			 "stroke":true,"cycles":2,"lag":.2 if first else 2.1,
+			 "pole":Vector3(2.5,-1.,-.15)},
+			{"side":"R_", "region":"pelvis_front","digit":"Middle",
+			 "stroke":true,"cycles":3,"lag":1.4 if first else .1,
+			 "bias":Vector3(.1184,.0108,.0058),
+			 "pole":Vector3(-.65,-.32,-.15)}]
 	core.register(ID,"手淫1",config)
 
 
@@ -31,7 +30,7 @@ static func knead(secondary, index: int, phase: float, weight: float, depth := 0
 	var physics: BreastPhysics = secondary.breasts
 	var t := phase*TAU*2 + (2.1 if index==0 else .2)
 	var offset := Vector3(.004*cos(t),.007*sin(t),-.007*(1+cos(t)))
-	physics.set_external_knead("L" if index==0 else "R",physics.skeleton.global_basis*offset*weight*(1.+.4*depth))
+	physics.set_external_knead("R",physics.skeleton.global_basis*offset*weight*(1.+.4*depth))
 
 
 # The cached skinned fit can still describe locomotion in the current frame.
@@ -64,12 +63,12 @@ static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: flo
 	var forward := inv*sk.get_bone_global_pose(sk.find_bone(side+"Middle_a")).origin
 	var across := inv*sk.get_bone_global_pose(sk.find_bone(side+"Index_a")).origin - inv*sk.get_bone_global_pose(sk.find_bone(side+"Pinky_a")).origin
 	var palm := forward.cross(across).normalized()*sign_x
-	var cfg := {"offset":tip}
+	var cfg := {"offset":tip,"anatomical":true,"distribute_roll":true}
 	if upper:
 		var n: Vector3 = hit.n
-		var up := Vector3.UP.slide(n).normalized().rotated(n,-.35)
+		var up := Vector3.UP.slide(n).normalized().rotated(n,-1.25)
 		var shift := (up.cross(n)*offset.x+up*offset.y).limit_length(1.)*.035
-		var arc := .23 if sign_x>0 else .36
+		var arc := .8
 		var apex: Vector3 = hit.p-n*.082
 		n = n*cos(arc)+up*sin(arc)
 		up = up.slide(n).normalized()
@@ -95,7 +94,6 @@ static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: flo
 		var reach: Vector3 = ((target-shoulder).normalized()+sk.global_basis*hand.bias).normalized()
 		var normal := Vector3.UP.slide(reach).normalized()
 		cfg.offset = (index+tip)*.5
-		cfg.distribute_roll = true
 		cfg.wrist = sk.global_basis.inverse()*Arm.frame(reach,normal)*Arm.frame(forward,palm).transposed()
 		cfg.pole = hand.pole
 		hit.p = target
