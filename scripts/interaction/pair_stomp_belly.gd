@@ -74,7 +74,7 @@ func balance(sk: Skeleton3D, weight: float) -> void:
 	var knee := sk.get_bone_global_rest(sk.find_bone("L_Foreleg_a")).origin
 	var a := knee.distance_to(sk.get_bone_global_rest(thigh).origin)
 	var b := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("L_Foot_a")).origin)
-	var flex := deg_to_rad(11.+4.*depth+2.8*minf(press,1.))
+	var flex := deg_to_rad(9.+16.*depth+18.*minf(press,1.))
 	var reach_sq := a*a+b*b+2*a*b*cos(flex)
 	var hip := sk.get_bone_global_pose(thigh).origin
 	var shift := Vector3(.094-.056*depth,0,-.02+.055*depth+.03*press)
@@ -99,12 +99,18 @@ func solve(core, hits: Array) -> void:
 	var toe := yaw*Basis(Vector3.RIGHT,.20*lift-.06*press)
 	var toe_id := sk.find_bone("R_Toe_a")
 	var span := sk.get_bone_global_rest(toe_id).origin-sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin
-	var target := sk.to_local(navel)+Vector3(-.025*lift,.086*lift-.016*press,-.053*lift)
+	var target := sk.to_local(navel)+Vector3(-.025*lift,-.021*press,-.053*lift)
+	# Chamber with a horizontal femur and the shin folded back 14 degrees.
+	var hip := sk.get_bone_global_pose(sk.find_bone("R_UpperLeg_a")).origin
+	var knee := sk.get_bone_global_rest(sk.find_bone("R_Foreleg_a")).origin
+	var femur := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("R_UpperLeg_a")).origin)
+	var calf := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin)
+	var chamber := hip+Vector3.BACK*femur+Basis(Vector3.RIGHT,.24)*Vector3.DOWN*calf
 	var pad := Vector3.DOWN*.042
-	var ankle := target-foot*span-toe*pad
+	var ankle := (target-foot*span-toe*pad).lerp(chamber,lift)
 	leg(sk,"L_",SUPPORT,Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
 	leg(sk,"R_",ankle,foot,toe,core.weight)
 	ball = sk.to_global(sk.get_bone_global_pose(toe_id)*(sk.get_bone_global_rest(toe_id).basis.inverse()*pad))
 	if press>0 and ball.distance_to(navel)<.035:
-		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.024*press})
+		hits.append({"region":"navel","p":navel,"n":hit.n,"radius":.073,"depth":.031*press})
 		hits.append({"region":"navel","p":navel+sk.global_basis*toe.z*.055,"n":hit.n,"radius":.048,"depth":.012*press})

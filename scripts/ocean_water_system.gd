@@ -43,6 +43,7 @@ func _ready():
 	city_pools.build(self,get_node("../Model"))
 	_build_effects()
 	_build_splashes()
+	process_physics_priority = 10
 	visibility_changed.connect(_visibility)
 	_visibility()
 
@@ -427,9 +428,11 @@ func _exit_tree():
 
 func _visibility():
 	set_process(is_visible_in_tree())
+	set_physics_process(is_visible_in_tree())
 	if not is_visible_in_tree():
 		_restore()
 		tracks.clear()
+		_step_contacts.clear()
 		for fx in pool:
 			fx.hide()
 		active_splash_count = 0
@@ -486,6 +489,7 @@ const SPRITES := {
 }
 # Scale, plume height, lifetime.
 const BURSTS := {
+	"step": Vector3(.62, .85, .43),
 	"stroke": Vector3(.76, .82, .46),
 	"gunshot": Vector3(.72, 2.8, .52),
 	"entry": Vector3(1.28, 1.05, 1.08),
@@ -580,16 +584,72 @@ func _track_actor(actor):
 		prev.erase("arms")
 		prev.erase("last_side")
 	if clock - prev.time > .32:
-		if wet and not prev.wet and absf(p.y - get_water_height_at(p)) < 2.:
+		if wet and not prev.wet and (prev.has("sampled") or actor.is_swimming()) and absf(p.y - get_water_height_at(p)) < 2.:
 			spawn_splash(p, 1., "entry")
 			prev.time = clock
-		elif wet and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
+		elif wet and actor.is_swimming() and depth < 1.85 and not actor.is_underwater_diving() and p.distance_to(prev.pos) > .42:
 			var drift: Vector3 = prev.pos - p
 			spawn_splash(p, 1., "swim", Vector2(drift.x, drift.z).normalized())
 			prev.time = clock
+	prev.sampled = true
 	prev.wet = wet
 	if not wet or prev.time == clock:
 		prev.pos = p
+
+
+# Run after PlayerController applies SoftLoco. Read that pose once
+# per physics tick, before render interpolation can move the body.
+var _step_contacts := {}
+
+
+func _physics_process(_delta: float):
+	var game = get_parent().get_parent()
+	if not game or not game.has_method("get_clones"):
+		return
+	_track_steps(game._player)
+	if game.companion_system:
+		for actor in game.companion_system.members:
+			_track_steps(actor)
+
+
+func _track_steps(actor):
+	if not is_instance_valid(actor):
+		return
+	var id: int = actor.get_instance_id()
+	var loco = actor.get_loco()
+	var speed := Vector2(actor.velocity.x, actor.velocity.z).length()
+	if (not actor.is_visible_in_tree() or actor.is_swimming() or not actor.is_on_floor()
+			or speed < .15 or not loco or not loco.SWING_PHASE.has(loco.current_clip)):
+		_step_contacts.erase(id)
+		return
+
+	# SoftLoco keeps phase unwrapped on the primary clip's timeline,
+	# including when the lateral clip dominates a directional blend.
+	var swing: float = loco.phase + loco.SWING_PHASE[loco.blend_primary] / TAU
+	var contact := floori((swing - .28) * 2.)
+	var running: bool = loco.current_clip.begins_with("run")
+	if not _step_contacts.has(id):
+		# Walking out of idle also lowers the initial support toe.
+		# On a sprint start wait for the first swinging foot.
+		_step_contacts[id] = {"last": contact if running else contact - 1, "initial": contact}
+	var state: Dictionary = _step_contacts[id]
+	if contact <= state.last:
+		return
+	var sk: Skeleton3D = actor.get_skeleton()
+	if not sk:
+		return
+	var toe := sk.find_bone("L_Toe_a" if contact % 2 == 0 else "R_Toe_a")
+	if toe < 0:
+		return
+	var point := sk.to_global(sk.get_bone_global_pose(toe).origin)
+	# Within each landing window prefer actual ground contact. Blends
+	# can keep a toe high, so close the window at the end of the swing.
+	var height: float = point.y - actor.global_position.y
+	if height > (.09 if running else .07) and (contact == state.initial or swing - contact * .5 < .46):
+		return
+	state.last = contact
+	if get_submersion_depth(actor.global_position) > 0 and point.y - .042 < get_water_height_at(point):
+		spawn_splash(point, clampf(.42 + .23 * speed, .48, 1.85), "step")
 
 
 func _track_hands(actor, state: Dictionary):

@@ -96,7 +96,7 @@ func run() -> void:
 			var left := bone(a,"L_UpperLeg_a")
 			var right := bone(a,"R_UpperLeg_a")
 			record("pelvis_tilt",absf(left.y-right.y),0,.016)
-			record("support_bend",rad_to_deg((knee-left).angle_to(ankle-knee)),2,18)
+			record("support_bend",rad_to_deg((knee-left).angle_to(ankle-knee)),2,44)
 			record("support_forward",forward.dot(a.global_basis.z.normalized()),.98,1.001)
 			var strike := (toe-foot).slide(Vector3.UP).normalized()
 			record("strike_forward",strike.dot(a.global_basis.z.normalized()),.98,1.001)
@@ -117,12 +117,15 @@ func run() -> void:
 				record("toe",rad_to_deg(a.get_bone_pose_rotation(idx).angle_to(a.get_bone_rest(idx).basis.get_rotation_quaternion())),24,50)
 			var forces = core.receiver.get_organs()._skin_mats[0].get_shader_parameter("contact_dir_strength")
 			if frame in range(54,69):
-				record("pressure",forces[0].w,.02,.03)
+				record("pressure",forces[0].w,.02,.032)
 				record("pad",forces[1].w,.009,.02)
 			var pos := cam.global_position
 			var eyes := (bone(eye_sk,"L_Eye")+bone(eye_sk,"R_Eye"))*.5
 			var head := eye_sk.global_transform*eye_sk.get_bone_global_pose(eye_sk.find_bone("C_Head_a"))
-			record("eye",(pos-eyes).dot(head.basis.z.normalized()),.035,.075)
+			if acting:
+				record("eye",pos.y-eyes.y,-.001,.001)
+			else:
+				record("eye",(pos-eyes).dot(head.basis.z.normalized()),.035,.075)
 			record("height",pos.y-floor_y,.19,2)
 			record("aim",-cam.global_basis.z.dot((ball-pos).normalized()),.74,1.01)
 			record("navel",-cam.global_basis.z.dot((hit.p-pos).normalized()),.6,1.01)

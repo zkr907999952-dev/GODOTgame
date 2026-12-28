@@ -150,14 +150,14 @@ def stomp(stage, duration, supine):
         impact = max(0., (depth-.62)/.38)
         if not supine:
             roll = -.08*(1-depth)
-            lean = -.07 + .23*depth + .15*impact
+            lean = -.095 + .27*depth + .21*impact
             clip["hipY"][i] = 0
             tracks["C_Hip_a"][i] = rotation(0, roll)
             tracks["C_Spine_a"][i] = relative(rotation(0, roll), rotation(lean, .045*(1-depth)))
-            tracks["C_Neck_a"][i] = rotation(1.04-.34*depth)
+            tracks["C_Neck_a"][i] = rotation(1.35-.32*depth)
             for side, sign in (("L_", 1), ("R_", -1)):
-                tracks[side+"UpperArm_a"][i] = rotation(.08*sign-.16*depth, sign*(.48-.15*depth))
-                tracks[side+"Forearm_a"][i] = rotation(-.43-.34*depth)
+                tracks[side+"UpperArm_a"][i] = rotation(-.22 + .46*depth + sign*.23*(1-depth), sign*(.78-.41*depth))
+                tracks[side+"Forearm_a"][i] = rotation(-.68-.29*depth+.09*sign)
             continue
         down = -math.pi/2
         bounce = -.002*impact

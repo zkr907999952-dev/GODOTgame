@@ -333,7 +333,7 @@ func _focus_camera(blend: float) -> void:
 	var other = surfaces[actors.find(partner)]
 	var target: Vector3 = other.coarse("C_Head_a",Vector3.ZERO)
 	if stomp and state!=State.ALIGN:
-		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true)
+		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,actor==_host.player)
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)

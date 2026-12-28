@@ -39,6 +39,7 @@ func run() -> void:
 		var eye: Skeleton3D = p.get_skeleton()
 		for tick in 6:
 			await physics_frame
+		core._solve(core._config.clip,1./60,1.)
 		var anchor := bone(a,"L_Foot_a")
 		menu._toggle_control()
 		check(core.auto_thrust and menu.thrust_button.visible and menu.thrust_button.text=="自动踩踏: 开","default")
@@ -62,7 +63,7 @@ func run() -> void:
 				var knee := bone(a,"L_Foreleg_a")
 				record("floor",ankle.y-p.global_position.y-.11655,-.002,.002)
 				record("slide",(ankle-anchor).slide(Vector3.UP).length(),0,.001)
-				record("bend",rad_to_deg((knee-bone(a,"L_UpperLeg_a")).angle_to(ankle-knee)),10,19)
+				record("bend",rad_to_deg((knee-bone(a,"L_UpperLeg_a")).angle_to(ankle-knee)),8,44)
 				var cam: Camera3D = p._camera
 				var clearance: float = cam.near-p.FP_HEAD_CLEAR
 				for key in ["C_Head_a","C_Neck_a"]:
@@ -80,19 +81,19 @@ func run() -> void:
 					lean = forward
 					var thigh := bone(a,"R_Foreleg_a")-bone(a,"R_UpperLeg_a")
 					var shin := bone(a,"R_Foot_a")-bone(a,"R_Foreleg_a")
-					record("chamber",rad_to_deg(thigh.angle_to(shin)),75,95)
-					record("hip_flex",rad_to_deg(thigh.angle_to(Vector3.DOWN)),55,75)
+					record("chamber",rad_to_deg(thigh.angle_to(shin)),98,112)
+					record("hip_flex",rad_to_deg(thigh.angle_to(Vector3.DOWN)),86,98)
 					record("shin",rad_to_deg(shin.angle_to(Vector3.DOWN)),0,18)
 					record("alignment",(bone(a,"R_Foreleg_a")-core.stomp.navel).slide(Vector3.UP).length(),0,.105)
 				if i==100:
 					record("shift",high.x-pelvis.x,.04,.1)
-					record("drop",high.y-pelvis.y,.01,.05)
-					record("lean",forward-lean,.09,.2)
+					record("drop",high.y-pelvis.y,.05,.1)
+					record("lean",forward-lean,.16,.27)
 				if i in [0,35,62,70,100]:
 					core.feedback[1].flush.flush_contacts()
 					var force: float = core.receiver.get_organs()._skin_mats[0].get_shader_parameter("contact_dir_strength")[0].w
 					samples.append(Vector2(ball.y-core.stomp.navel.y,force))
-					check(absf(force-.024*maxf(0.,(u-.62)/.38))<.0001,"compression")
+					check(absf(force-.031*maxf(0.,(u-.62)/.38))<.0001,"compression")
 					for tick in 5:
 						core._process(.11)
 						record("drift",core.stomp.ball.distance_to(ball),0,.00001)
@@ -109,7 +110,7 @@ func run() -> void:
 					if force<0:
 						weak = core.stomp.ball.y
 					else:
-						record("force_delta",weak-core.stomp.ball.y,.013,.018)
+						record("force_delta",weak-core.stomp.ball.y,.018,.020)
 				core.control_xy = Vector2.ZERO
 			else:
 				var center := core.stomp.ball

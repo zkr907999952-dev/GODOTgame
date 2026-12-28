@@ -7299,18 +7299,18 @@ func _apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float) -
 	return bool(surg.call("apply_puncture_hole", world_p, world_dir, radius))
 
 
-func _pierce_navel() -> void:
+func _pierce_navel(point := _frame.origin, direction := -_frame.basis.z) -> bool:
 	if navel_pierced:
-		return
+		return false
 	navel_pierced = true
 	navel_insert = 0.0
 	navel_live = 0.0
 	_navel_grab = false
 	_navel_deep_t = 0.0
-	var n := -_frame.basis.z
+	var n := direction
 	if n.length_squared() < 1e-8:
 		n = Vector3(0, 0, -1)
-	_apply_puncture_hole(_frame.origin, n.normalized(), NAVEL_PIERCE_R)
+	return _apply_puncture_hole(point, n.normalized(), NAVEL_PIERCE_R)
 
 
 func debug_navel_hold_at_depth(t: float, seconds: float) -> void:

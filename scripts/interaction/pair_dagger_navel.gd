@@ -37,6 +37,9 @@ static func install(core, pairs: Dictionary) -> void:
 		if armed:
 			pose.Index = {"curl":.78}
 			pose.Middle = {"curl":.83}
+		else:
+			pose.Thumb = {"curl":.54,"opposition":.44}
+			pose.Index = {"paired":true}
 		core.register("pair_dagger_belly" if armed else "pair_finger_navel","匕首刺腹" if armed else "手指插脐",{
 			"clip":pairs.dagger_belly_loop,"enter":pairs.dagger_belly_enter,"exit":pairs.dagger_belly_exit,
 			"dagger":armed,"A":[{"side":"R_","region":"navel","pose":pose,"pole":Vector3(-.88,-1,0)},
@@ -109,6 +112,10 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 		target.p -= axis*(LENGTH-HANDLE)
 	else:
 		cfg.offset = local_tip
+		cfg.axial = true
+		cfg.anatomical = true
+		cfg.distribute_roll = true
+		cfg.tangent = (sk.global_basis.inverse()*axis).normalized()
 		var extended := (local_tip-(index+middle)*.5).normalized()
 		cfg.wrist = sk.global_basis.inverse()*blade*Arm.frame(extended,palm).transposed()
 	Arm.solve(sk,"R_",target,cfg,weight)
@@ -141,7 +148,9 @@ func contact(rig: Node, hit: Dictionary, hits: Array, active: bool) -> void:
 	if depth<=0:
 		return
 	if navel_punctured and not rig.navel_pierced:
-		rig._pierce_navel()
+		# Project the actual pads back to the unindented contact plane.
+		puncture_point = tip+hit.n*depth
+		punctured = rig._pierce_navel(puncture_point,-hit.n)
 	if _above_threshold:
 		puncture_point = hit.p
 		# Cut once on entry. Never rebuild the skin while dragging a seated blade.

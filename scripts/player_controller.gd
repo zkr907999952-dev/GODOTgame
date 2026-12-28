@@ -218,11 +218,18 @@ func _pair_capsules(sk: Skeleton3D) -> Array:
 	return volumes
 
 
-func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
+func _clear_pair_eye(eye: Vector3, up: Vector3, elevated := false) -> Vector3:
 	var bodies := [_pair_capsules(get_skeleton()),_pair_capsules(pair_partner.get_skeleton())]
 	# Reserve the near rectangle's half diagonal for any pitch or yaw.
 	var aspect := get_viewport().get_visible_rect().size.aspect()
 	var margin := maxf(.032,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
+	if elevated:
+		margin += .03
+		for side in ["L_", "R_"]:
+			var sk := get_skeleton()
+			var hip := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"UpperLeg_a")).origin)
+			var knee := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"Foreleg_a")).origin)
+			bodies[0].append([hip,knee,.11])
 	var start := eye
 	for step in 32:
 		var moved := false
@@ -232,6 +239,11 @@ func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
 				var radial := eye-center
 				var radius: float = volume[2]+(margin if i==0 else maxf(.062,margin))
 				if radial.length_squared()<radius*radius:
+					if elevated:
+						radial = radial.slide(Vector3.UP)
+						if radial.is_zero_approx():
+							radial = up.slide(Vector3.UP)
+						center.y = start.y
 					eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.0005)
 					moved = true
 		if not moved:
@@ -249,7 +261,7 @@ func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
 	return start+up*lift
 
 
-func _sample_pair_eye() -> Vector3:
+func _sample_pair_eye(elevated := false) -> Vector3:
 	var sk := get_skeleton()
 	var head := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("C_Head_a"))
 	var forward := head.basis.z.normalized()
@@ -261,15 +273,27 @@ func _sample_pair_eye() -> Vector3:
 	_pair_eye_forward = forward
 	var eye := eyes+forward*PAIR_EYE_CLEARANCE
 	if first_person and is_instance_valid(pair_partner):
-		eye = _clear_pair_eye(eye,head.basis.y.normalized())
+		if elevated:
+			eye = eyes+sk.global_basis.z.slide(Vector3.UP).normalized()*PAIR_EYE_CLEARANCE
+		eye = _clear_pair_eye(eye,head.basis.y.normalized(),elevated)
 	pair_eye = eye-_base_origin()
 	return eye
 
 
-func update_pair_eye(target: Vector3, direct := false) -> void:
-	var eye := _sample_pair_eye()
+func update_pair_eye(target: Vector3, direct := false, elevated := false) -> void:
+	var eye := _sample_pair_eye(elevated)
 	var forward := _pair_eye_forward
 	var aim := (target-eye).normalized()
+	if elevated and first_person:
+		# Limit backward gaze when the target passes under the chin.
+		# Keep the near plane ahead of both joints without lowering the eye.
+		var sk := get_skeleton()
+		for key in ["C_Neck_a","C_Head_a"]:
+			var away := eye-sk.to_global(sk.get_bone_global_pose(sk.find_bone(key)).origin)
+			var limit := clampf((FP_HEAD_CLEAR-_camera.near+.002)/away.length(),0.,1.)
+			var normal := away.normalized()
+			if aim.dot(normal)<limit:
+				aim = normal*limit+aim.slide(normal).normalized()*sqrt(1.-limit*limit)
 	_pair_fp_center = Vector3(asin(clampf(forward.y,-1,1)),atan2(-forward.x,-forward.z),0)
 	# Behind a bent player the shortest comfortable turn goes down past
 	# vertical. Keep yaw continuous instead of flipping it by 180 degrees.
