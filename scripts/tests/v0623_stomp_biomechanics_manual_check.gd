@@ -22,7 +22,7 @@ func run() -> void:
 	menu.refresh(sys)
 	menu.toggle()
 	await process_frame
-	check(menu.choices.get_child_count()==7 and menu.choices.get_child(6).text=="踩腹","menu")
+	check(menu.choices.get_child_count()==10 and menu.choices.get_child(6).text=="踩腹","menu")
 	if not p.first_person:
 		p.toggle_control_view()
 	menu.choices.get_child(6).pressed.emit()

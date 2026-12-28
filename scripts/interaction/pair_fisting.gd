@@ -16,9 +16,7 @@ static func install(core, pairs: Dictionary) -> void:
 		var id := "pair_fisting_%d" % number
 		if not pairs.has(id+"_loop"):
 			continue
-		var grip := {"Thumb":{"wrap":true,"curl":.91,"opposition":1.09,"splay":-.14}}
-		for digit in ["Index","Middle","Ring","Pinky"]:
-			grip[digit] = {"curl":1.,"closed":true}
+		var grip := Fingers.fist()
 		var knees := []
 		if number==1:
 			for side in ["L_","R_"]:

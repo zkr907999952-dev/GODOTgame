@@ -31,7 +31,7 @@ func stimulate(pos: Vector3, intensity: float, kind: String) -> void:
 	site = pos
 	strength = clampf(intensity,0.,1.)
 	gentle = kind=="caress"
-	follow_belly = kind=="bulge"
+	follow_belly = kind in ["bulge","strike"]
 	age = 0.
 	stare = 0.
 	avert = 0.

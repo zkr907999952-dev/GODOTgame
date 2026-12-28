@@ -35,7 +35,7 @@ func run() -> void:
 	var hud = game._hud
 	var menu = hud.pair_menu
 	menu.refresh(sys)
-	check(core.registry.size()==7,"seven")
+	check(core.registry.size()==10,"ten")
 	for id in core.registry:
 		for role in ["actor","receiver"]:
 			var label: String = id+" "+role

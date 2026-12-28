@@ -4,6 +4,13 @@ const Data = preload("contact_data.gd")
 const DIGITS = ["Thumb","Index","Middle","Ring","Pinky"]
 
 
+static func fist() -> Dictionary:
+	var grip := {"Thumb":{"wrap":true,"curl":.91,"opposition":1.09,"splay":-.14}}
+	for digit in ["Index","Middle","Ring","Pinky"]:
+		grip[digit] = {"curl":1.,"closed":true}
+	return grip
+
+
 static func pad(sk: Skeleton3D, bone: String) -> Vector3:
 	var a: Array = Data.PADS[bone]
 	return sk.get_bone_global_pose(sk.find_bone(bone)) * Vector3(a[0],a[1],a[2])

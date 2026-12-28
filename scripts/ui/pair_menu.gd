@@ -259,8 +259,8 @@ func _toggle_thrust() -> void:
 
 
 func _sync_control_values() -> void:
-	thrust_button.visible = core.stomp!=null or core.fist!=null or core.navel!=null
-	thrust_button.text = ("自动踩踏: " if core.stomp else "自动抽插: ")+("开" if core.auto_thrust else "关")
+	thrust_button.visible = core.strike!=null or core.stomp!=null or core.fist!=null or core.navel!=null
+	thrust_button.text = ("自动击打: " if core.strike else "自动踩踏: " if core.stomp else "自动抽插: ")+("开" if core.auto_thrust else "关")
 	reset_button.custom_minimum_size.x = 55 if thrust_button.visible else 176
 	reset_button.size.x = reset_button.custom_minimum_size.x
 	depth_slider.set_value_no_signal(core.control_depth)

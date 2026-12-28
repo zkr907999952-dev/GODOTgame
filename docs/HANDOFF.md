@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.185 = vc228，见 §11.119）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.186 = vc229，见 §11.120）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1343,3 +1343,7 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 
 - 新动作调用控制器的 `notify_stimulus(角色或 A/B 下标, 世界坐标, 强度, 类型)`。刺激优先于延迟对视和默认注视，眼、头、颈沿用 SoftSecondary。重复冲击用 director.crossing 检测回撤与再次进入，独立于开孔状态。
 - 手淫1 双方采用眼部与交叉手部之间的视线，近裁面保持 0.02 m。回归见 v0625_lifelike_gaze_expression_check。
+
+### 11.120 腹击交（0.4.186，vc229）
+
+`pair_belly_strike.gd` 共用三套攻受轨道的深度时钟，右拳或右肘锁定腹部，左手在第二式抓肩。自动击打默认开启，关闭后滑杆直接采样，退出控制保留参数，复位恢复默认值。每次越过接触阈值触发表情与视线。回归见 `v0626_belly_strike_trilogy_check`。

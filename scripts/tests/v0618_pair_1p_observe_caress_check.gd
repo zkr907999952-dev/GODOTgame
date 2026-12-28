@@ -37,7 +37,7 @@ func run() -> void:
 	menu.refresh(sys)
 	if not p.first_person:
 		p.toggle_control_view()
-	check(core.registry.size()==7,"seven interactions")
+	check(core.registry.size()==10,"ten interactions")
 	for id in core.registry:
 		for role in ["actor","receiver"]:
 			var label: String = id+" "+role

@@ -1,0 +1,144 @@
+extends RefCounted
+
+const Arm = preload("arm_contact_ik.gd")
+const Fingers = preload("finger_pose_solver.gd")
+const Stance = preload("pair_stomp_belly.gd")
+const CONTACT := .65
+var variant: int
+var depth := .22
+var reaction := .22
+var press := 0.
+var site := Vector3.ZERO
+var tip := Vector3.ZERO
+var sink := 0.
+var clinch_error := 0.
+var hook := false
+var _previous := 0.
+var _grip := Fingers.fist()
+
+
+static func install(core, pairs: Dictionary) -> void:
+	for number in range(1,4):
+		var id := "pair_belly_strike_"+str(number)
+		if pairs.has(id+"_loop"):
+			core.register(id,"腹击交"+str(number),{"strike":number,"clip":pairs[id+"_loop"],
+				"enter":pairs[id+"_enter"],"exit":pairs[id+"_exit"]})
+
+
+func _init(number: int) -> void:
+	variant = number
+
+
+func sample(core, manual: float) -> void:
+	if core.state!=core.State.ACTIVE:
+		depth = .22
+	elif manual>=0.:
+		depth = manual
+	else:
+		var t: float = core.phase
+		if variant==1 and t<_previous:
+			hook = not hook
+		_previous = t
+		depth = .22*(1.-smoothstep(0,.29,t))+smoothstep(.32,.49,t)-.78*smoothstep(.61,.94,t)
+	press = maxf(0.,(depth-CONTACT)/(1.-CONTACT))
+	if manual<0.:
+		press *= 1.+.42*core.offset.z
+	reaction = minf(depth,CONTACT)+(1.-CONTACT)*minf(1.,press)
+	sink = (.052 if variant==2 else .045)*press
+
+
+static func shift(sk: Skeleton3D, delta: Vector3) -> void:
+	var hip := sk.find_bone("C_Hip_a")
+	var parent := sk.get_bone_parent(hip)
+	if parent>=0:
+		delta = sk.get_bone_global_pose(parent).basis.inverse()*delta
+	sk.set_bone_pose_position(hip,sk.get_bone_pose_position(hip)+delta)
+
+
+func stance(core) -> void:
+	var sk: Skeleton3D = core.surfaces[1].skeleton
+	# Yield away from the blow, including lateral weight transfer on flank hits.
+	shift(sk,Vector3(-.032*core.offset.x,0,-.057)*press)
+	for side in ["L_","R_"]:
+		var x := .135 if side=="L_" else -.135
+		var lift := .041*sin(PI*minf(press,1.)) if variant==3 else 0.
+		Stance.leg(sk,side,Vector3(x,.11655+lift,0),Basis(Vector3.RIGHT,lift*6.),Basis.IDENTITY,core.weight)
+
+
+func elbow(sk: Skeleton3D, goal: Vector3, lift: float, weight: float) -> void:
+	var upper := sk.find_bone("R_UpperArm_a")
+	var fore := sk.find_bone("R_Forearm_a")
+	var hand := sk.find_bone("R_Hand_a")
+	var a := sk.get_bone_global_pose(upper).origin
+	var u := sk.get_bone_global_rest(upper)
+	var f := sk.get_bone_global_rest(fore)
+	var h := sk.get_bone_global_rest(hand)
+	var span := f.origin-u.origin
+	# Drive the shoulder with the pelvis so the humerus never stretches.
+	var line := (goal-a).normalized().slerp(Vector3(-.86,.24,.45).normalized(),lift)
+	var point := a+line*span.length()
+	shift(sk,(goal-point)*(1.-lift)*weight)
+	var parent := sk.get_bone_parent(upper)
+	var base := sk.get_bone_global_pose(parent).basis*sk.get_bone_global_rest(parent).basis.inverse()
+	var swing := Basis(Quaternion((base*span).normalized(),line))*base
+	Arm.orient(sk,upper,swing*u.basis,weight)
+	var folded := (Vector3(.62,.78,-.32)-line*.4).normalized()
+	var lower := Basis(Quaternion((h.origin-f.origin).normalized(),folded))
+	Arm.orient(sk,fore,lower*f.basis,weight)
+	Arm.orient(sk,hand,lower*h.basis,weight)
+
+
+func solve(core, hits: Array) -> void:
+	var sk: Skeleton3D = core.surfaces[0].skeleton
+	var other: Skeleton3D = core.surfaces[1].skeleton
+	var hit: Dictionary = core.snapshots[1].navel
+	var offset: Vector3 = core.offset
+	var weight: float = core.weight
+	var lift := maxf(0.,1.-depth/CONTACT)
+	var normal: Vector3 = hit.n.normalized()
+	var right := sk.global_basis.x.slide(normal).normalized()
+	var up := right.cross(normal).normalized()
+	if up.y<0.:
+		up = -up
+	site = hit.p+right*.105*offset.x-up*.105*offset.y-normal*.028*offset.x*offset.x
+	var goal := site-normal*sink
+	if variant==2:
+		elbow(sk,sk.to_local(goal),lift,weight)
+	else:
+		var rising := variant==3
+		var chamber := Vector3(-.21,.84,.12) if rising else Vector3(-.31 if hook else -.18,1.22,.23)
+		# Keep a bend reserve at full extension, even across the far flank.
+		var a := sk.get_bone_global_pose(sk.find_bone("R_UpperArm_a")).origin
+		var b := sk.get_bone_global_rest(sk.find_bone("R_Forearm_a")).origin
+		var reach := b.distance_to(sk.get_bone_global_rest(sk.find_bone("R_UpperArm_a")).origin)
+		reach += b.distance_to(sk.get_bone_global_rest(sk.find_bone("R_Middle_a")).origin)
+		var target := sk.to_local(goal).lerp(chamber,lift)
+		var span := target-a
+		shift(sk,(span-span.limit_length(reach*.94))*weight)
+		var pole := Vector3(-1.,-.24,0) if hook else Vector3(-.32,-1.,-.28)
+		Arm.solve(sk,"R_",{"p":sk.to_global(target),"n":normal},
+			{"punch":true,"pole":pole,"roll":-.7 if rising else .52,"anatomical":true,"distribute_roll":true},weight)
+	Fingers.pose(sk,"R_",_grip,weight)
+	var endpoint := sk.find_bone("R_Forearm_a" if variant==2 else "R_Middle_a")
+	tip = sk.to_global(sk.get_bone_global_pose(endpoint).origin)
+	# Compensate for small bind/pose scale differences before planting the feet.
+	if lift==0. and weight==1.:
+		shift(sk,sk.to_local(goal)-sk.to_local(tip))
+		tip = sk.to_global(sk.get_bone_global_pose(endpoint).origin)
+	var guard := sk.to_global(Vector3(.17,1.34,.29))
+	if variant==2:
+		guard = other.to_global(other.get_bone_global_pose(other.find_bone("R_UpperArm_a")).origin+Vector3(0,.032,.03))
+	Arm.solve(sk,"L_",{"p":guard,"n":Vector3.UP},{"anatomical":true,"tangent":Vector3.BACK,"punch":variant!=2},weight)
+	if variant==2:
+		clinch_error = sk.to_global(Fingers.pad(sk,"L_Hand_a")).distance_to(guard)
+		Fingers.pose(sk,"L_",{"Index":{"curl":.6},"Middle":{"curl":.65},"Ring":{"curl":.65},"Pinky":{"curl":.7}},weight)
+	else:
+		Fingers.pose(sk,"L_",_grip,weight)
+	for side in ["L_","R_"]:
+		var sign_x := 1. if side=="L_" else -1.
+		var stride := .245 if variant==3 else .155
+		Stance.leg(sk,side,Vector3(.164*sign_x,.11655,stride*sign_x),Basis.IDENTITY,Basis.IDENTITY,weight)
+		var flinch := Vector3(sign_x*.25,.86,.12).lerp(other.to_local(site)+Vector3(.14*sign_x,.055,.06),.35+.65*minf(1.,press))
+		Arm.solve(other,side,{"p":other.to_global(flinch),"n":-normal},{"anatomical":true},weight)
+	if sink>0. and tip.distance_to(goal)<.02:
+		hits.append({"region":"navel","p":tip+normal*sink,"n":normal,"radius":.063 if variant==2 else .087,"depth":sink})

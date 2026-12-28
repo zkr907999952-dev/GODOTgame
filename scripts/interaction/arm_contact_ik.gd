@@ -44,6 +44,11 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 	var rest_axis := (f.origin-u.origin).normalized()
 	var fingers := sk.get_bone_global_rest(sk.find_bone(side+"Middle_a")).origin-h.origin
 	var across := sk.get_bone_global_rest(sk.find_bone(side+"Index_a")).origin-sk.get_bone_global_rest(sk.find_bone(side+"Pinky_a")).origin
+	# A closed fist extends the rigid lower link through the middle knuckle.
+	var punch: bool = cfg.get("punch",false)
+	if punch:
+		h.origin += fingers
+		r = h.origin.distance_to(f.origin)
 	var palm := fingers.cross(across).normalized()*mirror
 	var n: Vector3 = (sk.global_basis.transposed()*anchor.n).normalized()
 	var target: Vector3 = sk.to_local(anchor.p)
@@ -55,6 +60,8 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 	if cfg.has("wrist"):
 		desired = cfg.wrist
 		local = cfg.offset
+	if punch:
+		local = Vector3.ZERO
 	var pole: Vector3 = cfg.get("pole",Vector3(mirror*.55,-1,0))
 	if cfg.get("axial",false):
 		# Place the wrist and elbow on the entry line. The clavicle supplies
@@ -112,6 +119,10 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		ua = transport*u.basis
 		var swing := Basis(Quaternion(axis,lower))
 		fa = swing*f.basis
+		if punch:
+			roll = cfg.get("roll",0.)
+			wrist = Basis(lower,roll)*swing*h.basis
+			break
 		var q := (desired*h.basis.inverse()*swing.inverse()).orthonormalized().get_rotation_quaternion()
 		var angle := wrapf(2*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
 		roll = clampf(angle,-1.65,1.65)

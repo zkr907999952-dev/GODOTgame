@@ -195,4 +195,37 @@ for stage, duration in (("enter", .79), ("loop", 1.58), ("exit", .72)):
         # Place the standing leg between the outstretched thigh and arm.
         offset=[.148, 0, .435], yaw=math.pi/2, dur=duration)
 
+def strike(stage, duration, mode, receiving):
+    clip = supported([.94511, 0, 0, 0, 0, 0, 0, 0, 0], stage, duration)
+    tracks = clip["bones"]
+    for i in range(clip["n"]):
+        d = 1-abs(2*i/clip["n"]-1) if stage == "loop" else .22
+        hit = max(0., (d-.65)/.35)
+        if receiving:
+            lift = math.sin(math.pi*hit) if mode == 3 else 0
+            clip["hipY"][i] = -.018-.055*hit+.065*lift
+            lean = .04 + (.12*d if mode == 2 else 0) + (.66 if mode == 2 else .59)*hit - .09*lift
+            turn = -.09*hit
+        else:
+            clip["hipY"][i] = (-.235+.125*d if mode == 3 else -.09-.065*d)
+            lean = .15+.21*d if mode != 3 else .42-.26*d
+            turn = (-.55+.99*d) * (1.28 if mode == 2 else 1)
+        parent = rotation(0)
+        for bone, share in zip(("Hip_a", "Spine_a", "Spine_b", "Spine_c"), (.28, .52, .8, 1)):
+            # Yaw about vertical, then pitch about the rotated lateral axis.
+            x, w = math.sin(lean*share/2), math.cos(lean*share/2)
+            y, c = math.sin(turn*share/2), math.cos(turn*share/2)
+            child = (x*c, w*y, -x*y, w*c)
+            tracks["C_"+bone][i] = relative(parent, child)
+            parent = child
+        tracks["C_Neck_a"][i] = relative(parent, rotation(lean*.74+.12))
+    return clip
+
+
+for mode, period in enumerate((.91, 1.24, 1.12), 1):
+    for stage, duration in (("enter", .53), ("loop", period), ("exit", .48)):
+        pairs[f"pair_belly_strike_{mode}_{stage}"] = dict(
+            A=strike(stage, duration, mode, False), B=strike(stage, duration, mode, True),
+            offset=[0, 0, .54 if mode == 2 else .565], yaw=math.pi, dur=duration)
+
 (folder / "pair-clips.json").write_text(json.dumps(pairs, separators=(",", ":")) + "\n")

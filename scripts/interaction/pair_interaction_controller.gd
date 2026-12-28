@@ -1,5 +1,6 @@
 extends Node
 
+const Strike = preload("pair_belly_strike.gd")
 const Stomp = preload("pair_stomp_belly.gd")
 const Navel = preload("pair_dagger_navel.gd")
 const Fisting = preload("pair_fisting.gd")
@@ -21,6 +22,7 @@ var control_depth := 0.:
 		control_depth = clampf(value,-1,1)
 var offset := Vector3.ZERO
 
+var strike: Strike
 var stomp: Stomp
 var navel: Navel
 var fist: Fisting
@@ -61,6 +63,7 @@ func setup(host: Node) -> void:
 	Fisting.install(self,pairs)
 	Navel.install(self,pairs)
 	Stomp.install(self,pairs)
+	Strike.install(self,pairs)
 
 
 func list_interactions() -> Array:
@@ -115,6 +118,8 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		fist = Fisting.new()
 		fist.variant = config.variant
 		receiver.get_organs().begin_pair_fist()
+	if config.has("strike"):
+		strike = Strike.new(config.strike)
 	if config.get("stomp",false):
 		stomp = Stomp.new()
 	if config.has("dagger"):
@@ -128,7 +133,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 			_exceptions.append(i)
 	_locked = _host.player.input_locked
 	_host.player.input_locked = true
-	_host.player.pair_close_view = id=="mutual_caress_1"
+	_host.player.pair_close_view = strike!=null or id=="mutual_caress_1"
 	_host.player.pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
 	for i in 2:
@@ -140,14 +145,14 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		if fist and fist.variant==2 and participant==receiver and receiver==partner:
 			owned[sk.find_bone("C_Neck_a")] = true
 			owned[sk.find_bone("C_Head_a")] = true
-		if (stomp and i==0) or navel or id=="mutual_caress_1":
+		if strike or (stomp and i==0) or navel or id=="mutual_caress_1":
 			owned[sk.find_bone("R_Toe_a")] = true
 			owned[sk.find_bone("L_Toe_a")] = true
 		var role: String = ["A","B"][i]
 		if config.has("clip"):
 			for bone in config.clip[role].bones:
 				owned[sk.find_bone(bone)] = true
-		for hand in config.get(role,[]):
+		for hand in ([{"side":"L_"},{"side":"R_"}] if strike else config.get(role,[])):
 			for suffix in ["UpperArm_a","Forearm_a","Hand_a","ForearmTwist"]:
 				owned[sk.find_bone(hand.side+suffix)] = true
 			for digit in Fingers.DIGITS:
@@ -228,6 +233,7 @@ func _cleanup(reason: String) -> void:
 		_host.player.pair_camera_end()
 	if fist and is_instance_valid(surfaces[0].rig):
 		surfaces[0].rig.end_pair_fist()
+	strike = null
 	stomp = null
 	fist = null
 	if navel:
@@ -305,7 +311,7 @@ func _process(delta: float) -> void:
 		if not stage.is_empty() and _exit_weight>0:
 			if _landing == Vector3.INF:
 				_landing = goal.origin + (goal.origin-root_frame.origin).normalized()*.23
-				if fist or stomp:
+				if fist or stomp or strike:
 					_landing = _release_position(goal.origin)
 			partner.global_position = goal.origin.lerp(_landing,smoothstep(.35,1,t))
 		if t>=1:
@@ -333,6 +339,9 @@ func _focus_camera(blend: float) -> void:
 	_host.player.pair_focus = (a+b)*.5-_host.player.global_position
 	var other = surfaces[actors.find(partner)]
 	var target: Vector3 = other.coarse("C_Head_a",Vector3.ZERO)
+	if strike and state!=State.ALIGN:
+		_host.player.update_pair_eye(target,true,false,strike.site)
+		return
 	if stomp and state!=State.ALIGN:
 		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,actor==_host.player)
 		return
@@ -348,7 +357,7 @@ func _focus_camera(blend: float) -> void:
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var control_target := Vector3(control_xy.x,control_xy.y,control_depth)
-	var manual := not auto_thrust and state==State.ACTIVE and (fist!=null or navel!=null or stomp!=null)
+	var manual := not auto_thrust and state==State.ACTIVE and (fist!=null or navel!=null or stomp!=null or strike!=null)
 	var amount := (control_depth+1.)*.5 if manual else -1.
 	if manual:
 		offset = control_target
@@ -361,7 +370,13 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		stomp.sample(self,amount)
 		if state==State.ACTIVE:
 			pose_phase = stomp.depth*.5
+	if strike:
+		strike.sample(self,amount)
+		if state==State.ACTIVE:
+			pose_phase = strike.depth*.5
 	var phases := [pose_phase,fposmod(pose_phase+float(_config.get("phase_offset",0)),1.0)]
+	if strike and state==State.ACTIVE:
+		phases[1] = strike.reaction*.5
 	for i in 2:
 		_restore(i)
 		var sk: Skeleton3D = surfaces[i].skeleton
@@ -373,10 +388,14 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 			for side in ["L_","R_"]:
 				var toe := sk.find_bone(side+"Toe_a")
 				sk.set_bone_pose_rotation(toe,sk.get_bone_pose_rotation(toe).slerp(sk.get_bone_rest(toe).basis.get_rotation_quaternion(),weight))
+	if strike:
+		strike.stance(self)
 	snapshots.clear()
 	var pulse := .5-.5*cos(TAU*pose_phase*(3 if interaction_id=="mutual_caress_1" else 1))
 	if stomp:
 		pulse = stomp.press
+	if strike:
+		pulse = strike.press
 	if state!=State.ACTIVE:
 		pulse = 0.
 	for i in 2:
@@ -388,7 +407,9 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	for i in 2:
 		if interaction_id=="mutual_caress_1":
 			preload("mutual_caress.gd").knead(feedback[i].secondary,i,phase,weight,offset.z)
-		var keys := ["navel"] if stomp and i==1 else []
+		var keys := ["navel"] if (strike or stomp) and i==1 else []
+		if strike and i==1:
+			keys.append("pelvis_front")
 		for hand in hands[1-i]:
 			if Resolver.Data.TRIANGLES.has(hand.region):
 				keys.append(hand.region)
@@ -420,6 +441,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var hits := [[],[]]
 	if stomp:
 		stomp.solve(self,hits[1])
+	if strike:
+		strike.solve(self,hits[1])
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		for hand in hands[i]:
@@ -458,14 +481,16 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	for i in 2:
 		var own_belly := look_down and i==0
 		var focus: Vector3 = belly if own_belly else eyes[1-i]-Vector3.UP*.08
-		if actors[i]==actor and (navel or stomp):
+		if strike and i==1 and feedback[i].director.age<.41:
+			focus = strike.site
+		elif actors[i]==actor and (navel or stomp):
 			focus = snapshots[1].navel.p
 		elif fist and i==1:
 			focus = fist.origin
 		var camera: Camera3D = _host.player._camera if actors[i]==partner and state==State.ACTIVE else null
 		feedback[i].director.advance(delta,focus,eyes[i],eyes[1-i],camera)
 		feedback[i].director.authored_flexion = own_belly and feedback[i].director.target.is_equal_approx(belly)
-		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (stomp!=null or navel!=null or fist!=null))
+		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (strike!=null or stomp!=null or navel!=null or fist!=null))
 		if feedback[i].secondary and ((fist and fist.variant in [1,3]) or (stomp and i==1)):
 			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,feedback[1-i].secondary)
 	# Sample the final pose after every driver, before uniform flush.
@@ -480,7 +505,10 @@ func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kin
 
 # Contact edges are independent of the persistent wound and of clip time.
 func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
-	if stomp:
+	if strike:
+		if feedback[1].director.crossing(strike.depth,strike.CONTACT,not hits[1].is_empty()):
+			notify_stimulus(1,strike.site,1.,"strike")
+	elif stomp:
 		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):
 			notify_stimulus(1,stomp.navel,1.,"stomp")
 	elif navel:
