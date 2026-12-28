@@ -87,7 +87,7 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		# Move the pole away from the torso, then project back onto the
 		# elbow circle to keep the wrist target and both link lengths.
 		var safe := Surface.outside_capsule(a+elbow,hip,chest,.123)-a
-		if not safe.is_equal_approx(elbow):
+		if not cfg.get("axial",false) and not safe.is_equal_approx(elbow):
 			var correction := (safe-center).slide(dir).normalized()
 			if not correction.is_zero_approx():
 				elbow = center+correction*radius

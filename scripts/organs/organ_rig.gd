@@ -1584,7 +1584,7 @@ func _push_viscera_from_uterus_now() -> void:
 			continue
 		if fist_on:
 			# 拳交时内脏只跟随腹壁鼓包（由 belly_follow 写入，断面同一套），不再球形扩张。
-			var fb_f: Array = tools.fist_bulge_params() if tools and tools.has_method("fist_bulge_params") else [Vector4.ZERO, Vector2.ZERO]
+			var fb_f: Array = _fist_bulge_params() if tools and tools.has_method("fist_bulge_params") else [Vector4.ZERO, Vector2.ZERO]
 			var fpar_f := Vector4(float(tools.fist_bulge), float(tools.fist_spread), float(tools.fist_rise), float(tools.fist_lever)) if tools else Vector4(1.4, 1.0, 0.7, 1.0)
 			mat.set_shader_parameter("belly_follow", fb_f[0] if fb_f.size() > 0 else Vector4.ZERO)
 			mat.set_shader_parameter("belly_follow_lean", fb_f[1] if fb_f.size() > 1 else Vector2.ZERO)
@@ -7774,6 +7774,17 @@ var _pair_dirty := false
 var _saved_entry: Vector3
 
 
+# A straight pelvic axis can pass behind the abdominal frame in reclined
+# poses. Transfer deep pressure to the anterior wall without steering the rod.
+func _fist_bulge_params() -> Array:
+	var params: Array = tools.fist_bulge_params()
+	if _paired_fist and tools.fist_enabled:
+		var bulge: Vector4 = params[0]
+		bulge.z = maxf(bulge.z,.063*smoothstep(.075,.263,tools.fist_depth))
+		params[0] = bulge
+	return params
+
+
 func begin_pair_fist() -> void:
 	_saved_entry = tools.anus
 	_paired_fist = true
@@ -8178,7 +8189,7 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("navel_m", Vector4(nhx, nhy, nD, ncap))
 		m.set_shader_parameter("navel_s", Vector2(clampf(float(nm["squeeze"]), 0.0, 1.0), _navel_plane_z))
 		m.set_shader_parameter("navel_blush", navel_blush)
-	var fb := tools.fist_bulge_params()
+	var fb := _fist_bulge_params()
 	var fpar := Vector4(tools.fist_bulge, tools.fist_spread, tools.fist_rise, tools.fist_lever)
 	for m in _skin_mats:
 		m.set_shader_parameter("hole_center", _hole_c)

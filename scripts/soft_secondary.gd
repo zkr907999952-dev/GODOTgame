@@ -433,7 +433,7 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 
 	update_lids(d)
 
-	if not on_bed and hair_enabled and hair_names.size() >= 2:
+	if not pair_hair and not on_bed and hair_enabled and hair_names.size() >= 2:
 		_step_hair(d)
 	# 乳摇用原始 delta（内部子步最长 1/240 秒），低帧率不发散。
 	if breasts != null:
@@ -894,6 +894,90 @@ func _soft_pose(name: String) -> Array:
 ## 也不能钻进躯干（背部 / 胸腔椭圆柱）。乳房骨骼附近再加两个球（跟随乳摇）。
 const HAIR_BACK_MARGIN := 0.035
 const HAIR_TORSO_HALF_X := 0.17
+
+# Pair poses are applied after locomotion. Solve in skeleton space once the
+# shoulders and elbows are final, including on the companion.
+var pair_hair := false
+
+
+func end_pair_hair() -> void:
+	if not pair_hair:
+		return
+	pair_hair = false
+	for nm in hair_names:
+		skeleton.set_bone_pose_position(bone_i[nm],rest_origin[nm])
+		skeleton.set_bone_pose_rotation(bone_i[nm],rest_local_q[nm])
+	snap_hair_to_pose()
+
+
+func _hair_joint(key: String) -> Vector3:
+	return skeleton.get_bone_global_pose(skeleton.find_bone(key)).origin
+
+
+func _pair_capsules() -> Array:
+	var chest := _hair_joint("C_Spine_d")
+	var neck := _hair_joint("C_Neck_a")
+	var capsules := [[_hair_joint("C_Hip_a"),chest,.153],[chest,neck,.119]]
+	for side in ["L_","R_"]:
+		var shoulder := _hair_joint(side+"UpperArm_a")
+		var elbow := _hair_joint(side+"Forearm_a")
+		var breast := _hair_joint(side+"Breast_b_Phy")
+		capsules.append_array([[neck,shoulder,.094],[shoulder,elbow,.082],
+			[elbow,_hair_joint(side+"Hand_a"),.067],[chest,breast,.102]])
+	return capsules
+
+
+func drape_pair_hair(floor_y: float, supine: bool, dt: float, partner: SoftSecondary) -> void:
+	if not hair_enabled or hair_names.size()<2:
+		return
+	var capsules := _pair_capsules()
+	if partner:
+		var xf := skeleton.global_transform.affine_inverse()*partner.skeleton.global_transform
+		for cap in partner._pair_capsules():
+			capsules.append([xf*cap[0],xf*cap[1],cap[2]])
+		var head := xf*partner._hair_joint("C_Head_a")
+		capsules.append([head,head+Vector3.UP*.055,.155])
+	var up := (_hair_joint("C_Neck_a")-_hair_joint("C_Spine_d")).normalized()
+	var back := up.cross(Vector3.RIGHT).normalized()
+	var floor_limit := skeleton.to_local(Vector3(0,floor_y,0)).y+.027
+	var root := _hair_joint(hair_names[0])
+	var shift: Vector3 = root-hair_p[0]
+	hair_p[0] = root
+	for k in range(1,hair_names.size()):
+		var prev: Vector3 = hair_p[k-1]
+		# Fan out past the crown on the floor. Otherwise clear the shoulders
+		# before following the spine under gravity.
+		var dir := back.lerp(-up,smoothstep(1.,3.,k))
+		if supine and back.y<-.45:
+			dir = up.slide(Vector3.UP).normalized()+Vector3.DOWN*.19
+		var target := prev+dir.normalized()*float(hair_len[k])
+		var p := target
+		if pair_hair:
+			var velocity: Vector3 = (hair_p[k]-hair_prev[k]).limit_length(.012)
+			p = target.lerp(hair_p[k]+shift+velocity*.65,.35*exp(-10.*dt))
+		for pass_i in 3:
+			p.y = maxf(p.y,floor_limit)
+			for cap in capsules:
+				var center := Geometry3D.get_closest_point_to_segment(p,cap[0],cap[1])
+				p = _hair_sphere_push(p,center,cap[2])
+		p.y = maxf(p.y,floor_limit)
+		hair_prev[k] = hair_p[k]+shift if pair_hair else p
+		hair_p[k] = p
+	# Orient each link toward its solved child before converting that child's
+	# position to local space. Keep the root attached to the head.
+	for k in range(1,hair_names.size()):
+		var p: Vector3 = hair_p[k]
+		var nm: String = hair_names[k]
+		var id: int = bone_i[nm]
+		var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(id))
+		skeleton.set_bone_pose_position(id,parent.affine_inverse()*p)
+		var q: Quaternion = rest_local_q[nm]
+		if k+1<hair_names.size():
+			var child: Vector3 = rest_origin[hair_names[k+1]]
+			var direction: Vector3 = parent.basis.inverse()*(hair_p[k+1]-p)
+			q = Quaternion((q*child).normalized(),direction.normalized())*q
+		skeleton.set_bone_pose_rotation(id,q)
+	pair_hair = true
 
 
 func _hair_sphere_push(p: Vector3, center: Vector3, radius: float) -> Vector3:

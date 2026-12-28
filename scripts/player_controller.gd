@@ -4055,7 +4055,8 @@ func _physics_process(delta: float) -> void:
 	if is_control_mode():
 		if sec2:
 			var rel_yaw := wrapf(_yaw - _body_logic_yaw, -PI, PI)
-			sec2.call("set_body_look", rel_yaw, _pitch)
+			var aim := _control_look(rel_yaw,_pitch,delta)
+			sec2.call("set_body_look", aim.x, aim.y)
 			sec2.call("clear_gaze")
 	elif display and sec2:
 		sec2.call("clear_body_look")
@@ -4132,3 +4133,16 @@ func _physics_process(delta: float) -> void:
 		melee.sweep(self, _loco)
 
 	_update_corpse_drag_aim()
+
+var _third_look := Vector2.ZERO
+
+
+func _control_look(yaw: float, pitch: float, delta: float) -> Vector2:
+	if first_person:
+		_third_look = Vector2.ZERO
+		return Vector2(yaw,pitch)
+	var track := 1.-smoothstep(deg_to_rad(50.),deg_to_rad(80.),absf(yaw))
+	_third_look = _third_look.lerp(Vector2(yaw,pitch)*track,1.-exp(-14.*delta))
+	if track==0. and _third_look.length_squared()<1e-8:
+		_third_look = Vector2.ZERO
+	return _third_look

@@ -76,7 +76,7 @@ func run() -> void:
 				record("wrist",bone(b,side+"Hand_a").y-floor_y,.02,.09)
 				record("ankle",bone(b,side+"Foot_a").y-floor_y,.049,.052)
 			record("arms",bone(b,"L_Hand_a").distance_to(bone(b,"R_Hand_a")),1.,1.2)
-			record("legs",bone(b,"L_Foot_a").distance_to(bone(b,"R_Foot_a")),1.25,1.8)
+			record("legs",bone(b,"L_Foot_a").distance_to(bone(b,"R_Foot_a")),.80,1.15)
 			record("sole",ankle.y-floor_y-.11655,-.01,.01)
 			record("slide",ankle.distance_to(support),0,.005)
 			record("lift",ball.y-hit.p.y,-.025,.75)
@@ -86,13 +86,20 @@ func run() -> void:
 				var arm := bone(b,side+"Hand_a")-bone(b,side+"UpperArm_a")
 				var leg := bone(b,side+"Foot_a")-bone(b,side+"UpperLeg_a")
 				record("arm_deg",rad_to_deg(arm.angle_to(-axis)),90,110)
-				record("leg_deg",rad_to_deg(leg.angle_to(-axis)),48,75)
+				record("leg_deg",rad_to_deg(leg.angle_to(-axis)),22,35)
 			# Bound the planted foot from heel to toe tip, including its sole.
 			var forward := (bone(a,"L_Toe_a")-ankle).slide(Vector3.UP).normalized()
 			var center := ankle-Vector3.UP*.055
 			var heel_pos := center-forward*.04
 			var tip := center+forward*.18
 			var knee := bone(a,"L_Foreleg_a")
+			var left := bone(a,"L_UpperLeg_a")
+			var right := bone(a,"R_UpperLeg_a")
+			record("level",absf(left.y-right.y),0,.008)
+			record("support_bend",rad_to_deg((knee-left).angle_to(ankle-knee)),2,18)
+			record("support_forward",forward.dot(a.global_basis.z.normalized()),.98,1.001)
+			var strike := (toe-foot).slide(Vector3.UP).normalized()
+			record("strike_forward",strike.dot(a.global_basis.z.normalized()),.98,1.001)
 			record("foot_gap",limb_gap(b,heel_pos,tip),.001,INF)
 			record("shin_gap",limb_gap(b,ankle,knee),.001,INF)
 			record("arm_gap",minf(limb_gap(b,heel_pos,tip,true),limb_gap(b,ankle,knee,true)),.001,INF)

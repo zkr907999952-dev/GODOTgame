@@ -85,11 +85,11 @@ poses = [
     ([.165, -1.28, -.72, -2.45, -.99, -.87, 0, 1.09, -.61],
      [.37, 1.51, 2.05, -.75, 1.48, .18, 2.31, -.25, -.56], [-.035, 0, .67], math.pi),
     ([.444, 1.37, 1.73, -.12, 1.52, .48, 2.22, -.05, -.67],
-     [.41, 1.03, 1.23, -.55, 1.49, .045, 2.34, -.38, -.5], [0, 0, -.59], 0),
+     [.41, 1.03, 1.23, -.55, 1.49, .045, 2.34, -.38, -.5], [.12, 0, -.75], 0),
 ]
 
 
-def supported(pose, stage, duration, *, lumbar=None, neck_pitch=None):
+def supported(pose, stage, duration, *, neck_pitch=None):
     height, pelvis, torso, thigh, shin, spread, foot, arm, roll = pose
     loop = stage == "loop"
     n = 60 if loop else 20
@@ -105,8 +105,6 @@ def supported(pose, stage, duration, *, lumbar=None, neck_pitch=None):
         spine = hip
         for j, link in enumerate("abc", 1):
             angle = pelvis+(torso-pelvis)*j/3
-            if lumbar and j < 3:
-                angle = lumbar[j-1]
             nxt = rotation(k*(angle+.014*wave))
             tracks["C_Spine_"+link].append(relative(spine, nxt))
             spine = nxt
@@ -128,7 +126,7 @@ for number, (a, b, offset, yaw) in enumerate(poses, 1):
     for stage, duration in (("enter", .72), ("loop", 1.65), ("exit", .62)):
         pairs[f"pair_fisting_{number}_{stage}"] = dict(
             # Roll the pelvis under the lumbar curve and lift the partner's gaze.
-            A=supported(a, stage, duration, lumbar=(-1.99, -1.18) if number == 2 else None),
+            A=supported(a, stage, duration),
             B=supported(b, stage, duration, neck_pitch=.22 if number == 2 else None),
             offset=offset, yaw=yaw, dur=duration)
 for stage, duration in (("enter", .64), ("loop", 1.52), ("exit", .52)):
@@ -151,15 +149,15 @@ def stomp(stage, duration, supine):
         load = math.exp(-((t-.63)/.16)**2)
         # The player already blends the overlay on entry and release.
         if not supine:
-            clip["hipY"][i] = -.018 - .055*load
+            clip["hipY"][i] = -.004 - .003*load
             tracks["C_Spine_a"][i] = rotation(.078 + .095*load)
             tracks["C_Neck_a"][i] = rotation(.49)
             continue
         down = -math.pi/2
         bounce = .001*math.sin(math.tau*t) - .002*impact
         clip["hipY"][i] = -.829 + bounce
-        # Counter hip motion using the vertical travel per radian at 56 degrees.
-        settle = bounce / .45
+        # Counter hip motion using the vertical travel per radian at 28 degrees.
+        settle = bounce / .74
         hip = rotation(down)
         tracks["C_Hip_a"][i] = hip
         parent = hip
@@ -169,9 +167,9 @@ def stomp(stage, duration, supine):
             parent = child
         tracks["C_Neck_a"][i] = relative(parent, rotation(down+.34))
         for side, sign in (("L_", 1), ("R_", -1)):
-            roll = sign * math.radians(56)
-            upper = spread(down+.102+settle, roll)
-            lower = spread(down+.059+settle, roll)
+            roll = sign * math.radians(28)
+            upper = spread(down+.076+settle, roll)
+            lower = spread(down+.029+settle, roll)
             # Drop the outstretched wrists to the floor around the shoulder.
             x, y, z, w = spread(down, sign*1.06)
             c, s = math.cos(.018), -sign*math.sin(.018)
@@ -189,6 +187,6 @@ for stage, duration in (("enter", .79), ("loop", 1.58), ("exit", .72)):
     pairs["stomp_belly_"+stage] = dict(
         A=stomp(stage, duration, False), B=stomp(stage, duration, True),
         # Place the standing leg between the outstretched thigh and arm.
-        offset=[.205, 0, .405], yaw=math.pi/2, dur=duration)
+        offset=[.148, 0, .435], yaw=math.pi/2, dur=duration)
 
 (folder / "pair-clips.json").write_text(json.dumps(pairs, separators=(",", ":")) + "\n")

@@ -37,7 +37,7 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 	origin = rig.anus_world()
 	var front: Vector3 = rig._frame.basis.z
 	axis = rig.anus_axis_world()
-	if variant!=2:
+	if variant==1:
 		axis = axis.slerp(front,.43).normalized()
 	var angle := cycle*TAU
 	pulse = .5-.5*cos(angle+.19*sin(angle))
@@ -47,10 +47,9 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 	# Bias the elbow toward the outside continuation of the canal.
 	# Keep a lateral component when the upper arm is almost parallel.
 	hands[0].pole = -hands[0].tangent+Vector3(-.34,-.20,0)
-	if variant==2:
+	if variant in [2,3]:
 		hands[0].axial = true
-	elif variant==3:
-		hands[0].pole = Vector3(-1,-.65,.25)
+		hands[0].distribute_roll = true
 	hands[1].tangent = sk.global_basis.inverse()*rig._frame.basis.y
 	return {"insert":{"p":origin+axis*lerpf(-.07,.012+(.21 if variant==2 else .126)*pulse,weight),"n":side},
 		"support":{"p":origin+side*.135+rig._frame.basis.y*.091,"n":side}}

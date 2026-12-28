@@ -32,7 +32,7 @@ static func leg(sk: Skeleton3D, side: String, ankle: Vector3, foot: Basis, toe: 
 	var axis := (ankle-hip).normalized()
 	var d := clampf(ankle.distance_to(hip),.04,upper.length()+lower.length()-.00001)
 	var along := (upper.length_squared()-lower.length_squared()+d*d)/(2*d)
-	var pole := Vector3(-.48,.58,1) if side=="R_" else Vector3(.12,0,1)
+	var pole := Vector3(.08,.58,1) if side=="R_" else Vector3(.12,0,1)
 	var bend := pole.slide(axis).normalized()
 	var knee := axis*along+bend*sqrt(maxf(0,upper.length_squared()-along*along))
 	var calf := axis*d-knee
@@ -57,15 +57,15 @@ func solve(core, hits: Array) -> void:
 	press = smoothstep(.49,.54,t)*(1-smoothstep(.69,.81,t))*(1-release)
 	var lift := smoothstep(0,.32,t)*(1-smoothstep(.34,.51,t))*(1-release)
 	var hover := lerpf(1-smoothstep(.34,.51,t)+smoothstep(.78,1,t),1.,release)
-	var yaw := Basis(Vector3.UP,-.78)
-	var foot := yaw*Basis(Vector3.RIGHT,.55+.12*press+.18*lift)
-	var toe := yaw*Basis(Vector3.RIGHT,.39*hover)
+	var yaw := Basis(Vector3.UP,-.04)
+	var foot := yaw*Basis(Vector3.RIGHT,.53+.13*press-.23*lift)
+	var toe := yaw*Basis(Vector3.RIGHT,.20*hover-.06*press)
 	var toe_id := sk.find_bone("R_Toe_a")
 	var span := sk.get_bone_global_rest(toe_id).origin-sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin
 	var target := sk.to_local(navel)+Vector3(.025*lift,.15*hover+.46*lift-.016*press,-.095*lift)
 	var pad := Vector3.DOWN*.042
 	var ankle := target-foot*span-toe*pad
-	leg(sk,"L_",Vector3(.104,.11655,.003),Basis.IDENTITY,Basis.IDENTITY,core.weight)
+	leg(sk,"L_",Vector3(.104,.11655,.003),Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
 	leg(sk,"R_",ankle,foot,toe,core.weight)
 	ball = sk.to_global(sk.get_bone_global_pose(toe_id)*(sk.get_bone_global_rest(toe_id).basis.inverse()*pad))
 	if press>0 and ball.distance_to(navel)<.035:

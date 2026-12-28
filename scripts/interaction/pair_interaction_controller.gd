@@ -192,6 +192,8 @@ func _cleanup(reason: String) -> void:
 		_restore(i)
 		if interaction_id=="mutual_caress_1" and is_instance_valid(actors[i]):
 			preload("mutual_caress.gd").knead(feedback[i].secondary,i,0.,0.)
+		if is_instance_valid(actors[i]) and feedback[i].secondary:
+			feedback[i].secondary.end_pair_hair()
 		feedback[i].clear()
 	if is_instance_valid(_host.player):
 		_host.player.input_locked = _locked
@@ -400,5 +402,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	for i in 2:
 		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight,pulse,delta,
 			actors[i]==receiver and (stomp!=null or (navel!=null and navel.dagger!=null)))
+		if feedback[i].secondary and ((fist and fist.variant in [1,3]) or (stomp and i==1)):
+			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,feedback[1-i].secondary)
 	# Sample the final pose after every driver, before uniform flush.
 	_focus_camera(framing)
