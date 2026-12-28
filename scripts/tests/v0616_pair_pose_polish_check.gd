@@ -118,6 +118,10 @@ func curl(sk: Skeleton3D, side: String, fist: bool) -> void:
 func measure(core: Core) -> void:
 	var a = core.surfaces[0]
 	var b = core.surfaces[1]
+	if core.stomp:
+		if core.stomp.press>.95:
+			record("ball",core.stomp.ball.distance_to(core.snapshots[1].navel.p),0,.025)
+		return
 	if core.navel:
 		for side in SIDES:
 			curl(b.skeleton,side,false)

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.176 = vc219，见 §11.110）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.177 = vc220，见 §11.111）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1292,3 +1292,9 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - 手淫1 使用蒙皮锚点估计乳房曲面，单侧揉动在 BreastPhysics 插值后叠加，清理时撤销。双指以髋骨当前姿势变换外口和通道轴，避免复用本帧动作前的缓存。
 - 拳交共用闭拳。站姿受方双手扶自身 Foreleg_a 膝部，半躺沿 anus_axis_world()，四肢支撑错开小腿和肘部。两项脐腹互动共用扶肩指姿。
 - 改动作后用 python3 tools/build_pair_clips.py 重新烘焙。v0616_pair_pose_polish_check 采样两种分工的骨骼和接触距离，曲面和肢体净距为几何近似，验收时还需目视检查蒙皮。
+
+### 11.111 踩腹（0.4.177，vc220）
+
+- pair_stomp_belly 使用 A 攻 B 受。tools/build_pair_clips.py 烘焙仰卧展肢、呼吸、冲击回弹及攻方重心变化。运行时双腿 IK 固定支撑脚，右前掌跟随蒙皮肚脐，Toe_a 负责整排脚趾背屈。
+- 前掌和趾垫通过 ContactFeedback 写入两个压痕球，表情随按压变化。攻受换位沿用退出和重启流程，第一人称从当前眼位跟随接触点。
+- v0617_pair_stomp_belly_check 检查双角色姿势、接触、视角与清理。贴地和净距采用骨骼与脚底偏移估算，真机检查脚底接触和仰卧视野。

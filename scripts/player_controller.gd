@@ -153,7 +153,7 @@ func pair_camera_end() -> void:
 
 
 # Called after the clip overlay, later than the regular camera update.
-func update_pair_eye(target: Vector3) -> void:
+func update_pair_eye(target: Vector3, direct := false) -> void:
 	var sk := get_skeleton()
 	var head := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("C_Head_a"))
 	var forward := head.basis.z.normalized()
@@ -176,6 +176,9 @@ func update_pair_eye(target: Vector3) -> void:
 	var tilt := maxf(atan2(local_aim.y,-local_aim.z),-1.72)
 	var turn := -asin(clampf(local_aim.x,-1,1))
 	_pair_fp_base = _bound_pair_view(_pair_fp_center+Vector3(tilt,turn,0))
+	if direct:
+		_pair_fp_center = Vector3(asin(clampf(aim.y,-1,1)),atan2(-aim.x,-aim.z),0)
+		_pair_fp_base = _pair_fp_center
 	if first_person:
 		_apply_camera()
 		_organs.set_fp_clip(_camera.global_position,FP_CLIP_RADIUS_BLEND)

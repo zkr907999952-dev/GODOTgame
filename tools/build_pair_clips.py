@@ -154,4 +154,59 @@ for stage, duration in (("enter", .64), ("loop", 1.52), ("exit", .52)):
         A=bake(stage, 0, duration, True), B=bake(stage, 1, duration, True),
         offset=[0, 0, .494], yaw=math.pi, dur=duration)
 
+
+def stomp(stage, duration, supine):
+    # Spread in the body's coronal plane before reclining onto the floor.
+    def spread(pitch, roll):
+        x, y, z, w = rotation(pitch, roll)
+        return x, -y, z, w
+
+    clip = supported([.935, 0, .12, 0, 0, 0, 0, -.25, -.38], stage, duration)
+    tracks = clip["bones"]
+    for i in range(clip["n"]):
+        t = i / clip["n"] if stage == "loop" else 0
+        impact = math.exp(-((t-.54)/.049)**2)
+        load = math.exp(-((t-.63)/.16)**2)
+        # The player already blends the overlay on entry and release.
+        if not supine:
+            clip["hipY"][i] = -.018 - .055*load
+            tracks["C_Spine_a"][i] = rotation(.078 + .095*load)
+            tracks["C_Neck_a"][i] = rotation(.49)
+            continue
+        down = -math.pi/2
+        bounce = .001*math.sin(math.tau*t) - .002*impact
+        clip["hipY"][i] = -.829 + bounce
+        # Counter hip motion using the vertical travel per radian at 56 degrees.
+        settle = bounce / .45
+        hip = rotation(down)
+        tracks["C_Hip_a"][i] = hip
+        parent = hip
+        for link, angle in zip("abc", [-.12, -.15, -.08]):
+            child = rotation(down + angle + .044*impact)
+            tracks["C_Spine_"+link][i] = relative(parent, child)
+            parent = child
+        tracks["C_Neck_a"][i] = relative(parent, rotation(down+.34))
+        for side, sign in (("L_", 1), ("R_", -1)):
+            roll = sign * math.radians(56)
+            upper = spread(down+.102+settle, roll)
+            lower = spread(down+.059+settle, roll)
+            # Drop the outstretched wrists to the floor around the shoulder.
+            x, y, z, w = spread(down, sign*1.06)
+            c, s = math.cos(.018), -sign*math.sin(.018)
+            arm = (c*x-s*y, c*y+s*x, c*z+s*w, c*w-s*z)
+            for bone, base, goal in (
+                    ("UpperLeg", hip, upper), ("Foreleg", upper, lower),
+                    ("Foot", lower, spread(down+.24, roll)),
+                    ("Shoulder", parent, parent), ("UpperArm", parent, arm),
+                    ("Forearm", arm, arm), ("Hand", arm, arm)):
+                tracks[side+bone+"_a"][i] = relative(base, goal)
+    return clip
+
+
+for stage, duration in (("enter", .79), ("loop", 1.58), ("exit", .72)):
+    pairs["stomp_belly_"+stage] = dict(
+        A=stomp(stage, duration, False), B=stomp(stage, duration, True),
+        # Place the standing leg between the outstretched thigh and arm.
+        offset=[.205, 0, .405], yaw=math.pi/2, dur=duration)
+
 (folder / "pair-clips.json").write_text(json.dumps(pairs, separators=(",", ":")) + "\n")
