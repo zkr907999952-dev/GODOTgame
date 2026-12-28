@@ -171,8 +171,8 @@ func measure(core: Core) -> void:
 		var axis: Vector3 = (hip.basis*other.rig._canal_rest.axis_ab).normalized()
 		for digit in ["Index_c","Middle_c"]:
 			var delta := pad(s,SIDES[1-i]+digit)-mouth
-			record("insert",delta.dot(axis),.004,.052)
-			record("radial",delta.slide(axis).length(),0,.016)
+			record("external",delta.dot(axis),-.026,.001)
+			record("radial",delta.slide(axis).length(),0,.04)
 	arms(core)
 
 

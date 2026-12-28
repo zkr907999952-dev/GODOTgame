@@ -103,9 +103,15 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 			wrist = limited
 			break
 		wrist = wrist.slerp(limited,.6) if cfg.has("stroke") and iteration+1<steps else limited
+	# Pronation belongs on the forearm. Preserve the solved endpoint and
+	# leave the twist helper halfway between the elbow and the wrist.
+	var local_axis := (f.basis.inverse()*axis).normalized()
+	var distributed := roll*.8 if cfg.get("distribute_roll",false) else 0.
+	if distributed!=0.:
+		fa = fa*Basis(local_axis,distributed)
 	orient(sk,upper,ua,weight)
 	orient(sk,fore,fa,weight)
 	orient(sk,hand,wrist,weight)
-	var local_axis := (f.basis.inverse()*axis).normalized()
-	sk.set_bone_pose_rotation(twist,Quaternion(local_axis,roll*.5*weight))
+	var inherited := distributed if sk.get_bone_parent(twist)==fore else 0.
+	sk.set_bone_pose_rotation(twist,Quaternion(local_axis,(roll*.5-inherited)*weight))
 	return roll

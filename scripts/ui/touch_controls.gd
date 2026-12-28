@@ -707,6 +707,15 @@ func _on_down(idx: int, p: Vector2) -> void:
 		f["role"] = "ui"
 		return
 	if player and is_instance_valid(player.pair_partner):
+		if player.pair_observing:
+			f.role = "orbit"
+			var scene := _scene_fingers()
+			if scene.size() >= 2:
+				for key in scene:
+					fingers[key].role = "two"
+				_two_reset()
+			get_viewport().set_input_as_handled()
+			return
 		if _pair_stick() and p.distance_to(stick_center()) <= stick_radius()+8:
 			if not _has_role("stick"):
 				f.role = "stick"
@@ -944,7 +953,7 @@ func _on_up(idx: int, p: Vector2) -> void:
 			_two_reset()
 		else:
 			for k in rest:
-				fingers[k]["role"] = "none"
+				fingers[k]["role"] = "orbit" if player and player.pair_observing else "none"
 	get_viewport().set_input_as_handled()
 
 

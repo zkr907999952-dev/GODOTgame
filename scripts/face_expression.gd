@@ -100,6 +100,7 @@ var _strength := 1.0
 var _mouth_user := 0.0
 var _mouth_external := 0.0
 var _mouth_applied := 0.0
+var pair_response := 0.0
 var _curve := 0.0
 var _hand_id := "relax"
 var right_locked := false
@@ -597,6 +598,10 @@ func update(delta: float, sprint := false) -> void:
 		var blink: float = secondary.blink_amt
 		targets.browInnerUp += 0.045 * blink * _alertness
 		targets.cheekSquint = targets.get("cheekSquint", 0.0) + 0.08 * blink * _alertness
+	if pair_response>0.:
+		targets.browInnerUp += .21*pair_response
+		targets.cheekSquint = targets.get("cheekSquint",0.)+.18*pair_response
+		opening += pair_response*(.12+.09*breath)
 	if sensing:
 		opening = _sense_pose(targets, breath)
 	var want := maxf(_mouth_user, maxf(opening, _mouth_external))

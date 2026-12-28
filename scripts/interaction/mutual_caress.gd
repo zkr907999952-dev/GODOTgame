@@ -9,13 +9,15 @@ static func install(core, pairs: Dictionary) -> void:
 	var config := {"clip":pairs[ID+"_loop"],"enter":pairs[ID+"_enter"],"exit":pairs[ID+"_exit"]}
 	for role in ["A","B"]:
 		var left: bool = role=="A"
+		# Stagger elbow planes so the two forearms can pass each other.
 		config[role] = [
 			{"side":"L_" if left else "R_", "region":"nipple_r" if left else "nipple_l",
-			 "digit":"Middle","stroke":true,"cycles":2,"lag":.2 if left else 2.1},
+			 "digit":"Middle","stroke":true,"cycles":2,"lag":.2 if left else 2.1,
+			 "pole":Vector3(.43,1.874,.996) if left else Vector3(.1,3.657,-1.475)},
 			{"side":"R_" if left else "L_", "region":"pelvis_front","digit":"Middle",
 			 "stroke":true,"cycles":3,"lag":1.4 if left else .1,
-			 "aim":Vector3(.6,-.5 if left else -.85,0),
-			 "pole":Vector3(-1,-2,0) if left else Vector3(1,1,0)}]
+			 "bias":Vector3(.1184,.0108,.0058) if left else Vector3(.1522,-.2329,.0166),
+			 "pole":Vector3(-.465,-.232,-.152) if left else Vector3(-.323,-1.022,1.592)}]
 	core.register(ID,"手淫1",config)
 
 
@@ -77,18 +79,28 @@ static func stroke(sk: Skeleton3D, hand: Dictionary, hit: Dictionary, phase: flo
 		var center: Vector3 = hit.p + up*.003*sin(t)
 		hit.p = center+up*half_span-n*(.082-sqrt(maxf(0,.082*.082-half_span*half_span)))
 		cfg.wrist = sk.global_basis.inverse()*Arm.frame(up,-n)*Arm.frame(chord,palm.slide(chord.normalized()).normalized()).transposed()
-		cfg.pole = Vector3(sign_x,-.5 if sign_x>0 else 5.,.3)
+		cfg.pole = hand.pole
 	else:
 		var line: PackedVector3Array = canal(rig)
 		var axis := (line[1]-line[0]).normalized()
-		var target := line[0]+axis*(.026-.012*cos(t))
-		var reach: Vector3 = (axis+sk.global_basis*hand.aim).normalized()
+		var tangent: Vector3 = rig._anal_pose().basis.z.slide(axis).normalized()
+		var travel := .018+.009*sin(t)
+		var target := line[0]+tangent*travel-axis*(.0096+.003*cos(t))
+		var shoulder := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"UpperArm_a")).origin)
+		var reach: Vector3 = ((target-shoulder).normalized()+sk.global_basis*hand.bias).normalized()
 		var normal := Vector3.UP.slide(reach).normalized()
 		cfg.offset = (index+tip)*.5
+		cfg.distribute_roll = true
 		cfg.wrist = sk.global_basis.inverse()*Arm.frame(reach,normal)*Arm.frame(forward,palm).transposed()
 		cfg.pole = hand.pole
 		hit.p = target
 		hit.n = -axis
 	Arm.solve(sk,side,hit,cfg,weight)
 	if not upper:
+		# The live rig includes twist helpers and secondary motion. Correct
+		# the measured pad residual once, retaining the original contact goal.
+		if weight>=.999:
+			var actual := sk.to_global((Fingers.pad(sk,side+"Index_c")+Fingers.pad(sk,side+"Middle_c"))*.5)
+			var correction: Vector3 = (hit.p-actual).limit_length(.012)
+			Arm.solve(sk,side,{"p":hit.p+correction*.3,"n":hit.n},cfg,weight)
 		hit.p += sk.global_basis*cfg.wrist*(tip-cfg.offset)

@@ -8,6 +8,19 @@ idle = json.loads((folder / "loco-clips.json").read_text())["clips"]["standIdle"
 assert len(idle) == 19 and "C_Head_a" not in idle
 
 
+def rotation(x, z=0):
+    c, s = math.cos(x/2), math.sin(x/2)
+    a, b = math.cos(z/2), math.sin(z/2)
+    return s*a, s*b, c*b, c*a
+
+
+def relative(parent, child):
+    x, y, z, w = parent
+    a, b, c, d = child
+    return [round(v, 8) for v in (w*a-x*d-y*c+z*b, w*b-y*d-z*a+x*c,
+                                   w*c-z*d-x*b+y*a, w*d+x*a+y*b+z*c)]
+
+
 def bake(stage, role, duration, navel=False):
     loop = stage == "loop"
     n = 60 if loop else 16
@@ -19,53 +32,35 @@ def bake(stage, role, duration, navel=False):
         phase = math.tau * (t if loop else 0) + role * 1.3
         sway = math.sin(phase)
         breath = math.sin(phase + .42)
-        heights.append(round(.001 * k * breath, 7))
+        # Absolute leg rotations keep both soles in the bind ground plane.
+        spread = .105 if not navel else .045
+        heights.append(round(-.82856*(1-math.cos(k*spread)), 7))
+        press = .5 - .5*math.cos(math.tau*t) if loop else 0
+        tilt = .015 + (.145 if role else .052)*press if navel else .035
+        hip = rotation(k*tilt)
         for name, frames in idle.items():
-            # Counter-rotate the thighs to keep the stance planted.
             pitch = roll = 0
             if name == "C_Hip_a":
-                roll = .012 * sway
-            elif "UpperLeg" in name:
-                roll = -.012 * sway
-            elif "Spine" in name:
-                pitch = .023 + .005 * breath
-                roll = -.006 * sway
+                tracks[name].append(relative(rotation(0), hip))
+                continue
+            if "Leg" in name or "Foreleg" in name or "Foot" in name:
+                leg = rotation(0, k*spread*(1 if name.startswith("L_") else -1))
+                parent = hip if "UpperLeg" in name else leg
+                tracks[name].append(relative(parent, rotation(0) if "Foot" in name else leg))
+                continue
+            if "Spine" in name:
+                pitch = ((-.012-.031*press+.006*sway) if role else .013) if navel else .029+.004*breath
+                frames = [(0,0,0,1)]
             elif "Neck" in name:
-                pitch = -.055
+                pitch = -.055 if navel else -.10
             elif "Shoulder" in name:
                 pitch = -.08 + .02 * breath
+                if not navel and name.startswith("R_" if role == 0 else "L_"):
+                    roll = .33 if role == 0 else -.33
             elif "UpperArm" in name:
                 pitch = -.6
             elif "Forearm" in name:
                 pitch = -.49
-            if not navel:
-                lower = name.startswith("R_" if role == 0 else "L_")
-                sign = 1 if role == 0 else -1
-                if name == "C_Hip_a":
-                    pitch = -.89
-                elif "UpperLeg" in name:
-                    pitch = .89
-                    roll += .15 if name.startswith("L_") else -.15
-                elif name == "C_Spine_a":
-                    pitch = 1.24
-                    roll = sign*.29
-                elif "Shoulder" in name and lower:
-                    roll = sign*.46
-                elif "Neck" in name:
-                    pitch = -.21
-                    roll = -sign*.29
-            else:
-                # Press from the pelvis, counter-rotate the thighs and arch on release.
-                cycle = math.tau*t if loop else 0
-                press = .5 - .5*math.cos(cycle)
-                tilt = .015 + (.145 if role else .052)*press
-                roll = 0
-                if name == "C_Hip_a":
-                    pitch = tilt
-                elif "UpperLeg" in name:
-                    pitch = -tilt
-                elif "Spine" in name:
-                    pitch = (-.012-.031*press+.006*math.sin(cycle)) if role else .013
             x, y, z, w = frames[0]
             c, s = math.cos(k * pitch / 2), math.sin(k * pitch / 2)
             x, y, z, w = c*x+s*w, c*y-s*z, c*z+s*y, c*w-s*x
@@ -79,7 +74,7 @@ pairs = {}
 for stage, duration in (("enter", .48), ("loop", 3.2), ("exit", .44)):
     pairs["mutual_caress_1_" + stage] = dict(
         A=bake(stage, 0, duration), B=bake(stage, 1, duration),
-        offset=[0, 0, .38], yaw=math.pi, dur=duration)
+        offset=[.03276, 0, .39132], yaw=math.pi, dur=duration)
 
 # Absolute sagittal angles in the bind frame. Positive X tips the torso
 # forward and carries the shin backward. Convert to parent-local deltas.
@@ -92,19 +87,6 @@ poses = [
     ([.444, 1.37, 1.73, -.12, 1.52, .48, 2.22, -.05, -.67],
      [.41, 1.03, 1.23, -.55, 1.49, .045, 2.34, -.38, -.5], [0, 0, -.59], 0),
 ]
-
-
-def rotation(x, z=0):
-    c, s = math.cos(x/2), math.sin(x/2)
-    a, b = math.cos(z/2), math.sin(z/2)
-    return s*a, s*b, c*b, c*a
-
-
-def relative(parent, child):
-    x, y, z, w = parent
-    a, b, c, d = child
-    return [round(v, 8) for v in (w*a-x*d-y*c+z*b, w*b-y*d-z*a+x*c,
-                                   w*c-z*d-x*b+y*a, w*d+x*a+y*b+z*c)]
 
 
 def supported(pose, stage, duration, *, lumbar=None, neck_pitch=None):

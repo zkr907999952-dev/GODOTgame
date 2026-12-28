@@ -126,7 +126,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		surfaces.append(Resolver.new(sk,participant.get_organs()))
 		feedback.append(Feedback.new(participant))
 		var owned := {sk.find_bone("C_Spine_d"):true}
-		if stomp and i==0:
+		if (stomp and i==0) or navel or id=="mutual_caress_1":
 			owned[sk.find_bone("R_Toe_a")] = true
 			owned[sk.find_bone("L_Toe_a")] = true
 		var role: String = ["A","B"][i]
@@ -323,14 +323,22 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 			_base[i][bone] = sk.get_bone_pose(bone)
 		if not clip.is_empty():
 			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight,is_same(clip,_config.get("clip")))
+		if navel or interaction_id=="mutual_caress_1":
+			for side in ["L_","R_"]:
+				var toe := sk.find_bone(side+"Toe_a")
+				sk.set_bone_pose_rotation(toe,sk.get_bone_pose_rotation(toe).slerp(sk.get_bone_rest(toe).basis.get_rotation_quaternion(),weight))
 	snapshots.clear()
+	var pulse := .5-.5*cos(TAU*phase*(3 if interaction_id=="mutual_caress_1" else 1))
+	if stomp:
+		pulse = smoothstep(.49,.54,phase)*(1-smoothstep(.69,.81,phase))
+	if state!=State.ACTIVE:
+		pulse = 0.
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		var spine := sk.find_bone("C_Spine_d")
-		var breath := Quaternion(Vector3.RIGHT,.004*sin(TAU*phases[i])*weight)
+		var recoil := (.013 if actors[i]==receiver else -.008)*pulse
+		var breath := Quaternion(Vector3.RIGHT,(.005*sin(TAU*phases[i])+recoil)*weight)
 		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*breath)
-	if not stomp:
-		_focus_camera(framing)
 	for i in 2:
 		if interaction_id=="mutual_caress_1":
 			preload("mutual_caress.gd").knead(feedback[i].secondary,i,phase,weight)
@@ -359,7 +367,6 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var hits := [[],[]]
 	if stomp:
 		stomp.solve(self,hits[1])
-		_focus_camera(framing)
 	for i in 2:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		for hand in hands[i]:
@@ -391,11 +398,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		for bone in _base[i]:
 			_output[i][bone] = sk.get_bone_pose(bone)
 	for i in 2:
-		var response := weight*(.65+.35*fist.pulse) if fist else weight
-		if navel:
-			response *= .8+.2*navel.pulse
-		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),response)
-		if stomp and i==1 and feedback[i].face:
-			feedback[i].face.set_lip_curve(feedback[i].saved.curve+(.03+.32*stomp.press)*weight)
-		if navel and i==1 and feedback[i].face:
-			feedback[i].face.set_lip_curve(feedback[i].saved.curve+(.22+.24*navel.pulse)*weight)
+		feedback[i].update(hits[i],surfaces[1-i].coarse("C_Head_a",Vector3.ZERO),weight,pulse,delta,
+			actors[i]==receiver and (stomp!=null or (navel!=null and navel.dagger!=null)))
+	# Sample the final pose after every driver, before uniform flush.
+	_focus_camera(framing)

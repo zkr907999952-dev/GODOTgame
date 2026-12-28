@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.177 = vc220，见 §11.111）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.178 = vc221，见 §11.112）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1298,3 +1298,9 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - pair_stomp_belly 使用 A 攻 B 受。tools/build_pair_clips.py 烘焙仰卧展肢、呼吸、冲击回弹及攻方重心变化。运行时双腿 IK 固定支撑脚，右前掌跟随蒙皮肚脐，Toe_a 负责整排脚趾背屈。
 - 前掌和趾垫通过 ContactFeedback 写入两个压痕球，表情随按压变化。攻受换位沿用退出和重启流程，第一人称从当前眼位跟随接触点。
 - v0617_pair_stomp_belly_check 检查双角色姿势、接触、视角与清理。贴地和净距采用骨骼与脚底偏移估算，真机检查脚底接触和仰卧视野。
+
+### 11.112 互动观察与眼位（0.4.178，vc221）
+
+- PairInteractionController 在 IK 和反馈后按双眼中点与头部 +Z 定位。物理步写入常规姿势后也刷新眼位。无头测试用下一次 physics_frame 读取上一帧末姿势。
+- PairMenu 共用观察按钮，保持角色控制锁定，暂存并恢复第三人称参数。ContactFeedback 驱动呼吸、注视和表情。
+- 站姿用骨架静止脚底标定，手淫1 改为外部接触。v0618 检查七项双角色，v0616 检查全周期接触与净距。真机复核近裁、触屏和脚底贴地。

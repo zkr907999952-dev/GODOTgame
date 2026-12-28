@@ -4,6 +4,7 @@ var hud: Node
 var core: Node
 var target: Node
 var open_button: Button
+var observe_button: Button
 var finish_button: Button
 var panel := PanelContainer.new()
 var choices := VBoxContainer.new()
@@ -30,6 +31,7 @@ func setup(owner_hud: Node) -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	open_button = button("互动 (I)",self,toggle)
 	finish_button = button("结束互动",self,stop)
+	observe_button = button("观察模式",self,func(): hud._player.toggle_pair_observe())
 	add_child(panel)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(.065,.095,.15,.94)
@@ -70,6 +72,9 @@ func refresh(sys: Node) -> void:
 	open_button.position = center + Vector2(92,44)
 	finish_button.position = center + Vector2(92,104)
 	finish_button.visible = active
+	observe_button.visible = active
+	observe_button.position = center + Vector2(92,-16)
+	observe_button.text = "退出观察" if sys.player.pair_observing else "观察模式"
 	panel.position = center - panel.size*.5
 	if active and (Input.get_vector("move_left","move_right","move_forward","move_back").length()>.1 or sys.player.touch_move.length()>.1):
 		stop()
