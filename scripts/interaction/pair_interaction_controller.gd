@@ -128,6 +128,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 			_exceptions.append(i)
 	_locked = _host.player.input_locked
 	_host.player.input_locked = true
+	_host.player.pair_close_view = id=="mutual_caress_1"
 	_host.player.pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
 	for i in 2:
@@ -337,6 +338,9 @@ func _focus_camera(blend: float) -> void:
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)
+	elif interaction_id=="mutual_caress_1":
+		_host.player.update_pair_eye(other.coarse("C_Head_a",Vector3(0,.045,.056)),true,false,other.coarse("L_Hand_a",Vector3.ZERO))
+		return
 	elif navel and actor==_host.player:
 		target = b
 	_host.player.update_pair_eye(target)
@@ -410,7 +414,9 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	var belly := Vector3.ZERO
 	if look_down:
 		belly = surfaces[0].snapshot(["navel"]).navel.p
-		fist.look_down(surfaces[0].skeleton,belly,weight)
+		# Let the eyes lead before releasing the deep authored neck bend.
+		var flexion := smoothstep(.08,.74,feedback[0].director.belly_weight)
+		fist.look_down(surfaces[0].skeleton,belly,weight*flexion)
 	var hits := [[],[]]
 	if stomp:
 		stomp.solve(self,hits[1])
@@ -444,12 +450,49 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 					hits[1-i].append(hit)
 		for bone in _base[i]:
 			_output[i][bone] = sk.get_bone_pose(bone)
+	if state==State.ACTIVE:
+		_detect_stimuli(hits,pulse,belly if look_down else Vector3.INF)
+	var eyes := []
+	for surface in surfaces:
+		eyes.append(surface.coarse("C_Head_a",Vector3(0,.045,.056)))
 	for i in 2:
 		var own_belly := look_down and i==0
-		var gaze: Vector3 = belly if own_belly else surfaces[1-i].coarse("C_Head_a",Vector3.ZERO)
-		feedback[i].update(hits[i],gaze,weight,pulse,delta,
-			actors[i]==receiver and (stomp!=null or (navel!=null and navel.dagger!=null)),own_belly)
+		var focus: Vector3 = belly if own_belly else eyes[1-i]-Vector3.UP*.08
+		if actors[i]==actor and (navel or stomp):
+			focus = snapshots[1].navel.p
+		elif fist and i==1:
+			focus = fist.origin
+		var camera: Camera3D = _host.player._camera if actors[i]==partner and state==State.ACTIVE else null
+		feedback[i].director.advance(delta,focus,eyes[i],eyes[1-i],camera)
+		feedback[i].director.authored_flexion = own_belly and feedback[i].director.target.is_equal_approx(belly)
+		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (stomp!=null or navel!=null or fist!=null))
 		if feedback[i].secondary and ((fist and fist.variant in [1,3]) or (stomp and i==1)):
 			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,feedback[1-i].secondary)
 	# Sample the final pose after every driver, before uniform flush.
 	_focus_camera(framing)
+
+
+func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kind: String) -> void:
+	var i: int = character_or_idx if character_or_idx is int else actors.find(character_or_idx)
+	if i>=0 and i<feedback.size() and intensity>0.:
+		feedback[i].stimulate(world_pos,intensity,kind)
+
+
+# Contact edges are independent of the persistent wound and of clip time.
+func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
+	if stomp:
+		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):
+			notify_stimulus(1,stomp.navel,1.,"stomp")
+	elif navel:
+		var threshold: float = navel.STAB_THRESHOLD if navel.dagger else .95
+		var valid: bool = navel.depth>0. and navel.tip.distance_to(navel.goal)<=.012
+		if feedback[1].director.crossing(navel.pressure,threshold,valid) or (valid and navel.puncture_started):
+			notify_stimulus(1,snapshots[1].navel.p,1.,"puncture")
+	elif fist:
+		if feedback[0].director.crossing(fist.pulse,.86,fist.depth>0.):
+			# In variant 2 the visible stimulus is the abdominal bulge.
+			notify_stimulus(0,belly if belly.is_finite() else fist.origin,.78,"bulge" if belly.is_finite() else "thrust")
+	elif interaction_id=="mutual_caress_1":
+		for i in 2:
+			if feedback[i].director.crossing(pulse,.9):
+				notify_stimulus(i,snapshots[i].nipple_r.p,.46,"caress")

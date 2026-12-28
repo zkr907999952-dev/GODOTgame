@@ -7,11 +7,13 @@ const LENGTH := .248
 const HANDLE := .052
 
 var dagger: MeshInstance3D
+var pressure := 0.
 var pulse := 0.
 const STAB_THRESHOLD := .5
 const NAVEL_CENTER_EPS := .05
 var _navel_hold_sec := 0.
 var navel_punctured := false
+var puncture_started := false
 var punctured := false
 var puncture_point := Vector3.ZERO
 var penetration := 0.
@@ -76,7 +78,7 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 	hit.p += (axis.cross(up)*offset.x+up*offset.y).limit_length(1.)*.07
 	var bias := 0. if amount>=0 else offset.z*(.045 if dagger else .018)
 	var reach := .113 if dagger else .032
-	var pressure := pulse+bias/reach
+	pressure = pulse+bias/reach
 	# In automatic playback the hand approaches from outside the skin.
 	var approach := 0. if amount>=0 else .018*(1.-smoothstep(0.,.15,pressure))
 	_above_threshold = dagger!=null and pressure>=STAB_THRESHOLD
@@ -84,6 +86,7 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 		_navel_hold_sec += delta
 	else:
 		_navel_hold_sec = 0.
+	puncture_started = not navel_punctured and _navel_hold_sec>=3.-1e-6
 	navel_punctured = _navel_hold_sec>=3.-1e-6
 	penetration = 0.
 	if dagger:

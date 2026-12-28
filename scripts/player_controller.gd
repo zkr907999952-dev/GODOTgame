@@ -130,6 +130,7 @@ var _pair_fp_center := Vector3.ZERO
 var _pair_organs_visible := false
 var pair_observing := false
 var _observe_saved := {}
+var pair_close_view := false
 var pair_eye := Vector3.ZERO
 var _pair_eye_forward := Vector3.FORWARD
 var pair_focus := Vector3.ZERO
@@ -185,6 +186,7 @@ func pair_camera_end() -> void:
 		_pair_angles = _pivot_rot
 	_pair_release = pair_framing
 	pair_partner = null
+	pair_close_view = false
 	if first_person:
 		_clear_fp_neck_frustum()
 	if _pair_captured and not ui_blocks_capture:
@@ -223,6 +225,8 @@ func _clear_pair_eye(eye: Vector3, up: Vector3, elevated := false) -> Vector3:
 	# Reserve the near rectangle's half diagonal for any pitch or yaw.
 	var aspect := get_viewport().get_visible_rect().size.aspect()
 	var margin := maxf(.032,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
+	if pair_close_view:
+		margin = maxf(.071,margin)
 	if elevated:
 		margin += .03
 		for side in ["L_", "R_"]:
@@ -273,6 +277,10 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 	_pair_eye_forward = forward
 	var eye := eyes+forward*PAIR_EYE_CLEARANCE
 	if first_person and is_instance_valid(pair_partner):
+		if pair_close_view:
+			# At this distance the two head capsules overlap along the
+			# centre line. Lean toward the open side of the crossed arms.
+			eye = eyes-sk.global_basis.x.normalized()*.209+Vector3.UP*.014
 		if elevated:
 			eye = eyes+sk.global_basis.z.slide(Vector3.UP).normalized()*PAIR_EYE_CLEARANCE
 		eye = _clear_pair_eye(eye,head.basis.y.normalized(),elevated)
@@ -280,10 +288,13 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 	return eye
 
 
-func update_pair_eye(target: Vector3, direct := false, elevated := false) -> void:
+func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF) -> void:
 	var eye := _sample_pair_eye(elevated)
 	var forward := _pair_eye_forward
 	var aim := (target-eye).normalized()
+	if lower.is_finite():
+		# Blend angles so the closer face does not lose framing to the hands.
+		aim = aim.lerp((lower-eye).normalized(),.5).normalized()
 	if elevated and first_person:
 		# Limit backward gaze when the target passes under the chin.
 		# Keep the near plane ahead of both joints without lowering the eye.

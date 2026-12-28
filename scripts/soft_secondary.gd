@@ -98,6 +98,7 @@ var fire_recoil_pitch: float = 0.0
 var fire_recoil_yaw: float = 0.0
 
 ## Display-mode gaze: head + eyes look at a world-space point (usually the active Camera3D).
+var pair_tracking := false
 var gaze_want: bool = false
 const MAX_VERGENCE := 0.065 # 单眼约 3.7°
 var face_focus := 0.0
@@ -633,6 +634,11 @@ func _update_gaze(d: float) -> void:
 	var up := basis.y
 	var yaw := atan2(to.dot(right), to.dot(fwd))
 	var pitch := -atan2(to.dot(up), maxf(1e-6, Vector2(to.dot(right), to.dot(fwd)).length()))
+	# Own-body targets can be directly below or behind the chin. Aim at
+	# the reachable limit, suppressing ambiguous yaw near the vertical.
+	if pair_tracking:
+		yaw = atan2(to.dot(right),maxf(.2,to.dot(fwd)))
+		pitch = clampf(pitch,-.78,1.10)
 	var in_range := gaze_want and not body_look_on and dist >= 0.02 and absf(yaw) < 1.78 and pitch > -1.32 and pitch < 1.12
 	# Eyes respond immediately. Send loss of tracking through the same
 	# springs as pursuit, rather than cutting the final bone angles.

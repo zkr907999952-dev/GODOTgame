@@ -100,6 +100,8 @@ var _strength := 1.0
 var _mouth_user := 0.0
 var _mouth_external := 0.0
 var _mouth_applied := 0.0
+var pair_wince := 0.
+var pair_gasp := 0.
 var pair_response := 0.0
 var _curve := 0.0
 var _hand_id := "relax"
@@ -604,6 +606,11 @@ func update(delta: float, sprint := false) -> void:
 		opening += pair_response*(.12+.09*breath)
 	if sensing:
 		opening = _sense_pose(targets, breath)
+	if pair_gasp>0. or pair_wince>0.:
+		targets.browDown = maxf(targets.get("browDown",0.),.87*pair_wince)
+		targets.eyeSquint = maxf(targets.get("eyeSquint",0.),.94*pair_wince)
+		targets.mouthFunnel = maxf(targets.get("mouthFunnel",0.),.33*pair_gasp)
+		opening = minf(1.,opening+.49*pair_gasp)
 	var want := maxf(_mouth_user, maxf(opening, _mouth_external))
 	if _lifeless:
 		targets.clear()

@@ -5,6 +5,7 @@ var secondary
 var face
 var saved := {}
 var active := false
+var director := preload("pair_gaze_director.gd").new()
 var blink_in := 1.8
 
 
@@ -19,7 +20,14 @@ func _init(actor: Node) -> void:
 			"target":secondary.gaze_target,"curve":face._curve if face else 0.0}
 
 
-func update(contacts: Array, gaze: Vector3, weight: float, pulse := 0., delta := 0., impact := false, exact_gaze := false) -> void:
+func stimulate(pos: Vector3, intensity: float, kind: String) -> void:
+	director.stimulate(pos,intensity,kind)
+	if secondary and intensity>=.6:
+		secondary.blink_now()
+		blink_in = 1.55
+
+
+func update(contacts: Array, weight: float, pulse: float, delta: float, tense: bool) -> void:
 	var points := PackedVector4Array()
 	var forces := PackedVector4Array()
 	points.resize(4)
@@ -34,15 +42,20 @@ func update(contacts: Array, gaze: Vector3, weight: float, pulse := 0., delta :=
 		chest = chest or hit.region.begins_with("chest") or hit.region.begins_with("nipple")
 	flush.queue_contacts(points,forces)
 	if secondary:
-		blink_in -= delta*(1.+.4*pulse)
+		blink_in -= delta*(1.+.4*pulse+.8*director.attention)
 		if blink_in<=0.:
 			secondary.blink_now()
 			blink_in = 3.1
-		secondary.set_gaze_target(gaze if exact_gaze else gaze-Vector3.UP*(.025+.075*pulse)*weight)
-		secondary.set_breath_boost(maxf(saved.boost,(.16+.48*pulse)*weight))
+		secondary.pair_tracking = not director.authored_flexion
+		secondary.set_gaze_target(director.target)
+		var hit := director.shock*weight
+		var contact := director.attention*weight
+		secondary.set_breath_boost(maxf(saved.boost,(.16+.48*pulse)*weight+.52*hit+.18*contact))
 		if face:
-			face.pair_response = (.12+.72*pulse)*weight
-			face.set_lip_curve(saved.curve+(-.32 if impact else .21)*face.pair_response)
+			face.pair_response = (.12+.52*pulse)*weight+.28*contact+.3*hit
+			face.pair_wince = (.32 if director.gentle else 1.)*hit+(.14*contact if tense else 0.)
+			face.pair_gasp = hit+.24*contact
+			face.set_lip_curve(saved.curve+(-.32 if tense else .21)*face.pair_response)
 		if chest and not active and secondary.breasts:
 			var f := forces[0]
 			secondary.breasts.apply_impulse(Vector3(f.x,f.y,f.z)*.012*weight)
@@ -57,8 +70,11 @@ func clear() -> void:
 		flush.flush_contacts()
 	if secondary:
 		secondary.set_breath_boost(saved.boost)
+		secondary.pair_tracking = false
 		secondary.gaze_target = saved.target
 		secondary.gaze_want = saved.want
 		if face:
 			face.pair_response = 0.
+			face.pair_wince = 0.
+			face.pair_gasp = 0.
 			face.set_lip_curve(saved.curve)
