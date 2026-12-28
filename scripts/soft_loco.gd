@@ -89,7 +89,13 @@ func setup(skel: Skeleton3D) -> bool:
 			push_error("SoftLoco: bad clips JSON")
 			return false
 		_clips_cache = parsed["clips"]
-	clips = _clips_cache
+	# Metres/cycle fitted to low-ankle travel on the game skeleton.
+	# Only copy the metadata. The imported tracks stay shared and read-only.
+	clips = _clips_cache.duplicate()
+	for key in RUN_STRIDES:
+		if clips.has(key):
+			clips[key] = clips[key].duplicate()
+			clips[key].stride = RUN_STRIDES[key]
 	bone_idx.clear()
 	rest_local_q.clear()
 	rest_world_q.clear()
@@ -412,6 +418,8 @@ func _apply_balance(gait_shift := 0.0, lean: float = balance) -> void:
 		skeleton.set_bone_global_pose(foot, feet[k])
 
 
+const RUN_STRIDES := {"run": 2.65, "runBack": 1.76, "runLeft": 2.56, "runRight": 1.98}
+
 # First harmonic of left-minus-right ankle height in the source cycles.
 const SWING_PHASE := {"walk": 0.400, "walkBack": -0.009, "walkLeft": 0.294, "walkRight": 0.291,
 	"run": 0.540, "runBack": -0.856, "runLeft": 0.297, "runRight": 0.143}
@@ -420,12 +428,13 @@ var _hold_x := 0.0
 
 ## 0.4.169 八向 2D 同步相位混合（站姿走/跑，地面）。blend_lat_w：侧向片段权重 0..1。
 const DIR_BLEND_CLIPS := ["walk", "walkBack", "walkLeft", "walkRight", "run", "runBack", "runLeft", "runRight"]
-const DIR_DEADZONE := 0.10
+const DIR_EASE := 0.10
 var blend_primary: String = ""
 var blend_secondary: String = ""
 var blend_lat_w: float = 0.0
 var effective_stride: float = 0.0
 var blend_secondary_u: float = 0.0
+var _phase_reference := ""
 
 
 ## 返回 [long_clip, lat_clip, lat_w]；不适用时返回空数组。
@@ -444,7 +453,12 @@ func directional_blend(fwd: float, side: float, mag: float, airborne: bool, spri
 	if not clips.has(lon) or not clips.has(lat):
 		return []
 	var ang := atan2(as_, af) / (PI * 0.5)
-	var w := smoothstep(DIR_DEADZONE, 1.0 - DIR_DEADZONE, ang)
+	# Keep intermediate travel angles true to the stick. Ease only near
+	# the axes, with zero slope at clip sign changes.
+	var edge := minf(ang, 1. - ang)
+	var t := minf(1., edge / DIR_EASE)
+	var eased := edge * t * (2. - t)
+	var w := eased if ang < .5 else 1. - eased
 	return [lon, lat, w]
 
 
@@ -478,18 +492,26 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	blend_lat_w = lat_w
 	blend_primary = str(dir_blend[0]) if not dir_blend.is_empty() else clip_name
 	blend_secondary = str(dir_blend[1]) if not dir_blend.is_empty() else ""
+	# Change coordinates without changing the swing clock when crossing
+	# pure strafe, or changing gait (e.g. entering ADS mid-sprint).
+	var reference := blend_primary if not dir_blend.is_empty() else ""
+	if reference != "" and _phase_reference != "" and reference != _phase_reference:
+		phase += (float(SWING_PHASE[_phase_reference]) - float(SWING_PHASE[reference])) / TAU
+	_phase_reference = reference
 	var clip: Dictionary = clips.get(clip_name, {})
 	var dance := dance_override != "" and clip_name.begins_with("dance")
 	var active := swimming or dance or airborne or mag > 0.07
 	var clip_changed := last_clip_name != "" and clip_name != last_clip_name
 	var stopped := loco_was_moving and not active
+	if clip_changed and clip_name in DIR_BLEND_CLIPS and last_clip_name in DIR_BLEND_CLIPS:
+		# Keep the original crossfade source when passing the 45-degree boundary.
+		clip_changed = clip_name.begins_with("run") != last_clip_name.begins_with("run")
 	if (stopped or clip_changed) and not last_soft_q.is_empty():
 		_capture_loco_hold()
 		if stopped:
 			loco_settle = 0.0
 			clip_blend = 1.0
-		elif not (clip_name in DIR_BLEND_CLIPS and last_clip_name in DIR_BLEND_CLIPS and clip_name.begins_with("run") == last_clip_name.begins_with("run")):
-			# 同一步态族内主片段切换（前跑↔斜跑↔横跑）由连续混合过渡，不做 0.5s 交叉淡化。
+		else:
 			clip_blend = 0.0
 	if active:
 		loco_settle = 1.0
@@ -537,11 +559,13 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 
 	var loop := clip_name != "jump"
 	var u: float = fposmod(phase, 1.0) if loop else clampf(phase, 0.0, 0.999)
-	var move: Variant = sample_clip(clip, u, loop) if not clip.is_empty() else null
+	var move: Variant = null
 	if not dir_blend.is_empty():
 		# phase 始终是纵向片段的时间轴；侧向片段按摆腿相位对齐后采样。
 		var lon_move: Dictionary = sample_clip(clips[str(dir_blend[0])], u, true)
 		move = lon_move if lat_w <= 0.0 else _blend_directional(lon_move, dir_blend, lat_w, u)
+	elif not clip.is_empty():
+		move = sample_clip(clip, u, loop)
 	var rest_s: Variant = null
 	if stance_name != "" and clips.has(stance_name):
 		rest_s = sample_clip(clips[stance_name], u, true)
@@ -611,12 +635,14 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 		if not dir_blend.is_empty():
 			swing = TAU * u + float(SWING_PHASE[str(dir_blend[0])])
 		shift = -cos(swing) * (0.008 if clip_name.begins_with("run") else 0.013) * k
-	var hand_src: Dictionary = clip if dir_blend.is_empty() else clips[str(dir_blend[0] if lat_w < 0.5 else dir_blend[1])]
-	if free_limbs and not hand_src.get("bones", {}).has("L_Hand_a") and (not face_expression or face_expression.pose_for_side("both") == "relax"):
+	var wrist_weight := 0. if clip.get("bones", {}).has("L_Hand_a") else 1.
+	if not dir_blend.is_empty():
+		wrist_weight = lat_w if clips[blend_primary].bones.has("L_Hand_a") else 1.
+	if free_limbs and wrist_weight > 0. and (not face_expression or face_expression.pose_for_side("both") == "relax"):
 		for prefix in ["L_", "R_"]:
 			var wrist := Quaternion(Vector3.RIGHT, 0.036 if mode == "prone" else 0.067)
 			var base: Quaternion = final_q.get(prefix + "Hand_a", wrist)
-			final_q[prefix + "Hand_a"] = base.slerp(wrist, k)
+			final_q[prefix + "Hand_a"] = base.slerp(wrist, k * wrist_weight)
 
 	# Crossfade last evaluated pose → target (loco→idle 0.5s; other clip changes 0.5s).
 	var blend_u := 1.0
@@ -754,7 +780,51 @@ func _blend_directional(lon_move: Dictionary, dir_blend: Array, lat_w: float, u:
 		if a.dot(b) < 0.0:
 			b = Quaternion(-b.x, -b.y, -b.z, -b.w)
 		out_q[n] = a.slerp(b, lat_w).normalized()
+	_orient_stride(a_q, b_q, out_q, lon, lat, lat_w)
 	return {"hipY": lerpf(float(base["hipY"]), float(lat_move["hipY"]), lat_w), "poseQ": out_q}
+
+
+# Soft-space ankle vector measured from the hip, before secondary motion.
+func _ankle(q: Dictionary, leg: String, knee: String, foot: String) -> Vector3:
+	return q.C_Hip_a * ((rest_pos[leg] - rest_pos.C_Hip_a) + q[leg] * (
+		(rest_pos[knee] - rest_pos[leg]) + q[knee] * (rest_pos[foot] - rest_pos[knee])))
+
+
+func _orient_stride(a: Dictionary, b: Dictionary, pose: Dictionary, lon: String, lat: String, w: float) -> void:
+	# The lateral clips' planted ankles actually travel mostly along Z.
+	# Rotate both trajectories into the travel plane BEFORE interpolating
+	# them, so back-diagonal strides don't cancel. Retain segment lengths.
+	var side := 1. if lat.ends_with("Left") else -1.
+	var back := lon.ends_with("Back")
+	var running := lon.begins_with("run")
+	var angle := side * (PI * .5) * w
+	var long_rot := Basis(Vector3.UP, -angle if back else angle)
+	# atan2(|dx|, |dz|) of the low-ankle travel on the lateral clips.
+	var source_yaw := .216 if running else .99
+	var lat_rot := Basis(Vector3.UP, (PI * side - angle if back else angle) - side * source_yaw)
+	var turn := Quaternion(Vector3.UP, angle * (.56 if running else .25))
+	var hip: Quaternion = pose.C_Hip_a
+	var pelvis := turn * hip
+	pose.C_Hip_a = pelvis
+	# Distribute the counter-turn. Chest, arms and aim keep the sampled frame.
+	var spine: Quaternion = hip * pose.C_Spine_a
+	var waist := turn.slerp(Quaternion.IDENTITY, .5) * spine
+	pose.C_Spine_a = pelvis.inverse() * waist
+	pose.C_Spine_b = waist.inverse() * spine * pose.C_Spine_b
+	for prefix in ["L_", "R_"]:
+		var leg: String = prefix + "UpperLeg_a"
+		var knee: String = prefix + "Foreleg_a"
+		var foot: String = prefix + "Foot_a"
+		var pivot: Vector3 = rest_pos[leg] - rest_pos.C_Hip_a
+		var x := long_rot * (_ankle(a, leg, knee, foot) - pivot)
+		var y := lat_rot * (_ankle(b, leg, knee, foot) - pivot)
+		var target := x.lerp(y, w) + (turn * pivot - pelvis * pivot)
+		var axis := _ankle(pose, leg, knee, foot) - pelvis * pivot
+		var adjust := Quaternion(axis.normalized(), target.normalized())
+		# Preserve sole pitch and roll while steering the thigh.
+		var shin: Quaternion = pelvis * pose[leg] * pose[knee]
+		pose[foot] = ((adjust * shin).inverse() * shin * pose[foot]).normalized()
+		pose[leg] = (pelvis.inverse() * adjust * pelvis * pose[leg]).normalized()
 
 
 func _set_soft_any(name: String, soft_q: Quaternion) -> void:
@@ -895,6 +965,7 @@ func _apply_loco_settle(pose_q: Dictionary, hip_y: float, u: float) -> float:
 
 
 func _reset_blend_for_debug() -> void:
+	_phase_reference = ""
 	loco_was_moving = false
 	loco_settle = 1.0
 	clip_blend = 1.0

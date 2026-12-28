@@ -135,8 +135,8 @@ func _run() -> void:
 		await process_frame
 	_ok(not player.weapon_drawn(),"holstered for loco check")
 	var loco = player.get_loco()
-	var dirs := {"F":Vector2.UP,"FL":Vector2(-1,-1).normalized(),"L":Vector2.LEFT,"BL":Vector2(-1,1).normalized(),"B":Vector2.DOWN,"R":Vector2.RIGHT,"FR":Vector2(1,-1).normalized()}
-	var order := ["F","FL","L","BL","B","R","FR"]
+	var dirs := {"F":Vector2.UP,"FL":Vector2(-1,-1).normalized(),"L":Vector2.LEFT,"BL":Vector2(-1,1).normalized(),"B":Vector2.DOWN,"BR":Vector2(1,1).normalized(),"R":Vector2.RIGHT,"FR":Vector2(1,-1).normalized()}
+	var order := ["F","FL","L","BL","B","BR","R","FR"]
 	for fp in [true,false]:
 		if player.first_person != fp:
 			player.toggle_control_view()
@@ -185,7 +185,7 @@ func _run() -> void:
 	if player.first_person:
 		player.toggle_control_view()
 	_ok(player.is_control_third_person() and not player.weapon_drawn(),"3P unarmed")
-	var want_yaw := {"F":0.0,"FL":PI*.25,"L":PI*.5,"BL":PI*.75,"B":PI,"R":-PI*.5,"FR":-PI*.25}
+	var want_yaw := {"F":0.0,"FL":PI*.25,"L":PI*.5,"BL":PI*.75,"B":PI,"BR":-PI*.75,"R":-PI*.5,"FR":-PI*.25}
 	for d in order:
 		player.global_position = BASE
 		player.velocity = Vector3.ZERO
@@ -205,6 +205,24 @@ func _run() -> void:
 			_ok(spd > 5.5, "3P unarmed forward sprint")
 		elif d in ["L","R","B"]:
 			_ok(spd <= (4.15 if d=="B" else 4.55), "3P unarmed "+d+" keeps directional cap")
+	# Reverse under continuous input. Neither reversal nor switching to
+	# first person may snap the body through 180 degrees in a single tick.
+	player.touch_move = -dirs.FR
+	var peak := 0.
+	var stayed_forward := true
+	for i in 26:
+		var previous_yaw: float = player._body_logic_yaw
+		await physics_frame
+		peak = maxf(peak, absf(angle_difference(previous_yaw, player._body_logic_yaw)))
+		stayed_forward = stayed_forward and loco.current_clip == "run"
+	_ok(peak < .25 and stayed_forward and absf(angle_difference(player._body_logic_yaw, want_yaw.BL)) < .05, "bounded reverse")
+	player.toggle_control_view()
+	for i in 26:
+		var previous_yaw: float = player._body_logic_yaw
+		await physics_frame
+		peak = maxf(peak, absf(angle_difference(previous_yaw, player._body_logic_yaw)))
+	_ok(peak < .25 and absf(player._body_logic_yaw) < .02, "bounded FP handoff")
+	player.toggle_control_view()
 	# 中途拔枪：回到面向镜头的八向奔跑
 	player.global_position = BASE
 	player.velocity = Vector3.ZERO
@@ -229,6 +247,12 @@ func _run() -> void:
 		await process_frame
 	player.touch_move = Vector2.ZERO
 	player.touch_sprint = false
+	for side in [-1., 1.]:
+		# Freeze time and cross the forward/back boundary at pure strafe.
+		loco.apply_pose(.0001,side,1.,false,true,0.,0.)
+		var u: float = loco.blend_secondary_u
+		loco.apply_pose(-.0001,side,1.,false,true,0.,0.)
+		_ok(absf(wrapf(loco.blend_secondary_u-u,-.5,.5)) < .0001, "continuous strafe phase")
 	await main.switch_map("city")
 	await _phys(6)
 	player.set_play_mode(1)

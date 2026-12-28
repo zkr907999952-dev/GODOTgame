@@ -6,6 +6,7 @@ const PERIOD := 5000.
 const WIND := Vector2(5., 1.7)
 var rig
 var ocean
+var foliage
 var sky: ShaderMaterial
 var puff := ShaderMaterial.new()
 var optics := ShaderMaterial.new()
@@ -28,6 +29,7 @@ func setup(lighting, water):
 	process_priority = 30
 	rig = lighting
 	ocean = water
+	foliage = ocean.get_node_or_null("../CityFoliageSystem")
 	sun = rig.find_child("Sun", true, false)
 	sky = rig.city_env.sky.sky_material
 	puff.shader = preload("res://shaders/volumetric_cloud_3d.gdshader")
@@ -123,6 +125,8 @@ func _process(delta):
 		_clear()
 		return
 	wind_time += delta
+	if foliage:
+		foliage.sync_sky(wind_time, WIND.normalized(), sun_dir, solar)
 	clouds.show()
 	var xz := Vector2(eye.x,eye.z)
 	cloud_immersion = 0.

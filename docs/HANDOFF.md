@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.169 = vc212，见 §11.103）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.170 = vc213，见 §11.104）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1242,4 +1242,11 @@ ParkourSystem 独立加载七段动作，跳跃探测低障、中台和空中抓
 - `scripts/soft_loco.gd`：站姿地面走/跑改为八向 2D 同步相位混合。`directional_blend()` 按 `atan2(|side|,|fwd|)` 经死区 `smoothstep(0.10, 0.90)` 得到侧向权重 `blend_lat_w`，正方向保持纯片段，45° 斜向约 50/50。纵向片段在 `phase` 上采样，侧向片段按 `SWING_PHASE` 差对齐摆腿相位后采样，再逐骨 slerp；步幅按同一权重混合为 `effective_stride`，相位按实际速度推进以防滑步。同一走/跑族内主片段切换不再触发 0.5 秒交叉淡化。调试字段：`blend_primary`、`blend_secondary`、`blend_lat_w`、`effective_stride`、`blend_secondary_u`。蹲伏、匍匐、游泳、跳跃、舞蹈不变。
 - `scripts/player_controller.gd`：`is_3p_explore_turn()` 为真（3P 控制、空手、未开镜、未近战、未游泳、不在载具）且有移动输入时，`_body_logic_yaw` 以 `13/s` 平滑转向移动方向；其余情况身体仍随镜头 yaw。奔跑速度按镜头相对输入方向计算：前进方向 `sprint_speed * (.88 + .28 * forward)`（正前 5.80），后退方向沿用 `.88 + .10f + .02f²`（横移 4.40、后退 4.00）。
 - `v0608_camera_3p_move_check` 增加速度、1P/3P 持枪八向混合、斜向相位与步幅、3P 空手转向与拔枪回正检查。
-- 树叶/植被重做仍留给 Codex 额度恢复后处理。
+
+### 11.104 城市植被与奔跑转向（0.4.170，vc213）
+
+- `scenes/maps/city.tscn` 在 OceanWaterSystem 完成泳池处理后启动 `scripts/city_foliage_system.gd`。它给 99 个 MAT_Trees、17 个 MAT_Airport 和 3 个 MAT_Boulevard_Havana 表面设置实例覆盖，共用 3 份材质。住宅、机场、酒店按网格名和图集 UV 区域筛选，保留树皮、建筑和泳池边缘。更新地图时用 v0610 的独立 UV 扫描复查名单。
+- `shaders/foliage_wind.gdshader` 使用双面 alpha 裁剪。棕榈中脉在 U≈0.75，根在 V=0 或 0.021，部分叶尖 V=1.0003。绿篱按静止世界坐标投影。两张自制 RGBA 贴图在 `assets/textures/foliage/`，保留 mipmaps，三个导出预设都包含全部资源。DynamicSkySystem 传入 Sun 方向、线性光色和云层风向、时间。风摆只改顶点与采样坐标，不改碰撞或重建网格。
+- `scripts/soft_loco.gd` 在纵向参考片段变化时补偿摆腿相位。角度权重只在两端各 10% 缓入缓出，步幅按同一权重插值。前、后、左、右跑按本骨架落脚轨迹校准为每周期 2.65、1.76、2.56、1.98 米。先对齐两段脚踝轨迹再混合，转动大腿并补偿脚掌和上身，保留武器瞄准。动画源文件不变。
+- `scripts/player_controller.gd` 在空手第三人称用前跑配合身体转向，切换控制方式时先按身体相对方向混合，再恢复对应模式。转向上限 14 弧度/秒。v0608 补齐右后方向、反向转身、切第一人称和纯横移相位检查，使用干净 XDG_DATA_HOME 和固定 60 FPS。
+- 轻量 OpenGL3 Compatibility 检查覆盖植被、天空、泳池、海面和水下着色器。未截图。Android Mobile 的叶缘远景闪烁、逆光亮度、风摆和跑步接地观感待真机确认。

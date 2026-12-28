@@ -181,6 +181,8 @@ var _fp_eye_blend: float = 1.0  # 0..1 smoothstep like web stanceU
 var _fp_eye_cur: Vector3 = FP_EYE_STAND
 ## FP body yaw in camera/logic space (without BODY_YAW_OFFSET). Lag behind look when idle.
 var _body_logic_yaw: float = 0.0
+var _exploring := false
+var _turn_handoff := false
 ## Capsule / TP camera height stance blend.
 var _stance_blend: float = 1.0
 var _cap_h_from: float = 1.1
@@ -3787,8 +3789,12 @@ func _physics_process(delta: float) -> void:
 			velocity.y = maxf(velocity.y - gravity * delta, -FP_MAX_FALL)
 
 	# Visual facing: mesh +Z vs Godot -Z → BODY_YAW_OFFSET (π).
-	# CONTROL/FP: while moving, body faces camera yaw immediately (no deadzone lag).
+	# Camera-relative control resumes exact yaw tracking after the handoff.
 	# Idle free-look keeps ±60° / ~120° deadzone; DISPLAY keeps current facing.
+	var explore := is_3p_explore_turn()
+	if explore != _exploring:
+		_turn_handoff = true
+		_exploring = explore
 	if is_control_mode():
 		var look_yaw := _yaw
 		var moving := direction != Vector3.ZERO or not on_floor or weapon_armed() or melee.current != ""
@@ -3796,13 +3802,17 @@ func _physics_process(delta: float) -> void:
 			# Close free-look lag over the wind-up, then track yaw exactly.
 			var remaining := melee.windup() - melee.elapsed + delta
 			_body_logic_yaw = lerp_angle(_body_logic_yaw, look_yaw, delta / remaining)
-		elif is_3p_explore_turn():
-			# 0.4.169 方案 B：3P 空手探索时身体平滑转向移动方向（停下后保持朝向，交给待机自由视角死区）。
-			if direction != Vector3.ZERO and not swim.active:
-				var move_yaw := atan2(-direction.x, -direction.z)
-				_body_logic_yaw = wrapf(lerp_angle(_body_logic_yaw, move_yaw, clampf(13.0 * delta, 0.0, 1.0)), -PI, PI)
-			elif direction == Vector3.ZERO:
-				_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, false)
+		elif explore or _turn_handoff:
+			var target := look_yaw
+			if explore:
+				target = atan2(-direction.x, -direction.z) if direction != Vector3.ZERO else debug_next_body_yaw(look_yaw, _body_logic_yaw, false)
+			# Bound the first tick even on an exact reversal, ease out near alignment.
+			var gap := angle_difference(_body_logic_yaw, target)
+			var step := clampf(gap * (1. - exp(-19. * delta)), -14. * delta, 14. * delta)
+			_body_logic_yaw = wrapf(_body_logic_yaw + step, -PI, PI)
+			if absf(gap - step) < .01:
+				_body_logic_yaw = wrapf(target, -PI, PI)
+				_turn_handoff = false
 		else:
 			_body_logic_yaw = debug_next_body_yaw(look_yaw, _body_logic_yaw, moving)
 		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET
@@ -3867,6 +3877,11 @@ func _physics_process(delta: float) -> void:
 			mag = clampf(input_dir.length(), 0.0, 1.0)
 			# 0.4.07：撞墙时实际位移很小 → 按实际速度缓慢退回走路/待机（即使一直按 Shift）。
 			mag *= move_ratio
+			# In exploration the body owns the turn. On mode changes, let
+			# the relative gait rotate with it until the handoff finishes.
+			if explore and not _turn_handoff and _stance == "stand":
+				fwd = mag
+				side = 0.
 		if sprinting and on_floor and move_ratio < RUN_KEEP_RATIO:
 			sprinting = false
 		var airborne := not on_floor
