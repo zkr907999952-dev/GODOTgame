@@ -68,7 +68,7 @@ func register(id: String, label: String, config: Dictionary) -> bool:
 		var count := 0
 		for hand in config.get(role,[]):
 			var region: String = hand.get("region","")
-			var dynamic_anchor: bool = config.get("paired_fist",false) and role=="B" and region in ["insert","support"]
+			var dynamic_anchor: bool = config.get("paired_fist",false) and ((role=="B" and region in ["insert","support"]) or (role=="A" and region=="knee"))
 			if hand.get("side","") not in ["L_","R_"] or hand.side in sides:
 				return false
 			if not dynamic_anchor and not Resolver.Data.TRIANGLES.has(region):
@@ -100,6 +100,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	if config.get("paired_fist",false):
 		actors.reverse() # These clips put the active hands on B.
 		fist = Fisting.new()
+		fist.variant = config.variant
 		receiver.get_organs().begin_pair_fist()
 	if config.has("dagger"):
 		navel = Navel.new(actor,config.dagger)
@@ -181,6 +182,8 @@ func _cleanup(reason: String) -> void:
 	set_process(false)
 	for i in 2:
 		_restore(i)
+		if interaction_id=="mutual_caress_1" and is_instance_valid(actors[i]):
+			preload("mutual_caress.gd").knead(feedback[i].secondary,i,0.,0.)
 		feedback[i].clear()
 	if is_instance_valid(_host.player):
 		_host.player.input_locked = _locked
@@ -316,6 +319,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*breath)
 	_focus_camera(framing)
 	for i in 2:
+		if interaction_id=="mutual_caress_1":
+			preload("mutual_caress.gd").knead(feedback[i].secondary,i,phase,weight)
 		var keys := []
 		for hand in hands[1-i]:
 			if Resolver.Data.TRIANGLES.has(hand.region):
@@ -331,8 +336,12 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 			if navel and hand.region=="navel":
 				navel.solve(surfaces[0].skeleton,snapshots[1].navel,hand,phase,weight,state==State.ACTIVE,state==State.EXIT)
 				continue
+			if hand.region=="knee":
+				fist.knee(surfaces[i],hand,weight)
+				continue
 			if hand.has("stroke"):
-				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight)
+				preload("mutual_caress.gd").stroke(surfaces[i].skeleton,hand,snapshots[1-i][hand.region],phase,weight,surfaces[1-i].rig)
+				continue
 			Arm.solve(surfaces[i].skeleton,hand.side,snapshots[1-i][hand.region],hand,weight)
 	var hits := [[],[]]
 	for i in 2:
@@ -343,6 +352,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 				continue
 			if not hand.has("stroke"):
 				Fingers.pose(sk,hand.side,hand.get("pose",{}),weight)
+			if hand.region=="knee":
+				continue
 			if fist and hand.side=="R_":
 				fist.drive(surfaces[0].rig,sk,snapshots[0],weight,delta)
 				continue
@@ -352,7 +363,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 				var hit: Dictionary = snapshots[1-i][targets[digit]].duplicate()
 				var bone: String = hand.side+"Hand_a"
 				if digit!="Hand":
-					Fingers.refine(sk,hand.side,digit,hit.p,weight)
+					if not hand.has("stroke"):
+						Fingers.refine(sk,hand.side,digit,hit.p,weight)
 					bone = hand.side+digit+"_c"
 				var error := sk.to_global(Fingers.pad(sk,bone)).distance_to(hit.p)
 				if error<.025:

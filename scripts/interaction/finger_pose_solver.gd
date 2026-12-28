@@ -17,12 +17,25 @@ static func pose(sk: Skeleton3D, side: String, controls: Dictionary, weight: flo
 			var i := sk.find_bone(side+digit+"_"+link)
 			var rest := sk.get_bone_rest(i).basis.get_rotation_quaternion()
 			var bend := clampf(c.get("curl",0),0,1) * (1.35 if link=="b" else .9)
+			if c.get("closed",false):
+				bend = 1.63 if link=="b" else (1.35 if link=="a" else 1.13)
 			var q := Quaternion(Vector3(-.55,0,.835*mirror).normalized(),bend)
 			if link == "a":
 				q = Quaternion(Vector3.RIGHT,clampf(c.get("splay",0),-.45,.45))*q
 				if digit == "Thumb":
 					q = Quaternion(Vector3(0,.7,.714).normalized(),mirror*clampf(c.get("opposition",0),0,1.1))*q
 			sk.set_bone_pose_rotation(i,sk.get_bone_pose_rotation(i).slerp(rest*q,weight))
+
+	if controls.get("Thumb",{}).get("wrap",false):
+		# Rotate the already flexed chain at the saddle joint towards the two knuckles.
+		var root := sk.find_bone(side+"Thumb_a")
+		var inv := sk.get_bone_global_pose(root).affine_inverse()
+		var tip := inv*pad(sk,side+"Thumb_c")
+		var target := Vector3.ZERO
+		for digit in ["Index","Middle"]:
+			target += inv*sk.get_bone_global_pose(sk.find_bone(side+digit+"_b")).origin*.5
+		var turn := Quaternion(tip.normalized(),target.normalized())
+		sk.set_bone_pose_rotation(root,sk.get_bone_pose_rotation(root)*Quaternion.IDENTITY.slerp(turn,weight))
 
 
 static func refine(sk: Skeleton3D, side: String, digit: String, world: Vector3, weight: float) -> void:

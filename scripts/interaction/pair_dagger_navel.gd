@@ -19,6 +19,8 @@ var _release := -1.
 static func install(core, pairs: Dictionary) -> void:
 	if not pairs.has("dagger_belly_loop"):
 		return
+	var hold := {"Thumb":{"curl":.42,"opposition":.76},"Index":{"curl":.39},
+		"Middle":{"curl":.46},"Ring":{"curl":.5},"Pinky":{"curl":.54}}
 	for armed in [true,false]:
 		var pose := {"Thumb":{"curl":.46,"opposition":.94},"Ring":{"curl":.76},"Pinky":{"curl":.8}}
 		if armed:
@@ -28,8 +30,8 @@ static func install(core, pairs: Dictionary) -> void:
 			"clip":pairs.dagger_belly_loop,"enter":pairs.dagger_belly_enter,"exit":pairs.dagger_belly_exit,
 			"dagger":armed,"A":[{"side":"R_","region":"navel","pose":pose,"pole":Vector3(-.88,-1,0)},
 				{"side":"L_","region":"waist_r","digit":"Middle","tangent":Vector3(0,-.65,1)}],
-			"B":[{"side":"L_","region":"shoulder_r","pole":Vector3(1,-.24,0)},
-				{"side":"R_","region":"shoulder_l","pole":Vector3(-1,-.24,0)}]})
+			"B":[{"side":"L_","pose":hold,"region":"shoulder_r","pole":Vector3(1,-.24,0)},
+				{"side":"R_","pose":hold,"region":"shoulder_l","pole":Vector3(-1,-.24,0)}]})
 
 
 func _init(actor: Node, armed: bool) -> void:

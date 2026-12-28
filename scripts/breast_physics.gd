@@ -73,7 +73,7 @@ func setup(skel: Skeleton3D) -> bool:
 		# 乳房中心：乳头往胸壁方向约 4.5cm
 		var center: Vector3 = nip + Vector3(0.0, -0.01, -0.045)
 		_sides.append({
-			"bone": a,
+			"bone": a, "side": side, "knead": Vector3.ZERO,
 			"parent": par,
 			"rest_q": skel.get_bone_rest(a).basis.get_rotation_quaternion(),
 			"rest_o": skel.get_bone_rest(a).origin,
@@ -94,6 +94,18 @@ func setup(skel: Skeleton3D) -> bool:
 	return _sides.size() == 2
 
 
+# Separate parent-space layer. Never integrate the rendered offset back into the spring.
+func set_external_knead(side: String, world: Vector3) -> void:
+	for s in _sides:
+		if s.side != side:
+			continue
+		var basis := skeleton.global_basis * skeleton.get_bone_global_pose(s.parent).basis
+		var offset := basis.inverse() * world.limit_length(.018)
+		var base: Vector3 = skeleton.get_bone_pose_position(s.bone) - s.knead
+		s.knead = offset
+		skeleton.set_bone_pose_position(s.bone, base + offset)
+
+
 func reset() -> void:
 	_inited = false
 	_pending_impulse = Vector3.ZERO
@@ -108,6 +120,7 @@ func reset() -> void:
 		var i: int = s["bone"]
 		skeleton.set_bone_pose_rotation(i, s["rest_q"])
 		skeleton.set_bone_pose_position(i, s["rest_o"])
+		s.knead = Vector3.ZERO
 		s.erase("pos")
 		s["disp"] = Vector3.ZERO
 		s["tilt"] = Vector3.ZERO
@@ -295,14 +308,14 @@ func _apply(s: Dictionary, anchor: Vector3, teleport: bool) -> void:
 	s.pos = pos
 	s.rot = rot
 	skeleton.set_bone_pose_rotation(i, rot)
-	skeleton.set_bone_pose_position(i, pos)
+	skeleton.set_bone_pose_position(i, pos + s.knead)
 
 
 func render_pose(alpha: float) -> void:
 	if not _inited or not enabled or strength <= 0.001:
 		return
 	for s: Dictionary in _sides:
-		skeleton.set_bone_pose_position(s.bone, (s.prev_pos as Vector3).lerp(s.pos, alpha))
+		skeleton.set_bone_pose_position(s.bone, (s.prev_pos as Vector3).lerp(s.pos, alpha) + s.knead)
 		skeleton.set_bone_pose_rotation(s.bone, (s.prev_rot as Quaternion).slerp(s.rot, alpha))
 
 
@@ -312,6 +325,7 @@ func debug_state() -> Dictionary:
 	for k in _sides.size():
 		var s: Dictionary = _sides[k]
 		out["L" if k == 0 else "R"] = {
+			"knead": s.knead,
 			"disp": (s["disp"] as Vector3).length(),
 			"disp_y": (s["disp"] as Vector3).y,
 			"tilt": (s["tilt"] as Vector3).length(),

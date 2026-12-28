@@ -49,6 +49,22 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		desired = cfg.wrist
 		local = cfg.offset
 	var pole: Vector3 = cfg.get("pole",Vector3(mirror*.55,-1,0))
+	if cfg.get("axial",false):
+		# Place the wrist and elbow on the entry line. The clavicle supplies
+		# the remaining degree of freedom without stretching either arm link.
+		var line := tangent.normalized()
+		desired = Basis(Quaternion((desired*local).normalized(),line))*desired
+		var goal := target-line*(local.length()+r)
+		var collar := sk.find_bone(side+"Shoulder_a")
+		var joint := sk.get_bone_global_pose(collar)
+		var span := a-joint.origin
+		var dir := (goal-joint.origin).normalized()
+		var reach := clampf(goal.distance_to(joint.origin),absf(l-span.length())+.0001,l+span.length()-.0001)
+		var along := (span.length_squared()+reach*reach-l*l)/(2*reach)
+		var next := dir*along+frame(span,dir).y*sqrt(maxf(0,span.length_squared()-along*along))
+		orient(sk,collar,Basis(Quaternion(span.normalized(),next.normalized()))*joint.basis,weight)
+		a = sk.get_bone_global_pose(upper).origin
+		pole = -line
 	var hip := sk.get_bone_global_pose(sk.find_bone("C_Hip_a")).origin
 	var chest := sk.get_bone_global_pose(sk.find_bone("C_Spine_d")).origin
 	var wrist := desired
@@ -82,7 +98,7 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 		var q := (desired*h.basis.inverse()*swing.inverse()).orthonormalized().get_rotation_quaternion()
 		var angle := wrapf(2*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
 		roll = clampf(angle,-1.65,1.65)
-		var limited := desired if cfg.has("wrist") else Basis(lower,roll-angle)*desired
+		var limited := desired if cfg.has("wrist") or cfg.get("axial",false) else Basis(lower,roll-angle)*desired
 		if (limited*local).distance_squared_to(wrist*local)<1e-8:
 			wrist = limited
 			break

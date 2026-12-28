@@ -7,6 +7,7 @@ var depth := 0.
 var error := 0.
 var support_error := 0.
 var pulse := 0.
+var variant := 1
 var cycle := 0.
 
 
@@ -15,10 +16,18 @@ static func install(core, pairs: Dictionary) -> void:
 		var id := "pair_fisting_%d" % number
 		if not pairs.has(id+"_loop"):
 			continue
-		var grip := {"Thumb":{"curl":.54,"opposition":.97},"Index":{"curl":.76},
-			"Middle":{"curl":.82},"Ring":{"curl":.85},"Pinky":{"curl":.87}}
+		var grip := {"Thumb":{"wrap":true,"curl":.91,"opposition":1.09,"splay":-.14}}
+		for digit in ["Index","Middle","Ring","Pinky"]:
+			grip[digit] = {"curl":1.,"closed":true}
+		var knees := []
+		if number==1:
+			for side in ["L_","R_"]:
+				knees.append({"side":side,"region":"knee","tangent":Vector3.DOWN,
+					"pole":Vector3(1 if side=="L_" else -1,0,.35),
+					"pose":{"Thumb":{"opposition":.6},"Index":{"curl":.22},"Middle":{"curl":.26},
+						"Ring":{"curl":.31},"Pinky":{"curl":.36}}})
 		core.register(id,"拳交%d" % number,{"clip":pairs[id+"_loop"],"enter":pairs[id+"_enter"],
-			"exit":pairs[id+"_exit"],"paired_fist":true,
+			"exit":pairs[id+"_exit"],"paired_fist":true,"variant":number,"A":knees,
 			"B":[{"side":"R_","region":"insert","pose":grip},
 				{"side":"L_","region":"support","pole":Vector3(.65,-1,0)}]})
 
@@ -27,7 +36,9 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 	rig._update_frame()
 	origin = rig.anus_world()
 	var front: Vector3 = rig._frame.basis.z
-	axis = rig.anus_axis_world().slerp(front,.43).normalized()
+	axis = rig.anus_axis_world()
+	if variant!=2:
+		axis = axis.slerp(front,.43).normalized()
 	var angle := cycle*TAU
 	pulse = .5-.5*cos(angle+.19*sin(angle))
 	var right: Vector3 = rig._frame.basis.x
@@ -36,8 +47,12 @@ func targets(rig, sk: Skeleton3D, hands: Array, weight: float) -> Dictionary:
 	# Bias the elbow toward the outside continuation of the canal.
 	# Keep a lateral component when the upper arm is almost parallel.
 	hands[0].pole = -hands[0].tangent+Vector3(-.34,-.20,0)
+	if variant==2:
+		hands[0].axial = true
+	elif variant==3:
+		hands[0].pole = Vector3(-1,-.65,.25)
 	hands[1].tangent = sk.global_basis.inverse()*rig._frame.basis.y
-	return {"insert":{"p":origin+axis*lerpf(-.07,.028+.157*pulse,weight),"n":side},
+	return {"insert":{"p":origin+axis*lerpf(-.07,.012+(.21 if variant==2 else .126)*pulse,weight),"n":side},
 		"support":{"p":origin+side*.135+rig._frame.basis.y*.091,"n":side}}
 
 
@@ -49,3 +64,10 @@ func drive(rig, sk: Skeleton3D, anchors: Dictionary, weight: float, delta: float
 	var lateral := (palm-origin).slide(axis).length()
 	depth = maxf(0.,along+.045) if lateral<.04 and weight>.5 else 0.
 	rig.drive_pair_fist(axis,depth,delta)
+
+
+func knee(surface, hand: Dictionary, weight: float) -> void:
+	var sk: Skeleton3D = surface.skeleton
+	var n := sk.global_basis * Vector3(.35 if hand.side=="L_" else -.35,.25,1).normalized()
+	var target: Vector3 = surface.coarse(hand.side+"Foreleg_a",Vector3.ZERO)+n*.057
+	preload("arm_contact_ik.gd").solve(sk,hand.side,{"p":target,"n":n},hand,weight)
