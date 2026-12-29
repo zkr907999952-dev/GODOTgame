@@ -142,6 +142,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	for i in 2:
 		var participant = actors[i]
 		participant.get_loco().pair_render_pose = true
+		participant.get_organs().set_pair_render_pose(true)
 		if participant.get_hitboxes():
 			participant.get_hitboxes().paired = true
 		var sk: Skeleton3D = participant.get_skeleton()
@@ -239,6 +240,7 @@ func _cleanup(reason: String) -> void:
 	for i in 2:
 		if is_instance_valid(actors[i]):
 			actors[i].get_loco().pair_render_pose = false
+			actors[i].get_organs().set_pair_render_pose(false)
 			if actors[i].get_hitboxes():
 				actors[i].get_hitboxes().paired = false
 		_restore(i)
@@ -381,8 +383,8 @@ func _focus_camera(blend: float, delta: float) -> void:
 		var focus: Vector3 = target if state==State.ALIGN else stomp.focus(not receiving)
 		if receiving:
 			# Track the standing partner until the leg clears the face.
-			focus = a.lerp(focus,weight)
-		_host.player.update_pair_eye(focus,true,true,Vector3.INF,delta,receiving)
+			focus = a.lerp(focus.lerp(stomp.navel,.28),weight)
+		_host.player.update_pair_eye(focus,true,true,Vector3.INF,delta,receiving,weight if receiving else 0.)
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)

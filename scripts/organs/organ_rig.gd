@@ -3830,11 +3830,16 @@ func _flush_dent(nu: float) -> void:
 
 
 func flush_uniforms() -> void:
+	var pair_pose := _pair_pose_active or _pair_pose_dirty
+	if pair_pose:
+		_pair_pose_dirty = false
+		_update_frame()
 	if _dent_dirty:
 		_flush_dent(navel_insert_morph(navel_live,navel_depth_ratio)["u"])
-	if _pair_dirty:
+	if pair_pose or _pair_dirty:
 		_pair_dirty = false
-		_push_uniforms()
+		if not clone_sleeping:
+			_push_uniforms()
 	if _sphere_dirty:
 		_sync_xray_windows()
 	if _dilate_dirty or _link_dirty:
@@ -3860,6 +3865,8 @@ func flush_uniforms() -> void:
 	if _sanitize_dirty:
 		_sanitize_dirty = false
 		_sanitize_all_uterus_mats_now()
+	if pair_pose and not clone_sleeping:
+		_tick_gut_route()
 
 
 func _dilate_snapshot() -> Array:
@@ -7767,12 +7774,13 @@ func step(delta: float) -> void:
 	sensation.step(delta, self)
 	_apply_organ_visibility()
 	_update_frame()
-	if not _paired_fist:
+	if not _paired_fist and not _pair_pose_active:
 		_push_uniforms()
 	_update_fx()
 	_update_props()
 	_update_skin_bullet_marks()
-	_tick_gut_route()
+	if not _pair_pose_active:
+		_tick_gut_route()
 	if viscera_only:
 		_sync_viscera_only()
 	last_step_usec = int(Time.get_ticks_usec() - t0)
@@ -7858,7 +7866,17 @@ func _step_navel(dt: float) -> void:
 
 var _paired_fist := false
 var _pair_dirty := false
+var _pair_pose_active := false
+var _pair_pose_dirty := false
 var _saved_entry: Vector3
+
+
+# Pair clips write their render pose after the normal organ step. Defer its
+# frame-dependent material writes, including the first frame after release.
+func set_pair_render_pose(active: bool) -> void:
+	_pair_pose_active = active
+	_pair_pose_dirty = true
+	_ensure_flush_node()
 
 
 # A straight pelvic axis can pass behind the abdominal frame in reclined

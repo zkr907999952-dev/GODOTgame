@@ -285,7 +285,7 @@ func toggle_pair_observe() -> void:
 			set(key,_observe_saved[key])
 		_observe_saved.clear()
 	_apply_fp_mesh_visibility()
-	_camera.set_cull_mask_value(20,_pair_organs_visible and not first_person)
+	_sync_pair_organ_layer()
 	if pair_observing:
 		_update_tp_camera(0.,true)
 	else:
@@ -389,6 +389,7 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 
 # Called by the pair controller after both skeletons and the focus are final.
 func update_pair_orbit(delta: float) -> void:
+	_sync_pair_organ_layer()
 	if is_control_third_person() and not pair_observing:
 		_update_ots(delta)
 	else:
@@ -397,9 +398,16 @@ func update_pair_orbit(delta: float) -> void:
 	_step_view(delta)
 
 
-func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF, delta := 0., supine := false) -> void:
+func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF, delta := 0., supine := false, supine_weight := 0.) -> void:
 	var eye := _sample_pair_eye(elevated)
 	var forward := _pair_eye_forward
+	var feet := Vector3.ZERO
+	if supine:
+		# Move toward the feet while lifting slightly above the neck.
+		feet = get_skeleton().global_basis.z.slide(Vector3.UP).normalized()
+		var shift := (feet*.028+Vector3.UP*.010)*supine_weight
+		eye += shift
+		pair_eye += shift
 	var aim := (target-eye).normalized()
 	if lower.is_finite():
 		# Blend angles so the closer face does not lose framing to the hands.
@@ -407,7 +415,6 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 	if supine:
 		# Use the feet direction as horizontal reference. The head's forward
 		# vector crosses the zenith and cannot provide a reliable yaw there.
-		var feet := get_skeleton().global_basis.z.slide(Vector3.UP).normalized()
 		var lateral := feet.cross(Vector3.UP)
 		aim = (feet*maxf(.48,aim.dot(feet))+lateral*aim.dot(lateral)+Vector3.UP*clampf(aim.y,.12,.86)).normalized()
 	elif elevated and first_person:
@@ -435,6 +442,16 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 		_camera.near = .02
 		_step_view(delta,true,elevated,supine)
 		_organs.set_fp_clip(_camera.global_position,FP_CLIP_RADIUS_BLEND)
+
+
+func _sync_pair_organ_layer() -> void:
+	var visible_organs := _pair_organs_visible and not first_person
+	for rig in [_organs, pair_partner.get_organs()]:
+		if rig.show_organs and (rig.effective_xray() > .001 or rig.xray_sphere_radius_ab() > .001 or rig.viscera_only):
+			visible_organs = true
+			break
+	if _camera.get_cull_mask_value(20) != visible_organs:
+		_camera.set_cull_mask_value(20,visible_organs)
 
 
 func _bound_pair_view(view: Vector3) -> Vector3:
@@ -2368,7 +2385,7 @@ func toggle_control_view() -> void:
 	_start_view_blend()
 	first_person = not first_person
 	if is_instance_valid(pair_partner):
-		_camera.set_cull_mask_value(20,_pair_organs_visible and not first_person)
+		_sync_pair_organ_layer()
 	_ots_height = 0.
 	_apply_fp_mesh_visibility()
 	_apply_camera()
@@ -3886,7 +3903,7 @@ func _clear_fp_neck_frustum() -> void:
 	_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.)
 	if is_instance_valid(pair_partner):
 		_camera.position = Vector3.ZERO
-		_camera.set_cull_mask_value(20,false)
+		_sync_pair_organ_layer()
 		_camera.cull_mask &= ~FP_HEAD_LAYER
 		_camera.near = .02
 		return

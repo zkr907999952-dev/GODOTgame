@@ -67,7 +67,11 @@ func sample(core: Core,p,c,id: String,role: String,manual: bool):
 		if core.stomp:
 			var pos: Vector3 = p._camera.global_position
 			var stage := [Core.State.ENTER,Core.State.ACTIVE,Core.State.EXIT].find(core.state)
-			error[stage] = maxf(error[stage],pos.distance_to((joint(sk,"L_Eye")+joint(sk,"R_Eye"))*.5)*1000.)
+			var anchor := (joint(sk,"L_Eye")+joint(sk,"R_Eye"))*.5
+			if role=="receiver":
+				var feet := sk.global_basis.z.slide(Vector3.UP).normalized()
+				anchor += (feet*.028+Vector3.UP*.010)*core.weight
+			error[stage] = maxf(error[stage],pos.distance_to(anchor)*1000.)
 			neck[stage] = minf(neck[stage],pos.y-joint(sk,"C_Neck_a").y)
 		if core.state!=Core.State.ACTIVE: continue
 		frames += 1
