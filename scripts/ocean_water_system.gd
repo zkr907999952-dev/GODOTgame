@@ -698,3 +698,15 @@ func set_sun(direction: Vector3, solar: Vector3):
 	water.set_shader_parameter("solar", solar)
 	horizon_mat.set_shader_parameter("sun_dir", direction)
 	horizon_mat.set_shader_parameter("solar", solar)
+
+
+func apply_environment(state):
+	set_sun(state.key_dir,state.solar)
+	for mat in [water,horizon_mat,city_pools.water]:
+		mat.set_shader_parameter("water_light",state.water)
+		mat.set_shader_parameter("air_horizon",state.horizon)
+		mat.set_shader_parameter("air_glow",state.glow)
+		mat.set_shader_parameter("day_dir",state.sun_dir)
+	if is_instance_valid(camera) and camera.environment and camera.environment != original:
+		var tint := Color(state.water.x,state.water.y,state.water.z).linear_to_srgb()
+		camera.environment.fog_light_color = Color(.035,.31,.93)*tint

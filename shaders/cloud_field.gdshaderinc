@@ -1,9 +1,33 @@
+#ifdef COAST_SKY
+global uniform vec4 coast_eye;
+global uniform vec4 coast_sun;
+global uniform vec4 coast_moon;
+global uniform vec2 coast_drift;
+#define cloud_drift coast_drift
+#else
+uniform vec2 cloud_drift;
 uniform vec3 sun_dir;
-uniform vec3 solar;
+
 uniform float wind_time;
 uniform float camera_altitude;
 uniform vec2 eye_xz;
 uniform float cloud_immersion;
+#endif
+uniform vec3 solar;
+uniform vec3 cloud_base;
+uniform vec3 cloud_top;
+uniform vec4 cloud_layer = vec4(140.,340.,.25,1.);
+
+vec2 cloud_interval(float altitude, float dy){
+	float slope = max(.025,abs(dy));
+	float bottom = cloud_layer.x, top = bottom+cloud_layer.y;
+	float start = max(0.,(dy>0.?bottom-altitude:altitude-top)/slope);
+	return vec2(start,min(950.,(dy>0.?top-altitude:altitude-bottom)/slope-start));
+}
+
+float cloud_fade(vec2 interval, float dy){
+	return smoothstep(.025,.16,abs(dy))*(1.-smoothstep(3500.,9000.,interval.x));
+}
 
 float hash_cell(vec2 p) {
 	// Integer avalanche keeps the CPU coverage probe and GPU lattice in sync.
@@ -23,15 +47,15 @@ float noise2d(vec2 p) {
 const mat2 turn = mat2(vec2(-.73737,.67549),vec2(-.67549,-.73737));
 
 float density(vec2 pos, float h) {
-	vec2 w = (pos - vec2(5.,1.7)*wind_time + vec2(.18,-.08)*h)/1900.+vec2(3.84,7.2);
+	vec2 w = (pos - cloud_drift + vec2(.18,-.08)*h)/1900.+vec2(3.84,7.2);
 	vec2 warp = vec2(noise2d(w),noise2d(turn*w+17.))-.5;
 	vec2 p = w+warp*.48;
 	float front = noise2d(turn*p*1.618);
 	vec2 q = p*4.19;
 	vec2 r = turn*q*2.732;
 	float n = .34*front+.39*noise2d(q)+.18*noise2d(r)+.09*noise2d(turn*r*1.618);
-	float z = (h-310.)/170.;
-	return smoothstep(.562,.592,n-.21*z*z);
+	float z = 2.*(h-cloud_layer.x)/cloud_layer.y-1.;
+	return smoothstep(.562,.592,n-.21*z*z+.55*(cloud_layer.z-.25));
 }
 
 float phase_sun(float mu) {

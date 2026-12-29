@@ -49,7 +49,9 @@ func run():
 		cam.position += Vector3(3160,0,-4170)
 		cam.position.y = y
 		await frames(3)
-		for mat in [system.sky,system.puff,system.optics]:
+		check(system.sky_eye.y==y and system.sky_eye.w>start,"sky flight globals")
+		min_dot = minf(min_dot,sun.dot(system.sky.get_shader_parameter("key_dir")))
+		for mat in [system.puff,system.optics]:
 			min_dot = minf(min_dot,sun.dot(mat.get_shader_parameter("sun_dir")))
 			check(mat.get_shader_parameter("camera_altitude")==y and mat.get_shader_parameter("wind_time")>start,"flight")
 			check(mat.get_shader_parameter("cloud_immersion")==system.cloud_immersion,"mist")
@@ -119,37 +121,8 @@ func check_distribution(system,cam):
 	check(separation>=650 and moved==24 and low>=180 and high<=520 and high-low>250,"spacing")
 
 
-const TURN := Transform2D(Vector2(-.73737,.67549),Vector2(-.67549,-.73737),Vector2.ZERO)
-
-
-func lattice(x:int,y:int)->float:
-	var u := (x*1597334677 ^ y*3812015801)&0xffffffff
-	u = ((u ^ (u>>16))*2246822519)&0xffffffff
-	u = ((u ^ (u>>13))*3266489917)&0xffffffff
-	return float(u ^ (u>>16))/4294967296.
-
-
-func noise(p:Vector2)->float:
-	var i := Vector2i(p.floor())
-	var f := p-p.floor()
-	f = f*f*(Vector2.ONE*3.-2.*f)
-	return lerpf(lerpf(lattice(i.x,i.y),lattice(i.x+1,i.y),f.x),
-		lerpf(lattice(i.x,i.y+1),lattice(i.x+1,i.y+1),f.x),f.y)
-
-
-# cloud_field at wind_time=0.
-func density(pos:Vector2,h:float)->float:
-	var w := (pos+Vector2(.18,-.08)*h)/1900.+Vector2(3.84,7.2)
-	var warp := Vector2(noise(w),noise(TURN*w+Vector2.ONE*17.))-Vector2.ONE*.5
-	var p := w+warp*.48
-	var q := p*4.19
-	var r := TURN*q*2.732
-	var n := .34*noise(TURN*p*1.618)+.39*noise(q)+.18*noise(r)+.09*noise(TURN*r*1.618)
-	var z := (h-310.)/170.
-	return smoothstep(.562,.592,n-.21*z*z)
-
-
 func probe():
+	var field := preload("res://scripts/environment_state.gd").new()
 	for y in [0.,200.,450.,800.,1200.]:
 		var cloud := 0
 		var clear := 0
@@ -160,7 +133,7 @@ func probe():
 			var slope := (i+.5)/2048.
 			var dir := Vector2.RIGHT.rotated(i*2.399963)*sqrt(1.-slope*slope)
 			var c: Vector2 = (eye+dir*(1800.-y)/maxf(.04,slope))*Vector2(.001,.006)
-			if .7*noise(c)+.3*noise(TURN*c*2.732)>.69:
+			if .7*field.noise(c)+.3*field.noise(field.TURN*c*2.732)>.69:
 				cirrus += 1
 			var up: bool = y<310.
 			var start := maxf(0.,(140.-y if up else y-480.)/maxf(.025,slope))
@@ -169,7 +142,7 @@ func probe():
 			if start<9000.:
 				for j in 6:
 					var t := start+(j+.5)*span/6.
-					optical += density(eye+t*dir,y+t*slope*(1. if up else -1.))
+					optical += field.density(eye+t*dir,y+t*slope*(1. if up else -1.))
 			var alpha := (1.-exp(-optical*span*.004))*smoothstep(.025,.16,slope)*(1.-smoothstep(3500.,9000.,start))
 			cloud += int(alpha>=.5)
 			clear += int(alpha==0.)
@@ -183,8 +156,8 @@ func probe():
 		var ab := 0.
 		for i in 4096:
 			var p := Vector2(i%64,floori(i/64.))*317.
-			var x := float(density(p,310.)>.5)
-			var z := float(density(p+shift,310.)>.5)
+			var x := float(field.density(p,310.)>.5)
+			var z := float(field.density(p+shift,310.)>.5)
 			a += x
 			b += z
 			ab += x*z

@@ -1657,6 +1657,82 @@ func _style_button(b: Button, active: bool) -> void:
 	b.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 
 
+var _time_controls := []
+
+
+func _hm(minutes: int) -> String:
+	return "%02d:%02d" % [int(minutes/60.),minutes%60]
+
+
+func _sync_time():
+	if not _settings():
+		return
+	for entry in _time_controls:
+		var slider: HSlider = entry[0]
+		if not slider.is_visible_in_tree() or slider.get_meta("dragging"):
+			continue
+		var clock = _settings().clock
+		var time: bool = entry[2]
+		var v := floorf(clock.seconds/60.) if time else float(clock.speed)
+		slider.set_value_no_signal(v)
+		entry[1].text = _hm(int(v)) if time else "%.1f×" % v
+
+
+func _clock_control(box: Control, time: bool):
+	var controls := _slider_row(box,"时刻" if time else "时间倍率",0,1440 if time else 60,1 if time else .1,0,func(_v): pass)
+	var slider: HSlider = controls[0]
+	var label: Label = controls[1]
+	slider.name = "TimeOfDay" if time else "TimeSpeed"
+	slider.set_meta("dragging",false)
+	_time_controls.append([slider,label,time])
+	var apply := func(v: float):
+		var clock = _settings().clock
+		if time:
+			clock.seek(int(v))
+		else:
+			clock.set_speed(v)
+		_sync_time()
+	slider.drag_started.connect(func(): slider.set_meta("dragging",true))
+	slider.value_changed.connect(func(v):
+		label.text = _hm(int(v)) if time else "%.1f×" % v
+		if not slider.get_meta("dragging"):
+			apply.call(v))
+	slider.drag_ended.connect(func(changed):
+		slider.set_meta("dragging",false)
+		if changed:
+			apply.call(slider.value)
+		else:
+			_sync_time())
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var labels := ["日出","正午","日落","午夜"] if time else ["0×","1×","10×","60×"]
+	var values := [360,720,1080,0] if time else [0,1,10,60]
+	for i in 4:
+		var btn := Button.new()
+		btn.text = labels[i]
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(apply.bind(values[i]))
+		row.add_child(btn)
+
+
+func _build_time_controls(parent: Control):
+	var toggle := Button.new()
+	toggle.text = "时间与天气 · 晴"
+	toggle.toggle_mode = true
+	parent.add_child(toggle)
+	var box := VBoxContainer.new()
+	box.hide()
+	parent.add_child(box)
+	toggle.toggled.connect(box.set_visible)
+	toggle.toggled.connect(func(_on): _sync_time())
+	var note := Label.new()
+	note.text = "室内继续走时，返城可见天色"
+	note.add_theme_font_size_override("font_size",13)
+	box.add_child(note)
+	_clock_control(box,false)
+	_clock_control(box,true)
+
+
 func _build_settings_panel() -> PanelContainer:
 	var p := PanelContainer.new()
 	p.custom_minimum_size = Vector2(260, 0)
@@ -1721,6 +1797,7 @@ func _build_settings_panel() -> PanelContainer:
 	si_hint.add_theme_color_override("font_color", Color(0.70, 0.74, 0.80))
 	si_box.add_child(si_hint)
 	v.add_child(si_box)
+	_build_time_controls(v)
 	_opt_si_mode = null  # 改用两个按钮；保留变量以免旧引用崩
 
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
@@ -3733,6 +3810,8 @@ func _process(_delta: float) -> void:
 		_quick_view.visible = available and _player.touch_active and _btn_camera.visible
 	if _speech_status and _speech_status.is_visible_in_tree():
 		_refresh_speech()
+	if _panel_settings.visible:
+		_sync_time()
 	_tick_debug_status(_delta)
 	_tick_lift_debug()
 	_layout_status_hint()
@@ -4585,6 +4664,9 @@ func _tick_debug_status(delta: float) -> void:
 		_debug_status.text = "%d FPS · %.1f ms%s\n%s · %s · 透视%s" % [
 			fps, 1000.0 / maxf(fps, 1.0), rig, _build_version, mode, "开" if xray else "关",
 		]
+		if _settings():
+			var clock = _settings().clock
+			_debug_status.text += "\n第 %d 日 %s · %.1f× · 晴" % [clock.day,_hm(int(clock.seconds/60.)),clock.speed]
 		_debug_status.size = Vector2.ZERO
 	_place_debug_status()
 

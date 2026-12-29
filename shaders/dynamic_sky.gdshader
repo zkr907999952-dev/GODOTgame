@@ -1,43 +1,110 @@
 shader_type sky;
+#define COAST_SKY
 #include "res://shaders/cloud_field.gdshaderinc"
+global uniform vec3 coast_zenith;
+global uniform vec3 coast_horizon;
+global uniform vec3 coast_glow;
+global uniform vec3 coast_solar;
+global uniform vec3 coast_key_dir;
+global uniform vec3 coast_cloud_top;
+global uniform vec3 coast_cloud_base;
+uniform vec3 zenith;
+uniform vec3 air_horizon;
+uniform vec3 air_glow;
+uniform vec3 key_dir;
+
+// Three overlapping projections fade out before their edges. Cell positions
+// remain fixed in equatorial space. Only scintillation uses real time.
+vec3 star_field(vec2 p, float low, float t, float pixel){
+	vec2 cell = floor(p);
+	float seed = hash_cell(cell);
+	vec2 offset = fract(seed*vec2(134.7,79.3))*.68+.16;
+	float r = length(fract(p)-offset);
+	float size = max(.034,pixel*.58);
+	float flux = pow(seed,24.)*.015/(size*size);
+	float pulse = 1.+low*.19*sin(t*(1.7+fract(seed*35.)*3.)+seed*917.);
+	return mix(vec3(.52,.73,1.),vec3(1.,.78,.56),fract(seed*83.))*
+		flux*pulse*exp(-r*r/(size*size));
+}
+
+vec3 galaxy(vec3 d,float t,float pixel){
+	vec3 pole = vec3(0.,.422618,-.906308);
+	float a = coast_sun.w;
+	vec3 s = d*cos(a)+cross(pole,d)*sin(a)+pole*dot(pole,d)*(1.-cos(a));
+	vec3 w = smoothstep(vec3(.38),vec3(.88),abs(s));
+	w /= max(.001,w.x+w.y+w.z);
+	vec3 stars = star_field(s.xy*126.,1.-d.y,t,pixel*126.)*w.z
+		+star_field(s.yz*126.+42.,1.-d.y,t,pixel*126.)*w.x
+		+star_field(s.zx*126.-82.,1.-d.y,t,pixel*126.)*w.y;
+	float lat = dot(s,normalize(vec3(.63,.37,.68)));
+	vec2 p = vec2(dot(s,vec3(.73,0.,-.68)),s.y)*6.;
+	float dust = noise2d(p)*.52+noise2d(turn*p*3.)*.31+noise2d(p*12.)*.17;
+	float band = exp(-abs(lat)*7.)*(.35+dust)*
+		(1.-.84*exp(-abs(lat+.15*(dust-.5))*48.));
+	return stars+mix(vec3(.024,.038,.086),vec3(.14,.106,.09),dust)*band*dust;
+}
 
 void sky(){
 	vec3 d = EYEDIR;
+	vec3 sun_dir = coast_sun.xyz;
 	float mu = clamp(dot(d,sun_dir),-1.,1.);
-	float high = smoothstep(100.,1400.,camera_altitude);
 	float y = max(d.y,0.);
-	vec3 zenith = mix(vec3(.028,.195,.69),vec3(.014,.094,.43),high);
-	vec3 air = mix(zenith,vec3(.235,.63,1.08),pow(1.-y,2.))*(.88+.12*mu*mu);
-	air = mix(air,vec3(.81,.905,.99),exp(-10.*abs(d.y)));
-	air = mix(air,vec3(.18,.24,.27),smoothstep(.0,.32,-d.y));
-	air += solar*.016*phase_sun(mu);
+	float altitude = AT_CUBEMAP_PASS ? 0. : coast_eye.y;
+	vec3 top_color = AT_CUBEMAP_PASS ? zenith : coast_zenith;
+	vec3 haze = AT_CUBEMAP_PASS ? air_horizon : coast_horizon;
+	vec3 glow = AT_CUBEMAP_PASS ? air_glow : coast_glow;
+	vec3 direct = AT_CUBEMAP_PASS ? solar : coast_solar;
+	vec3 key = AT_CUBEMAP_PASS ? key_dir : coast_key_dir;
+	vec3 air = top_color*(1.-.45*smoothstep(100.,1400.,altitude));
+	air = mix(air,haze*vec3(.32,.69,1.08),pow(1.-y,2.))*(.88+.12*mu*mu);
+	air = mix(air,haze,exp(-10.*abs(d.y)));
+	air = mix(air,haze*vec3(.22,.26,.27),smoothstep(.0,.32,-d.y));
+	air += glow*exp(-6.*abs(d.y))*(.07+pow(max(0.,mu),4.));
+	float forward = phase_sun(dot(d,key));
+	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){
+		float pixel = max(.00006,length(fwidth(d))*.7);
 		float r = length(d-sun_dir);
-		air += solar*(1.8*exp(-75.*r)+9.*(1.-smoothstep(.005,.006,r))*
-			(.55+.45*sqrt(max(0.,1.-r*r/.000036))));
-		vec2 c = (eye_xz+d.xz*max(0.,1800.-camera_altitude)/max(.04,y)
-			+vec2(2.,-6.)*wind_time)*vec2(.001,.006);
-		air = mix(air,vec3(1.),.16*smoothstep(.08,.4,y)*smoothstep(.69,.89,
+		vec3 disk = mix(vec3(1.,.22,.045),vec3(1.,.94,.8),smoothstep(.0,.36,sun_dir.y));
+		air += disk*smoothstep(-.005,.003,d.y)*smoothstep(-.03,0.,sun_dir.y)*
+			(1.45*exp(-75.*r)+9.*(1.-smoothstep(.00463-pixel,.00463+pixel,r)));
+		vec3 moon = coast_moon.xyz;
+		float mr = length(d-moon);
+		float above = smoothstep(-.005,.02,d.y);
+		if(coast_moon.w>.001 && y>.0){
+			air += galaxy(d,coast_eye.w,pixel)*coast_moon.w*smoothstep(.01,.26,y);
+		}
+		vec3 tangent = (d-moon*dot(d,moon))/.006;
+		vec3 normal = tangent-moon*sqrt(max(0.,1.-dot(tangent,tangent)));
+		float lit = smoothstep(-.045,.045,dot(normal,sun_dir));
+		float face = .74+.26*noise2d(tangent.xy*5.);
+		float mask = (1.-smoothstep(.006-pixel,.006+pixel,mr))*above;
+		air = mix(air,vec3(.006,.009,.017)+haze*.3+vec3(1.65,1.7,1.76)*face*lit,mask);
+		air += vec3(.075,.1,.16)*exp(-32.*mr)*above*(.5-.5*dot(moon,sun_dir));
+		vec2 eye = coast_eye.xz;
+		vec2 c = (eye+d.xz*max(0.,1800.-altitude)/max(.04,y)
+			+vec2(coast_drift.y,-coast_drift.x)*1.2)*vec2(.001,.006);
+		air = mix(air,coast_cloud_top,.16*smoothstep(.08,.4,y)*smoothstep(.69,.89,
 			.7*noise2d(c)+.3*noise2d(turn*c*2.732)));
-		float slope = max(.025,abs(d.y));
-		float start = max(0.,(d.y>0.?140.-camera_altitude:camera_altitude-480.)/slope);
-		float span = min(950.,(d.y>0.?480.-camera_altitude:camera_altitude-140.)/slope-start);
+		vec2 segment = cloud_interval(altitude,d.y);
+		float start = segment.x, span = segment.y;
 		float trans = 1.;
 		vec3 light = vec3(0.);
 		if(span>0. && start<9000.){
 			for(int i=0;i<6;i++){
 				float t = start+(float(i)+.5)*span/6.;
-				float h = camera_altitude+t*d.y;
-				float n = density(eye_xz+t*d.xz,h);
-				float a = 1.-exp(-n*span*.004);
-				float shade = exp(-n*(480.-h)*.006);
-				vec3 lit = mix(vec3(.31,.49,.74),vec3(1.36,1.32,1.24)*solar,
-					smoothstep(120.,365.,h)*.62+.38*shade);
-				light += trans*a*(lit+solar*.12*phase_sun(mu)*shade*(1.-n));
-				trans *= 1.-a;
+				float h = altitude+t*d.y;
+				float n = density(eye+t*d.xz,h);
+				float extinction = n*cloud_layer.w;
+				float opacity = 1.-exp(-extinction*span*.004);
+				float z = (h-cloud_layer.x)/cloud_layer.y;
+				float shade = exp(-extinction*(1.-z)*cloud_layer.y*.006);
+				vec3 lit_cloud = mix(coast_cloud_base,coast_cloud_top,smoothstep(-.06,.66,z)*.62+.38*shade);
+				light += trans*opacity*(lit_cloud+direct*.12*forward*shade*(1.-n));
+				trans *= 1.-opacity;
 			}
 		}
-		air = mix(air,air*trans+light,smoothstep(.025,.16,abs(d.y))*(1.-smoothstep(3500.,9000.,start)));
+		air = mix(air,air*trans+light,cloud_fade(segment,d.y));
 	}
 	COLOR = air;
 }

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.196 = vc239，见 §11.130）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.197 = vc240，见 §11.131）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1426,3 +1426,12 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 踩腹第一人称受方随姿态权重向脚端移 28 mm、抬高 10 mm，并稍微压低注视点。保留脚端定向、镜头转速限制、颈部近裁与原有头颈动作。
 - `v0636_check` 检查实际皮肤和脏器材质、蒙皮位置、分身局部透视球以及镜头腹部投影。Android Mobile 待真机确认配对透视与踩腹时的遮挡。
 - Godot 4.7.2 无头串行验收通过，`v0636_check`、`v0635_gaze_stomp_hit_check`、`v0633_clone_perf_isolation_check`、`surgery_check` 均为 fails=0。踩腹受方实测前移约 28 mm，肚脐投影向画面中心改善约 9.1% 的视口高度。
+
+
+### 11.131 晴天昼夜（0.4.197，vc240）
+
+- GameSettings 持有 GameClock，前台单调时钟独立走时。settings.cfg 的 time 分节保存 day、seconds、speed。调时、改倍率、后台、退出和每 60 秒写入，单独存时不广播设置变更。旧档从第 1 日正午开始。室内只走时。
+- DynamicSkySystem 在主相机之后求值 EnvironmentState。北纬 25°、春分近似，东 +X、北 −Z。CityLights/Sun 唯一投影，夜间改用月向。真太阳方向供日盘与光束使用。Weather 连续参数供下一版插值，降水、积雪、湿润与闪电尚未启用。
+- 保留单 Sky。project.godot 中 coast_* 全局参数传相机、风位移和天体运动。局部材质参数平时每秒最多一次、晨昏两次，跳时和返城立即刷新。无头只统计提交批次。PM 在沙箱外跑 OpenGL fix_check，真机 Mobile 核实实际辐射捕获频率、帧耗、星点稳定性、海天接缝、云上水下、室内返城与夜间透视亮度。
+- 每 0.25 秒按共享云场沿日向取六点，平滑衰减主光与阴影。屏幕天空逐帧使用全局色值，避免高倍率下晚霞跳色。水下雾、焦散与光柱也跟随天光。环境亮度会间接影响透视，请 PM 补跑 mobile_xray_check。
+- Godot 4.7.2 无头串行 v0637_check、v0603_dynamic_sky_check、v0604_ocean_tide_horizon_check、v0633_clone_perf_isolation_check 均 fails=0。正午、满月与无月主光实测 0.952、0.055、0。海浪高度最大偏差 0.00000345 m，8 分身可见材质 158 passes。

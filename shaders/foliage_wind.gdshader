@@ -5,6 +5,7 @@ uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D leaf_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 leaf_region;
 uniform bool palm;
+uniform float wind_gain = 1.;
 uniform vec2 wind_dir = vec2(1., 0.);
 uniform float wind_time = 0.;
 uniform float sway : hint_range(0., 0.3) = 0.155;
@@ -27,7 +28,7 @@ void vertex() {
 		float wave = wind_time * 1.57 - along * .30;
 		float gust = .56 * sin(wave) + .31 * sin(.59 * wave + VERTEX.z * .16) + .13 * sin(2.3 * wave);
 		float ripple = sin(6.8 * wind_time - along * 2.8 + VERTEX.y * 1.9);
-		float bend = weight * (palm ? 1. : .18);
+		float bend = wind_gain * weight * (palm ? 1. : .18);
 		VERTEX.xz += wind_dir * bend * (sway * (.25 + gust) + flutter * ripple);
 		VERTEX.y += bend * (.32 * sway * gust + flutter * ripple);
 	}
@@ -47,7 +48,7 @@ void fragment() {
 			coord = vec2(clamp((UV.x - .75) * 2.18 + .5, .002, .998), clamp(UV.y, .002, .998));
 			// The coarse 2x3 strips cannot resolve individual pinnae in the vertex stage.
 			float t = wind_time * 8.1 - rest_world.x * 1.4;
-			coord.y += flutter * .30 * weight * abs(coord.x - .5) * sin(t + UV.y * 87.);
+			coord.y += wind_gain * flutter * .30 * weight * abs(coord.x - .5) * sin(t + UV.y * 87.);
 		} else {
 			// Use a constant leaf size on long walls, bevels and top faces.
 			vec3 axis = abs(cross(dFdx(rest_world), dFdy(rest_world)));

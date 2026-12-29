@@ -65,7 +65,7 @@ void fragment() {
 	vec3 sea = mix(vec3(.025,.88,.99), vec3(.006,.105,.82), smoothstep(.45, 6., depth_m));
 	float fresnel = .025 + .52 * pow(max(0., 1. - mu), 4.);
 	vec3 sky = vec3(.095,.51,1.);
-	// CityLights Sun points from (80,140,40) to the origin.
+
 	vec3 sun = normalize(sun_dir);
 	float shine = max(dot(reflect(-v, n), sun), 0.);
 	float glitter = 5.5 * pow(shine, 640.) + .28 * pow(shine, 48.);
@@ -84,7 +84,7 @@ void fragment() {
 		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
 	foam = foam*medium_wave + fringe*.38*coarse*(.7+.3*sin(clock*2.6-depth_m*9.+drift.y));
 	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
-	ALBEDO = mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + solar * glitter + vec3(foam);
+	ALBEDO = water_light*(mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(foam)) + solar*glitter + fresnel*air_glow*pow(max(0.,dot(reflect(-v,n),day_dir)),5.);
 	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);
 	float blend = max(smoothstep(1080.,1410.,radius), smoothstep(65.,350.,dist)*smoothstep(1.,6.,depth_m));
 	ALBEDO = mix(ALBEDO,offshore(pos,CAMERA_POSITION_WORLD),blend);
@@ -94,12 +94,12 @@ void fragment() {
 		vec3 ray = refract(-v,-n,1.333);
 		float r = length(ray-sun);
 		float cloud = smoothstep(.4,1.8,sin(ray.x*13.+clock*.08)+sin(ray.z*9.));
-		vec3 air = mix(vec3(.85,.93,1.),sky,sqrt(max(0.,ray.y))) + .18*cloud;
+		vec3 air = mix(air_horizon,sky*water_light,sqrt(max(0.,ray.y))) + .18*cloud*water_light;
 		air += solar*(3.*exp(-900.*r*r)+.65*exp(-3500.*pow(abs(r-.065),2.)));
 		float glint = pow(max(0.,dot(reflect(-v,n),-sun)),36.);
 		vec3 tir = mix(vec3(.006,.085,.31),vec3(.04,.48,.68),.25+.65*crest);
 		tir += vec3(.59,.94,1.)*(glint+.14*abs(ripple.x)*crest);
-		ALBEDO = mix(tir,air,window);
+		ALBEDO = mix(tir*water_light,air,window);
 		ALPHA = mix(.97,.49,window);
 	}
 }

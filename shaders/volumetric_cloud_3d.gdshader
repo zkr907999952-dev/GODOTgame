@@ -27,7 +27,7 @@ void fragment(){
 	float billow = .7*noise2d(q)+.3*noise2d(turn*q*2.732);
 	float body = 1.-smoothstep(-.12,.035,edge+.25*(billow-.5));
 	float mu = dot(normalize(view_ray),sun_dir);
-	ALBEDO = mix(vec3(.24,.46,.76),solar*vec3(1.38,1.34,1.25),clamp(.94-UV.y+.24*billow,0.,1.))
+	ALBEDO = mix(cloud_base,cloud_top,clamp(.94-UV.y+.24*billow,0.,1.))
 		+solar*.14*phase_sun(mu)*(1.-body);
-	ALPHA = body*fade*(.68+.28*billow);
+	ALPHA = body*fade*clamp(cloud_layer.w,0.,1.)*(.68+.28*billow);
 }

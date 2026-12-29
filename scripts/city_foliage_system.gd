@@ -52,9 +52,10 @@ func _ready() -> void:
 		mi.set_surface_override_material(0, materials[atlas])
 
 
-func sync_sky(time: float, wind: Vector2, sun: Vector3, solar: Vector3) -> void:
+func sync_sky(time: float, wind: Vector2, sun: Vector3, solar: Vector3, amplitude := 1.) -> void:
 	for mat: ShaderMaterial in materials.values():
 		mat.set_shader_parameter("wind_time", time)
+		mat.set_shader_parameter("wind_gain", amplitude)
 		mat.set_shader_parameter("wind_dir", wind)
 		mat.set_shader_parameter("sun_dir", sun)
 		mat.set_shader_parameter("solar", solar)

@@ -3,7 +3,7 @@ extends Node3D
 const ISLANDS := 12
 const COUNT := ISLANDS * 5
 const PERIOD := 5000.
-const WIND := Vector2(5., 1.7)
+const WIND := Vector2(5.,1.7) # Clear-weather reference for foliage amplitude.
 var rig
 var ocean
 var foliage
@@ -25,8 +25,84 @@ var cloud_immersion := 0.
 var strength := 0.
 
 
+var clock
+var state := preload("res://scripts/environment_state.gd").new()
+var fill: DirectionalLight3D
+var drift := Vector2.ZERO
+var sky_eye := Vector4.ZERO
+var refreshes := 0
+var _age := 0.
+var _dirty := true
+var _previous_camera: Camera3D
+
+
+func _seek():
+	_dirty = true
+	strength = 0.
+
+
+func _apply_light(delta: float):
+	var eye := Vector3(sky_eye.x-drift.x,sky_eye.y,sky_eye.z-drift.y)
+	state.evaluate(clock.day if clock else 1,clock.seconds if clock else 43200.,eye,delta,_dirty)
+	sun_dir = state.sun_dir
+	sun.global_basis = Basis.looking_at(-state.key_dir,Vector3.UP)
+	sun.light_color = state.key_color
+	sun.light_energy = state.energy
+	sun.shadow_opacity = .78*smoothstep(0.,.05,state.energy)
+	if sun_dir.y > 0.:
+		sun.shadow_opacity *= lerpf(.48,1.,state.transmission)
+	fill.light_energy = .018+.282*state.daylight
+	fill.light_color = Color(.45,.56,.83).lerp(Color("#8eb4d8"),state.daylight)
+	var env: Environment = rig.city_env
+	env.ambient_light_energy = lerpf(.76,.34,state.daylight)
+	env.fog_light_color = Color(state.horizon.x,state.horizon.y,state.horizon.z).linear_to_srgb()
+	env.fog_depth_end = state.visibility
+	env.fog_depth_begin = state.visibility*.065
+	ocean.apply_environment(state)
+	var w := state.weather
+	var layer := Vector4(w.base,w.thickness,w.coverage,w.density)
+	for mat in [puff,optics]:
+		mat.set_shader_parameter("cloud_layer",layer)
+		mat.set_shader_parameter("cloud_base",state.cloud_base)
+		mat.set_shader_parameter("cloud_top",state.cloud_top)
+		mat.set_shader_parameter("cloud_drift",drift)
+		mat.set_shader_parameter("solar",state.solar)
+		mat.set_shader_parameter("sun_dir",state.key_dir if mat == puff else sun_dir)
+	RenderingServer.global_shader_parameter_set("coast_sun",Vector4(sun_dir.x,sun_dir.y,sun_dir.z,state.sidereal))
+	var m := state.moon_dir
+	RenderingServer.global_shader_parameter_set("coast_moon",Vector4(m.x,m.y,m.z,state.stars))
+	RenderingServer.global_shader_parameter_set("coast_drift",drift)
+	RenderingServer.global_shader_parameter_set("coast_zenith",state.zenith)
+	RenderingServer.global_shader_parameter_set("coast_horizon",state.horizon)
+	RenderingServer.global_shader_parameter_set("coast_glow",state.glow)
+	RenderingServer.global_shader_parameter_set("coast_solar",state.solar)
+	RenderingServer.global_shader_parameter_set("coast_key_dir",state.key_dir)
+	RenderingServer.global_shader_parameter_set("coast_cloud_top",state.cloud_top)
+	RenderingServer.global_shader_parameter_set("coast_cloud_base",state.cloud_base)
+	RenderingServer.global_shader_parameter_set("coast_water",state.water)
+	# Global motion uniforms do not dirty SkyMaterial. Batch local radiance inputs.
+	_age += delta
+	if _dirty or _age >= (.5 if absf(sun_dir.y)<.32 else 1.):
+		_age = 0.
+		_dirty = false
+		refreshes += 1
+		sky.set_shader_parameter("cloud_layer",layer)
+		sky.set_shader_parameter("cloud_base",state.cloud_base)
+		sky.set_shader_parameter("cloud_top",state.cloud_top)
+		sky.set_shader_parameter("zenith",state.zenith)
+		sky.set_shader_parameter("air_horizon",state.horizon)
+		sky.set_shader_parameter("air_glow",state.glow)
+		sky.set_shader_parameter("solar",state.solar)
+		sky.set_shader_parameter("key_dir",state.key_dir)
+
+
 func setup(lighting, water):
-	process_priority = 30
+	var settings := get_node_or_null("../GameSettings")
+	if settings:
+		clock = settings.clock
+		clock.sought.connect(_seek)
+	fill = lighting.find_child("SkyFill",true,false)
+	process_priority = 31
 	rig = lighting
 	ocean = water
 	foliage = ocean.get_node_or_null("../CityFoliageSystem")
@@ -96,7 +172,10 @@ func _place(k: int, cell: Vector2i):
 
 
 func _map_changed(id):
-	if id != "city":
+	_dirty = true
+	if id == "city":
+		_apply_light(0.)
+	else:
 		_clear()
 
 
@@ -106,7 +185,7 @@ func _clear():
 	strength = 0.
 	cloud_immersion = 0.
 	optics.set_shader_parameter("strength", 0.)
-	for mat in [sky,puff,optics]:
+	for mat in [puff,optics]:
 		mat.set_shader_parameter("cloud_immersion", 0.)
 
 
@@ -117,20 +196,23 @@ func _process(delta):
 			_clear()
 		return
 	var eye := cam.global_position
-	sun_dir = sun.global_basis.z.normalized()
-	var color := sun.light_color.srgb_to_linear()
-	var solar := Vector3(color.r,color.g,color.b)*sun.light_energy
-	ocean.set_sun(sun_dir,solar)
+	if cam != _previous_camera:
+		_previous_camera = cam
+		strength = 0.
+	var w := state.weather
+	wind_time += delta
+	drift += w.wind*delta
+	sky_eye = Vector4(eye.x,eye.y,eye.z,wind_time)
+	RenderingServer.global_shader_parameter_set("coast_eye",sky_eye)
+	_apply_light(delta)
+	if foliage:
+		foliage.sync_sky(wind_time,w.wind.normalized(),state.key_dir,state.solar,w.wind.length()/WIND.length()*w.gust)
 	if ocean.is_camera_underwater() or ocean.is_point_underwater(eye):
 		_clear()
 		return
-	wind_time += delta
-	if foliage:
-		foliage.sync_sky(wind_time, WIND.normalized(), sun_dir, solar)
 	clouds.show()
 	var xz := Vector2(eye.x,eye.z)
 	cloud_immersion = 0.
-	var drift := WIND*wind_time
 	for k in ISLANDS:
 		var a := anchors[k]
 		var cell := Vector2i(((xz-drift-Vector2(a.x,a.z))/PERIOD).round())
@@ -138,15 +220,14 @@ func _process(delta):
 			_place(k,cell)
 	for i in COUNT:
 		var pos := rest[i]+Vector3(drift.x,0,drift.y)
+		pos.y = w.base+(pos.y-140.)*w.thickness/340.
 		var offset := Vector2(pos.x,pos.z)-xz
 		var size := sizes[i]
 		positions[i] = pos
 		clouds.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(size),pos))
 		var dist := Vector2(offset.length()/size.x,(eye.y-pos.y)/size.y).length()
 		cloud_immersion = maxf(cloud_immersion,1.-smoothstep(.06,.53,dist))
-	for mat in [sky,puff,optics]:
-		mat.set_shader_parameter("sun_dir",sun_dir)
-		mat.set_shader_parameter("solar",solar)
+	for mat in [puff,optics]:
 		mat.set_shader_parameter("wind_time",wind_time)
 		mat.set_shader_parameter("camera_altitude",eye.y)
 		mat.set_shader_parameter("eye_xz",xz)
@@ -166,6 +247,6 @@ func _process(delta):
 		optics.set_shader_parameter("forward_dir",-basis.z)
 		optics.set_shader_parameter("right_span",basis.x*2./projection.x.x)
 		optics.set_shader_parameter("up_span",basis.y*2./projection.y.y)
-	strength = move_toward(strength,target,delta*7.) if facing>.48 else 0.
+	strength = move_toward(strength,target,delta*7.) if facing>.48 and sun_dir.y>0. else 0.
 	optics.set_shader_parameter("strength",strength)
 	screen.visible = strength>0. or cloud_immersion>0.

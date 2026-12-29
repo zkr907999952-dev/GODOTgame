@@ -60,7 +60,24 @@ const SI_MODE_CLASSIC := "classic"
 var si_mode: String = SI_MODE_REALISTIC
 
 
+var clock := preload("res://scripts/game_clock.gd").new()
+
+
+func _save_time():
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	clock.write_config(cfg)
+	cfg.save(PATH)
+
+
+func _exit_tree():
+	_save_time()
+
+
 func _ready() -> void:
+	clock.name = "GameClock"
+	add_child(clock)
+	clock.checkpoint.connect(_save_time)
 	load_cfg()
 	call_deferred("apply_render_scale")
 	call_deferred("apply_ui_scale")
@@ -70,6 +87,7 @@ func load_cfg() -> void:
 	var c := ConfigFile.new()
 	if c.load(PATH) != OK:
 		return
+	clock.read_config(c)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
 	bullet_cam_chance = clampf(float(c.get_value("bullet_cam", "chance", 0.20)), 0.0, 1.0)
 	mouse_sensitivity = clampf(float(c.get_value("look", "mouse", 0.0025)), 0.0005, 0.02)
@@ -112,6 +130,7 @@ func load_cfg() -> void:
 func save_cfg() -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
+	clock.write_config(c)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
 	c.set_value("bullet_cam", "chance", bullet_cam_chance)
 	c.set_value("look", "mouse", mouse_sensitivity)
