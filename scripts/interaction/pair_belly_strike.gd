@@ -44,7 +44,7 @@ func sample(core, manual: float) -> void:
 	if manual<0.:
 		press *= 1.+.42*core.offset.z
 	reaction = minf(depth,CONTACT)+(1.-CONTACT)*minf(1.,press)
-	sink = (.052 if variant==2 else .045)*press
+	sink = (.046 if variant==2 else .045)*press
 
 
 static func shift(sk: Skeleton3D, delta: Vector3) -> void:
@@ -65,7 +65,7 @@ func stance(core) -> void:
 		Stance.leg(sk,side,Vector3(x,.11655+lift,0),Basis(Vector3.RIGHT,lift*6.),Basis.IDENTITY,core.weight)
 
 
-func elbow(sk: Skeleton3D, goal: Vector3, lift: float, weight: float) -> void:
+func elbow(sk: Skeleton3D, goal: Vector3, lift: float, weight: float, aim_offset: Vector3) -> void:
 	var upper := sk.find_bone("R_UpperArm_a")
 	var fore := sk.find_bone("R_Forearm_a")
 	var hand := sk.find_bone("R_Hand_a")
@@ -76,6 +76,9 @@ func elbow(sk: Skeleton3D, goal: Vector3, lift: float, weight: float) -> void:
 	var span := f.origin-u.origin
 	# Drive the shoulder with the pelvis so the humerus never stretches.
 	var line := (goal-a).normalized().slerp(Vector3(-.86,.24,.45).normalized(),lift)
+	# Angle the upper arm toward off-centre hits instead of pulling the grip loose.
+	var drive := Vector3(-.49,.28,1).normalized()*span.length()+aim_offset*.85
+	line = line.slerp(drive.normalized(),.98*(1.-lift))
 	var point := a+line*span.length()
 	shift(sk,(goal-point)*(1.-lift)*weight)
 	var parent := sk.get_bone_parent(upper)
@@ -105,12 +108,13 @@ func solve(core, hits: Array) -> void:
 	# Step outside the guard so the two heads pass on opposite sides.
 	if variant==2:
 		var chest := sk.find_bone("C_Spine_d")
-		var lean := Basis(Vector3.FORWARD,.6)*Basis(Vector3.UP,.7)*Basis(Vector3.RIGHT,-.6)
+		shift(sk,Vector3.FORWARD*(.094+.14*depth)*lift*weight)
+		var lean := Basis(Vector3.FORWARD,.6-.26*lift)*Basis(Vector3.UP,.7)*Basis(Vector3.RIGHT,-.6)
 		Arm.orient(sk,chest,lean*sk.get_bone_global_pose(chest).basis,weight)
 	else:
 		shift(sk,Vector3.RIGHT*.166*weight)
 	if variant==2:
-		elbow(sk,sk.to_local(goal),lift,weight)
+		elbow(sk,sk.to_local(goal),lift,weight,sk.global_basis.inverse()*(site-hit.p))
 	else:
 		var rising := variant==3
 		var chamber := Vector3(-.21,.84,.12) if rising else Vector3(-.31 if hook else -.18,1.22,.23)
@@ -141,7 +145,7 @@ func solve(core, hits: Array) -> void:
 	var collar := sk.find_bone("L_Shoulder_a")
 	var socket := sk.get_bone_global_pose(collar)
 	var span := sk.get_bone_global_pose(sk.find_bone("L_UpperArm_a")).origin-socket.origin
-	var protract := smoothstep(.405,.505,reach_dir.length())*.65*weight
+	var protract := smoothstep(.405,.505,reach_dir.length())*(.96 if variant==2 else .65)*weight
 	var turn := Quaternion(span.normalized(),reach_dir.normalized())
 	Arm.orient(sk,collar,Basis(Quaternion.IDENTITY.slerp(turn,protract))*socket.basis,1.)
 	Arm.solve(sk,"L_",{"p":grab,"n":guard.n},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(1,-.5,0)},weight)

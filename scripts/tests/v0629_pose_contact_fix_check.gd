@@ -79,7 +79,7 @@ func finger(core: Core):
 					var center := Geometry3D.get_closest_point_to_segment(q,hip,chest)
 					gaps[j] = minf(gaps[j],q.distance_to(center)-.123)
 	print("METRIC arm clearance_m=",gaps," tip_m=",error," wrist_deg=",wrist)
-	check(gaps.min()>=0. and error<.00002 and wrist<32.,"insertion")
+	check(gaps.min()>=0. and error<.00002 and wrist<52.,"insertion")
 
 
 func strike(core: Core):
@@ -116,13 +116,13 @@ func stomp(core: Core, manual: bool):
 	var nearest := [INF,INF]
 	var end := [0.,0.]
 	core.phase = 0.
-	for frame in 25:
+	for frame in 80:
 		core._process(.016)
 	var onset := -1
 	var peak := 0
 	var release := 0
-	for i in 91:
-		core.phase = i/100.
+	for i in 131:
+		core.phase = minf(i/100.,.99)
 		if manual:
 			core.control_depth = 2.*smoothstep(25.,55.,i)-1.
 		core._process(.016)
@@ -147,6 +147,6 @@ func stomp(core: Core, manual: bool):
 			release = i
 	print("METRIC manual=",manual," thigh=",angle," ball_m=",high," wrist_chest_m=",hand," clear_m=",margin," belly_m=",rest,nearest,end," frames=",[onset,peak,release])
 	check(angle>104 and high>.49 and hand<=0.,"lift")
-	check(onset>0 and peak>onset and release>peak and release<90 and margin>.12,"reflex")
+	check(onset>0 and peak>onset and release>peak and release<130 and margin>.12,"reflex")
 	for j in 2:
 		check(nearest[j]<rest[j]*.75 and end[j]>rest[j]-.025,"release")

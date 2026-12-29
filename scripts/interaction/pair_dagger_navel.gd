@@ -115,13 +115,13 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 		target.p -= axis*(LENGTH-HANDLE)
 	else:
 		cfg.offset = local_tip
-		cfg.pole = Vector3(-1,-1,-.45)
+		cfg.pole = Vector3(-1,-.58,-.8)
 		cfg.anatomical = true
 		cfg.distribute_roll = true
-		# Approach obliquely from the right, leaving the clavicle in its clip pose.
-		blade = Basis(up,.63)*blade*Basis(Vector3.RIGHT,.24)
-		var extended := (local_tip-(index+middle)*.5).normalized()
-		cfg.wrist = sk.global_basis.inverse()*blade*Arm.frame(extended,palm).transposed()
+		# Aim the wrist-to-pad axis just off normal to leave forearm clearance.
+		blade = Basis(up,.337)*blade
+		var extended := local_tip.normalized()
+		cfg.wrist = sk.global_basis.inverse()*blade*Arm.frame(extended,palm.slide(extended).normalized()).transposed()
 	Arm.solve(sk,"R_",target,cfg,weight)
 	var world := sk.global_transform*sk.get_bone_global_pose(wrist)
 	# Correct residual offset from the posed chain only at full IK weight.

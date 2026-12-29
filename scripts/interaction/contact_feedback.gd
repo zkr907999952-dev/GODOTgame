@@ -71,6 +71,7 @@ func clear() -> void:
 	if secondary:
 		secondary.set_breath_boost(saved.boost)
 		secondary.pair_tracking = false
+		secondary.pair_spine_weight = 0.
 		secondary.gaze_target = saved.target
 		secondary.gaze_want = saved.want
 		if face:

@@ -139,9 +139,11 @@ var _view_time := 0.
 var _view_active := false
 var _view_valid := false
 var _view_speed := 0.
+var _view_fp_base := Vector3.INF
 
 
 func _start_view_blend() -> void:
+	_view_fp_base = Vector3.INF
 	if not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return
 	if not _view_active:
@@ -159,6 +161,18 @@ func _show_view_pose() -> void:
 
 func _step_view(delta: float, paired_fp := false, steady := false) -> void:
 	var goal := _camera.global_transform
+	# Carry the previous view with the interpolated player root. A slow
+	# sprint-jump frame can otherwise trip the .35 m reset threshold and
+	# world-space smoothing never catches a continuously moving eye.
+	if is_control_first_person() and not is_instance_valid(pair_partner):
+		var base := _base_origin()
+		if _view_fp_base.is_finite():
+			var motion := base-_view_fp_base
+			if motion.length()<2.: # Keep reset blending for teleports.
+				_view_pose.origin += motion
+		_view_fp_base = base
+	else:
+		_view_fp_base = Vector3.INF
 	if not _view_active:
 		# A reset can replace the pivot without going through a mode switch.
 		if not _view_valid or (_view_pose.origin.distance_to(goal.origin)<.35 and
@@ -178,7 +192,7 @@ func _step_view(delta: float, paired_fp := false, steady := false) -> void:
 	# of a blend. The same speed limit applies during catch-up.
 	var travel := distance*(1.-exp(-rate*dt))
 	if paired_fp and not blend:
-		travel = maxf(travel,distance-.029)
+		travel = maxf(travel,distance-(.0008 if steady else .029))
 	var speed := maxf(_view_speed,(distance-2.)*15.)
 	var pos := _view_pose.origin.move_toward(goal.origin,minf(travel,speed*dt))
 	if paired_fp:
@@ -263,10 +277,6 @@ func pair_camera_end() -> void:
 	pair_framing = 0.
 
 
-# Called after the clip overlay, later than the regular camera update.
-const PAIR_EYE_CLEARANCE := .019
-
-
 # Capsules follow the final bone poses, including secondary motion and IK.
 # Each triple stores endpoints and radius in metres.
 func _pair_capsules(sk: Skeleton3D) -> Array:
@@ -330,7 +340,7 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 	_pair_eye_forward = forward
 	var eye := eyes+forward*.012
 	if elevated:
-		eye = eyes+sk.global_basis.z.slide(Vector3.UP).normalized()*PAIR_EYE_CLEARANCE
+		eye = eyes
 	pair_eye = eye-_base_origin()
 	return eye
 
@@ -348,7 +358,7 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 		var sk := get_skeleton()
 		for key in ["C_Neck_a","C_Head_a"]:
 			var away := eye-sk.to_global(sk.get_bone_global_pose(sk.find_bone(key)).origin)
-			var limit := clampf((FP_HEAD_CLEAR-_camera.near+.002)/away.length(),0.,1.)
+			var limit := clampf((FP_HEAD_CLEAR-_camera.near+.013)/away.length(),0.,1.)
 			var normal := away.normalized()
 			if aim.dot(normal)<limit:
 				aim = normal*limit+aim.slide(normal).normalized()*sqrt(1.-limit*limit)

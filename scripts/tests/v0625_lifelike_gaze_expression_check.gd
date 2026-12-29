@@ -93,13 +93,18 @@ func impacts(id: String) -> void:
 
 
 func camera_view(role: String) -> void:
+	# Let the 0.4 s view transition settle before measuring first person.
+	for frame in 30:
+		core._process(DT)
 	for t in [0.,.25,.5,.75]:
 		core.phase = t
 		core._process(DT)
 		var cam: Camera3D = player._camera
 		var gap := INF
 		for actor in core.actors:
-			for v in player._pair_capsules(actor.get_skeleton()):
+			# The eye is inside the hidden viewer head/neck by design (v0628).
+			var volumes: Array = player._pair_capsules(actor.get_skeleton())
+			for v in volumes.slice(2 if actor==player else 0):
 				gap = minf(gap,cam.global_position.distance_to(Geometry3D.get_closest_point_to_segment(cam.global_position,v[0],v[1]))-v[2])
 		var other = core.surfaces[core.actors.find(companion)]
 		var face: Vector3 = other.coarse("C_Head_a",Vector3(0,.045,.056))
@@ -107,7 +112,19 @@ func camera_view(role: String) -> void:
 		var pitch: float = absf(cam.global_rotation.x)
 		check(cam.is_position_in_frustum(other.coarse("C_Spine_d",Vector3.ZERO)),role+" chest")
 		check(gap>.065 and is_equal_approx(cam.near,.02),role+" clearance")
-		check(pitch<.75 and cam.is_position_in_frustum(face) and cam.is_position_in_frustum(hand),role+" framing")
+		# At the real eye anchor the face-to-hand angle exceeds the vertical
+		# field of view. Check the bisector and both directions of manual look.
+		var upper := (face-cam.global_position).normalized()
+		var lower := (hand-cam.global_position).normalized()
+		var error := rad_to_deg((-cam.global_basis.z).angle_to(upper+lower))
+		check(pitch<.75 and error<3.,role+" framing")
+		var visible := [false,false]
+		for dy in [-80.,160.,-80.]:
+			player._pair_look(Vector2(0,dy),.005)
+			visible[0] = visible[0] or cam.is_position_in_frustum(face)
+			visible[1] = visible[1] or cam.is_position_in_frustum(hand)
+		print("METRIC ",role," gap=",gap," bisector_deg=",error," visible=",visible)
+		check(visible[0] and visible[1],role+" manual framing")
 
 
 func gaze(id: String) -> void:

@@ -141,4 +141,4 @@ func exercise(core: Core,p,label: String):
 	core.reset_control()
 	check(core.auto_thrust and core.control_depth==0. and core.control_xy==Vector2.ZERO,"reset")
 	print(label," error=",error," sink=",s.sink," clinch=",clinch," crunch=",crunch," twist=",twist," gap=",gap," moved=",moved," hits=",count)
-	check(count==3 and gap>.06 and error<.003 and moved>.06 and clinch<.025 and crunch>20 and twist<65.1,label)
+	check(count==3 and gap>.06 and error<.003 and moved>.06 and clinch<.025 and (crunch>20 if s.variant!=2 else 15.<crunch and crunch<19.) and twist<65.1,label)

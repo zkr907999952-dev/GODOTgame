@@ -140,6 +140,9 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		var sk: Skeleton3D = participant.get_skeleton()
 		surfaces.append(Resolver.new(sk,participant.get_organs()))
 		feedback.append(Feedback.new(participant))
+		# Locked shoulder grips allow only a small amount of extra torso motion.
+		if feedback[i].secondary:
+			feedback[i].secondary.pair_spine_weight = 1. if stomp else (.18 if strike else 0.)
 		var owned := {sk.find_bone("C_Spine_d"):true}
 		if strike and i==0:
 			owned[sk.find_bone("L_Shoulder_a")] = true
@@ -348,7 +351,7 @@ func _focus_camera(blend: float, delta: float) -> void:
 		_host.player.update_pair_eye(target,true,false,strike.site,delta)
 		return
 	if stomp and state!=State.ALIGN:
-		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,actor==_host.player,Vector3.INF,delta)
+		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,true,Vector3.INF,delta)
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)
@@ -389,6 +392,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 			_base[i][bone] = sk.get_bone_pose(bone)
 		if not clip.is_empty():
 			Clips.apply(actors[i],clip[["A","B"][i]],phases[i],weight,is_same(clip,_config.get("clip")))
+		if (stomp or strike) and feedback[i].secondary:
+			feedback[i].secondary.apply_pair_support(weight)
 		if navel or interaction_id=="mutual_caress_1":
 			for side in ["L_","R_"]:
 				var toe := sk.find_bone(side+"Toe_a")
@@ -407,7 +412,16 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		var sk: Skeleton3D = surfaces[i].skeleton
 		var spine := sk.find_bone("C_Spine_d")
 		var recoil := (.013 if actors[i]==receiver else -.008)*pulse
-		var breath := Quaternion(Vector3.RIGHT,(.005*sin(TAU*phases[i])+recoil)*weight)
+		var inhale := .005*sin(TAU*phases[i])
+		if stomp and i==1:
+			var age := stomp.cover_age
+			var catch := smoothstep(0.,.09,age)*(1.-smoothstep(.11,.46,age))
+			inhale = inhale*(1.-catch)+.085*catch-.026*sin(PI*clampf((age-.35)/.78,0.,1.))
+			for side in ["L_","R_"]:
+				var collar := sk.find_bone(side+"Shoulder_a")
+				var shrug := Quaternion(Vector3.UP,.105*catch*weight*(1. if side=="L_" else -1.))
+				Arm.orient(sk,collar,Basis(shrug)*sk.get_bone_global_pose(collar).basis,1.)
+		var breath := Quaternion(Vector3.RIGHT,(inhale+recoil)*weight)
 		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*breath)
 	for i in 2:
 		if interaction_id=="mutual_caress_1":
@@ -489,6 +503,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		var focus: Vector3 = belly if own_belly else eyes[1-i]-Vector3.UP*.08
 		if strike and i==1 and feedback[i].director.age<.41:
 			focus = strike.site
+		elif stomp and i==1 and stomp.cover_age<.62:
+			focus = stomp.navel
 		elif actors[i]==actor and (navel or stomp):
 			focus = snapshots[1].navel.p
 		elif fist and i==1:

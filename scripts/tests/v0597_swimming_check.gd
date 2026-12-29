@@ -235,6 +235,10 @@ func run():
 	o.stroke_entry.connect(record_entry)
 	# Allow the follower to exceed SWIM_SPRINT and complete two cycles.
 	await ticks(310)
+	for i in 120:
+		if strokes[c].length() >= 3:
+			break
+		await physics_frame
 	o.stroke_entry.disconnect(record_entry)
 	for actor in strokes:
 		var sequence: String = strokes[actor]

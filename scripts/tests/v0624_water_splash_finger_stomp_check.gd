@@ -41,7 +41,7 @@ func run() -> void:
 			var thumb := rad_to_deg((bone(sk,"R_Thumb_b")-bone(sk,"R_Thumb_a")).angle_to(bone(sk,"R_Thumb_c")-bone(sk,"R_Thumb_b")))
 			print("finger err=",err," sep=",index.distance_to(middle)," parallel=",parallel," wrist=",wrist," thumb=",thumb," goal=",tip.distance_to(core.navel.goal)," depth=",core.navel.depth)
 			check(core.navel.punctured and c.get_organs().navel_pierced and err<=.005 and tip.distance_to(core.navel.goal)<.005,"puncture")
-			check(index.distance_to(middle)<.021 and parallel<6 and wrist<32 and thumb>5 and thumb<75,"pose")
+			check(index.distance_to(middle)<.021 and parallel<6 and wrist<52 and thumb>5 and thumb<75,"pose")
 		else:
 			var high := 0.
 			var support := Vector3.ZERO

@@ -99,6 +99,7 @@ var fire_recoil_yaw: float = 0.0
 
 ## Display-mode gaze: head + eyes look at a world-space point (usually the active Camera3D).
 var pair_tracking := false
+var pair_spine_weight := 0.
 var gaze_want: bool = false
 const MAX_VERGENCE := 0.065 # 单眼约 3.7°
 var face_focus := 0.0
@@ -653,6 +654,9 @@ func _update_gaze(d: float) -> void:
 		_shift_origin = Vector2.INF
 	var neck_goal := Vector2(_look_request.x*0.64,clampf(_look_request.y*0.72,-0.88,1.18))
 	var head_goal := (_look_request-neck_goal)*0.55
+	if pair_tracking and pair_spine_weight>0.:
+		neck_goal = (_look_request*.28).limit_length(.32)
+		head_goal = (_look_request*.36).limit_length(.41)
 	head_goal += Vector2(0.008*sin(_gaze_clock*1.19),0.006*sin(_gaze_clock*1.63) + 0.012*(breath_in-0.5))
 	var neck := _follow_look(Vector2(gaze_neck_yaw,gaze_neck_pitch),neck_goal,d,true)
 	var head := _follow_look(Vector2(gaze_head_yaw,gaze_head_pitch),head_goal,d,false)
@@ -665,10 +669,31 @@ func _update_gaze(d: float) -> void:
 	var aim := _fixate(target,d)
 	# Eyes cover the remaining angle while the head is still catching up.
 	var residual := aim - neck*gaze_neck_blend - head*gaze_blend
+	if pair_tracking:
+		residual -= _pair_spine_support()*pair_spine_weight
 	residual.y -= _speech_offset.x
 	var follow := 1.0 - exp(-48*d)
 	gaze_eye_yaw = lerpf(gaze_eye_yaw,clampf(residual.x,-0.52,0.52),follow)
 	gaze_eye_pitch = lerpf(gaze_eye_pitch,clampf(residual.y,-0.42,0.48),follow)
+
+
+# Follow the damped neck spring. Small glances stay in the eyes and head.
+func _pair_spine_support() -> Vector2:
+	var neck := Vector2(gaze_neck_yaw,gaze_neck_pitch)*gaze_neck_blend
+	return neck.limit_length(.30)*smoothstep(.07,.26,neck.length())*.85
+
+
+# Pair clips replace the neck and spine after secondary animation. Reapply
+# their share on the fresh clip pose, before sampling skin or solving arms.
+func apply_pair_support(weight: float) -> void:
+	if not pair_tracking:
+		return
+	var support := _pair_spine_support()*weight*pair_spine_weight
+	for j in 4:
+		var part: Vector2 = support*[.12,.18,.31,.39][j]
+		_nudge_look_bone(["C_Spine_a","C_Spine_b","C_Spine_c","C_Spine_d"][j],part.y,part.x)
+	var neck := (Vector2(gaze_neck_yaw,gaze_neck_pitch)*gaze_neck_blend).limit_length(.32)*weight
+	_nudge_look_bone("C_Neck_a",neck.y,neck.x)
 
 
 func _apply_gaze(speech_motion := false, on_bed := false) -> void:
