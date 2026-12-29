@@ -4065,7 +4065,7 @@ func _physics_process(delta: float) -> void:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		if touch_move.length_squared() > 1e-6:
 			input_dir = touch_move.limit_length(1.0)
-	if parkour.tick(self,input_dir,touch_jump or Input.is_action_just_pressed("jump"),on_floor,delta):
+	if parkour.tick(self,input_dir,_jump_buf > 0.,on_floor,delta):
 		melee.tick(_loco,0.,false)
 		_body_logic_yaw = atan2(-parkour.forward.x,-parkour.forward.z)
 		_body.rotation.y = _body_logic_yaw + BODY_YAW_OFFSET

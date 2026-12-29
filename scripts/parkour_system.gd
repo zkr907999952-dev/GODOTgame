@@ -18,6 +18,9 @@ var armed := false
 var capsule := CapsuleShape3D.new()
 var targets := {}
 var plant := 0.
+var approaching := false
+const STANDOFF := .38
+const LIFT := .085
 
 
 func _init() -> void:
@@ -65,7 +68,7 @@ func begin(name: String, pos: Vector3) -> void:
 
 
 func route(p, pos: Vector3) -> bool:
-	var lift := edge - forward*.33 + UP*.025
+	var lift := edge - forward*STANDOFF + UP*LIFT
 	var over := destination
 	over.y = lift.y
 	var hold := lift - UP*1.35
@@ -73,66 +76,93 @@ func route(p, pos: Vector3) -> bool:
 	return clear_path(p,pos,hold) and clear_path(p,hold,lift) and clear_path(p,lift,over) and clear_path(p,over,destination)
 
 
+# Search upwards in steps shorter than standing clearance. A ray starting
+# inside a solid is not evidence of a walkable top.
+func find_top(p, lip: Vector3, base: float) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(lip,lip,p.collision_mask,[p.get_rid()])
+	q.hit_from_inside = true
+	q.to = lip - UP*.03
+	for rise in [1.35,2.7,4.05]:
+		q.from = lip + UP*float(rise)
+		var hit := p.get_world_3d().direct_space_state.intersect_ray(q) as Dictionary
+		if not hit.is_empty() and hit.normal.y >= .72 and hit.position.y <= base+3.105:
+			return hit
+		if q.from.y > base+3.11:
+			break
+	return {}
+
+
 func probe(p, facing: Vector3, ground: bool, moving: bool) -> void:
 	var pos: Vector3 = p.global_position
+	var base := pos.y if ground else launch
 	var face := {}
 	var distance := INF
-	for h in [.26,.84,1.36,1.85]:
+	var reach := clampf(.95+p.velocity.dot(facing)*.065,.95,1.42) if ground else 1.05
+	for h in [.18,.43,.74,1.08,1.42,1.73,1.96,-.12,-.42,-.76,-1.04]:
+		if h < 0 and ground:
+			break
 		var a := pos + UP*float(h)
-		var hit := ray(p,a,a+facing*.91)
-		if hit.is_empty():
+		var hit := ray(p,a,a+facing*reach)
+		if hit.is_empty() or absf(hit.normal.y) > .32 or hit.normal.dot(-facing) < .73:
 			continue
-		if hit.normal.dot(-facing) < .90:
-			return
-		if face.is_empty():
+		var dist := a.distance_to(hit.position)
+		if dist < distance-.015:
 			face = hit
-			distance = hit.position.distance_to(a)
-		elif hit.position.distance_to(a) < distance-.05:
-			return
+			distance = dist
 	if face.is_empty():
 		return
 	forward = -Vector3(face.normal.x,0,face.normal.z).normalized()
-	var lip: Vector3 = face.position + forward*.04
-	lip.y = (pos.y if ground else launch) + 3.13
-	var top := ray(p,lip,lip-UP*3.2)
-	if top.is_empty() or top.normal.y < .72:
+	# Approach along the wall normal to avoid sideways snapping on oblique hits.
+	edge = pos + forward*(face.position-pos).dot(forward)
+	edge.y = face.position.y
+	var top := find_top(p,edge+forward*.045,base)
+	if top.is_empty():
 		return
-	edge = face.position
 	edge.y = top.position.y
-	var height := edge.y - (pos.y if ground else launch)
-	if height < .495 or height > 3.105:
+	var height := edge.y-base
+	var gap: bool = not ground and absf(height)<.32 and moving and p.velocity.y < 0.
+	if height < .495 and not gap:
 		return
-	destination = edge + forward*.46
-	if ground and height < 1.245:
+	var high := height > 2.205
+	if not ground:
+		if high:
+			if edge.y-pos.y > 1.83 or edge.y-pos.y < 1.15:
+				return
+		elif not moving or edge.y-pos.y > 2.22 or pos.y-edge.y > .85:
+			return
+	destination = edge + forward*.49
+	var vault := false
+	if height < 1.245 and not gap:
 		if not moving:
 			return
-		var back := edge + forward*1.155 - UP*.15
-		var rear := ray(p,back,edge-UP*.15)
-		if rear.is_empty() or rear.normal.dot(forward) < .9:
-			return
-		var land: Vector3 = edge + forward*((rear.position-edge).dot(forward)+.48)
-		var floor_hit := ray(p,land+UP*.05,land-UP*1.65)
-		if floor_hit.is_empty() or floor_hit.normal.y < .72 or floor_hit.position.y > edge.y-.35:
-			return
-		destination = floor_hit.position
-	elif not ground and (height < 2.195 or edge.y-pos.y > 1.83 or edge.y-pos.y < 1.22 or (edge-pos).dot(forward) > .54):
-		return
+		var back := edge + forward*1.31 - UP*.09
+		var rear := ray(p,back,edge-forward*.05-UP*.09)
+		if not rear.is_empty() and rear.normal.dot(forward) > .65:
+			var depth: float = (rear.position-edge).dot(forward)
+			var land := edge + forward*(depth+.52)
+			var floor_hit := ray(p,land+UP*.12,land-UP*1.7)
+			if depth >= .07 and not floor_hit.is_empty() and floor_hit.normal.y >= .72 and floor_hit.position.y <= edge.y-.35:
+				destination = floor_hit.position
+				vault = true
 	for sign_x in [-1,1]:
-		var wrist := edge+forward.cross(UP)*.21*float(sign_x)+forward*.04
-		var support := ray(p,wrist+UP*.06,wrist-UP*.06)
+		var wrist := edge+forward.cross(UP)*.21*float(sign_x)+forward*.045
+		var support := ray(p,wrist+UP*.09,wrist-UP*.09)
 		if support.is_empty() or support.normal.y < .72:
 			return
+	if not vault:
+		var floor_hit := ray(p,destination+UP*.12,destination-UP*.12)
+		if floor_hit.is_empty() or floor_hit.normal.y < .72:
+			return
+		destination = floor_hit.position
 	if not supported(p,destination) or not route(p,pos):
 		return
-	if ground and height > 2.205:
-		# Raise the launch only for a verified high lip. Catch still requires airborne reach.
-		jump_speed = maxf(jump_speed,sqrt(2.*p.gravity*(height-1.71)))
+	carry = maxf(p.velocity.dot(forward),1.8)
+	if not high:
+		begin("Vault" if vault else "Mantle",pos)
 	elif ground:
-		begin("Vault" if height < 1.245 else "Mantle",pos)
-	else:
-		var hang := edge-forward*.33-UP*1.51
-		if clear_path(p,pos,hang):
-			begin("HangIdle",pos)
+		jump_speed = maxf(jump_speed,sqrt(2.*p.gravity*(height-1.66)))
+	elif clear_path(p,pos,edge-forward*STANDOFF-UP*1.51):
+		begin("HangIdle",pos)
 
 
 func slide(p, offset: Vector3) -> bool:
@@ -162,21 +192,30 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 	var pos: Vector3 = p.global_position
 	var facing := -Basis(Vector3.UP,p._yaw).z
 	if state == "":
-		var speed: float = p.velocity.dot(facing)
+		var velocity: Vector3 = p.velocity.slide(UP)
+		if stick.length() > .2:
+			facing = Basis(UP,p._yaw)*Vector3(stick.x,0,stick.y).normalized()
+		elif velocity.length() > .65:
+			facing = velocity.normalized()
+		var speed := velocity.dot(facing)
+		var moving := stick.length() > .2 or speed > .65
 		if ground:
 			if peak-pos.y >= 3.5 and speed > .65:
 				begin("Roll",pos)
 				forward = facing
 				carry = speed
-			elif jump:
-				probe(p,facing,true,stick.y < -.2)
-				carry = maxf(speed,1.8)
+			elif jump and cooldown <= 0:
+				probe(p,facing,true,moving)
+			approaching = jump and cooldown <= 0
 			launch = pos.y
 			peak = pos.y
 		else:
 			peak = maxf(peak,pos.y)
-			if cooldown <= 0 and is_finite(launch) and pos.y-launch > .36:
-				probe(p,facing,false,false)
+			if jump and p._coyote > 0 and cooldown <= 0:
+				approaching = true
+				probe(p,facing,true,moving)
+			elif cooldown <= 0 and is_finite(launch) and (approaching or moving):
+				probe(p,facing,false,moving)
 	if state == "":
 		return false
 	elapsed += dt
@@ -185,19 +224,21 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 	if hanging():
 		if release or Input.is_action_just_pressed("crouch"):
 			release = false
+			approaching = false
+			launch = INF
 			state = ""
 			cooldown = .55
 			p.velocity = Vector3.DOWN
 			return false
 		if stick.y > -.35:
 			armed = true
-		next = start.lerp(edge-forward*.33-UP*1.51,smoothstep(0,.16,elapsed))
+		next = start.lerp(edge-forward*STANDOFF-UP*1.51,smoothstep(0,.16,elapsed))
 		if elapsed >= .16:
 			if (jump or (armed and stick.y < -.55)) and route(p,pos):
 				begin("ClimbUp",pos)
 			elif absf(stick.x) > .2 and slide(p,forward.cross(UP)*stick.x*.86*dt):
 				state = "ShimmyL" if stick.x < 0 else "ShimmyR"
-				next = edge-forward*.33-UP*1.51
+				next = edge-forward*STANDOFF-UP*1.51
 			else:
 				state = "HangIdle"
 	else:
@@ -209,15 +250,21 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 				done = true
 				next = pos
 		else:
-			var lift := edge-forward*.33+UP*.025
+			var lift := edge-forward*STANDOFF+UP*LIFT
 			var hold := lift-UP*1.35
 			hold.y = maxf(start.y,hold.y)
 			var over := destination
 			over.y = lift.y
-			var cross_end := .75 if state == "Vault" else .97
+			var cross_end := .82 if state == "Vault" else .92
+			var lift_end := .55
+			var rise := smoothstep(.32,lift_end,u)
+			if state == "ClimbUp":
+				# Transfer weight to the wrists before pushing the hips clear.
+				lift_end = .73
+				rise = .16*smoothstep(.22,.51,u)+.84*smoothstep(.53,lift_end,u)
 			next = start.lerp(hold,smoothstep(0,.22,u))
-			next = next.lerp(lift,smoothstep(.32,.56,u))
-			next = next.lerp(over,smoothstep(.56,cross_end,u))
+			next = next.lerp(lift,rise)
+			next = next.lerp(over,smoothstep(lift_end,cross_end,u))
 			next = next.lerp(destination,smoothstep(cross_end,1.,u))
 	if not clear_path(p,pos,next):
 		state = ""
@@ -258,9 +305,15 @@ func pose(p) -> void:
 	plant = 0.
 	if state == "Roll":
 		return
-	plant = weight if loop else smoothstep(.04,.22,u)*smoothstep(.48,.32,u)
+	plant = weight if loop else smoothstep(.04,.22,u)*(1.-smoothstep(.32,.53,u))
 	if state == "ClimbUp":
-		plant = smoothstep(.48,.32,u)
+		plant = 1.-smoothstep(.525,.69,u)
+	elif not loop:
+		# A running jump may already have cleared the lip. Reach only
+		# when it is still near waist height instead of diving for it.
+		plant *= smoothstep(.48,.85,edge.y-start.y)
+	if plant <= 0.:
+		return
 	for side in ["L","R"]:
 		var target := edge+UP*.025+forward.cross(UP)*(.21 if side=="R" else -.21)
 		targets[side] = target
@@ -271,9 +324,9 @@ func pose(p) -> void:
 		var reach := parent.affine_inverse()*target-sk.get_bone_pose_position(arm)
 		var a := sk.get_bone_pose_position(elbow).length()
 		var b := sk.get_bone_pose_position(hand).length()
-		var d := clampf(reach.length(),absf(a-b)+.001,a+b-.001)
+		var d := clampf(reach.length(),absf(a-b)+.001,a+b-.006)
 		var along := (a*a-b*b+d*d)/(2*d)
-		var pole := parent.basis.inverse()*(-forward-UP*.6+(target-edge)*3.)
+		var pole := parent.basis.inverse()*(-forward*.75-UP*.18+(target-edge).slide(UP)*6.)
 		var axis := reach.normalized()
 		var link := axis*along+pole.slide(axis).normalized()*sqrt(maxf(0,a*a-along*along))
 		var basis: Basis = p.melee._point(sk,Basis.IDENTITY,arm,elbow,link,plant)
