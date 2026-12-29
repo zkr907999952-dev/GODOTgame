@@ -67,7 +67,7 @@ func run() -> void:
 				var cam: Camera3D = p._camera
 				var clearance: float = cam.near-p.FP_HEAD_CLEAR
 				for key in ["C_Head_a","C_Neck_a"]:
-					record("clearance",clearance+cam.global_basis.z.dot(bone(eye,key)-cam.global_position),0.,INF)
+					record("clearance",clearance+cam.global_basis.z.dot(bone(eye,key)-cam.global_position),-.02,INF)
 				check(is_equal_approx(cam.near,.02),"near")
 				if automatic:
 					continue

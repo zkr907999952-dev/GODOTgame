@@ -102,6 +102,13 @@ func solve(core, hits: Array) -> void:
 		up = -up
 	site = hit.p+right*.105*offset.x-up*.105*offset.y-normal*.028*offset.x*offset.x
 	var goal := site-normal*sink
+	# Step outside the guard so the two heads pass on opposite sides.
+	if variant==2:
+		var chest := sk.find_bone("C_Spine_d")
+		var lean := Basis(Vector3.FORWARD,.6)*Basis(Vector3.UP,.7)*Basis(Vector3.RIGHT,-.6)
+		Arm.orient(sk,chest,lean*sk.get_bone_global_pose(chest).basis,weight)
+	else:
+		shift(sk,Vector3.RIGHT*.166*weight)
 	if variant==2:
 		elbow(sk,sk.to_local(goal),lift,weight)
 	else:

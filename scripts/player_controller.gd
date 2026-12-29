@@ -130,14 +130,78 @@ var _pair_fp_center := Vector3.ZERO
 var _pair_organs_visible := false
 var pair_observing := false
 var _observe_saved := {}
-var pair_close_view := false
 var pair_eye := Vector3.ZERO
 var _pair_eye_forward := Vector3.FORWARD
 var pair_focus := Vector3.ZERO
 var _pair_release := 0.
+var _view_pose := Transform3D.IDENTITY
+var _view_time := 0.
+var _view_active := false
+var _view_valid := false
+var _view_speed := 0.
+
+
+func _start_view_blend() -> void:
+	if not is_instance_valid(_camera) or not _camera.is_inside_tree():
+		return
+	if not _view_active:
+		_view_pose = _camera.global_transform
+	_view_active = true
+	_view_speed = 0.
+	_view_time = .4
+
+
+# Move the top-level pivot, preserving the camera's local orbit distance.
+func _show_view_pose() -> void:
+	var pivot := _camera.get_parent() as Node3D
+	pivot.global_transform = _view_pose*_camera.transform.affine_inverse()
+
+
+func _step_view(delta: float, paired_fp := false, steady := false) -> void:
+	var goal := _camera.global_transform
+	if not _view_active:
+		# A reset can replace the pivot without going through a mode switch.
+		if not _view_valid or (_view_pose.origin.distance_to(goal.origin)<.35 and
+				_view_pose.basis.get_rotation_quaternion().angle_to(goal.basis.get_rotation_quaternion())<.55):
+			_view_pose = goal
+			_view_valid = true
+			return
+		_view_active = true
+		_start_view_blend()
+	var dt := maxf(delta,0.)
+	var blend := _view_time>0.
+	_view_time = maxf(0.,_view_time-dt)
+	var distance := goal.origin.distance_to(_view_pose.origin)
+	var rate := 15. if blend or not paired_fp else (19. if steady else 37.)
+	_view_speed = move_toward(_view_speed,6.6,dt*90.)
+	# Bound steady-state lag without jumping to the anchor at the end
+	# of a blend. The same speed limit applies during catch-up.
+	var travel := distance*(1.-exp(-rate*dt))
+	if paired_fp and not blend:
+		travel = maxf(travel,distance-.029)
+	var speed := maxf(_view_speed,(distance-2.)*15.)
+	var pos := _view_pose.origin.move_toward(goal.origin,minf(travel,speed*dt))
+	if paired_fp:
+		pos = _clear_pair_eye(pos,Vector3.UP)
+	var q := _view_pose.basis.get_rotation_quaternion()
+	var target := goal.basis.get_rotation_quaternion()
+	var angle := q.angle_to(target)
+	var follow := 14. if blend or not paired_fp else (1. if steady else 4.)
+	var k := 1.-exp(-follow*dt)
+	if paired_fp and not blend:
+		k = minf(k,dt*(.08 if steady else .5)/maxf(angle,.0001))
+	_view_pose = Transform3D(Basis(q.slerp(target,k)),pos)
+	if not is_instance_valid(pair_partner) and not blend and distance<.025 and angle<.01:
+		_view_pose = goal
+		_view_valid = true
+		_view_active = false
+		_view_speed = 0.
+		return
+	_show_view_pose()
 
 
 func pair_camera_begin(partner: Node3D) -> void:
+	_start_view_blend()
 	_pair_release = 0.
 	_pair_captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if _pair_captured:
@@ -154,6 +218,7 @@ func toggle_pair_observe() -> void:
 	if not is_instance_valid(pair_partner):
 		return
 	_pair_drag = false
+	_start_view_blend()
 	pair_observing = not pair_observing
 	if pair_observing:
 		for key in ["first_person","_tp_target","_tp_target_goal","_tp_yaw","_tp_yaw_goal",
@@ -176,9 +241,11 @@ func toggle_pair_observe() -> void:
 		_update_tp_camera(0.,true)
 	else:
 		_apply_camera()
+	_show_view_pose()
 
 
 func pair_camera_end() -> void:
+	_start_view_blend()
 	if pair_observing:
 		toggle_pair_observe()
 	_camera.set_cull_mask_value(20,_pair_organs_visible)
@@ -186,9 +253,9 @@ func pair_camera_end() -> void:
 		_pair_angles = _pivot_rot
 	_pair_release = pair_framing
 	pair_partner = null
-	pair_close_view = false
 	if first_person:
 		_clear_fp_neck_frustum()
+	_show_view_pose()
 	if _pair_captured and not ui_blocks_capture:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_pair_captured = false
@@ -197,7 +264,7 @@ func pair_camera_end() -> void:
 
 
 # Called after the clip overlay, later than the regular camera update.
-const PAIR_EYE_CLEARANCE := .043
+const PAIR_EYE_CLEARANCE := .019
 
 
 # Capsules follow the final bone poses, including secondary motion and IK.
@@ -215,53 +282,39 @@ func _pair_capsules(sk: Skeleton3D) -> Array:
 		var elbow := world*sk.get_bone_global_pose(sk.find_bone(side+"Forearm_a")).origin
 		var wrist := world*sk.get_bone_global_pose(sk.find_bone(side+"Hand_a")).origin
 		var breast := world*sk.get_bone_global_pose(sk.find_bone(side+"Breast_b_Phy")).origin
-		volumes.append_array([[spine,breast,.094],[neck,shoulder,.069],
+		var thigh := world*sk.get_bone_global_pose(sk.find_bone(side+"UpperLeg_a")).origin
+		var knee := world*sk.get_bone_global_pose(sk.find_bone(side+"Foreleg_a")).origin
+		var ankle := world*sk.get_bone_global_pose(sk.find_bone(side+"Foot_a")).origin
+		var toes := world*sk.get_bone_global_pose(sk.find_bone(side+"Toe_a")).origin
+		volumes.append_array([[thigh,knee,.098],[knee,ankle,.065],[ankle,toes,.06],
+			[spine,breast,.094],[neck,shoulder,.069],
 			[shoulder,elbow,.061],[elbow,wrist,.048],[wrist,world*sk.get_bone_global_pose(sk.find_bone(side+"Middle_c")).origin,.046]])
 	return volumes
 
 
-func _clear_pair_eye(eye: Vector3, up: Vector3, elevated := false) -> Vector3:
-	var bodies := [_pair_capsules(get_skeleton()),_pair_capsules(pair_partner.get_skeleton())]
-	# Reserve the near rectangle's half diagonal for any pitch or yaw.
+func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
+	# The viewer's face is hidden. Only the other rig constrains the lens.
+	var volumes := _pair_capsules(pair_partner.get_skeleton())
 	var aspect := get_viewport().get_visible_rect().size.aspect()
-	var margin := maxf(.032,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
-	if pair_close_view:
-		margin = maxf(.071,margin)
-	if elevated:
-		margin += .03
-		for side in ["L_", "R_"]:
-			var sk := get_skeleton()
-			var hip := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"UpperLeg_a")).origin)
-			var knee := sk.to_global(sk.get_bone_global_pose(sk.find_bone(side+"Foreleg_a")).origin)
-			bodies[0].append([hip,knee,.11])
+	var margin := maxf(.062,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
 	var start := eye
 	for step in 32:
 		var moved := false
-		for i in 2:
-			for volume in bodies[i]:
-				var center := Geometry3D.get_closest_point_to_segment(eye,volume[0],volume[1])
-				var radial := eye-center
-				var radius: float = volume[2]+(margin if i==0 else maxf(.062,margin))
-				if radial.length_squared()<radius*radius:
-					if elevated:
-						radial = radial.slide(Vector3.UP)
-						if radial.is_zero_approx():
-							radial = up.slide(Vector3.UP)
-						center.y = start.y
-					eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.0005)
-					moved = true
+		for volume in volumes:
+			var center := Geometry3D.get_closest_point_to_segment(eye,volume[0],volume[1])
+			var radial := eye-center
+			var radius: float = volume[2]+margin
+			if radial.length_squared()<radius*radius:
+				eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.0005)
+				moved = true
 		if not moved:
 			return eye
-		# Opposing surfaces may trap alternating projections in a narrow gap.
 		if step%4==3:
 			eye = start+up*(step+1)*.016
-	# Last resort for intersecting rigs. Beyond all capsule projections
-	# along the head's up axis even the near-plane corners are clear.
 	var lift := 0.
-	for body in bodies:
-		for volume in body:
-			for end in [volume[0],volume[1]]:
-				lift = maxf(lift,up.dot(end-start)+volume[2]+maxf(.062,margin))
+	for volume in volumes:
+		for end in [volume[0],volume[1]]:
+			lift = maxf(lift,up.dot(end-start)+volume[2]+margin)
 	return start+up*lift
 
 
@@ -275,20 +328,14 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 	if left>=0 and right>=0:
 		eyes = sk.to_global((sk.get_bone_global_pose(left).origin+sk.get_bone_global_pose(right).origin)*.5)
 	_pair_eye_forward = forward
-	var eye := eyes+forward*PAIR_EYE_CLEARANCE
-	if first_person and is_instance_valid(pair_partner):
-		if pair_close_view:
-			# At this distance the two head capsules overlap along the
-			# centre line. Lean toward the open side of the crossed arms.
-			eye = eyes-sk.global_basis.x.normalized()*.209+Vector3.UP*.014
-		if elevated:
-			eye = eyes+sk.global_basis.z.slide(Vector3.UP).normalized()*PAIR_EYE_CLEARANCE
-		eye = _clear_pair_eye(eye,head.basis.y.normalized(),elevated)
+	var eye := eyes+forward*.012
+	if elevated:
+		eye = eyes+sk.global_basis.z.slide(Vector3.UP).normalized()*PAIR_EYE_CLEARANCE
 	pair_eye = eye-_base_origin()
 	return eye
 
 
-func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF) -> void:
+func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF, delta := 0.) -> void:
 	var eye := _sample_pair_eye(elevated)
 	var forward := _pair_eye_forward
 	var aim := (target-eye).normalized()
@@ -319,6 +366,8 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 		_pair_fp_base = _pair_fp_center
 	if first_person:
 		_apply_camera()
+		_camera.near = .02
+		_step_view(delta,true,elevated)
 		_organs.set_fp_clip(_camera.global_position,FP_CLIP_RADIUS_BLEND)
 
 
@@ -337,8 +386,12 @@ func _pair_look(rel: Vector2, sensitivity: float) -> void:
 		var view := _bound_pair_view(_pair_fp_base+_pair_fp_offset)
 		view.y -= clampf(rel.x*sensitivity,-PI/2,PI/2)
 		view.x -= rel.y*sensitivity
+		var previous := _bound_pair_view(_pair_fp_base+_pair_fp_offset)
 		_pair_fp_offset = _bound_pair_view(view)-_pair_fp_base
+		var change := Basis.from_euler(_pair_fp_base+_pair_fp_offset)*Basis.from_euler(previous).inverse()
+		_view_pose.basis = (change*_view_pose.basis).orthonormalized()
 		_apply_camera()
+		_show_view_pose()
 		return
 	_pair_angles.y -= rel.x*sensitivity
 	_pair_angles.x = clampf(_pair_angles.x-rel.y*sensitivity,-deg_to_rad(70),deg_to_rad(70))
@@ -2112,6 +2165,8 @@ func _process(delta: float) -> void:
 		if secondary and secondary.breasts and get_tree().physics_interpolation:
 			secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
 	if occupancy != "":
+		_view_valid = false
+		_view_active = false
 		# Exam bed in observation mode: keep the orbit camera. Everything else
 		# (lying FP, car/plane chase or cockpit) is written by VehicleSystem
 		# after this node (process_priority 20, player is -10).
@@ -2150,6 +2205,8 @@ func _process(delta: float) -> void:
 		_pivot_off = pair_eye if is_instance_valid(pair_partner) else _fp_eye_pivot_pos()-Vector3.UP*_step_smooth
 		_sync_pivot()
 		_clear_fp_neck_frustum()
+	if not (first_person and is_instance_valid(pair_partner)):
+		_step_view(delta)
 	pose_transition.render(delta)
 	if _touch_interact and _interact_held:
 		_update_interact_drag(get_viewport().get_visible_rect().size * 0.5)
@@ -2202,10 +2259,14 @@ func set_first_person(enabled: bool) -> void:
 	set_play_mode(GameMode.CONTROL if enabled else GameMode.DISPLAY)
 	if enabled and is_control_third_person():
 		toggle_control_view()
+	if _view_active:
+		_show_view_pose()
 
 
 func toggle_first_person() -> void:
 	toggle_play_mode()
+	if _view_active:
+		_show_view_pose()
 
 
 func get_play_mode() -> GameMode:
@@ -2234,18 +2295,22 @@ func toggle_control_view() -> void:
 		return
 	if not is_control_mode() or occupancy != "":
 		return
+	_start_view_blend()
 	first_person = not first_person
 	if is_instance_valid(pair_partner):
 		_camera.set_cull_mask_value(20,_pair_organs_visible and not first_person)
 	_ots_height = 0.
 	_apply_fp_mesh_visibility()
 	_apply_camera()
+	_show_view_pose()
 
 
 func set_play_mode(mode: GameMode) -> void:
 	if is_dead() and mode == GameMode.CONTROL:
 		mode = GameMode.DISPLAY
 	var prev := play_mode
+	if prev!=mode:
+		_start_view_blend()
 	play_mode = mode
 	if mode == GameMode.DISPLAY:
 		first_person = false

@@ -133,7 +133,6 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 			_exceptions.append(i)
 	_locked = _host.player.input_locked
 	_host.player.input_locked = true
-	_host.player.pair_close_view = strike!=null or id=="mutual_caress_1"
 	_host.player.pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
 	for i in 2:
@@ -289,12 +288,13 @@ func _process(delta: float) -> void:
 		phase = t
 	if state==State.ALIGN:
 		partner.global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
-		_focus_camera(smoothstep(0,1,t))
+		_focus_camera(smoothstep(0,1,t),delta)
 		if t>=1:
 			# Root alignment is scripted displacement, not an impulse.
 			var secondary = feedback[actors.find(partner)].secondary
 			if secondary and secondary.breasts:
 				secondary.breasts.reset()
+			_host.player._start_view_blend()
 			_change(State.ENTER)
 		return
 	if state!=State.EXIT:
@@ -305,8 +305,11 @@ func _process(delta: float) -> void:
 			if not stage.is_empty():
 				phase = 0
 				clip = _config.clip
+			_host.player._start_view_blend()
 			_change(State.ACTIVE)
 	elif state==State.EXIT:
+		if _elapsed<=delta:
+			_host.player._start_view_blend()
 		weight = _exit_weight*(1-smoothstep(0,1,t))
 		if not stage.is_empty() and _exit_weight>0:
 			if _landing == Vector3.INF:
@@ -332,7 +335,7 @@ func _release_position(at: Vector3) -> Vector3:
 	return _start.origin
 
 
-func _focus_camera(blend: float) -> void:
+func _focus_camera(blend: float, delta: float) -> void:
 	_host.player.pair_framing = blend
 	var a: Vector3 = surfaces[0].coarse("C_Spine_b",Vector3.ZERO)
 	var b: Vector3 = surfaces[1].coarse("C_Spine_b",Vector3.ZERO)
@@ -340,19 +343,19 @@ func _focus_camera(blend: float) -> void:
 	var other = surfaces[actors.find(partner)]
 	var target: Vector3 = other.coarse("C_Head_a",Vector3.ZERO)
 	if strike and state!=State.ALIGN:
-		_host.player.update_pair_eye(target,true,false,strike.site)
+		_host.player.update_pair_eye(target,true,false,strike.site,delta)
 		return
 	if stomp and state!=State.ALIGN:
-		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,actor==_host.player)
+		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,actor==_host.player,Vector3.INF,delta)
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)
 	elif interaction_id=="mutual_caress_1":
-		_host.player.update_pair_eye(other.coarse("C_Head_a",Vector3(0,.045,.056)),true,false,other.coarse("L_Hand_a",Vector3.ZERO))
+		_host.player.update_pair_eye(other.coarse("C_Head_a",Vector3(0,.045,.056)),true,false,other.coarse("L_Hand_a",Vector3.ZERO),delta)
 		return
 	elif navel and actor==_host.player:
 		target = b
-	_host.player.update_pair_eye(target)
+	_host.player.update_pair_eye(target,false,false,Vector3.INF,delta)
 
 
 func _solve(clip: Dictionary, delta: float, framing: float) -> void:
@@ -491,10 +494,13 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		feedback[i].director.advance(delta,focus,eyes[i],eyes[1-i],camera)
 		feedback[i].director.authored_flexion = own_belly and feedback[i].director.target.is_equal_approx(belly)
 		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (strike!=null or stomp!=null or navel!=null or fist!=null))
+	# Solve the hair against the final lens position.
+	_focus_camera(framing,delta)
+	for i in 2:
 		if feedback[i].secondary and ((fist and fist.variant in [1,3]) or (stomp and i==1)):
-			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,feedback[1-i].secondary)
-	# Sample the final pose after every driver, before uniform flush.
-	_focus_camera(framing)
+			var shield: bool = fist and fist.variant==1 and actors[i]==receiver and actor==_host.player and actor.first_person
+			feedback[i].secondary.drape_pair_hair(actors[i].global_position.y,stomp!=null,delta,
+				feedback[1-i].secondary,actor._camera if shield else null)
 
 
 func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kind: String) -> void:

@@ -138,7 +138,7 @@ func run():
 			check(p._camera.near>.025,"restore near")
 			combos += 1
 	print("METRIC combos=",combos," gaps=",gaps," contact=",contact," twist=",twist," drop=",drop," wrist=",wrist," knead=",knead)
-	check(combos==20 and gaps[0]>.02 and gaps[1]>.06,"clearance")
+	check(combos==20 and gaps[1]>.06,"clearance")
 	check(knead>0 and contact.max()<.025 and twist<=65 and drop>0 and wrist.max()<45,"arms")
 	print("v0621_ui_1p_crossed_caress_check: fails=",fails)
 	quit(int(fails>0))

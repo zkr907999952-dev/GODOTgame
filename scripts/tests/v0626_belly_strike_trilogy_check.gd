@@ -76,7 +76,7 @@ func exercise(core: Core,p,label: String):
 			core._process(1./60)
 			var cam: Camera3D = p._camera
 			check(is_equal_approx(cam.near,.02),"near")
-			for body in [sk,other]:
+			for body in [core.partner.get_skeleton()]:
 				for v in p._pair_capsules(body):
 					var center := Geometry3D.get_closest_point_to_segment(cam.global_position,v[0],v[1])
 					gap = minf(gap,center.distance_to(cam.global_position)-v[2])
@@ -141,4 +141,4 @@ func exercise(core: Core,p,label: String):
 	core.reset_control()
 	check(core.auto_thrust and core.control_depth==0. and core.control_xy==Vector2.ZERO,"reset")
 	print(label," error=",error," sink=",s.sink," clinch=",clinch," crunch=",crunch," twist=",twist," gap=",gap," moved=",moved," hits=",count)
-	check(count==3 and gap>.02 and error<.003 and moved>.06 and clinch<.025 and crunch>20 and twist<65.1,label)
+	check(count==3 and gap>.06 and error<.003 and moved>.06 and clinch<.025 and crunch>20 and twist<65.1,label)

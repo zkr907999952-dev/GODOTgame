@@ -982,6 +982,7 @@ func _build_map_sidebar(ui: Control) -> void:
 	_map_sidebar_panel.offset_bottom = -80
 	_map_sidebar.add_child(_map_sidebar_panel)
 	var sc := ScrollContainer.new()
+	style_menu_scroll(sc)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2038,6 +2039,7 @@ func _build_interact_panel() -> PanelContainer:
 	p.custom_minimum_size = Vector2(240, 0)
 	_style_panel(p)
 	var sc := ScrollContainer.new()
+	style_menu_scroll(sc)
 	sc.custom_minimum_size = Vector2(250, 540)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
@@ -2997,6 +2999,7 @@ func _build_camera_panel() -> PanelContainer:
 	_style_panel(p)
 	# 内容较多：放进滚动容器，矮窗口也能完整操作。
 	var sc := ScrollContainer.new()
+	style_menu_scroll(sc)
 	sc.custom_minimum_size = Vector2(250, 520)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
@@ -4109,11 +4112,24 @@ func _wrap_scroll(p: PanelContainer) -> void:
 	var content := p.get_child(0)
 	p.remove_child(content)
 	var sc := ScrollContainer.new()
+	style_menu_scroll(sc)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
 	sc.add_child(content)
 	(content as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hook_menu_drag_scroll(sc)
+
+
+func style_menu_scroll(sc: ScrollContainer) -> void:
+	var bar := sc.get_v_scroll_bar()
+	bar.custom_minimum_size.x = 22 if touch_ui else 16
+	for key in ["grabber","grabber_highlight","grabber_pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(.45,.62,.77) if key=="grabber" else Color(.69,.86,1.)
+		style.set_corner_radius_all(7)
+		style.content_margin_top = 21 if touch_ui else 14
+		style.content_margin_bottom = style.content_margin_top
+		bar.add_theme_stylebox_override(key,style)
 
 
 func _panel_scroll(p: PanelContainer) -> ScrollContainer:

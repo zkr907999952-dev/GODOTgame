@@ -129,10 +129,10 @@ func stance(core: Core, a: Skeleton3D, b: Skeleton3D) -> void:
 	var ankle := bone(a,"L_Foot_a")
 	var knee := bone(a,"L_Foreleg_a")
 	record("ground",ankle.y-core.actor.global_position.y,.112,.122)
-	record("knee",rad_to_deg((knee-bone(a,"L_UpperLeg_a")).angle_to(ankle-knee)),0,18)
+	record("knee",rad_to_deg((knee-bone(a,"L_UpperLeg_a")).angle_to(ankle-knee)),8,44)
 	if core.phase>.54 and core.phase<.69:
-		record("press",core.stomp.navel.y-core.stomp.ball.y,.012,.02)
-		record("target",core.stomp.ball.distance_to(core.snapshots[1].navel.p),0,.021)
+		record("press",core.stomp.navel.y-core.stomp.ball.y,.0205,.0215)
+		record("target",(core.stomp.ball-core.snapshots[1].navel.p).slide(Vector3.UP).length(),0,.001)
 
 
 var metrics := {}

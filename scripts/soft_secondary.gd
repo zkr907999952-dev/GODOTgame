@@ -933,7 +933,7 @@ func _pair_capsules() -> Array:
 	return capsules
 
 
-func drape_pair_hair(floor_y: float, supine: bool, dt: float, partner: SoftSecondary) -> void:
+func drape_pair_hair(floor_y: float, supine: bool, dt: float, partner: SoftSecondary, lens: Camera3D = null) -> void:
 	if not hair_enabled or hair_names.size()<2:
 		return
 	var capsules := _pair_capsules()
@@ -943,6 +943,12 @@ func drape_pair_hair(floor_y: float, supine: bool, dt: float, partner: SoftSecon
 			capsules.append([xf*cap[0],xf*cap[1],cap[2]])
 		var head := xf*partner._hair_joint("C_Head_a")
 		capsules.append([head,head+Vector3.UP*.055,.155])
+		if lens:
+			# Continue the crown volume along the gaze, so strands slide
+			# around the temples instead of falling across the lens.
+			var eye := skeleton.to_local(lens.global_position)
+			var ahead := skeleton.to_local(lens.to_global(Vector3.FORWARD*.23))
+			capsules.append([eye,ahead,.132])
 	var up := (_hair_joint("C_Neck_a")-_hair_joint("C_Spine_d")).normalized()
 	var back := up.cross(Vector3.RIGHT).normalized()
 	var floor_limit := skeleton.to_local(Vector3(0,floor_y,0)).y+.027

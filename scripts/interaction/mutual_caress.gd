@@ -7,6 +7,9 @@ static func install(core, pairs: Dictionary) -> void:
 	if pairs.is_empty():
 		return
 	var config := {"clip":pairs[ID+"_loop"],"enter":pairs[ID+"_enter"],"exit":pairs[ID+"_exit"]}
+	var spacing: Array = config.clip.offset.duplicate()
+	spacing[2] += .045
+	config.offset = spacing
 	for role in ["A","B"]:
 		var first: bool = role=="A"
 		config[role] = [
