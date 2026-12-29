@@ -55,19 +55,26 @@ func run() -> void:
 				if k==0:
 					high = pelvis
 					support = ankle
-					record("lift",rad_to_deg((knee-hip).angle_to(Vector3.DOWN)),86,98)
+					record("lift",rad_to_deg((knee-hip).angle_to(Vector3.DOWN)),104,112)
 				if k==100:
 					record("drop",high-pelvis,.05,.1)
 					record("compression",core.stomp.navel.y-core.stomp.ball.y,.018,.024)
 				record("support",ankle.distance_to(support),0,.001)
 				var eye: Vector3 = p._camera.global_position
 				record("eye_level",eye.y-(bone(sk,"L_Eye").y+bone(sk,"R_Eye").y)*.5,-.001,.08)
+				# Since v0628 the eye anchor lies inside the head/neck proxy.
+				record("eye_anchor",eye.distance_to((bone(sk,"L_Eye")+bone(sk,"R_Eye"))*.5),0,.05)
 				for body in [sk,c.get_skeleton()]:
 					var volumes: Array = p._pair_capsules(body)
 					if body==sk:
 						volumes.append([hip,knee,.11])
 					for v in volumes:
-						record("own" if body==sk else "receiver",eye.distance_to(Geometry3D.get_closest_point_to_segment(eye,v[0],v[1]))-v[2],.025,INF)
+						var gap := eye.distance_to(Geometry3D.get_closest_point_to_segment(eye,v[0],v[1]))-float(v[2])
+						if body==sk:
+							var head := bone(sk,"C_Head_a")
+							if head.distance_to(v[0])<.001 or head.distance_to(v[1])<.001:
+								continue
+						record("own" if body==sk else "receiver",gap,.025,INF)
 				for side in ["L_","R_"]:
 					var elbow := bone(sk,side+"Forearm_a")
 					record("elbow",rad_to_deg((elbow-bone(sk,side+"UpperArm_a")).angle_to(bone(sk,side+"Hand_a")-elbow)),12,105)

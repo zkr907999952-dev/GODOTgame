@@ -81,8 +81,8 @@ func run() -> void:
 					lean = forward
 					var thigh := bone(a,"R_Foreleg_a")-bone(a,"R_UpperLeg_a")
 					var shin := bone(a,"R_Foot_a")-bone(a,"R_Foreleg_a")
-					record("chamber",rad_to_deg(thigh.angle_to(shin)),98,112)
-					record("hip_flex",rad_to_deg(thigh.angle_to(Vector3.DOWN)),86,98)
+					record("chamber",rad_to_deg(thigh.angle_to(shin)),117,127)
+					record("hip_flex",rad_to_deg(thigh.angle_to(Vector3.DOWN)),104,112)
 					record("shin",rad_to_deg(shin.angle_to(Vector3.DOWN)),0,18)
 					record("alignment",(bone(a,"R_Foreleg_a")-core.stomp.navel).slide(Vector3.UP).length(),0,.105)
 				if i==100:

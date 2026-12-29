@@ -115,18 +115,22 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 		target.p -= axis*(LENGTH-HANDLE)
 	else:
 		cfg.offset = local_tip
-		cfg.axial = true
+		cfg.pole = Vector3(-1,-1,-.45)
 		cfg.anatomical = true
 		cfg.distribute_roll = true
-		cfg.tangent = (sk.global_basis.inverse()*axis).normalized()
+		# Approach obliquely from the right, leaving the clavicle in its clip pose.
+		blade = Basis(up,.63)*blade*Basis(Vector3.RIGHT,.24)
 		var extended := (local_tip-(index+middle)*.5).normalized()
 		cfg.wrist = sk.global_basis.inverse()*blade*Arm.frame(extended,palm).transposed()
 	Arm.solve(sk,"R_",target,cfg,weight)
 	var world := sk.global_transform*sk.get_bone_global_pose(wrist)
 	# Correct residual offset from the posed chain only at full IK weight.
 	if weight==1.:
-		var residual: Vector3 = target.p-world*cfg.offset
-		if residual.length_squared()>1e-8:
+		var contact: Vector3 = target.p
+		for iteration in (1 if dagger else 4):
+			var residual: Vector3 = contact-world*cfg.offset
+			if residual.length_squared()<=(1e-8 if dagger else 1e-12):
+				break
 			target.p += residual
 			Arm.solve(sk,"R_",target,cfg,weight)
 			world = sk.global_transform*sk.get_bone_global_pose(wrist)

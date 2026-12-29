@@ -132,20 +132,26 @@ func solve(core, hits: Array) -> void:
 	if lift==0. and weight==1.:
 		shift(sk,sk.to_local(goal)-sk.to_local(tip))
 		tip = sk.to_global(sk.get_bone_global_pose(endpoint).origin)
-	var guard := sk.to_global(Vector3(.17,1.34,.29))
-	if variant==2:
-		guard = other.to_global(other.get_bone_global_pose(other.find_bone("R_UpperArm_a")).origin+Vector3(0,.032,.03))
-	Arm.solve(sk,"L_",{"p":guard,"n":Vector3.UP},{"anatomical":true,"tangent":Vector3.BACK,"punch":variant!=2},weight)
-	if variant==2:
-		clinch_error = sk.to_global(Fingers.pad(sk,"L_Hand_a")).distance_to(guard)
-		Fingers.pose(sk,"L_",{"Index":{"curl":.6},"Middle":{"curl":.65},"Ring":{"curl":.65},"Pinky":{"curl":.7}},weight)
-	else:
-		Fingers.pose(sk,"L_",_grip,weight)
+	var skin: Dictionary = core.snapshots[1]
+	var guard: Dictionary = skin.shoulder_r
+	var grab: Vector3 = guard.p+guard.n*.009
+	Fingers.pose(sk,"L_",{"Index":{"curl":.6},"Middle":{"curl":.65},"Ring":{"curl":.65},"Pinky":{"curl":.7}},weight)
+	var reach_dir := sk.to_local(grab)-sk.get_bone_global_pose(sk.find_bone("L_UpperArm_a")).origin
+	# Protract the free shoulder only as the palm reaches full extension.
+	var collar := sk.find_bone("L_Shoulder_a")
+	var socket := sk.get_bone_global_pose(collar)
+	var span := sk.get_bone_global_pose(sk.find_bone("L_UpperArm_a")).origin-socket.origin
+	var protract := smoothstep(.405,.505,reach_dir.length())*.65*weight
+	var turn := Quaternion(span.normalized(),reach_dir.normalized())
+	Arm.orient(sk,collar,Basis(Quaternion.IDENTITY.slerp(turn,protract))*socket.basis,1.)
+	Arm.solve(sk,"L_",{"p":grab,"n":guard.n},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(1,-.5,0)},weight)
+	clinch_error = sk.to_global(Fingers.pad(sk,"L_Hand_a")).distance_to(guard.p)
 	for side in ["L_","R_"]:
 		var sign_x := 1. if side=="L_" else -1.
 		var stride := .245 if variant==3 else .155
 		Stance.leg(sk,side,Vector3(.164*sign_x,.11655,stride*sign_x),Basis.IDENTITY,Basis.IDENTITY,weight)
-		var flinch := Vector3(sign_x*.25,.86,.12).lerp(other.to_local(site)+Vector3(.14*sign_x,.055,.06),.35+.65*minf(1.,press))
-		Arm.solve(other,side,{"p":other.to_global(flinch),"n":-normal},{"anatomical":true},weight)
+		var waist: Dictionary = skin.waist_l if sign_x>0 else skin.waist_r
+		Arm.solve(other,side,{"p":waist.p+waist.n*.009,"n":waist.n},
+			{"anatomical":true,"pole":Vector3(sign_x,0,-.35),"tangent":Vector3(0,-.5,1)},weight)
 	if sink>0. and tip.distance_to(goal)<.02:
 		hits.append({"region":"navel","p":tip+normal*sink,"n":normal,"radius":.063 if variant==2 else .087,"depth":sink})

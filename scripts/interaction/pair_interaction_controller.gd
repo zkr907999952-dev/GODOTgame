@@ -141,6 +141,8 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		surfaces.append(Resolver.new(sk,participant.get_organs()))
 		feedback.append(Feedback.new(participant))
 		var owned := {sk.find_bone("C_Spine_d"):true}
+		if strike and i==0:
+			owned[sk.find_bone("L_Shoulder_a")] = true
 		if fist and fist.variant==2 and participant==receiver and receiver==partner:
 			owned[sk.find_bone("C_Neck_a")] = true
 			owned[sk.find_bone("C_Head_a")] = true
@@ -151,7 +153,7 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		if config.has("clip"):
 			for bone in config.clip[role].bones:
 				owned[sk.find_bone(bone)] = true
-		for hand in ([{"side":"L_"},{"side":"R_"}] if strike else config.get(role,[])):
+		for hand in ([{"side":"L_"},{"side":"R_"}] if strike or stomp else config.get(role,[])):
 			for suffix in ["UpperArm_a","Forearm_a","Hand_a","ForearmTwist"]:
 				owned[sk.find_bone(hand.side+suffix)] = true
 			for digit in Fingers.DIGITS:
@@ -413,6 +415,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		var keys := ["navel"] if (strike or stomp) and i==1 else []
 		if strike and i==1:
 			keys.append("pelvis_front")
+			keys.append_array(["waist_l","waist_r","shoulder_r"])
 		for hand in hands[1-i]:
 			if Resolver.Data.TRIANGLES.has(hand.region):
 				keys.append(hand.region)
@@ -443,7 +446,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		fist.look_down(surfaces[0].skeleton,belly,weight*flexion)
 	var hits := [[],[]]
 	if stomp:
-		stomp.solve(self,hits[1])
+		stomp.solve(self,hits[1],delta)
 	if strike:
 		strike.solve(self,hits[1])
 	for i in 2:
@@ -516,6 +519,7 @@ func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
 			notify_stimulus(1,strike.site,1.,"strike")
 	elif stomp:
 		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):
+			stomp.cover_age = 0.
 			notify_stimulus(1,stomp.navel,1.,"stomp")
 	elif navel:
 		var threshold: float = navel.STAB_THRESHOLD if navel.dagger else .95

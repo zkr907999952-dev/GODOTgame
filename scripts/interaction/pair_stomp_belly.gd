@@ -86,26 +86,53 @@ func balance(sk: Skeleton3D, weight: float) -> void:
 	sk.set_bone_pose_position(root,sk.get_bone_pose_position(root)+shift*weight)
 
 
-func solve(core, hits: Array) -> void:
+var cover_age := 1.
+
+
+func arms(core, delta: float) -> void:
+	var actor: Skeleton3D = core.surfaces[0].skeleton
+	var receiver: Skeleton3D = core.surfaces[1].skeleton
+	# The same contact edge that stimulates gaze starts a single reflex,
+	# including when a manual press stays held.
+	cover_age += delta
+	var cover := smoothstep(0.,.13,cover_age)*(1.-smoothstep(.13,.36,cover_age))
+	for side in ["L_","R_"]:
+		var x := 1. if side=="L_" else -1.
+		var shoulder := actor.get_bone_global_pose(actor.find_bone(side+"UpperArm_a")).origin
+		var hand := shoulder+Vector3(x*(.16-.06*depth),-.36,.13+x*.06*(1.-depth))
+		preload("arm_contact_ik.gd").solve(actor,side,{"p":actor.to_global(hand),"n":actor.global_basis.x*x},
+			{"pole":Vector3(x*.5,-.5,-1),"tangent":Vector3(0,-1,.65)},core.weight)
+		if cover>0.:
+			var target := receiver.to_local(navel)+Vector3(.30*x,.15,.05)
+			preload("arm_contact_ik.gd").solve(receiver,side,{"p":receiver.to_global(target),"n":receiver.global_basis.z},
+				{"pole":Vector3(x,-.4,-.15),"tangent":Vector3(-x,-.45,0)},core.weight*cover)
+
+
+func solve(core, hits: Array, delta: float) -> void:
 	var sk: Skeleton3D = core.surfaces[0].skeleton
 	var hit: Dictionary = core.snapshots[1].navel
 	var offset: Vector3 = core.offset
 	hit.p += sk.global_basis*Vector3(offset.x,0,-offset.y).limit_length(1.)*.08
 	navel = hit.p
 	balance(sk,core.weight)
+	arms(core,delta)
 	var lift := maxf(0.,1.-depth/CONTACT)
+	# Ease the deep neck bend at the top so the eye anchor clears the chest.
+	var neck := sk.find_bone("C_Neck_a")
+	var nod := Quaternion(Vector3.RIGHT,-.12*core.weight)
+	sk.set_bone_pose_rotation(neck,nod*sk.get_bone_pose_rotation(neck))
 	var yaw := Basis(Vector3.UP,-.04)
 	var foot := yaw*Basis(Vector3.RIGHT,.53+.13*press-.35*lift)
 	var toe := yaw*Basis(Vector3.RIGHT,.20*lift-.06*press)
 	var toe_id := sk.find_bone("R_Toe_a")
 	var span := sk.get_bone_global_rest(toe_id).origin-sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin
 	var target := sk.to_local(navel)+Vector3(-.025*lift,-.021*press,-.053*lift)
-	# Chamber with a horizontal femur and the shin folded back 14 degrees.
+	# Chamber with the thigh 18 degrees above horizontal and the shin folded back 14 degrees.
 	var hip := sk.get_bone_global_pose(sk.find_bone("R_UpperLeg_a")).origin
 	var knee := sk.get_bone_global_rest(sk.find_bone("R_Foreleg_a")).origin
 	var femur := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("R_UpperLeg_a")).origin)
 	var calf := knee.distance_to(sk.get_bone_global_rest(sk.find_bone("R_Foot_a")).origin)
-	var chamber := hip+Vector3.BACK*femur+Basis(Vector3.RIGHT,.24)*Vector3.DOWN*calf
+	var chamber := hip+Basis(Vector3.RIGHT,-PI/10)*Vector3.BACK*femur+Basis(Vector3.RIGHT,.24)*Vector3.DOWN*calf
 	var pad := Vector3.DOWN*.042
 	var ankle := (target-foot*span-toe*pad).lerp(chamber,lift)
 	leg(sk,"L_",SUPPORT,Basis(Vector3.UP,.08),Basis(Vector3.UP,.08),core.weight)
