@@ -165,6 +165,8 @@ var _surprise_wait := 0.0
 var _nose := []
 var _auto := {}
 var _face_frame := -1
+var _render_frame := -1
+var _pending_delta := 0.0
 var _face_only := false
 
 
@@ -460,11 +462,8 @@ func _update_reactions(d: float, sprint: bool, life: float, breath: float) -> vo
 func update_face_only(delta: float, seated := false) -> void:
 	if not enabled or not _ready or _face_frame == Engine.get_physics_frames():
 		return
-	if seated and secondary:
-		secondary.update_lids(delta)
-		secondary.update_exertion(delta, false)
 	_face_only = true
-	update(delta)
+	update(delta, false, seated)
 	_face_only = false
 
 
@@ -532,9 +531,19 @@ func _sense_pose(t: Dictionary, breath: float) -> float:
 		+ full * (0.055 + 0.065 * breath) + tired * 0.06)
 
 
-func update(delta: float, sprint := false) -> void:
+func update(delta: float, sprint := false, seated := false) -> void:
 	if not enabled or not _ready or not is_instance_valid(skeleton):
 		return
+	if Engine.is_in_physics_frame():
+		if _render_frame == Engine.get_process_frames():
+			_pending_delta += delta
+			return
+		_render_frame = Engine.get_process_frames()
+		delta += _pending_delta
+		_pending_delta = 0.0
+	if seated and secondary:
+		secondary.update_lids(delta)
+		secondary.update_exertion(delta, false)
 	var d := clampf(delta, 0, 0.1)
 	_face_frame = Engine.get_physics_frames()
 	_lifeless = sensation != null and (sensation.death >= 0.5 or sensation.has_state(State.DEAD | State.RAGDOLL)

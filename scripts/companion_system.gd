@@ -205,6 +205,8 @@ func begin_interaction(c: Node, kind: String, ctx := {}) -> bool:
 	if not can_interact(c, kind):
 		return false
 	_partner = c
+	c.organs.clone_paired = true
+	c.organs.refresh_clone_sleep()
 	_kind = kind
 	context = ctx
 	_refresh(c)
@@ -216,6 +218,9 @@ func end_interaction(c: Node, reason := "") -> void:
 		return
 	var kind := _kind
 	_partner = null
+	if is_instance_valid(c):
+		c.organs.clone_paired = false
+		c.organs.refresh_clone_sleep()
 	_kind = ""
 	context = {}
 	if members.has(c):

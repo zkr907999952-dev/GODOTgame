@@ -49,6 +49,38 @@ var hitboxes: Node3D
 var _getup: RefCounted = null
 
 
+var _sync_timer := 0.0
+var _offscreen := false
+var _far := false
+var _simple_hair := false
+var _hair_passes := {}
+var _shadow_modes := {}
+
+
+func _update_lod() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if not cam:
+		return
+	var d := cam.global_position.distance_to(global_position + Vector3.UP)
+	var simple := d > (4.2 if _simple_hair else 4.7)
+	if simple != _simple_hair:
+		_simple_hair = simple
+		for mat in _hair_passes:
+			mat.next_pass = null if simple else _hair_passes[mat]
+	var far := d > (5.2 if _far else 5.7)
+	if far != _far:
+		_far = far
+		for mi in _shadow_modes:
+			if is_instance_valid(mi):
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if far else _shadow_modes[mi]
+	# 互动、受击、起身等需要连续的骨骼基姿。
+	var idle: bool = organs.clone_sleeping and not (actions.busy() or hit_react.is_active() or hit_react.is_covering() or is_getting_up())
+	if loco.pose_paused and not _offscreen and get_secondary():
+		get_secondary().snap_hair_to_pose()
+	loco.pose_paused = idle and _offscreen
+	loco.pose_interval = 1.0 / 30.0 if idle and _far else 0.0
+
+
 func _ready() -> void:
 	add_to_group("wound_body")
 	add_to_group("health_body")
@@ -92,6 +124,14 @@ func _ready() -> void:
 	add_child(surgery)
 	if skeleton:
 		surgery.call("setup", self, skeleton, organs)
+	_bind_clone_rig()
+	if DisplayServer.get_name() != "headless":
+		var notifier := VisibleOnScreenNotifier3D.new()
+		notifier.aabb = AABB(Vector3(-1, -0.4, -1), Vector3(2, 2.6, 2))
+		_offscreen = true
+		notifier.screen_entered.connect(func(): _offscreen = false)
+		notifier.screen_exited.connect(func(): _offscreen = true)
+		add_child(notifier)
 	health = CharacterHealthScript.new()
 	health.name = "Health"
 	add_child(health)
@@ -128,7 +168,40 @@ func rig_nodes() -> Dictionary:
 		"ragdoll": ragdoll, "hit_react": hit_react, "hitboxes": hitboxes}
 
 
+func _bind_clone_rig() -> void:
+	organs.clone_surgery = surgery
+	surgery.mode_changed.connect(_on_surgery_changed)
+	organs.refresh_clone_sleep()
+	for mi in body.find_children("*", "MeshInstance3D", true, false):
+		if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			_shadow_modes[mi] = mi.cast_shadow
+		if CharacterLookScript.is_hair_mesh(mi):
+			var mat: Material = mi.get_active_material(0)
+			if mat and mat.next_pass:
+				_hair_passes[mat] = mat.next_pass
+
+func _on_surgery_changed(_active: bool) -> void:
+	organs.refresh_clone_sleep()
+
+
 func adopt_rig(r: Dictionary) -> void:
+	# 附身时旧身体交给玩家，先撤销分身专用的可见性和节流。
+	surgery.mode_changed.disconnect(_on_surgery_changed)
+	organs.clone_surgery = null
+	organs.clone_paired = false
+	organs.clone_sleeping = false
+	organs._apply_organ_visibility()
+	loco.pose_paused = false
+	loco.pose_interval = 0.0
+	for mat in _hair_passes:
+		mat.next_pass = _hair_passes[mat]
+	for mi in _shadow_modes:
+		if is_instance_valid(mi):
+			mi.cast_shadow = _shadow_modes[mi]
+	_hair_passes.clear()
+	_shadow_modes.clear()
+	_far = false
+	_simple_hair = false
 	body = r["body"]
 	loco = r["loco"]
 	organs = r["organs"]
@@ -139,6 +212,7 @@ func adopt_rig(r: Dictionary) -> void:
 	skeleton = _find_skeleton(body)
 	if surgery:
 		surgery.set("player", self)
+		_bind_clone_rig()
 	if ragdoll:
 		ragdoll.set("_host", self)
 	if hit_react:
@@ -574,23 +648,28 @@ func _apply_bed_pose(delta: float) -> void:
 
 func _process(_delta: float) -> void:
 	var secondary := get_secondary()
-	if secondary and secondary.breasts and get_tree().physics_interpolation:
+	if not loco.pose_paused and secondary and secondary.breasts and get_tree().physics_interpolation:
 		secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
 
 
 func _physics_process(delta: float) -> void:
 	if passenger_vehicle_system:
 		return
-	if is_on_exam_bed() and not is_dead():
+	_sync_timer -= delta
+	var src: Node = source_player.get_organs() if is_instance_valid(source_player) else null
+	if _sync_timer <= 0.0 or not organs.clone_sleeping or (src and src.interact_mode != organs.interact_mode):
+		_sync_timer = 0.1
 		_sync_from_source()
+	elif src:
+		organs.copy_xray_from(src)
+	_update_lod()
+	if is_on_exam_bed() and not is_dead():
 		_apply_bed_pose(delta)
 		return
 	if is_dead():
-		_sync_from_source()
 		if loco:
 			loco.call("apply_pose", 0.0, 0.0, 0.0, false, false, delta, 0.0)
 		return
-	_sync_from_source()
 	var sec := get_secondary()
 	var cam := get_viewport().get_camera_3d()
 	var navel_t: float = organs.call("navel_pose_t") if organs else -1.0

@@ -5111,6 +5111,8 @@ func set_scope_state(st: Dictionary) -> void:
 	if not st.is_empty() and not _scope_value_ok(st):
 		push_warning("OrganRig.set_scope_state: non-finite scope state ignored")
 		st = {}
+	_scope_present = not st.is_empty()
+	refresh_clone_sleep()
 	_update_frame()
 	var tube := Vector4.ZERO
 	var sph := Vector4.ZERO
@@ -5323,6 +5325,38 @@ func set_kind_visible(kind: String, vis: bool) -> void:
 	_apply_organ_visibility()
 
 
+# 仅分身启用。show_organs 保留用户偏好，休眠不改源设置。
+var clone_surgery: Node
+var clone_paired := false
+var clone_sleeping := false
+var _scope_present := false
+
+
+func refresh_clone_sleep() -> void:
+	if not clone_surgery:
+		return
+	var sleep: bool = not (xray_enabled or viscera_only or _xray_sphere_r > 0.0 or has_meta("xray_session")
+		or clone_paired or clone_surgery.is_active() or abdomen_has_incision() or has_prolapse()
+		or _scope_present or _scope_vag_on or _paired_fist or tools.fist_enabled or tools.blade_enabled
+		or _drag_active or _drag_off.length_squared() > 1e-8 or not _waves.is_empty()
+		or interact_mode == "navel" or navel_live > 0.0 or anus_mix > 0.0 or _dilate_p.x > 0.0
+		or _spec_m.x > 0.0 or _uter_ball_p.x > 0.0 or _anus_open > 2e-5
+		or not tools.wounds.is_empty() or not _ball_ch.is_empty() or belly_test_ratio > 0.0
+		or _rod_mix_s > 0.0001 or not _gut_pull_state.is_empty() or not gut_anchors.is_empty()
+		or belly_volume_ml() > 0.0 or belly_ratio > 0.0 or not skin_marks.marks.is_empty())
+	if clone_sleeping == sleep:
+		return
+	clone_sleeping = sleep
+	_apply_organ_visibility()
+	if sleep:
+		_update_props()
+		_update_fx()
+		last_step_usec = 0
+	else:
+		_update_frame()
+		_push_uniforms()
+
+
 func _apply_organ_visibility() -> void:
 	for mi in organ_meshes:
 		var k := str(mi.get_meta("organ_kind", ""))
@@ -5331,7 +5365,7 @@ func _apply_organ_visibility() -> void:
 			hide = true
 		if bool(mi.get_meta("is_cavity", false)) and _hidden_kinds.has("uterus"):
 			hide = true
-		mi.visible = show_organs and not hide
+		mi.visible = show_organs and not clone_sleeping and not hide
 
 
 func kinds_hidden(kind: String) -> bool:
@@ -6499,6 +6533,7 @@ func set_viscera_only(on: bool) -> void:
 			_sync_viscera_only()
 		return
 	viscera_only = on
+	refresh_clone_sleep()
 	if on:
 		_sync_viscera_only()
 	else:
@@ -6663,6 +6698,7 @@ func set_xray_amount(v: float) -> void:
 
 
 func _notify_xray_changed() -> void:
+	refresh_clone_sleep()
 	if not _all_mats.is_empty():
 		_push_uniforms()
 	var surg := _surgery()
@@ -6739,6 +6775,7 @@ func set_xray_sphere_world(world_pos: Vector3, radius: float, amount: float = 1.
 	_xray_sphere_ab = _frame.affine_inverse() * world_pos
 	_sphere_needs_xray = needs_xray
 	_xray_sphere_r = radius
+	refresh_clone_sleep()
 	_xray_sphere_k = clampf(amount, 0.0, 1.0)
 	_sphere_dirty = true
 
@@ -6769,6 +6806,7 @@ func debug_xray_skin_alpha_center() -> float:
 func clear_xray_sphere() -> void:
 	_xray_sphere_ab = Vector3.ZERO
 	_xray_sphere_r = 0.0
+	refresh_clone_sleep()
 	_xray_sphere_k = 1.0
 	_sphere_dirty = true
 
@@ -6803,6 +6841,7 @@ func set_interact_mode(m: String) -> void:
 		end_drag()
 	tools.set_fist_enabled(m == "fist")
 	tools.set_blade_enabled(m == "bayonet")
+	refresh_clone_sleep()
 	if m != "fist" and m != "bayonet":
 		_tool_grab = false
 
@@ -7616,13 +7655,18 @@ func debug_snapshot() -> Dictionary:
 
 # ------------------------------------------------------------------ frame
 func _process(delta: float) -> void:
+	refresh_clone_sleep()
+	if clone_sleeping:
+		# 交互命中仍需要最新腹部坐标系。
+		_update_frame()
+		return
 	step(delta)
 
 
 func _physics_process(_delta: float) -> void:
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	# 物理步之后再刷新一次，保证尸体透视窗跟上布娃娃骨骼。
-	if ready_ok and frozen:
+	if ready_ok and frozen and not clone_sleeping:
 		_update_frame()
 		_push_uniforms()
 	if perf_start >= 0:

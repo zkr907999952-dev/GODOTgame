@@ -58,7 +58,9 @@ static func shift(sk: Skeleton3D, delta: Vector3) -> void:
 func stance(core) -> void:
 	var sk: Skeleton3D = core.surfaces[1].skeleton
 	# Yield away from the blow, including lateral weight transfer on flank hits.
-	shift(sk,Vector3(-.032*core.offset.x,0,-.057)*press)
+	# Allow for the interpolated chest offset between physics samples at rest.
+	var clearance := .006 * float(core.weight) * (1.0 - clampf(press, 0.0, 1.0)) if variant == 2 else 0.0
+	shift(sk,Vector3(-.032*core.offset.x,0,-.057)*press - Vector3.BACK * clearance)
 	for side in ["L_","R_"]:
 		var x := .135 if side=="L_" else -.135
 		var lift := .041*sin(PI*minf(press,1.)) if variant==3 else 0.

@@ -462,7 +462,25 @@ func directional_blend(fwd: float, side: float, mag: float, airborne: bool, spri
 	return [lon, lat, w]
 
 
+var pose_interval := 0.0
+var pose_paused := false
+var _pose_frame := -1
+var _pose_delta := 0.0
+
+
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
+	# 多个追帧物理步只采样一次。显式摆姿（非物理步）仍立即执行。
+	if Engine.is_in_physics_frame():
+		if pose_paused:
+			_pose_delta = 0.0
+			return
+		_pose_delta += delta
+		var frame := Engine.get_process_frames()
+		if frame == _pose_frame or _pose_delta + 1e-6 < pose_interval:
+			return
+		_pose_frame = frame
+		delta = _pose_delta
+		_pose_delta = 0.0
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if face_expression:
 		face_expression.restore_feet()

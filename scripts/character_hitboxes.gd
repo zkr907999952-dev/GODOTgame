@@ -115,8 +115,12 @@ func set_enabled(on: bool) -> void:
 		sync()
 
 
+var _sync_frame := -1
+
+
 func _physics_process(_delta: float) -> void:
-	if enabled:
+	if enabled and _sync_frame != Engine.get_process_frames():
+		_sync_frame = Engine.get_process_frames()
 		sync()
 
 

@@ -109,7 +109,15 @@ func _build() -> void:
 	add_child(_mesh)
 
 
-func _process(_delta: float) -> void:
+const MIRROR_PERIOD := 1.0 / 30.0
+var _elapsed := MIRROR_PERIOD
+
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	if _active and _elapsed < MIRROR_PERIOD:
+		return
+	_elapsed = fmod(_elapsed, MIRROR_PERIOD)
 	var cam := get_viewport().get_camera_3d() if is_visible_in_tree() else null
 	# 镜像相机按主相机的“当前”变换计算；主相机若开物理插值会落后一帧，导致镜像错位。
 	if cam != null and cam != _mirror_cam and cam.is_physics_interpolated():
@@ -119,11 +127,11 @@ func _process(_delta: float) -> void:
 
 
 func _set_active(on: bool) -> void:
-	if on == _active:
+	if not on and not _active:
 		return
 	_active = on
 	_viewport.render_target_update_mode = (
-		SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+		SubViewport.UPDATE_ONCE if on else SubViewport.UPDATE_DISABLED
 	)
 
 
