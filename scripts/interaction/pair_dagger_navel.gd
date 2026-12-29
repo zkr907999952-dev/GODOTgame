@@ -172,7 +172,7 @@ func _cut(rig: Node, hit: Dictionary) -> bool:
 	var center := _shift.length()<=NAVEL_CENTER_EPS
 	if center and rig.navel_pierced:
 		return true
-	if not rig._apply_puncture_hole(hit.p,-hit.n,rig.NAVEL_PIERCE_R):
+	if not rig._apply_puncture_hole(hit.p,-hit.n,rig.NAVEL_PIERCE_R,dagger.global_basis.z,4.0):
 		return false
 	_holes.append(_shift)
 	if center:

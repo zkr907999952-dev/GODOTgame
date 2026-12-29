@@ -2254,9 +2254,9 @@ func _ensure_loop_in_mesh(dest: Geom.MeshData, src: Geom.MeshData, loop: PackedI
 	return out
 
 
-func _make_loft_mesh(outer: Geom.MeshData, inner: Geom.MeshData, loop_o: PackedInt32Array, loop_i: PackedInt32Array, closed: bool, full: bool = false) -> Geom.MeshData:
+func _make_loft_mesh(outer: Geom.MeshData, inner: Geom.MeshData, loop_o: PackedInt32Array, loop_i: PackedInt32Array, closed: bool, full: bool = false, exact := false) -> Geom.MeshData:
 	var cap := WALL_MAX_SEGMENTS
-	var src_o := _thin_lip(outer, loop_o) if full else Geom.resample_index_loop(outer, loop_o, cap)
+	var src_o := loop_o if exact else (_thin_lip(outer, loop_o) if full else Geom.resample_index_loop(outer, loop_o, cap))
 	var src_i := src_o if full and loop_o == loop_i else (_thin_lip(inner, loop_i) if full else Geom.resample_index_loop(inner, loop_i, cap))
 	var n := mini(src_o.size(), src_i.size())
 	if src_o.size() != src_i.size() and n >= 2:
@@ -2275,6 +2275,13 @@ func _make_loft_mesh(outer: Geom.MeshData, inner: Geom.MeshData, loop_o: PackedI
 		if not map_i.has(id2):
 			map_i[id2] = wall.copy_vert(inner, id2)
 		ids_i.append(int(map_i[id2]))
+	# Wall UVs are unused by the shell. Carry depth through copies and eversion.
+	for i in ids_o.size():
+		wall.uv[ids_o[i]] = Vector2.ZERO
+	for i in ids_i.size():
+		var idx := src_i[i]
+		var depth := inner.pos[idx].distance_to(outer.pos[idx]) if idx < outer.vert_count() else thickness
+		wall.uv[ids_i[i]] = Vector2(depth, 0)
 	Geom.loft_wall(wall, ids_o, ids_i, closed)
 	# 0.4.05：记下每个截面顶点来自外皮的哪个顶点（内壁 twin 同索引），用于按拓扑清理无效截面。
 	_loft_src = PackedInt32Array()
@@ -2574,7 +2581,7 @@ func _nearest_mesh_on_ray(origin: Vector3, dir: Vector3, slop: float) -> Variant
 	return {"bind": _outer.pos[best_i], "point": posed[best_i], "i0": best_i}
 
 
-func apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float = 0.016) -> bool:
+func apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float = 0.016, slit_dir_world := Vector3.ZERO, slit_aspect := 1.0) -> bool:
 	## 0.4.06：肚脐捅穿 / 刺刀匕首最终刺穿 —— 小环切并去掉圆心皮瓣，可复原，手术钳可用。
 	if not _bake_if_needed():
 		return false
@@ -2584,7 +2591,7 @@ func apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float = 0
 	else:
 		d = d.normalized()
 	var r := clampf(radius, 0.008, 0.03)
-	return _punch_bullet_hole_world(world_p, d, r)
+	return _punch_bullet_hole_world(world_p, d, r, slit_dir_world, slit_aspect)
 
 
 ## 0.4.07：肚脐凹陷延迟压平。entries: [凹陷位置, 压平位移, 压平法线]
@@ -2789,6 +2796,8 @@ func _navel_patch_mesh(am: ArrayMesh) -> ArrayMesh:
 		arrays[Mesh.ARRAY_BONES] = bb
 		arrays[Mesh.ARRAY_WEIGHTS] = ww
 	arrays[Mesh.ARRAY_VERTEX] = V
+	if _organs and _organs.has_method("mask_abdomen"):
+		_organs.mask_abdomen(arrays, _skin)
 	_navel_pad_tangents(arrays, off, P)
 	for f2 in P.face_count():
 		idx2.append_array([P.idx[f2 * 3] + off, P.idx[f2 * 3 + 1] + off, P.idx[f2 * 3 + 2] + off])
@@ -2989,7 +2998,13 @@ func _bake_if_needed() -> bool:
 			if masked != null:
 				intact_mesh = vf.call("intact_dress_mesh")
 		if masked == null:
-			_dress.mesh = _rest.to_array_mesh()
+			var remaining := _rest.to_array_mesh()
+			if _organs and _organs.has_method("mask_abdomen"):
+				var arrays := remaining.surface_get_arrays(0)
+				_organs.mask_abdomen(arrays, _skin)
+				remaining = ArrayMesh.new()
+				remaining.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			_dress.mesh = remaining
 		# 断面图专用：完整（未切开、封闭）的体表网格。主视图仍显示挖空 Dress + 带切口的手术腹网。
 		_dress.set_meta(SECTION_INTACT_META, intact_mesh)
 		# 保留蒙皮与已有透视材质。
@@ -3002,6 +3017,7 @@ func _bake_if_needed() -> bool:
 		var source := _surgical_mi.material_override as ShaderMaterial
 		var wm := source.duplicate() as ShaderMaterial
 		wm.set_shader_parameter("wound_tint_on", 1.0)
+		wm.set_shader_parameter("ab_mask_on", 1.0)
 		_surgical_mi.material_override = wm
 		if _organs and _organs.has_method("register_deform_material"):
 			_organs.call("register_deform_material", wm, true, source)
@@ -3335,7 +3351,7 @@ func _rebuild_surgical_meshes(outer: Geom.MeshData, inner: Geom.MeshData, wall: 
 		if _skin:
 			_cavity_mi.skin = _skin
 	if _wall_mi and wall:
-		_wall_mi.mesh = _mesh_with_evert(wall, _wall_rest, _wall_evert)
+		_wall_mi.mesh = _with_wound_color(_mesh_with_evert(wall, _wall_rest, _wall_evert), wall, true)
 		if _skin:
 			_wall_mi.skin = _skin
 		_wall_mi.visible = wall.face_count() > 0
@@ -3371,6 +3387,8 @@ func _cavity_material() -> Material:
 func _wall_material() -> Material:
 	if _wall_shader_mat == null:
 		_wall_shader_mat = _make_shell_material(Color(0.72, 0.28, 0.26, 1.0))
+		_wall_shader_mat.set_shader_parameter("wall_depth_from_color", 1.0)
+		_wall_shader_mat.set_shader_parameter("ab_mask_on", 1.0)
 		_register_deform_mat(_wall_shader_mat)
 	return _wall_shader_mat
 
@@ -3389,6 +3407,9 @@ func _make_shell_material(col: Color) -> ShaderMaterial:
 
 func _register_deform_mat(mat: ShaderMaterial, on_skin := false) -> void:
 	if mat == null or _organs == null:
+		return
+	if not on_skin and _organs.has_method("register_shell_material"):
+		_organs.call("register_shell_material", mat)
 		return
 	if _organs.has_method("register_deform_material"):
 		if on_skin and _organs.has_method("bind_skin_widths"):
@@ -8316,23 +8337,29 @@ func wound_weights(md: Geom.MeshData) -> PackedFloat32Array:
 	return w
 
 
-func _with_wound_color(am: ArrayMesh, md: Geom.MeshData) -> ArrayMesh:
+func _with_wound_color(am: ArrayMesh, md: Geom.MeshData, wall := false) -> ArrayMesh:
 	if am == null or md == null or am.get_surface_count() < 1:
 		return am
 	var arrays := am.surface_get_arrays(0)
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	if verts.size() != md.vert_count():
 		return am
-	var w := wound_weights(md)
+	var w := PackedFloat32Array() if wall else wound_weights(md)
 	var cols := PackedColorArray()
 	cols.resize(verts.size())
 	var tinted := 0
 	for i in verts.size():
+		if wall:
+			cols[i] = Color(1, 1, 1, md.uv[i].x / 0.064)
+			continue
 		cols[i] = Color(1.0, 1.0 - w[i], 1.0 - w[i], 1.0)
 		if w[i] > 0.5:
 			tinted += 1
-	wound_tint_verts = tinted
+	if not wall:
+		wound_tint_verts = tinted
 	arrays[Mesh.ARRAY_COLOR] = cols
+	if _organs and _organs.has_method("mask_abdomen"):
+		_organs.mask_abdomen(arrays, _skin)
 	var blends: Array = []
 	for bi in am.get_blend_shape_count():
 		blends.append(am.surface_get_blend_shape_arrays(0)[bi])
@@ -9224,7 +9251,7 @@ func debug_apply_bullet_hole(world_origin: Vector3, world_dir: Vector3, radius: 
 	return _punch_bullet_hole_world(world_origin, d, radius)
 
 
-func _punch_bullet_hole_world(world_p: Vector3, world_dir: Vector3, radius: float) -> bool:
+func _punch_bullet_hole_world(world_p: Vector3, world_dir: Vector3, radius: float, slit_dir_world := Vector3.ZERO, slit_aspect := 1.0) -> bool:
 	if _outer == null:
 		return false
 	_posed_dirty = true
@@ -9243,7 +9270,10 @@ func _punch_bullet_hole_world(world_p: Vector3, world_dir: Vector3, radius: floa
 	var bind_c: Vector3 = (hit as Dictionary)["bind"]
 	var vi: int = int((hit as Dictionary).get("i0", 0))
 	var bind_dir := Geom.world_dir_to_bind(world_dir, vi, _outer, _skel, _skin)
-	return _punch_bullet_hole_bind(bind_c, bind_dir, radius)
+	var edge := Vector3.ZERO
+	if slit_dir_world.length_squared() > 1e-8:
+		edge = Geom.world_dir_to_bind(slit_dir_world, vi, _outer, _skel, _skin)
+	return _punch_bullet_hole_bind(bind_c, bind_dir, radius, edge, slit_aspect)
 
 
 func _closest_mesh_hit_world(world_p: Vector3) -> Variant:
@@ -9265,11 +9295,15 @@ func _closest_mesh_hit_world(world_p: Vector3) -> Variant:
 	return {"bind": _outer.pos[best], "point": posed[best], "i0": best}
 
 
-func _punch_bullet_hole_bind(center: Vector3, axis: Vector3, radius: float) -> bool:
+func _punch_bullet_hole_bind(center: Vector3, axis: Vector3, radius: float, slit_dir := Vector3.ZERO, slit_aspect := 1.0) -> bool:
 	if _outer == null or _inner == null:
 		return false
 	_navel_flatten_if_near(PackedVector3Array([center]), false, radius)
-	var path := Geom.circle_path_on_mesh(_outer, center, axis, radius, BULLET_SIDES)
+	var path: PackedVector3Array
+	if slit_aspect > 1.0 and not slit_dir.is_zero_approx():
+		path = Geom.slit_path_on_mesh(_outer, center, axis, slit_dir, radius, radius / slit_aspect, BULLET_SIDES)
+	else:
+		path = Geom.circle_path_on_mesh(_outer, center, axis, radius, BULLET_SIDES)
 	if path.size() < 5:
 		return false
 	_bake_evert()
@@ -9328,6 +9362,8 @@ func _punch_bullet_hole_bind(center: Vector3, axis: Vector3, radius: float) -> b
 
 
 func _make_bullet_cylinder(outer: Geom.MeshData, inner: Geom.MeshData, loop_o: PackedInt32Array, loop_i: PackedInt32Array, axis: Vector3) -> Geom.MeshData:
+	if loop_o == loop_i and loop_o.size() >= 3:
+		return _make_loft_mesh(outer, inner, loop_o, loop_i, true, true, true)
 	var cap := BULLET_SIDES
 	var src_o := Geom.resample_index_loop(outer, loop_o, cap)
 	var src_i := Geom.resample_index_loop(inner, loop_i, cap)
@@ -9373,6 +9409,9 @@ func _loft_translated_cylinder(outer: Geom.MeshData, loop_o: PackedInt32Array, a
 			ip = outer.pos[id] + ax * depth
 		back.append(wall.add_vert(ip, -nrm if nrm.length_squared() > 1e-8 else -ax, outer.uv[id] if id < outer.uv.size() else Vector2.ZERO, b, w))
 	if front.size() >= 3 and front.size() == back.size():
+		for i in front.size():
+			wall.uv[front[i]] = Vector2.ZERO
+			wall.uv[back[i]] = Vector2(depth, 0)
 		Geom.loft_wall(wall, front, back, true)
 	return wall
 
@@ -10264,3 +10303,59 @@ func _belly_shift(p: Vector3, depth: float = 0.0) -> Vector3:
 	var fr: Transform3D = _organs.call("abdomen_frame")
 	var l: Vector3 = fr.affine_inverse() * p
 	return p + fr.basis * (_organs.call("belly_skin_offset_ab", l, -1.0, depth) as Vector3)
+
+
+# Compare independently skinned buffers, including the current eversion blend.
+func _rim_world(mi: MeshInstance3D, md: Geom.MeshData, ids: PackedInt32Array, wall: bool) -> Array:
+	var arrays := mi.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var points := PackedVector3Array()
+	var moved := PackedVector3Array()
+	var mat := mi.material_override as ShaderMaterial
+	for i in ids:
+		var p := vertices[i] + md.dsp[i] * _evert
+		var world := _skel.global_transform * Geom.skin_vertex(p, i, md, _skel, _skin)
+		points.append(world)
+		moved.append(world + _organs.masked_skin_offset(world, colors[i], mat, colors[i].a * 0.064 if wall else 0.0))
+	return [points, moved]
+
+
+func inspect_latest_hole() -> Dictionary:
+	if _hole_loops.is_empty() or _wall_parts.is_empty():
+		return {}
+	var ids: PackedInt32Array = _hole_loops.back()
+	var part: Geom.MeshData = _wall_parts.back().md
+	var start := _wall_md.vert_count() - part.vert_count()
+	var wall_ids := PackedInt32Array()
+	for i in part.vert_count():
+		if part.uv[i].x == 0.0:
+			wall_ids.append(start + i)
+	var skin := _rim_world(_surgical_mi, _outer, ids, false)
+	var wall := _rim_world(_wall_mi, _wall_md, wall_ids, true)
+	var gap := 0.0
+	for a in skin[1]:
+		var best := INF
+		for b in wall[1]:
+			best = minf(best, a.distance_to(b))
+		gap = maxf(gap, best)
+	# Area normal and longest chord avoid bias from unevenly subdivided edges.
+	var pts: PackedVector3Array = skin[0]
+	var normal := Vector3.ZERO
+	for i in pts.size():
+		normal += (pts[i - 1] - pts[0]).cross(pts[i] - pts[0])
+	normal = normal.normalized()
+	var major := Vector3.ZERO
+	for a in pts:
+		for b in pts:
+			var d := (a - b).slide(normal)
+			if d.length_squared() > major.length_squared():
+				major = d
+	var minor := normal.cross(major).normalized()
+	var lo := INF
+	var hi := -INF
+	for p in pts:
+		lo = minf(lo, p.dot(minor))
+		hi = maxf(hi, p.dot(minor))
+	return {"major":major.normalized(), "minor":minor, "aspect":major.length() / maxf(hi - lo, 1e-8),
+		"gap_mm":gap * 1000.0, "motion_mm":skin[0][0].distance_to(skin[1][0]) * 1000.0}

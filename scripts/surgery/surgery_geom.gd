@@ -2286,13 +2286,18 @@ static func resample_path(path: PackedVector3Array, max_seg: int, closed: bool =
 
 
 static func circle_path_on_mesh(md: MeshData, center: Vector3, axis: Vector3, radius: float, steps: int = BULLET_SIDES) -> PackedVector3Array:
-	## 在网格表面生成垂直于 axis 的小圆路径，供弹孔冲压。
+	return slit_path_on_mesh(md, center, axis, Vector3.ZERO, radius, radius, steps)
+
+
+static func slit_path_on_mesh(md: MeshData, center: Vector3, axis: Vector3, slit_dir: Vector3, half_len: float, half_width: float, steps: int) -> PackedVector3Array:
 	var nrm := axis
 	if nrm.length_squared() < EPS:
 		nrm = Vector3(0, 0, 1)
 	else:
 		nrm = nrm.normalized()
-	var t := nrm.cross(Vector3.UP)
+	var t := slit_dir.slide(nrm)
+	if t.length_squared() < 1e-8:
+		t = nrm.cross(Vector3.UP)
 	if t.length_squared() < 1e-8:
 		t = nrm.cross(Vector3.RIGHT)
 	t = t.normalized()
@@ -2301,7 +2306,7 @@ static func circle_path_on_mesh(md: MeshData, center: Vector3, axis: Vector3, ra
 	var sides := maxi(steps, 5)
 	for i in sides:
 		var ang := TAU * float(i) / float(sides)
-		var hint: Vector3 = center + (t * cos(ang) + b * sin(ang)) * radius
+		var hint: Vector3 = center + t * cos(ang) * half_len + b * sin(ang) * half_width
 		path.append(_project_to_mesh(md, hint, center))
 	return path
 

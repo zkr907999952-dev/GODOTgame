@@ -1415,7 +1415,7 @@ func _push_uterus_belly_to_skin() -> void:
 	# 0.4.38：与 _push_uniforms 同一判据（拳交开且真的插入才由拳头接管），否则开着拳交开关时鼓包被清零。
 	if tools != null and bool(tools.fist_enabled) and float(tools.fist_depth) > 0.01:
 		return
-	for m in _skin_mats:
+	for m in _skin_mats + _shell_mats:
 		if m == null:
 			continue
 		m.set_shader_parameter("fist_bulge", _uter_belly)
@@ -5243,7 +5243,7 @@ func _set_scope_skin(st: Dictionary) -> void:
 	if snap == _scope_skin_last:
 		return
 	_scope_skin_last = snap
-	for m in _skin_mats:
+	for m in _skin_mats + _shell_mats:
 		if m:
 			m.set_shader_parameter("scope_skin", c4)
 			m.set_shader_parameter("scope_skin_n", n4)
@@ -6675,6 +6675,15 @@ func effective_xray() -> float:
 
 
 ## 手术断面 / 涂鸦等后加的 ShaderMaterial，跟上腹部柔体位移的同一套 uniform。
+func register_shell_material(mat: ShaderMaterial) -> void:
+	if mat not in _shell_mats:
+		_shell_mats.append(mat)
+	bind_skin_widths(mat)
+	mat.set_shader_parameter("scope_skin", _scope_skin_last[0])
+	mat.set_shader_parameter("scope_skin_n", _scope_skin_last[1])
+	register_deform_material(mat)
+
+
 func register_deform_material(mat: ShaderMaterial, as_skin: bool = false, source: ShaderMaterial = null) -> void:
 	if mat == null:
 		return
@@ -7292,11 +7301,11 @@ func navel_blush_weight(ab: Vector3) -> float:
 	return clampf(navel_blush * k, 0.0, 1.0)
 
 
-func _apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float) -> bool:
+func _apply_puncture_hole(world_p: Vector3, world_dir: Vector3, radius: float, slit_dir_world := Vector3.ZERO, slit_aspect := 1.0) -> bool:
 	var surg := _surgery()
 	if surg == null or not surg.has_method("apply_puncture_hole"):
 		return false
-	return bool(surg.call("apply_puncture_hole", world_p, world_dir, radius))
+	return bool(surg.call("apply_puncture_hole", world_p, world_dir, radius, slit_dir_world, slit_aspect))
 
 
 func _pierce_navel(point := _frame.origin, direction := -_frame.basis.z) -> bool:
@@ -7842,13 +7851,13 @@ func _step_tools(dt: float) -> void:
 			_waves.pop_front()
 		_gut_exc = minf(0.35, _gut_exc + 0.12)
 		if not _blade_entry_cut:
-			_blade_entry_cut = _apply_puncture_hole(_frame * tools.entry, (_frame.basis * tools.blade_dir).normalized(), 0.016 if tools.bayonet_kind == "long" else 0.018)
+			_blade_entry_cut = _apply_puncture_hole(_frame * tools.entry, (_frame.basis * tools.blade_dir).normalized(), 0.016 if tools.bayonet_kind == "long" else 0.018, (_frame * tools.blade_xform()).basis.z, 4.0)
 	if tools.punctured and not _blade_exit_cut and bool(tools.get("_back_spawned")):
 		var ex: Variant = tools.get("_exit")
 		if ex is Dictionary and not (ex as Dictionary).is_empty() and (ex as Dictionary).has("p"):
 			var ep: Vector3 = (ex as Dictionary)["p"]
 			var en: Vector3 = (ex as Dictionary).get("n", Vector3(0, 0, -1))
-			_blade_exit_cut = _apply_puncture_hole(_frame * ep, (_frame.basis * en).normalized(), 0.014)
+			_blade_exit_cut = _apply_puncture_hole(_frame * ep, (_frame.basis * en).normalized(), 0.014, (_frame * tools.blade_xform()).basis.z, 4.0)
 	if tools.auto_released:
 		tools.auto_released = false
 	var h := 0.0
@@ -8184,14 +8193,14 @@ func _push_uniforms() -> void:
 	var nhy := 0.0051 + dia * 0.0135
 	var nD := clampf(float(nm["depth"]), 0.0, 1.0) * 0.092
 	var ncap := minf(nhy * 0.85, nD * 0.38)
-	for m in _skin_mats:
+	for m in _skin_mats + _shell_mats:
 		m.set_shader_parameter("navel_on", 1.0 if (n_on and not navel_pierced) else 0.0)
 		m.set_shader_parameter("navel_m", Vector4(nhx, nhy, nD, ncap))
 		m.set_shader_parameter("navel_s", Vector2(clampf(float(nm["squeeze"]), 0.0, 1.0), _navel_plane_z))
 		m.set_shader_parameter("navel_blush", navel_blush)
 	var fb := _fist_bulge_params()
 	var fpar := Vector4(tools.fist_bulge, tools.fist_spread, tools.fist_rise, tools.fist_lever)
-	for m in _skin_mats:
+	for m in _skin_mats + _shell_mats:
 		m.set_shader_parameter("hole_center", _hole_c)
 		m.set_shader_parameter("hole_radius", _hole_r)
 		m.set_shader_parameter("fist_bulge", fb[0])
@@ -8368,6 +8377,67 @@ func bind_skin_widths(mat: ShaderMaterial) -> void:
 		mat.set_shader_parameter(key, _skin_widths[key])
 
 
+# Resolve bind slots once per skin. Any non-trunk influence vetoes deformation.
+var _trunk_slots := {}
+var _shell_mats: Array[ShaderMaterial] = []
+
+
+func mask_abdomen(arrays: Array, skin: Skin) -> void:
+	if not _trunk_slots.has(skin):
+		var slots := PackedByteArray()
+		slots.resize(skin.get_bind_count() if skin else _skel.get_bone_count())
+		for i in slots.size():
+			var bone := skin.get_bind_bone(i) if skin else i
+			if bone < 0:
+				bone = _skel.find_bone(skin.get_bind_name(i))
+			if bone >= 0:
+				var key := String(_skel.get_bone_name(bone))
+				slots[i] = int(key == "C_Hip_a" or key.begins_with("C_Spine_"))
+		_trunk_slots[skin] = slots
+	var allowed: PackedByteArray = _trunk_slots[skin]
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var b = arrays[Mesh.ARRAY_BONES]
+	var w = arrays[Mesh.ARRAY_WEIGHTS]
+	var stride := int(b.size() / v.size()) if b != null and w != null else 0
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	if colors.is_empty():
+		colors.resize(v.size())
+		colors.fill(Color.WHITE)
+	for i in v.size():
+		var l := v[i] - _navel_rest
+		var m := smoothstep(-0.17, -0.095, l.y) * (1.0 - smoothstep(0.095, 0.175, l.y)) * (1.0 - smoothstep(0.095, 0.16, absf(l.x)))
+		var trunk := false
+		if m > 0.0:
+			for j in range(i * stride, (i + 1) * stride):
+				if w[j] <= 0.0:
+					continue
+				trunk = b[j] < allowed.size() and allowed[b[j]] != 0
+				if not trunk:
+					break
+		colors[i].r = m if trunk else 0.0
+		colors[i].b = smoothstep(-0.085, -0.035, l.z)
+	arrays[Mesh.ARRAY_COLOR] = colors
+
+
+func masked_skin_offset(world: Vector3, color: Color, mat: ShaderMaterial, depth := 0.0) -> Vector3:
+	var l := _frame.affine_inverse() * world
+	var grid: Vector2 = mat.get_shader_parameter("skin_grid")
+	var x := clampf((l.y - grid.x) * grid.y, 0.0, 19.0)
+	var i := int(x)
+	var j := mini(19, i + 1)
+	var a: Vector4 = mat.get_shader_parameter("skin_hx%d" % (i >> 2))
+	var b: Vector4 = mat.get_shader_parameter("skin_hx%d" % (j >> 2))
+	var ray := l
+	var lift := color.b * maxf(float(_belly_params.cz) + 0.018 - l.z, 0.0) if belly_active() else 0.0
+	ray.z += lift
+	var off := belly_skin_offset_ab(ray, lerpf(a[i % 4], b[j % 4], x - i), depth)
+	off.z += lift * smoothstep(0.0, 0.04, off.z)
+	var fb: Vector4 = mat.get_shader_parameter("fist_bulge")
+	if fb.w > 0.0:
+		off += belly_follow_offset_at(l, fb, mat.get_shader_parameter("fist_lean"), mat.get_shader_parameter("fist_par"))
+	return _frame.basis * off * color.r
+
+
 func _install_skin_xray() -> void:
 	_build_skin_widths()
 	var xr: Dictionary = meta.get("xray", {})
@@ -8376,12 +8446,25 @@ func _install_skin_xray() -> void:
 		if mi == null or not _is_torso_skin(mi) or mi.mesh == null:
 			continue
 		var src := mi.get_active_material(0) as BaseMaterial3D
+		var original := mi.mesh as ArrayMesh
+		var masked := ArrayMesh.new()
+		masked.blend_shape_mode = original.blend_shape_mode
+		for i in original.get_blend_shape_count():
+			masked.add_blend_shape(original.get_blend_shape_name(i))
+		for i in original.get_surface_count():
+			var arrays := original.surface_get_arrays(i)
+			mask_abdomen(arrays, mi.skin)
+			masked.add_surface_from_arrays(original.surface_get_primitive_type(i), arrays, original.surface_get_blend_shape_arrays(i), {}, original.surface_get_format(i))
+			masked.surface_set_material(i, original.surface_get_material(i))
+			masked.surface_set_name(i, original.surface_get_name(i))
+		mi.mesh = masked
 		var base := ShaderMaterial.new()
 		base.shader = SKIN_SHADER
 		var fade := ShaderMaterial.new()
 		fade.shader = SKIN_FADE_SHADER
 		for m in [base, fade]:
 			_copy_skin_params(src, m)
+			m.set_shader_parameter("ab_mask_on", 1.0)
 			m.set_shader_parameter("xray_y0", float(xr.get("y0", -0.2)))
 			m.set_shader_parameter("xray_y1", float(xr.get("y1", 0.145)))
 			m.set_shader_parameter("xray_xmax", float(xr.get("x_max", 0.12)))
