@@ -136,13 +136,14 @@ func gaze(id: String) -> void:
 	var other: Vector3 = core.surfaces[1-i].coarse("C_Head_a",Vector3(0,.045,.056))
 	var belly: Vector3 = core.surfaces[i].snapshot(["navel"]).navel.p
 	if id=="pair_fisting_2":
-		check(sec.gaze_target.distance_to(belly)<.02,"fist 2 belly")
+		var partner_eye: Vector3 = (core.surfaces[1-i].coarse("L_Eye",Vector3.ZERO)+core.surfaces[1-i].coarse("R_Eye",Vector3.ZERO))*.5
+		check(sec.gaze_target.distance_to(partner_eye)<.002,"fist 2 starts on partner")
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.global_position = other
 	cam.look_at(eye)
 	# Let the last cycle's reflex and any prior eye contact clear.
-	d.advance(.6,belly,eye,other,null)
+	d.advance(1.1,belly,eye,other,null)
 	d.advance(DT,belly,eye,other,null)
 	var previous: float = sec.gaze_head_pitch
 	for frame in 160:

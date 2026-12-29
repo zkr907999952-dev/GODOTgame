@@ -65,9 +65,7 @@ func run() -> void:
 				record("slide",(ankle-anchor).slide(Vector3.UP).length(),0,.001)
 				record("bend",rad_to_deg((knee-bone(a,"L_UpperLeg_a")).angle_to(ankle-knee)),8,44)
 				var cam: Camera3D = p._camera
-				var clearance: float = cam.near-p.FP_HEAD_CLEAR
-				for key in ["C_Head_a","C_Neck_a"]:
-					record("clearance",clearance+cam.global_basis.z.dot(bone(eye,key)-cam.global_position),-.02,INF)
+				check_lens(p,eye,cam,"clearance")
 				check(is_equal_approx(cam.near,.02),"near")
 				if automatic:
 					continue
@@ -118,8 +116,7 @@ func run() -> void:
 					core.control_xy = xy
 					core._process(.02)
 					var view: Camera3D = p._camera
-					for key in ["C_Head_a","C_Neck_a"]:
-						record("offset_clear",view.near-p.FP_HEAD_CLEAR+view.global_basis.z.dot(bone(eye,key)-view.global_position),0.,INF)
+					check_lens(p,eye,view,"offset_clear")
 					var desired := center+a.global_basis*Vector3(xy.x,0,-xy.y)*.08
 					record("offset",core.stomp.ball.distance_to(desired),0,.001)
 					record("landing",(core.stomp.ball-core.stomp.navel).slide(Vector3.UP).length(),0,.001)
@@ -135,3 +132,19 @@ func run() -> void:
 	core._process(.8)
 	print("v0623_stomp_biomechanics_manual_check: fails=",fails)
 	quit(int(fails>0))
+
+# As in v0634, the lens is inside the hidden face. Check the actual skin
+# discard sphere and clearance from visible torso geometry in either pose.
+func check_lens(p,sk: Skeleton3D,cam: Camera3D,label: String):
+	var pos := cam.global_position
+	var aspect := root.get_visible_rect().size.aspect()
+	var radius := cam.near*tan(deg_to_rad(cam.fov)*.5)*sqrt(1.+aspect*aspect)
+	var center := pos-cam.global_basis.z*cam.near
+	check(not cam.get_cull_mask_value(19),"hidden face")
+	for mat in p.get_organs()._skin_mats:
+		check(mat.get_shader_parameter("fp_eye_w").distance_to(pos)<.001 and
+			mat.get_shader_parameter("fp_clip_r")>sqrt(radius*radius+cam.near*cam.near),"neck coverage")
+	record("eye_error",pos.distance_to((bone(sk,"L_Eye")+bone(sk,"R_Eye"))*.5),0.,.0015)
+	for v in p._pair_capsules(sk).slice(2):
+		var point := Geometry3D.get_closest_point_to_segment(center,v[0],v[1])
+		record(label,center.distance_to(point)-v[2]-radius,0.,INF)

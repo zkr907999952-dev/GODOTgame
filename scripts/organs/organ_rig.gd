@@ -3797,7 +3797,41 @@ func _ensure_flush_node() -> void:
 	add_child(_flush_node)
 
 
+var _stomp_dent: Array = []
+var _dent_dirty := false
+
+
+func set_stomp_dent(point: Vector3, press: float) -> void:
+	if press>0.:
+		_update_frame()
+		var center := _frame.affine_inverse()*point
+		_stomp_dent = [center,center-Vector3.BACK*.021*press,.073]
+	elif _stomp_dent.is_empty():
+		return
+	else:
+		_stomp_dent.clear()
+	_dent_dirty = true
+
+
+func _flush_dent(nu: float) -> void:
+	_dent_dirty = false
+	var sq := _stomp_dent if not _stomp_dent.is_empty() else tools.squeeze_target()
+	for m in _all_mats:
+		if sq.is_empty():
+			m.set_shader_parameter("dent", Vector4.ZERO)
+		else:
+			var g0: Vector3 = sq[0]
+			m.set_shader_parameter("dent", Vector4(g0.x, g0.y, g0.z, float(sq[2])))
+			m.set_shader_parameter("dent_off", (sq[1] as Vector3) - g0)
+	if _stomp_dent.is_empty() and interact_mode == "navel" and nu > 0.04:
+		for m in _all_mats:
+			m.set_shader_parameter("dent", Vector4(0, 0, 0, 0.036))
+			m.set_shader_parameter("dent_off", Vector3(navel_stir_off.x, navel_stir_off.y - 0.003 * nu, -0.028 * nu))
+
+
 func flush_uniforms() -> void:
+	if _dent_dirty:
+		_flush_dent(navel_insert_morph(navel_live,navel_depth_ratio)["u"])
 	if _pair_dirty:
 		_pair_dirty = false
 		_push_uniforms()
@@ -8217,20 +8251,8 @@ func _push_uniforms() -> void:
 		m.set_shader_parameter("canal_open_rest", _canal_open_rest)
 	_apply_uterus_phys_cut()
 	_push_dilate_uniforms()
-	var sq := tools.squeeze_target()
-	for m in _all_mats:
-		if sq.is_empty():
-			m.set_shader_parameter("dent", Vector4.ZERO)
-		else:
-			var g0: Vector3 = sq[0]
-			m.set_shader_parameter("dent", Vector4(g0.x, g0.y, g0.z, float(sq[2])))
-			m.set_shader_parameter("dent_off", (sq[1] as Vector3) - g0)
 	var nm := navel_insert_morph(navel_live, navel_depth_ratio)
-	var nu: float = nm["u"]
-	if interact_mode == "navel" and nu > 0.04:
-		for m in _all_mats:
-			m.set_shader_parameter("dent", Vector4(0, 0, 0, 0.036))
-			m.set_shader_parameter("dent_off", Vector3(navel_stir_off.x, navel_stir_off.y - 0.003 * nu, -0.028 * nu))
+	_flush_dent(nm["u"])
 	var n_on := interact_mode == "navel"
 	var dia := clampf(float(nm["diameter"]), 0.0, 2.2)
 	var nhx := 0.0027 + dia * 0.0078

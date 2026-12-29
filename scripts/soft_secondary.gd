@@ -612,6 +612,8 @@ func _fixate(target: Vector2, d: float) -> Vector2:
 			_start_blink(false)
 	else:
 		_shift_origin = _shift_origin.lerp(target,1-exp(-7*d))
+	if pair_tracking:
+		return target + _fixation*.4
 	return target + (_fixation + _aversion)*(1-0.65*face_focus) + Vector2(face_aversion,face_aversion*0.38)
 
 
@@ -645,6 +647,11 @@ func _update_gaze(d: float) -> void:
 	# the reachable limit, suppressing ambiguous yaw near the vertical.
 	if pair_tracking:
 		yaw = atan2(to.dot(right),maxf(.2,to.dot(fwd)))
+		# Full torso support already bends the standing player over the foot.
+		# Reserve the final downward rotation for the eyes.
+		if pair_spine_weight==1.:
+			yaw = clampf(yaw,-.36,.36)
+			pitch = minf(pitch,.50)
 		pitch = clampf(pitch,-.78,1.10)
 	var in_range := gaze_want and not body_look_on and dist >= 0.02 and absf(yaw) < 1.78 and pitch > -1.32 and pitch < 1.12
 	# Eyes respond immediately. Send loss of tracking through the same
@@ -672,13 +679,13 @@ func _update_gaze(d: float) -> void:
 	gaze_head_pitch = head.y
 	if not in_range:
 		return
-	var aim := _fixate(target,d)
+	var aim := _fixate(_look_request if pair_tracking else target,d)
 	# Eyes cover the remaining angle while the head is still catching up.
 	var residual := aim - neck*gaze_neck_blend - head*gaze_blend
 	if pair_tracking:
 		residual -= _pair_spine_support()*pair_spine_weight
 	residual.y -= _speech_offset.x
-	var follow := 1.0 - exp(-48*d)
+	var follow := 1.0 - exp((-4. if pair_tracking else -48.)*d)
 	gaze_eye_yaw = lerpf(gaze_eye_yaw,clampf(residual.x,-0.52,0.52),follow)
 	gaze_eye_pitch = lerpf(gaze_eye_pitch,clampf(residual.y,-0.42,0.48),follow)
 

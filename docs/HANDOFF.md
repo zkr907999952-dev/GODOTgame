@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.194 = vc237，见 §11.128）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.195 = vc238，见 §11.129）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1412,3 +1412,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 | `Harbor_Border_MAT_Airport_0` | 107 | `Little_Havana_2_MAT_Miami_Ground_0` | 28 |
 | `Harbor_Container_MAT_Airport_0` | 88 | `Little_Havana_3_MAT_Miami_Ground_0` | 14 |
 | `Island_Ground_MAT_Miami_Ground_0` | 200 | `Little_Havana_4_MAT_Miami_Ground_0` | 17 |
+
+### 11.129 双人对视与踩腹反馈（0.4.195，vc238）
+
+- 十种互动共用每人独立的 `pair_gaze_director.gd`。默认追踪对方双眼中点，面部停留满 3 秒后才接受新的受击转视，约 1 秒后回到面部。重复接触不会续时。保留眨眼与第二式屈颈动作。
+- 踩腹第一人称在进入、循环、退出时跟随眼点，速度修正上限 1.35 mm。仰卧视角沿脚端定向，攻方俯视时限制转速。头部隐藏和颈部裁剪球覆盖近裁面。受方双手从髋侧过渡到护腹，随后回落。
+- 仅受方 OrganRig 在帧末写入腹壁 dent，半径 73 mm，深度为 21 mm × press × 动作权重。离脚或中止时恢复原有挤压逻辑。踩腹和三种腹击的接触边沿调用 `strike_at`，力度为 0.32 + 0.58 × u，范围为 0.14 + 0.12 × u，u 为限制在 0 到 1 的接触压力。
+- `v0635_gaze_stomp_hit_check` 检查注视、镜头、手距、凹陷和波纹隔离。`v0634` 仍需实时运行。未改动着色器与渲染管线，仅需 Mobile 真机确认颈胸遮挡、视线与腹壁效果。

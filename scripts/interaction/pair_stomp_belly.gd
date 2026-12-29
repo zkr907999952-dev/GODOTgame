@@ -103,10 +103,11 @@ func arms(core, delta: float) -> void:
 			{"pole":Vector3(x*.5,-.5,-1),"tangent":Vector3(0,-1,.65)},core.weight)
 		var t := cover_age-(.04 if x<0 else 0.)
 		var cover := smoothstep(.045,.445,t)*(1.-smoothstep(.5,1.08,t))
-		if cover>0.:
-			var target := receiver.to_local(navel)+Vector3(.132*x,.016*x,.034)
-			preload("arm_contact_ik.gd").solve(receiver,side,{"p":receiver.to_global(target),"n":Vector3.UP},
-				{"pole":Vector3(x,-.4,-.15),"tangent":Vector3(-x*.28,.0,.96)},core.weight*cover)
+		var rest := receiver.get_bone_global_pose(receiver.find_bone("C_Hip_a")).origin+Vector3(.197*x,.105,.015)
+		var guard := receiver.to_local(navel)+Vector3(.132*x,.016*x,.034)
+		var target := rest.lerp(guard,cover)
+		Arm.solve(receiver,side,{"p":receiver.to_global(target),"n":Vector3.UP},
+			{"pole":Vector3(x,-.4,-.15),"tangent":Vector3(-x*.28,.0,.96)},core.weight)
 
 
 func solve(core, hits: Array, delta: float) -> void:

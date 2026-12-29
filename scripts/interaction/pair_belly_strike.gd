@@ -199,7 +199,12 @@ func solve(core, hits: Array) -> void:
 	var protract := lerpf(.22,.61,smoothstep(.31,.52,reach_dir.length()))*weight
 	var turn := Quaternion(span.normalized(),reach_dir.normalized())
 	Arm.orient(sk,collar,Basis(Quaternion.IDENTITY.slerp(turn,protract/maxf(.61,turn.get_angle())))*socket.basis,1.)
-	Arm.solve(sk,"L_",{"p":grab,"n":guard.n},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(.8,-1,-.2),"twist_limit":.75},weight)
+	# As the arm extends, let the palm roll onto the shoulder instead of
+	# forcing the wrist to remain flush with the front of the deltoid.
+	var line := sk.global_basis*reach_dir.normalized()
+	var palm_normal: Vector3 = guard.n
+	palm_normal = palm_normal.lerp(palm_normal.slide(line),.36*smoothstep(.44,.54,reach_dir.length())).normalized()
+	Arm.solve(sk,"L_",{"p":grab,"n":palm_normal},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(.8,-1,-.2),"twist_limit":.75},weight)
 	clinch_error = sk.to_global(Fingers.pad(sk,"L_Hand_a")).distance_to(guard.p)
 	for side in ["L_","R_"]:
 		var sign_x := 1. if side=="L_" else -1.

@@ -7,14 +7,18 @@ var age := INF
 var site := Vector3.ZERO
 var strength := 0.
 var gentle := false
-var follow_belly := false
+# Only a fresh impact can interrupt a settled face fixation. Never queue
+# missed impacts or let repeated contacts extend a glance.
+var glancing := false
+var dwell := 0.
+var glance_site := Vector3.ZERO
+var bulge := false
 var stare := 0.
 var avert := 0.
 var mutual := false
 var attention := 0.
 var shock := 0.
 var target := Vector3.ZERO
-var belly_weight := 1.
 var authored_flexion := false
 
 
@@ -31,7 +35,11 @@ func stimulate(pos: Vector3, intensity: float, kind: String) -> void:
 	site = pos
 	strength = clampf(intensity,0.,1.)
 	gentle = kind=="caress"
-	follow_belly = kind in ["bulge","strike"]
+	if not gentle and not glancing and dwell>=3.:
+		glancing = true
+		glance_site = pos
+		bulge = kind=="bulge"
+		dwell = 0.
 	age = 0.
 	stare = 0.
 	avert = 0.
@@ -40,7 +48,11 @@ func stimulate(pos: Vector3, intensity: float, kind: String) -> void:
 
 func advance(delta: float, focus: Vector3, eyes: Vector3, other: Vector3, camera: Camera3D) -> void:
 	shock = strength*(1.-smoothstep(.055,.42,age))
-	var reflex := age < (.24 if gentle else .41)
+	if glancing and dwell>=1.:
+		glancing = false
+		dwell = 0.
+	dwell += delta
+	var reflex := glancing or age < (.24 if gentle else .41)
 	age += delta
 	avert = maxf(0.,avert-delta)
 	var watched := false
@@ -53,11 +65,12 @@ func advance(delta: float, focus: Vector3, eyes: Vector3, other: Vector3, camera
 		avert = .43
 	mutual = stare>=.24
 	attention = lerpf(attention,float(mutual),1.-exp(-10.*delta))
-	target = focus
-	if reflex:
-		target = focus if follow_belly else site
-	elif mutual:
-		target = other
-	elif avert>0. and camera:
-		target = other+camera.global_basis.x*.105-Vector3.UP*.078
-	belly_weight = lerpf(belly_weight,float(target.is_equal_approx(focus)),1.-exp(-9.*delta))
+	authored_flexion = glancing and bulge
+	target = other
+	if glancing:
+		target = focus if authored_flexion else glance_site
+
+
+# Sample at the time of the pose solve, before advance consumes this frame.
+func flexion(delta: float) -> float:
+	return pow(sin(PI*minf(1.,dwell+delta)),4) if authored_flexion else 0.

@@ -252,6 +252,8 @@ func _cleanup(reason: String) -> void:
 		_host.player.pair_camera_end()
 	if fist and is_instance_valid(surfaces[0].rig):
 		surfaces[0].rig.end_pair_fist()
+	if stomp and is_instance_valid(surfaces[1].rig):
+		surfaces[1].rig.set_stomp_dent(Vector3.ZERO,0.)
 	strike = null
 	stomp = null
 	fist = null
@@ -361,7 +363,11 @@ func _focus_camera(blend: float, delta: float) -> void:
 	_host.player.pair_framing = blend
 	var a: Vector3 = surfaces[0].coarse("C_Spine_b",Vector3.ZERO)
 	var b: Vector3 = surfaces[1].coarse("C_Spine_b",Vector3.ZERO)
-	_host.player.pair_focus = (a+b)*.5-_host.player._base_origin()
+	var center: Vector3 = (a+b)*.5-_host.player._base_origin()
+	if stomp and state==State.ACTIVE:
+		# Dampen the orbit pivot when slider events arrive at uneven intervals.
+		center = _host.player.pair_focus.lerp(center,1.-exp(-16.*delta))
+	_host.player.pair_focus = center
 	if not _host.player.first_person:
 		_host.player.update_pair_orbit(delta)
 		return
@@ -370,9 +376,9 @@ func _focus_camera(blend: float, delta: float) -> void:
 	if strike and state!=State.ALIGN:
 		_host.player.update_pair_eye(target,true,false,strike.site,delta)
 		return
-	if stomp and (state!=State.ALIGN or receiver==_host.player):
+	if stomp:
 		var receiving: bool = receiver==_host.player
-		var focus := stomp.focus(not receiving)
+		var focus: Vector3 = target if state==State.ALIGN else stomp.focus(not receiving)
 		if receiving:
 			# Track the standing partner until the leg clears the face.
 			focus = a.lerp(focus,weight)
@@ -482,11 +488,12 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 	if look_down:
 		belly = surfaces[0].snapshot(["navel"]).navel.p
 		# Let the eyes lead before releasing the deep authored neck bend.
-		var flexion := smoothstep(.08,.74,feedback[0].director.belly_weight)
+		var flexion: float = feedback[0].director.flexion(delta)
 		fist.look_down(surfaces[0].skeleton,belly,weight*flexion)
 	var hits := [[],[]]
 	if stomp:
 		stomp.solve(self,hits[1],delta)
+		surfaces[1].rig.set_stomp_dent(stomp.navel,0. if hits[1].is_empty() else stomp.press*weight)
 	if strike:
 		strike.solve(self,hits[1])
 	for i in 2:
@@ -523,21 +530,11 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		_detect_stimuli(hits,pulse,belly if look_down else Vector3.INF)
 	var eyes := []
 	for surface in surfaces:
-		eyes.append(surface.coarse("C_Head_a",Vector3(0,.045,.056)))
+		eyes.append((surface.coarse("L_Eye",Vector3.ZERO)+surface.coarse("R_Eye",Vector3.ZERO))*.5)
 	for i in 2:
-		var own_belly := look_down and i==0
-		var focus: Vector3 = belly if own_belly else eyes[1-i]-Vector3.UP*.08
-		if strike and i==1 and feedback[i].director.age<.41:
-			focus = strike.site
-		elif stomp and i==1 and stomp.cover_age<.62:
-			focus = stomp.navel
-		elif actors[i]==actor and (navel or stomp):
-			focus = snapshots[1].navel.p
-		elif fist and i==1:
-			focus = fist.origin
+		var focus: Vector3 = belly if look_down and i==0 else eyes[1-i]
 		var camera: Camera3D = _host.player._camera if actors[i]==partner and state==State.ACTIVE else null
 		feedback[i].director.advance(delta,focus,eyes[i],eyes[1-i],camera)
-		feedback[i].director.authored_flexion = own_belly and feedback[i].director.target.is_equal_approx(belly)
 		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (strike!=null or stomp!=null or navel!=null or fist!=null))
 		if strike and i==1 and feedback[i].face:
 			var face = feedback[i].face
@@ -558,16 +555,22 @@ func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kin
 		feedback[i].stimulate(world_pos,intensity,kind)
 
 
+func _impact(point: Vector3, pulse: float, kind: String) -> void:
+	notify_stimulus(1,point,1.,kind)
+	var intensity := clampf(pulse,0.,1.)
+	surfaces[1].rig.strike_at(point,.32+.58*intensity,.14+.12*intensity)
+
+
 # Contact edges are independent of the persistent wound and of clip time.
 func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
 	if strike:
 		if feedback[1].director.crossing(strike.depth,strike.CONTACT,not hits[1].is_empty()):
 			strike.hit_side *= -1.
-			notify_stimulus(1,strike.site,1.,"strike")
+			_impact(strike.site,pulse,"strike")
 	elif stomp:
 		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):
 			stomp.cover_age = 0.
-			notify_stimulus(1,stomp.navel,1.,"stomp")
+			_impact(stomp.navel,pulse,"stomp")
 	elif navel:
 		var threshold: float = navel.STAB_THRESHOLD if navel.dagger else .95
 		var valid: bool = navel.depth>0. and navel.tip.distance_to(navel.goal)<=.012

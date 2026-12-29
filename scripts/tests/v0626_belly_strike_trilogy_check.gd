@@ -81,7 +81,9 @@ func exercise(core: Core,p,label: String):
 					var center := Geometry3D.get_closest_point_to_segment(cam.global_position,v[0],v[1])
 					gap = minf(gap,center.distance_to(cam.global_position)-v[2])
 			if fb.face.pair_wince>.8 and fb.face.pair_gasp>.8 and not fresh:
-				check(fb.secondary.gaze_target.distance_to(s.site)<.002,"reflex")
+				var face := (joint(sk,"L_Eye")+joint(sk,"R_Eye"))*.5
+				var expected: Vector3 = fb.director.glance_site if fb.director.glancing else face
+				check(fb.director.site.distance_to(s.site)<.002 and fb.secondary.gaze_target.distance_to(expected)<.002,"impact and fixation")
 				count += 1
 				fresh = true
 			if step==18:
@@ -130,10 +132,19 @@ func exercise(core: Core,p,label: String):
 			if s.press>0:
 				error = maxf(error,s.tip.distance_to(s.site-normal*s.sink))
 		var held := s.tip
+		var sink := s.sink
+		# v0634 adds recoil and breathing. Hold depth relative to the moving surface.
 		core._process(.4)
-		check(held.distance_to(s.tip)<.0001,"held")
+		var normal: Vector3 = core.snapshots[1].navel.n.normalized()
+		check(is_equal_approx(sink,s.sink) and s.tip.distance_to(s.site-normal*sink)<.0001,"held")
 		if xy==Vector2.ZERO:
 			base = held
+			if s.variant==2:
+				# Separate the transient recoil peak from the sustained elbow fold.
+				core._process(.35)
+				var settled := rad_to_deg((joint(other,"C_Neck_a")-joint(other,"C_Spine_a")).angle_to(Vector3.UP))
+				print(label," settled=",settled)
+				check(settled>15. and settled<19. and crunch>settled,"elbow recovery")
 		else:
 			moved = minf(moved,held.distance_to(base))
 	menu._toggle_control()
@@ -141,4 +152,4 @@ func exercise(core: Core,p,label: String):
 	core.reset_control()
 	check(core.auto_thrust and core.control_depth==0. and core.control_xy==Vector2.ZERO,"reset")
 	print(label," error=",error," sink=",s.sink," clinch=",clinch," crunch=",crunch," twist=",twist," gap=",gap," moved=",moved," hits=",count)
-	check(count==3 and gap>.06 and error<.003 and moved>.06 and clinch<.025 and (crunch>20 if s.variant!=2 else 15.<crunch and crunch<19.) and twist<65.1,label)
+	check(count==3 and gap>.06 and error<.003 and moved>.06 and clinch<.025 and (crunch>20 if s.variant!=2 else 15.<crunch and crunch<23.) and twist<65.1,label)

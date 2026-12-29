@@ -73,6 +73,8 @@ func clear() -> void:
 		secondary.set_breath_boost(saved.boost)
 		secondary.pair_tracking = false
 		secondary.pair_spine_weight = 0.
+		# A subsequent grip must not inherit the previous pair's torso lean.
+		secondary.clear_gaze()
 		secondary.gaze_target = saved.target
 		secondary.gaze_want = saved.want
 		if face:

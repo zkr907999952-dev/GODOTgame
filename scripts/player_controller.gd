@@ -132,6 +132,7 @@ var pair_observing := false
 var _observe_saved := {}
 var pair_eye := Vector3.ZERO
 var _last_eye_goal := Vector3.INF
+var _eye_velocity := Vector3.ZERO
 var _filtered_eye := Vector3.ZERO
 var _pair_eye_forward := Vector3.FORWARD
 var pair_focus := Vector3.ZERO
@@ -146,6 +147,7 @@ var _view_fp_base := Vector3.INF
 
 func _start_view_blend() -> void:
 	_last_eye_goal = Vector3.INF
+	_eye_velocity = Vector3.ZERO
 	_view_fp_base = Vector3.INF
 	if not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return
@@ -193,27 +195,35 @@ func _step_view(delta: float, paired_fp := false, steady := false, supine := fal
 	var q := _view_pose.basis.get_rotation_quaternion()
 	var target := goal.basis.get_rotation_quaternion()
 	var pos := _view_pose.origin.lerp(goal.origin,k)
-	if paired_fp and remaining == 0. and dt>0.:
-		# Integrate a moving eye target across the frame. Holding the endpoint
-		# constant for the entire interval gives long frames extra lead.
-		var x := (19. if steady else 37.)*dt
+	if steady:
+		# Keep translation attached to the eyes throughout stomp entry and exit.
+		pos = goal.origin
+		if dt>0. and _last_eye_goal.is_finite():
+			var motion := goal.origin-_last_eye_goal
+			# Damp velocity changes without lagging a steadily moving eye.
+			pos += ((_eye_velocity*dt-motion)*(.045 if supine else .12)).limit_length(.00135)
+			_eye_velocity = motion/dt
+		if supine:
+			k = minf(1.-exp(-8.*dt),dt*2.4/maxf(q.angle_to(target),.0001))
+		elif remaining==0.:
+			k = minf(1.-exp(-3.*dt),dt*.45/maxf(q.angle_to(target),.0001))
+		else:
+			k = minf(k,dt*4.8/maxf(q.angle_to(target),.0001))
+	elif paired_fp and remaining == 0. and dt>0.:
+		# Integrate a moving eye target across the frame, excluding clearance.
+		var x := 37.*dt
 		var follow := 1.-exp(-x)
-		# Keep the collision correction out of the filter. Feeding a projected
-		# lens back into it applies the clearance push once per render frame.
 		var previous := _filtered_eye if _last_eye_goal.is_finite() else _view_pose.origin
 		pos = previous.lerp(goal.origin,follow)
 		if _last_eye_goal.is_finite():
 			pos -= (goal.origin-_last_eye_goal)*(follow/x-exp(-x))
-		pos = goal.origin+(pos-goal.origin).limit_length(.0008 if steady else .029)
-		k = minf(1.-exp(-(1. if steady else 4.)*dt), dt*(.08 if steady else .5)/maxf(q.angle_to(target),.0001))
-	if supine:
-		# Stay on the moving eye even as the entire body rotates into place.
-		pos = goal.origin
-		k = minf(1.-exp(-8.*dt),dt*2.4/maxf(q.angle_to(target),.0001))
+		pos = goal.origin+(pos-goal.origin).limit_length(.029)
+		k = minf(1.-exp(-4.*dt),dt*.5/maxf(q.angle_to(target),.0001))
 	if paired_fp:
 		_last_eye_goal = goal.origin
 		_filtered_eye = pos
-		pos = _clear_pair_eye(pos,Vector3.UP)
+		if not steady:
+			pos = _clear_pair_eye(pos,Vector3.UP)
 	_view_pose = Transform3D(Basis(q.slerp(target,k)),pos)
 	if not paired_fp and _view_time <= .000001:
 		_view_pose = goal
@@ -401,15 +411,13 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 		var lateral := feet.cross(Vector3.UP)
 		aim = (feet*maxf(.48,aim.dot(feet))+lateral*aim.dot(lateral)+Vector3.UP*clampf(aim.y,.12,.86)).normalized()
 	elif elevated and first_person:
-		# Limit backward gaze when the target passes under the chin.
-		# Keep the near plane ahead of both joints without lowering the eye.
-		var sk := get_skeleton()
-		for key in ["C_Neck_a","C_Head_a"]:
-			var away := eye-sk.to_global(sk.get_bone_global_pose(sk.find_bone(key)).origin)
-			var limit := clampf((FP_HEAD_CLEAR-_camera.near+.013)/away.length(),0.,1.)
-			var normal := away.normalized()
-			if aim.dot(normal)<limit:
-				aim = normal*limit+aim.slide(normal).normalized()*sqrt(1.-limit*limit)
+		# The hidden face and neck discard sphere allow a downward view
+		# without projecting the lens away from the eyes. Hold yaw near nadir.
+		var front := get_skeleton().global_basis.z.slide(Vector3.UP).normalized()
+		var horizontal := aim.slide(Vector3.UP)
+		var heading := (horizontal+front*maxf(0.,.45-horizontal.dot(front))).normalized()
+		var pitch := clampf(asin(aim.y),-1.10,.75)
+		aim = heading*cos(pitch)+Vector3.UP*sin(pitch)
 	_pair_fp_center = Vector3(asin(clampf(forward.y,-1,1)),atan2(-forward.x,-forward.z),0)
 	# Behind a bent player the shortest comfortable turn goes down past
 	# vertical. Keep yaw continuous instead of flipping it by 180 degrees.
