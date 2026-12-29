@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3 uid="uid://ccitymap0001"]
+[gd_scene load_steps=6 format=3 uid="uid://ccitymap0001"]
 
 [ext_resource type="PackedScene" path="res://assets/maps/city.glb" id="1_city"]
 [ext_resource type="Script" path="res://scripts/map_collision.gd" id="2_col"]
 [ext_resource type="Script" path="res://scripts/ocean_water_system.gd" id="3_ocean"]
 [ext_resource type="Script" path="res://scripts/city_foliage_system.gd" id="4_foliage"]
+[ext_resource type="ArrayMesh" path="res://assets/maps/city_paving.res" id="5_paving"]
 
 [node name="City" type="Node3D"]
 script = ExtResource("2_col")
@@ -17,3 +18,7 @@ script = ExtResource("3_ocean")
 
 [node name="CityFoliageSystem" type="Node3D" parent="."]
 script = ExtResource("4_foliage")
+
+[node name="PavingRepairs" type="MeshInstance3D" parent="."]
+mesh = ExtResource("5_paving")
+cast_shadow = 0

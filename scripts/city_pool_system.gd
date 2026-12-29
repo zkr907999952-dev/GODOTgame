@@ -1,9 +1,10 @@
 extends RefCounted
 
 # Deck clearance measured from the original water planes, in metres.
+const COURTYARD := "HotelD_Water_MAT_Water_reflection_hotel_0"
 const RIMS := {"Radar":.24, "TheFrits":.28, "Zentley":.26, "Villa_1":.19,
 	"Villa_3":.06, "Villa_Big_1":.06, "Villa_Big_2":.13, "HotelA":.28,
-	"HotelD":.36, "HotelE":.35}
+	"HotelE":.35}
 
 class Basin:
 	var frame: Transform3D
@@ -35,6 +36,10 @@ func build(ocean: Node3D, model: Node3D):
 	var meshes := model.find_children("*","MeshInstance3D",true,false)
 	for m in meshes:
 		if not "_MAT_Water_reflection_" in m.name:
+			continue
+		if m.name == COURTYARD:
+			# The original paving is part of Hotel_D_Extra. Keep it intact.
+			m.mesh = null
 			continue
 		# Two meshes contain disconnected surfaces at different elevations.
 		var levels := {}

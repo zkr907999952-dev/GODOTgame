@@ -205,6 +205,13 @@ func _build_banks():
 		for i in range(0, upper.size(), 3):
 			if rim.has(upper[i]) or rim.has(upper[i + 1]) or rim.has(upper[i + 2]):
 				_seed_triangle(upper[i], upper[i + 1], upper[i + 2])
+	# Keep the ocean bed below the paving but above high tide across Hotel D.
+	# Use the imported outline before city_pools removes the reflection mesh.
+	var court := get_node("../Model").find_child(city_pools.COURTYARD, true, false) as MeshInstance3D
+	if court and court.mesh:
+		var corners := (global_transform.affine_inverse() * court.global_transform) * court.mesh.get_faces()
+		for i in range(0, corners.size(), 3):
+			_seed_triangle(corners[i], corners[i + 1], corners[i + 2])
 	# Two chamfer passes join corners and limit both partial derivatives.
 	# Worst triangle grade is sqrt(2) * GRADE, below 28 degrees.
 	for step in [1, -1]:

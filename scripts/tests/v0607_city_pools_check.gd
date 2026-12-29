@@ -26,7 +26,7 @@ func run():
 	p.set_play_mode(1)
 	game._hud.close_panels()
 	var pools = o.city_pools.basins
-	check(pools.size()==17,"inventory")
+	check(pools.size()==16,"inventory")
 	var originals = o.get_node("../Model").find_children("*_MAT_Water_reflection_*","MeshInstance3D",true,false)
 	check(originals.size()==15,"source inventory")
 	for m in originals:
