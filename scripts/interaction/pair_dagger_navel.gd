@@ -5,6 +5,8 @@ const Fingers = preload("finger_pose_solver.gd")
 const Props = preload("../organs/prop_meshes.gd")
 const LENGTH := .248
 const HANDLE := .052
+const FINGER_PRESS := .036
+const FINGER_EXTRA := .012
 
 var dagger: MeshInstance3D
 var pressure := 0.
@@ -42,6 +44,9 @@ static func install(core, pairs: Dictionary) -> void:
 		else:
 			pose.Thumb = {"curl":.54,"opposition":.44}
 			pose.Index = {"paired":true}
+			# Fold the free fingers at the palm before approaching the skin.
+			for digit in ["Ring","Pinky"]:
+				pose[digit] = {"curl":.78,"base_bend":1.58}
 		core.register("pair_dagger_belly" if armed else "pair_finger_navel","匕首刺腹" if armed else "手指插脐",{
 			"clip":pairs.dagger_belly_loop,"enter":pairs.dagger_belly_enter,"exit":pairs.dagger_belly_exit,
 			"dagger":armed,"A":[{"side":"R_","region":"navel","pose":pose,"pole":Vector3(-.88,-1,0)},
@@ -77,7 +82,7 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 	var up := Vector3.UP.slide(axis).normalized()
 	hit.p += (axis.cross(up)*offset.x+up*offset.y).limit_length(1.)*.07
 	var bias := 0. if amount>=0 else offset.z*(.045 if dagger else .018)
-	var reach := .113 if dagger else .032
+	var reach := .113 if dagger else FINGER_PRESS+FINGER_EXTRA
 	pressure = pulse+bias/reach
 	# In automatic playback the hand approaches from outside the skin.
 	var approach := 0. if amount>=0 else .018*(1.-smoothstep(0.,.15,pressure))
@@ -93,9 +98,9 @@ func solve(sk: Skeleton3D, hit: Dictionary, hand: Dictionary, phase: float, weig
 		indent = .007*smoothstep(0.,STAB_THRESHOLD,pressure)
 		penetration = maxf(0.,pressure-STAB_THRESHOLD)*(.113-.007)/(1.-STAB_THRESHOLD)
 	else:
-		indent = .024*clampf(pressure,0.,1.)
+		indent = FINGER_PRESS*clampf(pressure,0.,1.)
 		if navel_punctured:
-			penetration = .008
+			penetration = FINGER_EXTRA
 	goal = hit.p+axis*(minf(0.,pressure*reach)-approach+indent+penetration-.025*(1-weight))
 	Fingers.pose(sk,"R_",hand.pose,weight)
 	var wrist := sk.find_bone("R_Hand_a")

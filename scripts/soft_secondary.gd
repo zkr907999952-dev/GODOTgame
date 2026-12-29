@@ -99,6 +99,7 @@ var fire_recoil_yaw: float = 0.0
 
 ## Display-mode gaze: head + eyes look at a world-space point (usually the active Camera3D).
 var pair_tracking := false
+var pair_breath_target := -1.
 var pair_spine_weight := 0.
 var gaze_want: bool = false
 const MAX_VERGENCE := 0.065 # 单眼约 3.7°
@@ -366,18 +367,7 @@ func _start_blink(forced: bool) -> void:
 		blink_dur *= 0.55
 
 
-var _secondary_frame := -1
-var _secondary_pending := 0.0
-
-
 func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed := false) -> void:
-	if Engine.is_in_physics_frame():
-		if _secondary_frame == Engine.get_process_frames():
-			_secondary_pending += delta
-			return
-		_secondary_frame = Engine.get_process_frames()
-		delta += _secondary_pending
-		_secondary_pending = 0.0
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if skeleton == null:
 		if perf_start >= 0:
@@ -406,7 +396,12 @@ func update(delta: float, sprint: bool = false, free_shoulders := false, on_bed 
 		return
 	_corpse_hair_snapped = false
 	update_exertion(delta, sprint)
-	breath_boost = maxf(0.0, breath_boost - d * 1.2)
+	# Pair contact supplies a continuous target. Decaying a newly assigned
+	# boost by this frame's delta made spine scale oscillate on short/long frames.
+	if pair_breath_target >= 0.:
+		breath_boost = lerpf(breath_boost,pair_breath_target,1.-exp(-10.*d))
+	else:
+		breath_boost = maxf(0.0, breath_boost - d * 1.2)
 
 	_update_breath(d)
 	_apply_breath()
@@ -1096,18 +1091,7 @@ var _bed_plane := Plane()
 var bed_snaps := 0
 
 
-var _bed_hair_frame := -1
-var _bed_hair_pending := 0.0
-
-
 func update_bed_hair(delta: float, bed: Node3D, support: Plane) -> void:
-	if Engine.is_in_physics_frame():
-		if _bed_hair_frame == Engine.get_process_frames():
-			_bed_hair_pending += delta
-			return
-		_bed_hair_frame = Engine.get_process_frames()
-		delta += _bed_hair_pending
-		_bed_hair_pending = 0.0
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	if not hair_enabled or hair_names.size() < 2:
 		_bed_id = 0

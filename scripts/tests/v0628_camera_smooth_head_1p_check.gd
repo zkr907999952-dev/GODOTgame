@@ -150,15 +150,31 @@ func run():
 		exercise(id,"actor")
 		if id!="pair_fisting_1":
 			exercise(id,"receiver")
+	# Keep the absolute jump budget for pair motion. The longer DISPLAY
+	# flight now takes 12 frames, so verify its entire eased trajectory.
+	var pair_jump := jump
 	for mode in 2:
+		var start := cam.global_position
+		var samples: Array[Vector3] = []
+		jump = 0.
 		if mode==0:
 			p.toggle_first_person()
 		else:
 			p.set_first_person(true)
-		for i in 55:
+		for i in 12:
 			tick()
+			samples.append(cam.global_position)
+		check(not p._view_active, "200 ms play mode transition")
+		for i in 43:
+			tick()
+		var error := 0.
+		for i in 12:
+			var expected := start.lerp(cam.global_position,smoothstep(0.,12.,i+1.))
+			error = maxf(error,expected.distance_to(samples[i]))
+		print("METRIC display peak_m=",jump," path_error_m=",error)
+		check(error<.01, "eased play mode transition")
 		check(p.first_person==(mode==1),"play mode")
-	print("METRIC clips=",clips," jump=",jump," head_gap=",head_gap," gap=",gap," hair_gap=",hair_gap)
-	check(clips==0 and jump<.125 and head_gap>.06 and gap>.06 and hair_gap>.065 and hair_gap<INF,"clearance and transitions")
+	print("METRIC clips=",clips," pair_jump=",pair_jump," head_gap=",head_gap," gap=",gap," hair_gap=",hair_gap)
+	check(clips==0 and pair_jump<.125 and head_gap>.06 and gap>.06 and hair_gap>.065 and hair_gap<INF,"clearance and transitions")
 	print("v0628_camera_smooth_head_1p_check: fails=",fails)
 	quit(int(fails>0))

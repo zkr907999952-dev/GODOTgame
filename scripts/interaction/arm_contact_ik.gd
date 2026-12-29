@@ -113,7 +113,7 @@ static func solve(sk: Skeleton3D, side: String, anchor: Dictionary, cfg: Diction
 			# direction with the solved bend plane without rolling the socket.
 			var flex := (transport*Vector3.BACK).slide(arm).normalized()
 			var bend_axis := lower.slide(arm)
-			var twist_limit := deg_to_rad(64.9)
+			var twist_limit: float = cfg.get("twist_limit",deg_to_rad(64.9))
 			var turn := flex.signed_angle_to(bend_axis.normalized(),arm)
 			transport = Basis(arm,clampf(turn,-twist_limit,twist_limit))*transport
 		ua = transport*u.basis

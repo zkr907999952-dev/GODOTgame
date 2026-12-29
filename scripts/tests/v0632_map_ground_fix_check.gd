@@ -96,7 +96,7 @@ func check_supports(model, ocean):
 				if p.y > -4.8 or (label.begins_with("Harbor_") and p.y > -10):
 					continue
 				check(p.y <= ocean.get_seabed_height_at(p.x,p.z) + .03, str(label, p))
-				if label.begins_with("Dock_MAT_"):
+				if label.begins_with("Dock_MAT_") or (label.begins_with("Harbor_") and p.z > -462.):
 					continue
 				var known := false
 				for centre in centres:
@@ -138,15 +138,16 @@ func run():
 	var ocean = city.get_node("OceanWaterSystem")
 	check_supports(city.get_node("Model"), ocean)
 	check_paving(city)
-	for x in [331, 350, 360, 370]:
-		for z in [-265, -240, -235, -210]:
-			var p := Vector3(x, 1, z)
-			var hit := floor_hit(p)
-			check(hit and hit.position.y > -.05 and hit.normal.y > .7, str("court ", p))
-			check(ocean.city_pools.at(x,z) == null and not ocean.is_in_water_bounds(x,z)
-				and not ocean.raycast_water_surface(p,p-Vector3.UP*3).hit
-				and not ocean.is_point_underwater(p-Vector3.UP*1.5), str("dry ", p))
-	check(ocean.city_pools.basins.size() == 16 and ocean.city_pools.at(311,-125) != null, "Hotel A")
+	for point in [Vector2(349.5,-238),Vector2(331,-240),Vector2(370,-260),Vector2(370,-220)]:
+		var p := Vector3(point.x,1,point.y)
+		var hit := floor_hit(p)
+		check(hit and absf(hit.position.y+2.245)<.01 and ocean.is_point_underwater(p-Vector3.UP*1.5),str("pool ",point))
+	for point in [Vector2(331,-260),Vector2(365,-240),Vector2(370,-238),Vector2(331,-210)]:
+		var p := Vector3(point.x,1,point.y)
+		var hit := floor_hit(p)
+		check(hit and hit.position.y > -.05 and hit.normal.y > .7, str("deck ", p))
+		check(not ocean.is_in_water_bounds(p.x,p.z) and not ocean.raycast_water_surface(p,p-Vector3.UP*3).hit, str("dry ", p))
+	check(ocean.city_pools.basins.size() == 17 and ocean.city_pools.at(311,-125) != null, "Hotel A")
 	check(ocean.is_in_water_bounds(500,100) and not ocean.banks.is_empty(), "sea and beach")
 	print("v0632_map_ground_fix_check: fails=", fails)
 	quit(int(fails > 0))

@@ -462,6 +462,14 @@ func directional_blend(fwd: float, side: float, mag: float, airborne: bool, spri
 	return [lon, lat, w]
 
 
+# Only sleeping clones may coalesce ticks. Never carry idle time into interaction.
+var idle_throttle := false:
+	set(value):
+		if idle_throttle != value:
+			_pose_delta = 0.0
+			_pose_frame = -1
+		idle_throttle = value
+var pair_render_pose := false
 var pose_interval := 0.0
 var pose_paused := false
 var _pose_frame := -1
@@ -470,7 +478,7 @@ var _pose_delta := 0.0
 
 func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: bool, delta: float, speed_mps: float = 1.65) -> void:
 	# 多个追帧物理步只采样一次。显式摆姿（非物理步）仍立即执行。
-	if Engine.is_in_physics_frame():
+	if idle_throttle and Engine.is_in_physics_frame():
 		if pose_paused:
 			_pose_delta = 0.0
 			return
@@ -646,7 +654,7 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 	if swimming:
 		final_q["C_Hip_a"] = Quaternion(Vector3.RIGHT, -swim_pitch) * final_q["C_Hip_a"]
 
-	var free_limbs: bool = not swimming and not weapon_ik and not idle_locked and navel_t < 0 and not dance and (not face_expression or not face_expression.gesture_preview)
+	var free_limbs: bool = not pair_render_pose and not swimming and not weapon_ik and not idle_locked and navel_t < 0 and not dance and (not face_expression or not face_expression.gesture_preview)
 	var shift := 0.0
 	if free_limbs and SWING_PHASE.has(clip_name):
 		var swing := TAU * u + float(SWING_PHASE[clip_name])
@@ -711,7 +719,7 @@ func apply_pose(fwd: float, side: float, mag: float, airborne: bool, sprint: boo
 
 	# Secondary: hair Verlet + blink + full breath (after loco pose)
 	if secondary != null:
-		var free: bool = not swimming and IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
+		var free: bool = not pair_render_pose and not swimming and IDLE_BODY and secondary.cheek_weld <= 0.01 and not idle_locked and not weapon_ik and navel_t < 0 and not dance
 		var idle := free and mode == "stand" and clip_name == "standIdle" and not airborne and mag < 0.01 and not sprint
 		_update_balance(delta, idle)
 		# Release the visible lean across clip changes even when idle ownership ends.

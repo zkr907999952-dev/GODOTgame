@@ -197,8 +197,15 @@ func interacting_with(c: Node) -> bool:
 	return c != null and c == _partner
 
 
-func can_interact(c: Node, _kind_hint := "") -> bool:
-	return _partner == null and companion_can_follow(c)
+func can_interact(c: Node, kind := "") -> bool:
+	if _partner:
+		return false
+	if is_companion(c):
+		return companion_can_follow(c)
+	# Direct pair starts do not recruit the doll or change the companion menu.
+	return pair_core != null and pair_core.registry.has(kind) and idle(c) and _player_ready() \
+		and not c.is_swimming() and not player.is_swimming() and c.get_stance()=="stand" and player.get_stance()=="stand" \
+		and c.global_position.distance_to(player.global_position)<=pair_core.registry[kind].config.get("break_distance",2.5)
 
 
 func begin_interaction(c: Node, kind: String, ctx := {}) -> bool:
@@ -209,7 +216,8 @@ func begin_interaction(c: Node, kind: String, ctx := {}) -> bool:
 	c.organs.refresh_clone_sleep()
 	_kind = kind
 	context = ctx
-	_refresh(c)
+	if members.has(c):
+		_refresh(c)
 	return true
 
 

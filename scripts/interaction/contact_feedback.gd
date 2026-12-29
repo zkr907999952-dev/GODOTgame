@@ -50,7 +50,7 @@ func update(contacts: Array, weight: float, pulse: float, delta: float, tense: b
 		secondary.set_gaze_target(director.target)
 		var hit := director.shock*weight
 		var contact := director.attention*weight
-		secondary.set_breath_boost(maxf(saved.boost,(.16+.48*pulse)*weight+.52*hit+.18*contact))
+		secondary.pair_breath_target = clampf((.16+.48*pulse)*weight+.52*hit+.18*contact,saved.boost,1.)
 		if face:
 			face.pair_response = (.12+.52*pulse)*weight+.28*contact+.3*hit
 			face.pair_wince = (.32 if director.gentle else 1.)*hit+(.14*contact if tense else 0.)
@@ -69,6 +69,7 @@ func clear() -> void:
 		flush.queue_contacts(zeros,zeros)
 		flush.flush_contacts()
 	if secondary:
+		secondary.pair_breath_target = -1.
 		secondary.set_breath_boost(saved.boost)
 		secondary.pair_tracking = false
 		secondary.pair_spine_weight = 0.

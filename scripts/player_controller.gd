@@ -62,8 +62,8 @@ var _default_tp_fov: float = 34.0
 
 ## ---- 观察视角（展示互动 / 第三人称）摄像机：移植网页 OrbitControls ----
 ## 右键拖 = 环绕；中键拖（或 Shift/Ctrl+右键拖）= 平移目标；滚轮 = 推拉；左键留给腹部互动。
-## 阻尼 0.08/帧（≈5/s），俯仰极角 0.08π…0.9π，距离 0.2…6.2，自动旋转 0.45。
-const TP_DAMP_RATE := 5.0
+## 平移和缩放阻尼 20/s，旋转直接跟随输入，俯仰极角 0.08π…0.9π，距离 0.2…6.2，自动旋转 0.45。
+const TP_DAMP_RATE := 20.0
 const TP_ELEV_MAX := PI * 0.42   # polar 0.08π
 const TP_ELEV_MIN := -PI * 0.40  # polar 0.9π
 const TP_HOME_DIST := 2.27       # 网页 ORBIT_HOME：相机 (0.28,1.18,2.35) → 目标 (0,1.06,0.1)
@@ -131,6 +131,8 @@ var _pair_organs_visible := false
 var pair_observing := false
 var _observe_saved := {}
 var pair_eye := Vector3.ZERO
+var _last_eye_goal := Vector3.INF
+var _filtered_eye := Vector3.ZERO
 var _pair_eye_forward := Vector3.FORWARD
 var pair_focus := Vector3.ZERO
 var _pair_release := 0.
@@ -138,19 +140,19 @@ var _view_pose := Transform3D.IDENTITY
 var _view_time := 0.
 var _view_active := false
 var _view_valid := false
-var _view_speed := 0.
+const VIEW_DURATION := .2
 var _view_fp_base := Vector3.INF
 
 
 func _start_view_blend() -> void:
+	_last_eye_goal = Vector3.INF
 	_view_fp_base = Vector3.INF
 	if not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return
 	if not _view_active:
 		_view_pose = _camera.global_transform
 	_view_active = true
-	_view_speed = 0.
-	_view_time = .4
+	_view_time = VIEW_DURATION
 
 
 # Move the top-level pivot, preserving the camera's local orbit distance.
@@ -159,7 +161,7 @@ func _show_view_pose() -> void:
 	pivot.global_transform = _view_pose*_camera.transform.affine_inverse()
 
 
-func _step_view(delta: float, paired_fp := false, steady := false) -> void:
+func _step_view(delta: float, paired_fp := false, steady := false, supine := false) -> void:
 	var goal := _camera.global_transform
 	# Carry the previous view with the interpolated player root. A slow
 	# sprint-jump frame can otherwise trip the .35 m reset threshold and
@@ -174,8 +176,8 @@ func _step_view(delta: float, paired_fp := false, steady := false) -> void:
 	else:
 		_view_fp_base = Vector3.INF
 	if not _view_active:
-		# A reset can replace the pivot without going through a mode switch.
-		if not _view_valid or (_view_pose.origin.distance_to(goal.origin)<.35 and
+		# Only infer resets in first person. Orbit arcs routinely exceed both thresholds.
+		if not first_person or not _view_valid or (_view_pose.origin.distance_to(goal.origin)<.35 and
 				_view_pose.basis.get_rotation_quaternion().angle_to(goal.basis.get_rotation_quaternion())<.55):
 			_view_pose = goal
 			_view_valid = true
@@ -183,35 +185,58 @@ func _step_view(delta: float, paired_fp := false, steady := false) -> void:
 		_view_active = true
 		_start_view_blend()
 	var dt := maxf(delta,0.)
-	var blend := _view_time>0.
-	_view_time = maxf(0.,_view_time-dt)
-	var distance := goal.origin.distance_to(_view_pose.origin)
-	var rate := 15. if blend or not paired_fp else (19. if steady else 37.)
-	_view_speed = move_toward(_view_speed,6.6,dt*90.)
-	# Bound steady-state lag without jumping to the anchor at the end
-	# of a blend. The same speed limit applies during catch-up.
-	var travel := distance*(1.-exp(-rate*dt))
-	if paired_fp and not blend:
-		travel = maxf(travel,distance-(.0008 if steady else .029))
-	var speed := maxf(_view_speed,(distance-2.)*15.)
-	var pos := _view_pose.origin.move_toward(goal.origin,minf(travel,speed*dt))
-	if paired_fp:
-		pos = _clear_pair_eye(pos,Vector3.UP)
+	# Consume the remaining smoothstep weight against the live target.
+	# This reaches a moving endpoint on schedule, even at uneven frame rates.
+	var remaining := smoothstep(0., VIEW_DURATION, _view_time)
+	_view_time = maxf(0., _view_time-dt)
+	var k := 1. - smoothstep(0., VIEW_DURATION, _view_time) / remaining if remaining > 0. else 1.
 	var q := _view_pose.basis.get_rotation_quaternion()
 	var target := goal.basis.get_rotation_quaternion()
-	var angle := q.angle_to(target)
-	var follow := 14. if blend or not paired_fp else (1. if steady else 4.)
-	var k := 1.-exp(-follow*dt)
-	if paired_fp and not blend:
-		k = minf(k,dt*(.08 if steady else .5)/maxf(angle,.0001))
+	var pos := _view_pose.origin.lerp(goal.origin,k)
+	if paired_fp and remaining == 0. and dt>0.:
+		# Integrate a moving eye target across the frame. Holding the endpoint
+		# constant for the entire interval gives long frames extra lead.
+		var x := (19. if steady else 37.)*dt
+		var follow := 1.-exp(-x)
+		# Keep the collision correction out of the filter. Feeding a projected
+		# lens back into it applies the clearance push once per render frame.
+		var previous := _filtered_eye if _last_eye_goal.is_finite() else _view_pose.origin
+		pos = previous.lerp(goal.origin,follow)
+		if _last_eye_goal.is_finite():
+			pos -= (goal.origin-_last_eye_goal)*(follow/x-exp(-x))
+		pos = goal.origin+(pos-goal.origin).limit_length(.0008 if steady else .029)
+		k = minf(1.-exp(-(1. if steady else 4.)*dt), dt*(.08 if steady else .5)/maxf(q.angle_to(target),.0001))
+	if supine:
+		# Stay on the moving eye even as the entire body rotates into place.
+		pos = goal.origin
+		k = minf(1.-exp(-8.*dt),dt*2.4/maxf(q.angle_to(target),.0001))
+	if paired_fp:
+		_last_eye_goal = goal.origin
+		_filtered_eye = pos
+		pos = _clear_pair_eye(pos,Vector3.UP)
 	_view_pose = Transform3D(Basis(q.slerp(target,k)),pos)
-	if not is_instance_valid(pair_partner) and not blend and distance<.025 and angle<.01:
+	if not paired_fp and _view_time <= .000001:
 		_view_pose = goal
 		_view_valid = true
 		_view_active = false
-		_view_speed = 0.
 		return
 	_show_view_pose()
+
+
+func frame_stomp(center: Vector3) -> void:
+	# Reusing a supine pitch can place the orbit below the floor. Choose
+	# a clear azimuth once, leaving subsequent orbit input unconstrained.
+	_pair_angles.x = clampf(_pair_angles.x,-.38,-.28)
+	var yaw := _pair_angles.y
+	var best := 0.
+	for step in [0,1,-1,2,-2,3,-3,4]:
+		var angle: float = yaw+step*PI/4.
+		var distance := _tp_collide(center,_tp_dir(angle,-_pair_angles.x),2.2)
+		if distance>best:
+			best = distance
+			_pair_angles.y = angle
+		if best>1.8:
+			break
 
 
 func pair_camera_begin(partner: Node3D) -> void:
@@ -314,8 +339,15 @@ func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
 			var center := Geometry3D.get_closest_point_to_segment(eye,volume[0],volume[1])
 			var radial := eye-center
 			var radius: float = volume[2]+margin
-			if radial.length_squared()<radius*radius:
-				eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.0005)
+			# Ease into the clearance constraint without a half-millimetre
+			# jump on first contact. Subsequent passes only resolve overlaps.
+			const BAND := .006
+			var gap := radial.length()-radius
+			if step==0 and absf(gap)<BAND:
+				eye += radial.normalized()*pow(BAND-gap,2)/(4.*BAND)
+				moved = true
+			elif gap<0.:
+				eye = center+(up if radial.is_zero_approx() else radial.normalized())*(radius+.00001)
 				moved = true
 		if not moved:
 			return eye
@@ -345,14 +377,30 @@ func _sample_pair_eye(elevated := false) -> Vector3:
 	return eye
 
 
-func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF, delta := 0.) -> void:
+# Called by the pair controller after both skeletons and the focus are final.
+func update_pair_orbit(delta: float) -> void:
+	if is_control_third_person() and not pair_observing:
+		_update_ots(delta)
+	else:
+		_update_tp_camera(delta)
+		_push_view_spin(delta)
+	_step_view(delta)
+
+
+func update_pair_eye(target: Vector3, direct := false, elevated := false, lower := Vector3.INF, delta := 0., supine := false) -> void:
 	var eye := _sample_pair_eye(elevated)
 	var forward := _pair_eye_forward
 	var aim := (target-eye).normalized()
 	if lower.is_finite():
 		# Blend angles so the closer face does not lose framing to the hands.
 		aim = aim.lerp((lower-eye).normalized(),.5).normalized()
-	if elevated and first_person:
+	if supine:
+		# Use the feet direction as horizontal reference. The head's forward
+		# vector crosses the zenith and cannot provide a reliable yaw there.
+		var feet := get_skeleton().global_basis.z.slide(Vector3.UP).normalized()
+		var lateral := feet.cross(Vector3.UP)
+		aim = (feet*maxf(.48,aim.dot(feet))+lateral*aim.dot(lateral)+Vector3.UP*clampf(aim.y,.12,.86)).normalized()
+	elif elevated and first_person:
 		# Limit backward gaze when the target passes under the chin.
 		# Keep the near plane ahead of both joints without lowering the eye.
 		var sk := get_skeleton()
@@ -377,7 +425,7 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 	if first_person:
 		_apply_camera()
 		_camera.near = .02
-		_step_view(delta,true,elevated)
+		_step_view(delta,true,elevated,supine)
 		_organs.set_fp_clip(_camera.global_position,FP_CLIP_RADIUS_BLEND)
 
 
@@ -2131,8 +2179,8 @@ func _update_tp_camera(delta: float, snap: bool = false) -> void:
 	if tp_auto_rotate and not _rmb_down:
 		_tp_yaw_goal += tp_auto_rotate_speed * TAU / 60.0 * delta
 	var k := 1.0 if snap else 1.0 - exp(-TP_DAMP_RATE * delta)
-	_tp_yaw += (_tp_yaw_goal - _tp_yaw) * k
-	_tp_elev += (_tp_elev_goal - _tp_elev) * k
+	_tp_yaw = _tp_yaw_goal
+	_tp_elev = _tp_elev_goal
 	_tp_dist = exp(lerpf(log(maxf(_tp_dist, 0.01)), log(maxf(_tp_dist_goal, 0.01)), k))
 	_tp_target = _tp_target.lerp(_tp_target_goal, k)
 	_pivot_off = _tp_target if pair_observing else _tp_target.lerp(pair_focus,_pair_blend())
@@ -2163,14 +2211,16 @@ func debug_tp_state() -> Dictionary:
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(pair_partner):
-		_pair_return = move_toward(_pair_return,0.,delta*2.8)
+		_pair_return = move_toward(_pair_return,0.,delta/VIEW_DURATION)
 	pose_transition.restore()
 	if not pose_transition.source.is_empty() and (is_dead() or is_ragdoll() or _interact_held or _vagina_drag or weapon_drawn()):
 		finish_pose_transition()
 	_body_interp_apply()
-	if first_person and is_instance_valid(pair_partner):
-		_sample_pair_eye()
-	if occupancy == "" or occupancy == "exam_bed":
+	if _loco and _loco.pair_render_pose:
+		# A fresh base on every render, even between two physics ticks.
+		_loco.apply_pose(0.,0.,0.,false,false,delta,0.)
+		_after_pose_feedback(delta)
+	elif occupancy == "" or occupancy == "exam_bed":
 		var secondary := get_secondary()
 		if secondary and secondary.breasts and get_tree().physics_interpolation:
 			secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
@@ -2203,19 +2253,21 @@ func _process(delta: float) -> void:
 		var follow: Vector3 = _ragdoll.call("get_follow_point")
 		_tp_target_goal = follow - _base_origin()
 		_tp_target = _tp_target_goal
-	if pair_observing or not is_control_mode():
+	_step_smooth *= exp(-14.0 * delta)
+	if is_instance_valid(pair_partner):
+		pass # Pair framing is committed after IK.
+	elif not is_control_mode():
 		_update_tp_camera(delta)
 		_push_view_spin(delta)
 	elif is_control_third_person():
 		_update_ots(delta)
 	else:
 		_push_view_spin(0.0)
-		_step_smooth *= exp(-14.0 * delta)
 		_pivot_rot = _view_angles(_fp_view_pitch())
 		_pivot_off = pair_eye if is_instance_valid(pair_partner) else _fp_eye_pivot_pos()-Vector3.UP*_step_smooth
 		_sync_pivot()
 		_clear_fp_neck_frustum()
-	if not (first_person and is_instance_valid(pair_partner)):
+	if not is_instance_valid(pair_partner):
 		_step_view(delta)
 	pose_transition.render(delta)
 	if _touch_interact and _interact_held:
@@ -2329,19 +2381,10 @@ func set_play_mode(mode: GameMode) -> void:
 		var settings := _game_settings()
 		first_person = not (settings and settings.get("default_third_person"))
 	if mode == GameMode.DISPLAY:
-		# 观察视角以「当前角色」为中心：相机从第一人称眼位平滑飞出到正面展示位。
-		var from_cam := _camera.global_position
+		# The view blend handles entry. Avoid a second dolly from the eye.
 		_rmb_down = false
 		_mmb_down = false
-		tp_home(false)
-		if prev != mode:
-			var off := from_cam - (global_position + _tp_target_goal)
-			var dl := maxf(off.length(), 0.05)
-			_tp_target = _tp_target_goal
-			_tp_dist = dl
-			_tp_dist_eff = dl
-			_tp_yaw = _tp_yaw_goal + wrapf(atan2(off.x, off.z) - _tp_yaw_goal, -PI, PI)
-			_tp_elev = clampf(asin(clampf(off.y / dl, -1.0, 1.0)), TP_ELEV_MIN, TP_ELEV_MAX)
+		tp_home(prev != mode)
 		var sec := get_secondary()
 		if sec:
 			sec.call("clear_body_look")
@@ -3628,13 +3671,13 @@ func _update_ots(delta: float) -> void:
 		_ots_height = height
 		_ots_distance = distance
 		_arm_fraction = 1.
-	_ots_height = lerpf(_ots_height, height, 1. - exp(-16. * delta))
+	_ots_height = lerpf(_ots_height, height, 1. - exp(-24. * delta))
 	_pivot_rot = _view_angles(_pitch)
 	_pivot_off = (Vector3.UP * (_ots_height - _step_smooth)).lerp(pair_focus,_pair_blend())
 	_sync_pivot()
 	_camera.near = .04
 	_camera.fov = lerpf(68., 47., zoom)
-	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-12. * delta))
+	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-20. * delta))
 	var offset := Vector3(.41*(1.-_pair_blend()), 0., _ots_distance * lerpf(1., .52, zoom))
 	_clear_camera(_pivot.to_global(offset), delta)
 
@@ -4214,6 +4257,10 @@ func _physics_process(delta: float) -> void:
 	# CONTROL/FP: body look BEFORE apply_pose. DISPLAY: gaze at active camera.
 	_observe_face(delta)
 	var sec2 := get_secondary()
+	if _loco and _loco.pair_render_pose:
+		if sec2:
+			sec2.clear_body_look()
+		return
 	if is_control_mode():
 		if sec2:
 			var rel_yaw := wrapf(_yaw - _body_logic_yaw, -PI, PI)
@@ -4280,10 +4327,6 @@ func _physics_process(delta: float) -> void:
 
 	# FP: stable stance eye (no head-bone bob); refresh after body yaw catch-up.
 	_update_fp_eye(delta, direction != Vector3.ZERO, sprinting, not on_floor)
-	# Physics just replaced the overlay with locomotion. Never reuse the
-	# previous render pose's offset with this skeleton or interpolated root.
-	if first_person and is_instance_valid(pair_partner):
-		_sample_pair_eye()
 	if first_person:
 		_pivot_rot = _view_angles(_fp_view_pitch())
 		_pivot_off = pair_eye if is_instance_valid(pair_partner) else _fp_eye_pivot_pos()-Vector3.UP*_step_smooth

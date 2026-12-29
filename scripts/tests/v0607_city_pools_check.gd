@@ -26,7 +26,7 @@ func run():
 	p.set_play_mode(1)
 	game._hud.close_panels()
 	var pools = o.city_pools.basins
-	check(pools.size()==16,"inventory")
+	check(pools.size()==17,"inventory")
 	var originals = o.get_node("../Model").find_children("*_MAT_Water_reflection_*","MeshInstance3D",true,false)
 	check(originals.size()==15,"source inventory")
 	for m in originals:
@@ -34,7 +34,10 @@ func run():
 	var space = o.get_world_3d().direct_space_state
 	for b in pools:
 		var label = b.body.name
-		check(b.depth>=1.6 and b.body.find_children("*","CollisionShape3D",false,false).size()==5,label)
+		var organic: bool = label.begins_with("HotelD_")
+		var solid = o.get_node("../Model").find_child("Hotel_D_Extra_*",true,false) if organic else b.body
+		var collider = solid.find_children("*","StaticBody3D",false,false)[0] if organic else b.body
+		check(b.depth>=1.6 and b.body.find_children("*","CollisionShape3D",false,false).size()==(0 if organic else 5),label)
 		check(b.body.get_node("Water").material_override.shader == preload("res://shaders/pool_water.gdshader"),label)
 		var center: Vector3 = b.frame.origin
 		check(not o.is_point_underwater(center-Vector3.UP*(b.depth+.2)),label)
@@ -44,14 +47,14 @@ func run():
 			var start := center-Vector3.UP*.7
 			var end: Vector3 = start+b.frame.basis*(direction*(b.half+Vector3.ONE))
 			var wall = space.intersect_ray(PhysicsRayQueryParameters3D.create(start,end,1))
-			check(wall and wall.collider==b.body,str(label," wall ",direction))
+			check(wall and wall.collider==collider,str(label," wall ",direction))
 		var shot = o.raycast_water_surface(center+Vector3.UP*3,center-Vector3.UP*4)
 		check(shot.hit and shot.position.distance_to(center)<.001,label)
 		for x in [-.92,0.,.92]:
 			for z in [-.92,0.,.92]:
-				var pos: Vector3 = b.frame*(b.half*Vector3(x,0,z))
+				var pos: Vector3 = b.frame*(b.half*Vector3(x,0,z)*(0.27 if organic else 1.))
 				var hit = space.intersect_ray(PhysicsRayQueryParameters3D.create(pos+Vector3.UP*.48,pos-Vector3.UP*3,1))
-				check(hit and hit.collider==b.body and absf(hit.position.y-center.y+b.depth)<.01,str(label," floor ",x," ",z," ",hit.get("position")))
+				check(hit and hit.collider==collider and absf(hit.position.y-center.y+b.depth)<.01,str(label," floor ",x," ",z," ",hit.get("position")))
 	o.stroke_entry.connect(func(actor,_side,_point):
 		if actor == p:
 			strokes += 1)
@@ -96,7 +99,8 @@ func run():
 		await ticks(32)
 		Input.action_release("jump")
 		await ticks(15)
-		p.global_position = b.frame.origin+b.frame.basis.x*(b.half.x-.6)-Vector3.UP*1.18
+		var exit_x: float = 362.165-b.frame.origin.x if not b.outline.is_empty() else b.half.x
+		p.global_position = b.frame.origin+b.frame.basis.x*(exit_x-.6)-Vector3.UP*1.18
 		await ticks(5)
 		p.touch_move = Vector2.UP
 		Input.action_press("jump")
@@ -104,8 +108,8 @@ func run():
 		Input.action_release("jump")
 		await ticks(55)
 		p.touch_move = Vector2.ZERO
-		print("exit ",p.position," clearance ",(b.inverse*p.position).x-b.half.x)
-		check(not p.is_swimming() and (b.inverse*p.position).x>b.half.x and p.position.y>=b.frame.origin.y,str("deck exit ",i))
+		print("exit ",p.position," clearance ",(b.inverse*p.position).x-exit_x)
+		check(not p.is_swimming() and (b.inverse*p.position).x>exit_x and p.position.y>=b.frame.origin.y,str("deck exit ",i))
 	var sea: float = o.get_water_level_at(500,100)
 	var tide: float = o.tide_offset
 	var saved: float = o.clock

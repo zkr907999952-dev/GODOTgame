@@ -28,13 +28,23 @@ func run():
 		if core.navel:
 			finger(core)
 			var angle := 0.
+			var depth := 0.
+			var gap := INF
 			var sk: Skeleton3D = p.get_skeleton()
-			for i in 61:
-				core.phase = i/61.
+			for i in 62:
+				core.phase = i/62.
 				core._process(DT)
 				var axis := core.navel.tip-joint(sk,"R_Hand_a")
 				angle = maxf(angle,rad_to_deg(axis.angle_to(-core.snapshots[1].navel.n)))
-			print("METRIC finger_deg=",angle)
+				var hit: Dictionary = core.snapshots[1].navel
+				depth = maxf(depth,core.navel.depth)
+				for bone in ["Hand","Index","Middle","Ring","Pinky","Thumb"]:
+					gap = minf(gap,(joint(sk,"R_"+bone+"_a")-hit.p).dot(hit.n))
+				for digit in ["Ring","Pinky","Thumb"]:
+					for link in ["_b","_c"]:
+						gap = minf(gap,(joint(sk,"R_"+digit+link)-hit.p).dot(hit.n))
+			print("METRIC finger_deg=",angle," auto_mm=",depth*1000," gap_mm=",gap*1000)
+			check(absf(depth-.036)<.0001 and gap>.01,"auto depth and knuckle clearance")
 			check(angle<=20.,"normal")
 		elif core.stomp:
 			observe(core,p,false)

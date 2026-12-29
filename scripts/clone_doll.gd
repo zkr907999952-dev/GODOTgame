@@ -62,20 +62,22 @@ func _update_lod() -> void:
 	if not cam:
 		return
 	var d := cam.global_position.distance_to(global_position + Vector3.UP)
-	var simple := d > (4.2 if _simple_hair else 4.7)
+	# 互动、受击、起身等需要连续的骨骼基姿。
+	var idle: bool = organs.clone_sleeping and not (organs.clone_paired or autonomous or is_on_exam_bed()
+		or actions.busy() or hit_react.is_active() or hit_react.is_covering() or is_getting_up())
+	loco.idle_throttle = idle
+	var simple := idle and d > (4.2 if _simple_hair else 4.7)
 	if simple != _simple_hair:
 		_simple_hair = simple
 		for mat in _hair_passes:
 			mat.next_pass = null if simple else _hair_passes[mat]
-	var far := d > (5.2 if _far else 5.7)
+	var far := idle and d > (5.2 if _far else 5.7)
 	if far != _far:
 		_far = far
 		for mi in _shadow_modes:
 			if is_instance_valid(mi):
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if far else _shadow_modes[mi]
-	# 互动、受击、起身等需要连续的骨骼基姿。
-	var idle: bool = organs.clone_sleeping and not (actions.busy() or hit_react.is_active() or hit_react.is_covering() or is_getting_up())
-	if loco.pose_paused and not _offscreen and get_secondary():
+	if loco.pose_paused and not (idle and _offscreen) and get_secondary():
 		get_secondary().snap_hair_to_pose()
 	loco.pose_paused = idle and _offscreen
 	loco.pose_interval = 1.0 / 30.0 if idle and _far else 0.0
@@ -191,6 +193,7 @@ func adopt_rig(r: Dictionary) -> void:
 	organs.clone_paired = false
 	organs.clone_sleeping = false
 	organs._apply_organ_visibility()
+	loco.idle_throttle = false
 	loco.pose_paused = false
 	loco.pose_interval = 0.0
 	for mat in _hair_passes:
@@ -646,7 +649,10 @@ func _apply_bed_pose(delta: float) -> void:
 		actions.apply_pose(skeleton, organs)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if loco.pair_render_pose:
+		loco.apply_pose(0.,0.,0.,false,false,delta,0.)
+		return
 	var secondary := get_secondary()
 	if not loco.pose_paused and secondary and secondary.breasts and get_tree().physics_interpolation:
 		secondary.breasts.render_pose(Engine.get_physics_interpolation_fraction())
@@ -663,6 +669,8 @@ func _physics_process(delta: float) -> void:
 	elif src:
 		organs.copy_xray_from(src)
 	_update_lod()
+	if loco.pair_render_pose:
+		return
 	if is_on_exam_bed() and not is_dead():
 		_apply_bed_pose(delta)
 		return

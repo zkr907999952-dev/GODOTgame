@@ -1,10 +1,10 @@
 extends RefCounted
 
 # Deck clearance measured from the original water planes, in metres.
-const COURTYARD := "HotelD_Water_MAT_Water_reflection_hotel_0"
+const HOTEL_D := "HotelD_Water_MAT_Water_reflection_hotel_0"
 const RIMS := {"Radar":.24, "TheFrits":.28, "Zentley":.26, "Villa_1":.19,
 	"Villa_3":.06, "Villa_Big_1":.06, "Villa_Big_2":.13, "HotelA":.28,
-	"HotelE":.35}
+	"HotelD":.443, "HotelE":.35}
 
 class Basin:
 	var frame: Transform3D
@@ -13,10 +13,13 @@ class Basin:
 	var depth: float
 	var rim: float
 	var body: StaticBody3D
+	var outline := PackedVector2Array()
 
 	func contains(x: float, z: float) -> bool:
 		var p := inverse * Vector3(x,0,z)
-		return absf(p.x) <= half.x and absf(p.z) <= half.z
+		if absf(p.x) > half.x or absf(p.z) > half.z:
+			return false
+		return outline.is_empty() or Geometry2D.is_point_in_polygon(Vector2(p.x,p.z), outline)
 
 var basins: Array[Basin] = []
 var tiles := ShaderMaterial.new()
@@ -37,10 +40,6 @@ func build(ocean: Node3D, model: Node3D):
 	for m in meshes:
 		if not "_MAT_Water_reflection_" in m.name:
 			continue
-		if m.name == COURTYARD:
-			# The original paving is part of Hotel_D_Extra. Keep it intact.
-			m.mesh = null
-			continue
 		# Two meshes contain disconnected surfaces at different elevations.
 		var levels := {}
 		for vertex in m.global_transform * m.mesh.get_faces():
@@ -55,7 +54,8 @@ func build(ocean: Node3D, model: Node3D):
 		if not m.mesh or m.name == "Sea_MAT_Water_0":
 			continue
 		for basin in basins:
-			_excavate(m,basin)
+			if basin.outline.is_empty():
+				_excavate(m,basin)
 
 
 func _create(ocean: Node3D, label: String, points: Array):
@@ -82,6 +82,10 @@ func _create(ocean: Node3D, label: String, points: Array):
 	ocean.add_child(b.body)
 	b.body.global_transform = b.frame
 	basins.append(b)
+	if label == HOTEL_D:
+		# Hotel_D_Extra already contains the matching walls, floor and deck.
+		_hotel_surface(b,points)
+		return
 	var x := b.half.x
 	var z := b.half.z
 	_box(b,"Floor",Vector3(0,-b.depth-.05,0),Vector3(2*x,.1,2*z))
@@ -91,6 +95,36 @@ func _create(ocean: Node3D, label: String, points: Array):
 		_box(b,"Z"+str(side),Vector3(0,mid,side*(z+.1)),Vector3(2*x,b.depth+b.rim,.2))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2*x,2*z)
+	_surface(b,plane)
+
+
+func _hotel_surface(b: Basin, points: Array):
+	# Projected floor triangles share interior edges in opposite directions.
+	# Walk the remaining directed boundary once, retaining every concavity.
+	var vertices := b.inverse * PackedVector3Array(points)
+	var edges := {}
+	for i in range(0,vertices.size(),3):
+		for j in 3:
+			var a := vertices[i+j]
+			var c := vertices[i+(j+1)%3]
+			if not edges.erase([c,a]):
+				edges[[a,c]] = true
+	var links := {}
+	for edge in edges:
+		links[edge[0]] = edge[1]
+	var v: Vector3 = links.keys()[0]
+	for i in links.size():
+		b.outline.append(Vector2(v.x,v.z))
+		v = links[v]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	_surface(b,mesh)
+
+
+func _surface(b: Basin, plane: Mesh):
 	var surface := MeshInstance3D.new()
 	surface.name = "Water"
 	surface.mesh = plane

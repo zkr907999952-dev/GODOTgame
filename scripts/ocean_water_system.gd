@@ -205,13 +205,14 @@ func _build_banks():
 		for i in range(0, upper.size(), 3):
 			if rim.has(upper[i]) or rim.has(upper[i + 1]) or rim.has(upper[i + 2]):
 				_seed_triangle(upper[i], upper[i + 1], upper[i + 2])
-	# Keep the ocean bed below the paving but above high tide across Hotel D.
-	# Use the imported outline before city_pools removes the reflection mesh.
-	var court := get_node("../Model").find_child(city_pools.COURTYARD, true, false) as MeshInstance3D
-	if court and court.mesh:
-		var corners := (global_transform.affine_inverse() * court.global_transform) * court.mesh.get_faces()
-		for i in range(0, corners.size(), 3):
-			_seed_triangle(corners[i], corners[i + 1], corners[i + 2])
+	# Keep the sea below the pool floor and above high tide under the deck.
+	var hotel := get_node("../Model").find_child(city_pools.HOTEL_D, true, false) as MeshInstance3D
+	if hotel and hotel.mesh:
+		var bounds := (global_transform.affine_inverse() * hotel.global_transform * hotel.mesh.get_aabb()).grow(6.)
+		var a := Vector3(bounds.position.x,-2.7,bounds.position.z)
+		var c := Vector3(bounds.end.x,-2.7,bounds.end.z)
+		_seed_triangle(a,Vector3(c.x,a.y,a.z),c)
+		_seed_triangle(a,Vector3(a.x,a.y,c.z),c)
 	# Two chamfer passes join corners and limit both partial derivatives.
 	# Worst triangle grade is sqrt(2) * GRADE, below 28 degrees.
 	for step in [1, -1]:

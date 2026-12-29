@@ -24,6 +24,8 @@ static func pose(sk: Skeleton3D, side: String, controls: Dictionary, weight: flo
 			var i := sk.find_bone(side+digit+"_"+link)
 			var rest := sk.get_bone_rest(i).basis.get_rotation_quaternion()
 			var bend := clampf(c.get("curl",0),0,1) * (1.35 if link=="b" else .9)
+			if link=="a":
+				bend = c.get("base_bend",bend)
 			if c.get("closed",false):
 				bend = 1.63 if link=="b" else (1.35 if link=="a" else 1.13)
 			var q := Quaternion(Vector3(-.55,0,.835*mirror).normalized(),bend)

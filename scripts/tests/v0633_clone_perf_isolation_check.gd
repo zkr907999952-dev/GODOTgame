@@ -102,8 +102,12 @@ func run() -> void:
 		await process_frame
 	check(is_equal_approx(c.loco._pose_delta, 1.0 / 120), "second physics tick carried to next pose")
 	Engine.physics_ticks_per_second = hz
-	await process_frame
+	# Check just after the first restored tick. An uncapped render can
+	# include a second tick that queues fresh time for the next pose.
+	await physics_frame
+	await physics_frame
 	check(is_zero_approx(c.loco._pose_delta), "carried time consumed")
+	await process_frame
 	rig.set_xray_enabled(true)
 	state(rig, true, "xray")
 	rig.set_xray_enabled(false)

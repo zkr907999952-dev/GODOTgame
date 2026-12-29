@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.193 = vc236，见 §11.127）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.194 = vc237，见 §11.128）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1378,7 +1378,7 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 
 ### 11.126 城市地面（0.4.192，vc235）
 
-- `assets/maps/city.glb` 为 14,252,276 字节，SHA-256 为 `65d351f5a087a8b21f778f73a3bfb9d1d4993d223f35fefbd79ec2c572aa55b6`。仅改量化顶点高度、相应访问器下界和部分节点平移。材质、贴图、层级和节点名保留。
+- 0.4.192 的 `assets/maps/city.glb` 仅改量化顶点高度、相应访问器下界和部分节点平移。材质、贴图、层级和节点名保留。
 - 原桩底按旧水位截断。86 根独立支撑中 60 根悬空（主桥 24、Boulevard 栈桥 20、Harbor 6、两座 SmallDock 6+4）。两座 SmallDock 共享位置数据，另有 2 根已接地的桩同步加深，共 62 根延至 Y=-12.55。另延伸 Dock 连续底墙。港口爬梯保留。
 - 检查 39 把伞和 3 座救生亭。下移有小间隙的 6 把伞及 2 座亭，修正 Tiki 平台 3 把大伞与 6 把配套椅子的重复平移。
 - `HotelD_Water_MAT_Water_reflection_hotel_0` 中心 XZ 约 (350.79, -238.07)。建海床时用原轮廓填高下方网格，随后只清除此反射面，跳过建池和开挖。Hotel_D_Extra 原凹底从 -1.30 抬至 0.115。v0607 的源节点仍为 15 个，水池由 17 改为 16。
@@ -1392,3 +1392,23 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - `v0633_clone_perf_isolation_check` 用 `--fixed-fps 60` 比较 0 / 8 分身，并检查当帧切换、距离阈值、屏外恢复及单体膨腹和伤口。无头模式手动切换屏外标记，渲染监视器为零，另报可见三角形和材质遍数。实际绘制调用、镜子、屏幕通知和远近切换需补跑 OpenGL 及 Mobile 真机检查。
 - 追帧限制改变了双人互动开始时的插值姿态。腹击交 2 在未施压时留 6 毫米间距，随施压逐渐归零。用 `v0630` 检查碰撞胶囊净空，`v0629` 检查手部接触。
 - 本机无头固定 60 Hz 采样 60 帧，0 分身 45.20 ms/帧、400375 三角形、70 材质遍，8 分身 66.07 ms/帧、1423543 三角形、158 材质遍。旧探针 8 分身为 83.1 ms/帧、2160351 三角形、286 材质遍。耗时随主机负载变化。
+
+### 11.128 镜头、双人动作和城市地图（0.4.194，vc237）
+
+- 跟随镜头修复台阶偏移衰减，第三人称即时转向，切换约 200 ms。仅空闲分身限频，双人互动在渲染帧依次处理基础姿态、IK 和镜头。调整手指接触深度、踩腹受方视角、腹击抓肩与受击动作。
+- `assets/maps/city.glb` 共 14,272,408 字节，SHA-256 为 `5c518c72dcf0e4cead1bb3b048c032a4c805810624437cfeeb63e8ae384e1beb`。14 个网格跨海平面的垂直岸墙底部共 1,201 个顶点降至约 −12.55 m，保留斜坡、顶面、法线和 UV。Harbor 的六根独立桩在 Z < −462 m。
+- 黑块对应四个镜像草坪实例（Grass_Trees_Version 的 1__3、1__6、3__4、5__3）。烘焙局部 X 反射并反转索引，保留共用原网格的其他实例。44 处补洞沿用原有 463 个顺时针三角形及碰撞。
+- Hotel D 原反射面只有矩形四角。改用 Hotel_D_Extra 白色池底的 100 个三角形投影，沿 76 段边界判水，池底约 −2.245 m，水位约 −0.244 m。保留原池壁、池底和池外铺地的静态碰撞，跳过矩形开挖。海床在池下保持低于池底、高于高潮位。
+- v0634 检查镜头、动作、墙底、草坪、补面和泳池边界，v0632 复核支撑与地面，v0607 实测 17 池。PM 需补跑 OpenGL fix_check，并在 Mobile 真机复查俯视草坪、岸墙和酒店 D 水边。
+
+岸墙节点与网格同名。下表按 GLB 的 POSITION 记录计数，包含 UV 或法线接缝处的重复顶点。
+
+| 节点 | 下移顶点 | 节点 | 下移顶点 |
+|---|---:|---|---:|
+| `AirPort_Border_MAT_Airport_0` | 36 | `BusinessDistrictA_Ground_MAT_Miami_Ground_0` | 86 |
+| `Airport_Front_MAT_Airport_0` | 70 | `BusinessDistrictB_Ground_MAT_Miami_Ground_0` | 30 |
+| `AirPort_Track_MAT_Airport_0` | 328 | `BusinessDistrictC_Ground_MAT_Miami_Ground_0` | 34 |
+| `Harbor_MAT_Airport_0` | 125 | `Little_Havana_1_MAT_Miami_Ground_0` | 38 |
+| `Harbor_Border_MAT_Airport_0` | 107 | `Little_Havana_2_MAT_Miami_Ground_0` | 28 |
+| `Harbor_Container_MAT_Airport_0` | 88 | `Little_Havana_3_MAT_Miami_Ground_0` | 14 |
+| `Island_Ground_MAT_Miami_Ground_0` | 200 | `Little_Havana_4_MAT_Miami_Ground_0` | 17 |

@@ -46,6 +46,7 @@ var _start: Transform3D
 var _base := []
 var _output := []
 var _locked := false
+var _partner_interpolation: Node.PhysicsInterpolationMode
 var _exceptions := []
 var _exit_weight := 0.0
 var _exit_framing := 0.0
@@ -109,6 +110,9 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	if player_role not in ["actor","receiver"] or not is_instance_valid(companion) or not _host.begin_interaction(companion,id):
 		return false
 	partner = companion
+	_partner_interpolation = partner.physics_interpolation_mode
+	partner.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	partner._update_lod()
 	interaction_id = id
 	actor = _host.player if player_role=="actor" else partner
 	receiver = partner if player_role=="actor" else _host.player
@@ -137,6 +141,9 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	speed = config.get("speed",1.0)
 	for i in 2:
 		var participant = actors[i]
+		participant.get_loco().pair_render_pose = true
+		if participant.get_hitboxes():
+			participant.get_hitboxes().paired = true
 		var sk: Skeleton3D = participant.get_skeleton()
 		surfaces.append(Resolver.new(sk,participant.get_organs()))
 		feedback.append(Feedback.new(participant))
@@ -144,8 +151,9 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 		if feedback[i].secondary:
 			feedback[i].secondary.pair_spine_weight = 1. if stomp else (.18 if strike else 0.)
 		var owned := {sk.find_bone("C_Spine_d"):true}
-		if strike and i==0:
+		if strike:
 			owned[sk.find_bone("L_Shoulder_a")] = true
+			owned[sk.find_bone("R_Shoulder_a")] = true
 		if fist and fist.variant==2 and participant==receiver and receiver==partner:
 			owned[sk.find_bone("C_Neck_a")] = true
 			owned[sk.find_bone("C_Head_a")] = true
@@ -225,7 +233,14 @@ func _restore(i: int) -> void:
 
 func _cleanup(reason: String) -> void:
 	set_process(false)
+	if is_instance_valid(partner):
+		partner.physics_interpolation_mode = _partner_interpolation
+		partner.reset_physics_interpolation()
 	for i in 2:
+		if is_instance_valid(actors[i]):
+			actors[i].get_loco().pair_render_pose = false
+			if actors[i].get_hitboxes():
+				actors[i].get_hitboxes().paired = false
 		_restore(i)
 		if interaction_id=="mutual_caress_1" and is_instance_valid(actors[i]):
 			preload("mutual_caress.gd").knead(feedback[i].secondary,i,0.,0.)
@@ -283,7 +298,7 @@ func _process(delta: float) -> void:
 	var root_offset: Array = _config.get("offset",clip.get("offset",[0,0,.45]))
 	var yaw: float = _config.get("yaw",clip.get("yaw",PI))
 	var facing: Basis = _host.player.get_skeleton().global_basis.orthonormalized()
-	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),_host.player.global_position)
+	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),_host.player._base_origin())
 	var relative := Transform3D(Basis(Vector3.UP,yaw),Vector3(root_offset[0],root_offset[1],root_offset[2]))
 	var goal := root_frame * (relative if actors[0]==_host.player else relative.affine_inverse())
 	var stage: Dictionary = _config.get("enter" if state==State.ENTER else "exit",{}) if state in [State.ENTER,State.EXIT] else {}
@@ -292,6 +307,8 @@ func _process(delta: float) -> void:
 		clip = stage
 		phase = t
 	if state==State.ALIGN:
+		if stomp and _elapsed<=delta and not _host.player.first_person:
+			_host.player.frame_stomp((root_frame.origin+goal.origin)*.5+Vector3.UP*.62)
 		partner.global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
 		_focus_camera(smoothstep(0,1,t),delta)
 		if t>=1:
@@ -344,14 +361,22 @@ func _focus_camera(blend: float, delta: float) -> void:
 	_host.player.pair_framing = blend
 	var a: Vector3 = surfaces[0].coarse("C_Spine_b",Vector3.ZERO)
 	var b: Vector3 = surfaces[1].coarse("C_Spine_b",Vector3.ZERO)
-	_host.player.pair_focus = (a+b)*.5-_host.player.global_position
+	_host.player.pair_focus = (a+b)*.5-_host.player._base_origin()
+	if not _host.player.first_person:
+		_host.player.update_pair_orbit(delta)
+		return
 	var other = surfaces[actors.find(partner)]
 	var target: Vector3 = other.coarse("C_Head_a",Vector3.ZERO)
 	if strike and state!=State.ALIGN:
 		_host.player.update_pair_eye(target,true,false,strike.site,delta)
 		return
-	if stomp and state!=State.ALIGN:
-		_host.player.update_pair_eye(stomp.focus(actor==_host.player),true,true,Vector3.INF,delta)
+	if stomp and (state!=State.ALIGN or receiver==_host.player):
+		var receiving: bool = receiver==_host.player
+		var focus := stomp.focus(not receiving)
+		if receiving:
+			# Track the standing partner until the leg clears the face.
+			focus = a.lerp(focus,weight)
+		_host.player.update_pair_eye(focus,true,true,Vector3.INF,delta,receiving)
 		return
 	if fist:
 		target = surfaces[0].coarse("C_Hip_a",Vector3.ZERO)
@@ -399,7 +424,7 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 				var toe := sk.find_bone(side+"Toe_a")
 				sk.set_bone_pose_rotation(toe,sk.get_bone_pose_rotation(toe).slerp(sk.get_bone_rest(toe).basis.get_rotation_quaternion(),weight))
 	if strike:
-		strike.stance(self)
+		strike.stance(self,delta)
 	snapshots.clear()
 	var pulse := .5-.5*cos(TAU*pose_phase*(3 if interaction_id=="mutual_caress_1" else 1))
 	if stomp:
@@ -414,7 +439,8 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		var recoil := (.013 if actors[i]==receiver else -.008)*pulse
 		var inhale := .005*sin(TAU*phases[i])
 		if stomp and i==1:
-			var age := stomp.cover_age
+			# Match the arm clock on this render, including short/long frames.
+			var age := stomp.cover_age+delta
 			var catch := smoothstep(0.,.09,age)*(1.-smoothstep(.11,.46,age))
 			inhale = inhale*(1.-catch)+.085*catch-.026*sin(PI*clampf((age-.35)/.78,0.,1.))
 			for side in ["L_","R_"]:
@@ -513,6 +539,10 @@ func _solve(clip: Dictionary, delta: float, framing: float) -> void:
 		feedback[i].director.advance(delta,focus,eyes[i],eyes[1-i],camera)
 		feedback[i].director.authored_flexion = own_belly and feedback[i].director.target.is_equal_approx(belly)
 		feedback[i].update(hits[i],weight,pulse,delta,actors[i]==receiver and (strike!=null or stomp!=null or navel!=null or fist!=null))
+		if strike and i==1 and feedback[i].face:
+			var face = feedback[i].face
+			face.pair_gasp = maxf(face.pair_gasp,strike.exhale)
+			face.pair_response += .18*strike.brace*weight
 	# Solve the hair against the final lens position.
 	_focus_camera(framing,delta)
 	for i in 2:
@@ -532,6 +562,7 @@ func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kin
 func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
 	if strike:
 		if feedback[1].director.crossing(strike.depth,strike.CONTACT,not hits[1].is_empty()):
+			strike.hit_side *= -1.
 			notify_stimulus(1,strike.site,1.,"strike")
 	elif stomp:
 		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):

@@ -40,6 +40,17 @@ func run() -> void:
 			var wrist := rad_to_deg((hand-bone(sk,"R_Forearm_a")).angle_to(bone(sk,"R_Middle_a")-hand))
 			var thumb := rad_to_deg((bone(sk,"R_Thumb_b")-bone(sk,"R_Thumb_a")).angle_to(bone(sk,"R_Thumb_c")-bone(sk,"R_Thumb_b")))
 			print("finger err=",err," sep=",index.distance_to(middle)," parallel=",parallel," wrist=",wrist," thumb=",thumb," goal=",tip.distance_to(core.navel.goal)," depth=",core.navel.depth)
+			var hit: Dictionary = core.snapshots[1].navel
+			var measured: float = (hit.p-tip).dot(hit.n)
+			check(absf(measured-.048)<.0001,"held pad depth")
+			for bone_name in ["Hand","Index","Middle","Ring","Pinky","Thumb"]:
+				var gap: float = (bone(sk,"R_"+bone_name+"_a")-hit.p).dot(hit.n)
+				check(gap>.015,"held clearance "+bone_name)
+			for digit in ["Ring","Pinky","Thumb"]:
+				for link in ["_b","_c"]:
+					var d: float = (bone(sk,"R_"+digit+link)-hit.p).dot(hit.n)
+					print("joint gap ",digit,link," ",d)
+					check(d>.008,"folded joint "+digit+link)
 			check(core.navel.punctured and c.get_organs().navel_pierced and err<=.005 and tip.distance_to(core.navel.goal)<.005,"puncture")
 			check(index.distance_to(middle)<.021 and parallel<6 and wrist<52 and thumb>5 and thumb<75,"pose")
 		else:

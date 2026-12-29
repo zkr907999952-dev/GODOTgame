@@ -13,6 +13,9 @@ var tip := Vector3.ZERO
 var sink := 0.
 var clinch_error := 0.
 var hook := false
+var brace := 0.
+var exhale := 0.
+var hit_side := 1.
 var _previous := 0.
 var _grip := Fingers.fist()
 
@@ -39,7 +42,7 @@ func sample(core, manual: float) -> void:
 		if variant==1 and t<_previous:
 			hook = not hook
 		_previous = t
-		depth = .22*(1.-smoothstep(0,.29,t))+smoothstep(.32,.49,t)-.78*smoothstep(.61,.94,t)
+		depth = .22*(1.-smoothstep(0,.25,t))+smoothstep(.255,.52,t)-.78*smoothstep(.61,.94,t)
 	press = maxf(0.,(depth-CONTACT)/(1.-CONTACT))
 	if manual<0.:
 		press *= 1.+.42*core.offset.z
@@ -55,11 +58,44 @@ static func shift(sk: Skeleton3D, delta: Vector3) -> void:
 	sk.set_bone_pose_position(hip,sk.get_bone_pose_position(hip)+delta)
 
 
-func stance(core) -> void:
+# Layer the time response over the depth-driven pose. A held manual
+# strike stays folded while the initial flinch and breath subside.
+func _response(core, sk: Skeleton3D, delta: float) -> void:
+	var age: float = core.feedback[1].director.age+delta
+	var t: float = core._elapsed
+	var weight: float = core.weight
+	var force: float = [0.,.85,.68,1.][variant]
+	if variant!=2:
+		var hip := sk.find_bone("C_Hip_a")
+		sk.set_bone_pose_rotation(hip,Quaternion(Vector3.RIGHT,-.16*press*weight)*sk.get_bone_pose_rotation(hip))
+	var breath := sin(t*3.1)
+	var recoil := smoothstep(0.,.10,age)*(1.-smoothstep(.14,.58,age))
+	brace = smoothstep(.23,.61,depth)*(1.-smoothstep(.64,.87,depth))
+	exhale = force*recoil*weight
+	var sway := .006*sin(t*4.6)+hit_side*exhale*.016
+	shift(sk,Vector3(sway*weight,.003*breath*weight-.012*exhale,-.009*brace*weight))
+	# The lower back releases before the upper back. Keep the variation
+	# tied to actual contacts so scrubbing through a held hit is stable.
+	for j in 3:
+		var idx := sk.find_bone("C_Spine_"+"abc"[j])
+		var tail := smoothstep(.02,.13,age)*(1.-smoothstep(.17,.44+.095*j,age))
+		var pitch := (.022+.012*hit_side)*force*tail+.006*brace-.004*breath
+		var bend := Basis(Vector3.RIGHT,pitch*weight)*Basis(Vector3.BACK,sway*.45*weight)
+		Arm.orient(sk,idx,bend*sk.get_bone_global_pose(idx).basis,1.)
+	for side in ["L_","R_"]:
+		var idx := sk.find_bone(side+"Shoulder_a")
+		var hunch := Basis(Vector3.BACK,(.12*exhale+.035*brace*weight)*(1. if side=="L_" else -1.))
+		Arm.orient(sk,idx,hunch*sk.get_bone_global_pose(idx).basis,1.)
+	var neck := sk.find_bone("C_Neck_a")
+	Arm.orient(sk,neck,Basis(Vector3.RIGHT,.065*brace*weight+.12*exhale)*sk.get_bone_global_pose(neck).basis,1.)
+
+
+func stance(core, delta: float) -> void:
 	var sk: Skeleton3D = core.surfaces[1].skeleton
+	_response(core,sk,delta)
 	# Yield away from the blow, including lateral weight transfer on flank hits.
 	# Allow for the interpolated chest offset between physics samples at rest.
-	var clearance := .006 * float(core.weight) * (1.0 - clampf(press, 0.0, 1.0)) if variant == 2 else 0.0
+	var clearance := .016 * float(core.weight) * (1.0 - clampf(press, 0.0, 1.0)) if variant == 2 else 0.0
 	shift(sk,Vector3(-.032*core.offset.x,0,-.057)*press - Vector3.BACK * clearance)
 	for side in ["L_","R_"]:
 		var x := .135 if side=="L_" else -.135
@@ -110,16 +146,28 @@ func solve(core, hits: Array) -> void:
 	# Step outside the guard so the two heads pass on opposite sides.
 	if variant==2:
 		var chest := sk.find_bone("C_Spine_d")
-		shift(sk,Vector3.FORWARD*(.094+.14*depth)*lift*weight)
-		var lean := Basis(Vector3.FORWARD,.6-.26*lift)*Basis(Vector3.UP,.7)*Basis(Vector3.RIGHT,-.6)
+		shift(sk,Vector3.FORWARD*(.032+.13*depth)*lift*weight)
+		# Roll toward the striking elbow so the opposite shoulder stays up.
+		var lean := Basis(Vector3.FORWARD,-.24+.32*lift)*Basis(Vector3.UP,.6-.38*lift)
+		lean *= Basis(Vector3.RIGHT,-1.02+.21*lift)
 		Arm.orient(sk,chest,lean*sk.get_bone_global_pose(chest).basis,weight)
 	else:
-		shift(sk,Vector3.RIGHT*.166*weight)
+		var chest := sk.find_bone("C_Spine_c")
+		var turn_back := Basis(Vector3.UP,-.18*depth-.25*sin(PI*minf(1.,press)))
+		Arm.orient(sk,chest,turn_back*Basis(Vector3.RIGHT,-.11)*sk.get_bone_global_pose(chest).basis,weight)
+		shift(sk,Vector3(.17,.015*(1.-lift) if variant==3 else 0.,-.061+.052*(1.-lift)-.116*press)*weight)
 	if variant==2:
 		elbow(sk,sk.to_local(goal),lift,weight,sk.global_basis.inverse()*(site-hit.p))
+		# Clear the chest as the elbow passes the guard, fading to zero
+		# at contact so the planted elbow stays on the abdominal target.
+		var arc := .084*sin(PI*lift)*(1.45-lift)
+		arc += .008*smoothstep(0.,.12,lift)*(1.-smoothstep(.18,.31,lift))
+		shift(sk,Vector3.FORWARD*arc*weight)
 	else:
 		var rising := variant==3
-		var chamber := Vector3(-.21,.84,.12) if rising else Vector3(-.31 if hook else -.18,1.22,.23)
+		var right_collar := sk.find_bone("R_Shoulder_a")
+		Arm.orient(sk,right_collar,Basis(Vector3.UP,.49*depth)*sk.get_bone_global_pose(right_collar).basis,weight)
+		var chamber := Vector3(-.14,.9,.035) if rising else Vector3(-.31 if hook else -.18,1.22,.23)
 		# Keep a bend reserve at full extension, even across the far flank.
 		var a := sk.get_bone_global_pose(sk.find_bone("R_UpperArm_a")).origin
 		var b := sk.get_bone_global_rest(sk.find_bone("R_Forearm_a")).origin
@@ -127,7 +175,7 @@ func solve(core, hits: Array) -> void:
 		reach += b.distance_to(sk.get_bone_global_rest(sk.find_bone("R_Middle_a")).origin)
 		var target := sk.to_local(goal).lerp(chamber,lift)
 		var span := target-a
-		shift(sk,(span-span.limit_length(reach*.94))*weight)
+		shift(sk,(span-span.limit_length(reach*.989))*weight)
 		var pole := Vector3(-1.,-.24,0) if hook else Vector3(-.32,-1.,-.28)
 		Arm.solve(sk,"R_",{"p":sk.to_global(target),"n":normal},
 			{"punch":true,"pole":pole,"roll":-.7 if rising else .52,"anatomical":true,"distribute_roll":true},weight)
@@ -143,14 +191,15 @@ func solve(core, hits: Array) -> void:
 	var grab: Vector3 = guard.p+guard.n*.009
 	Fingers.pose(sk,"L_",{"Index":{"curl":.6},"Middle":{"curl":.65},"Ring":{"curl":.65},"Pinky":{"curl":.7}},weight)
 	var reach_dir := sk.to_local(grab)-sk.get_bone_global_pose(sk.find_bone("L_UpperArm_a")).origin
-	# Protract the free shoulder only as the palm reaches full extension.
+	# Share the reach with the clavicle, capped at 35 degrees even when
+	# the target is almost opposite the bind direction.
 	var collar := sk.find_bone("L_Shoulder_a")
 	var socket := sk.get_bone_global_pose(collar)
 	var span := sk.get_bone_global_pose(sk.find_bone("L_UpperArm_a")).origin-socket.origin
-	var protract := smoothstep(.405,.505,reach_dir.length())*(.96 if variant==2 else .65)*weight
+	var protract := lerpf(.22,.61,smoothstep(.31,.52,reach_dir.length()))*weight
 	var turn := Quaternion(span.normalized(),reach_dir.normalized())
-	Arm.orient(sk,collar,Basis(Quaternion.IDENTITY.slerp(turn,protract))*socket.basis,1.)
-	Arm.solve(sk,"L_",{"p":grab,"n":guard.n},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(1,-.5,0)},weight)
+	Arm.orient(sk,collar,Basis(Quaternion.IDENTITY.slerp(turn,protract/maxf(.61,turn.get_angle())))*socket.basis,1.)
+	Arm.solve(sk,"L_",{"p":grab,"n":guard.n},{"anatomical":true,"tangent":reach_dir.normalized(),"pole":Vector3(.8,-1,-.2),"twist_limit":.75},weight)
 	clinch_error = sk.to_global(Fingers.pad(sk,"L_Hand_a")).distance_to(guard.p)
 	for side in ["L_","R_"]:
 		var sign_x := 1. if side=="L_" else -1.
