@@ -54,6 +54,7 @@ func run():
 	var clock = main.settings.clock
 	var backup := ConfigFile.new()
 	clock.write_config(backup)
+	clock.weather.select(0,true)
 	clock.day = 1
 	var hud = main.get_node("HUD")
 	var speed = hud.find_child("TimeSpeed",true,false)

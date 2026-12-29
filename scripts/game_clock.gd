@@ -5,6 +5,7 @@ signal hour_changed(hour: int)
 signal sought
 signal checkpoint
 
+var weather := preload("res://scripts/weather_controller.gd").new()
 var day := 1
 var seconds := 43200.0
 var speed := 1.0
@@ -19,12 +20,14 @@ func _number(cfg: ConfigFile, key: String, fallback: float) -> float:
 
 
 func read_config(cfg: ConfigFile):
+	weather.read_config(cfg)
 	day = int(clampf(_number(cfg,"day",1),1,10000000))
 	seconds = clampf(_number(cfg,"seconds",43200),0,86399.999)
 	speed = clampf(_number(cfg,"speed",1),0,60)
 
 
 func write_config(cfg: ConfigFile):
+	weather.write_config(cfg)
 	cfg.set_value("time","day",day)
 	cfg.set_value("time","seconds",seconds)
 	cfg.set_value("time","speed",speed)
@@ -47,6 +50,8 @@ func set_speed(value: float):
 
 
 func advance(real_seconds: float):
+	if real_seconds > 0.:
+		weather.advance(real_seconds,speed)
 	if speed == 0. or real_seconds <= 0.:
 		return
 	var before := int(seconds/60.)
@@ -67,7 +72,7 @@ func _process(_delta):
 		var dt := (now-_sample)*.000001
 		advance(dt)
 		_elapsed += dt
-		if _elapsed >= 60. and speed > 0.:
+		if _elapsed >= 60.:
 			_elapsed = 0.
 			checkpoint.emit()
 	_sample = now

@@ -1,6 +1,8 @@
 shader_type sky;
 #define COAST_SKY
 #include "res://shaders/cloud_field.gdshaderinc"
+global uniform vec4 coast_flash;
+global uniform bool coast_low;
 global uniform vec3 coast_zenith;
 global uniform vec3 coast_horizon;
 global uniform vec3 coast_glow;
@@ -63,6 +65,7 @@ void sky(){
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){
+		vec3 ambient_air = air;
 		float pixel = max(.00006,length(fwidth(d))*.7);
 		float r = length(d-sun_dir);
 		vec3 disk = mix(vec3(1.,.22,.045),vec3(1.,.94,.8),smoothstep(.0,.36,sun_dir.y));
@@ -81,22 +84,26 @@ void sky(){
 		float mask = (1.-smoothstep(.006-pixel,.006+pixel,mr))*above;
 		air = mix(air,vec3(.006,.009,.017)+haze*.3+vec3(1.65,1.7,1.76)*face*lit,mask);
 		air += vec3(.075,.1,.16)*exp(-32.*mr)*above*(.5-.5*dot(moon,sun_dir));
+		float veil = smoothstep(.68,1.,cloud_layer.z)*(1.-smoothstep(cloud_layer.x,cloud_layer.x+cloud_layer.y,altitude));
+		air = mix(air,ambient_air,veil);
 		vec2 eye = coast_eye.xz;
 		vec2 c = (eye+d.xz*max(0.,1800.-altitude)/max(.04,y)
 			+vec2(coast_drift.y,-coast_drift.x)*1.2)*vec2(.001,.006);
-		air = mix(air,coast_cloud_top,.16*smoothstep(.08,.4,y)*smoothstep(.69,.89,
+		air = mix(air,coast_cloud_top,.16*smoothstep(0.,.25,cloud_layer.z)*smoothstep(.08,.4,y)*smoothstep(.69,.89,
 			.7*noise2d(c)+.3*noise2d(turn*c*2.732)));
 		vec2 segment = cloud_interval(altitude,d.y);
 		float start = segment.x, span = segment.y;
 		float trans = 1.;
 		vec3 light = vec3(0.);
 		if(span>0. && start<9000.){
+			float steps = coast_low ? 4. : 6.;
 			for(int i=0;i<6;i++){
-				float t = start+(float(i)+.5)*span/6.;
+				if(float(i)>=steps) break;
+				float t = start+(float(i)+.5)*span/steps;
 				float h = altitude+t*d.y;
 				float n = density(eye+t*d.xz,h);
 				float extinction = n*cloud_layer.w;
-				float opacity = 1.-exp(-extinction*span*.004);
+				float opacity = 1.-exp(-extinction*span*.024/steps);
 				float z = (h-cloud_layer.x)/cloud_layer.y;
 				float shade = exp(-extinction*(1.-z)*cloud_layer.y*.006);
 				vec3 lit_cloud = mix(coast_cloud_base,coast_cloud_top,smoothstep(-.06,.66,z)*.62+.38*shade);
@@ -104,6 +111,8 @@ void sky(){
 				trans *= 1.-opacity;
 			}
 		}
+		float pulse = max(0.,dot(d,coast_flash.xyz));
+		light += vec3(.58,.74,1.)*coast_flash.w*(1.-trans)*pow(pulse,12.);
 		air = mix(air,air*trans+light,cloud_fade(segment,d.y));
 	}
 	COLOR = air;

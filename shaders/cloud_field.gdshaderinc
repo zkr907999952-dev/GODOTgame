@@ -16,7 +16,12 @@ uniform float cloud_immersion;
 uniform vec3 solar;
 uniform vec3 cloud_base;
 uniform vec3 cloud_top;
+#ifdef COAST_SKY
+global uniform vec4 coast_layer;
+#define cloud_layer coast_layer
+#else
 uniform vec4 cloud_layer = vec4(140.,340.,.25,1.);
+#endif
 
 vec2 cloud_interval(float altitude, float dy){
 	float slope = max(.025,abs(dy));
@@ -55,7 +60,9 @@ float density(vec2 pos, float h) {
 	vec2 r = turn*q*2.732;
 	float n = .34*front+.39*noise2d(q)+.18*noise2d(r)+.09*noise2d(turn*r*1.618);
 	float z = 2.*(h-cloud_layer.x)/cloud_layer.y-1.;
-	return smoothstep(.562,.592,n-.21*z*z+.55*(cloud_layer.z-.25));
+	float c = cloud_layer.z;
+	float bias = .277*(c-.25)+.045*smoothstep(.78,.95,c)+.14*smoothstep(.95,1.,c)-.38*(1.-smoothstep(0.,.18,c));
+	return smoothstep(.562,.592,n-.21*z*z+bias);
 }
 
 float phase_sun(float mu) {

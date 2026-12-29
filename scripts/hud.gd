@@ -275,6 +275,8 @@ func setup(player: Node) -> void:
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
 	_bind_settings_changed()
+	if _settings() and not _weather_status:
+		_weather_controls(_weather_box,_settings().clock)
 	if _touch:
 		_touch.call("setup", player, self, get_parent())
 		set_touch_ui(is_touch_device())
@@ -1667,6 +1669,15 @@ func _hm(minutes: int) -> String:
 func _sync_time():
 	if not _settings():
 		return
+	if _weather_status and _weather_status.is_visible_in_tree():
+		var weather = _settings().clock.weather
+		_weather_status.text = weather.status()
+		_weather_auto.set_pressed_no_signal(weather.automatic)
+		for i in _weather_rows.size():
+			var row: Array = _weather_rows[i]
+			if row[0].is_visible_in_tree() and not row[0].get_meta("dragging"):
+				row[0].set_value_no_signal(weather.sample[i])
+				row[1].text = "%.2f" % weather.sample[i]
 	for entry in _time_controls:
 		var slider: HSlider = entry[0]
 		if not slider.is_visible_in_tree() or slider.get_meta("dragging"):
@@ -1717,7 +1728,7 @@ func _clock_control(box: Control, time: bool):
 
 func _build_time_controls(parent: Control):
 	var toggle := Button.new()
-	toggle.text = "时间与天气 · 晴"
+	toggle.text = "时间与天气"
 	toggle.toggle_mode = true
 	parent.add_child(toggle)
 	var box := VBoxContainer.new()
@@ -1731,6 +1742,81 @@ func _build_time_controls(parent: Control):
 	box.add_child(note)
 	_clock_control(box,false)
 	_clock_control(box,true)
+	_weather_box = box
+
+
+var _weather_box: VBoxContainer
+var _weather_status: Label
+var _weather_auto: CheckButton
+var _weather_rows := []
+
+
+func _weather_controls(box: Control, clock):
+	var weather = clock.weather
+	_weather_status = Label.new()
+	_weather_status.add_theme_font_size_override("font_size",13)
+	box.add_child(_weather_status)
+	_weather_auto = CheckButton.new()
+	_weather_auto.text = "自动天气"
+	box.add_child(_weather_auto)
+	_weather_auto.toggled.connect(func(on):
+		weather.automatic = on
+		clock.checkpoint.emit())
+	var instant := CheckBox.new()
+	instant.text = "选择时立即应用"
+	box.add_child(instant)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	box.add_child(grid)
+	for i in 6:
+		var button := Button.new()
+		button.name = "Weather%d" % i
+		button.text = weather.NAMES[i]
+		button.add_theme_font_size_override("font_size",14)
+		button.pressed.connect(func():
+			weather.select(i,instant.button_pressed)
+			clock.checkpoint.emit())
+		grid.add_child(button)
+	var duration := _slider_row(box,"过渡（游戏分钟）",5,90,1,weather.minutes,func(v): weather.minutes = v)
+	duration[0].drag_ended.connect(func(_changed): clock.checkpoint.emit())
+	var flash := CheckButton.new()
+	flash.text = "闪电亮光"
+	flash.button_pressed = weather.flashes
+	flash.toggled.connect(func(on):
+		weather.flashes = on
+		clock.checkpoint.emit())
+	box.add_child(flash)
+	var toggle := Button.new()
+	toggle.toggle_mode = true
+	toggle.text = "高级天气参数"
+	box.add_child(toggle)
+	var advanced := VBoxContainer.new()
+	advanced.hide()
+	box.add_child(advanced)
+	toggle.toggled.connect(advanced.set_visible)
+	var names := ["云量","密度","云底 m","厚度 m","风向 °","风速 m/s","降水","能见度 m"]
+	for i in names.size():
+		var bounds: Array = weather.LIMITS[i]
+		var row := _slider_row(advanced,names[i],bounds[0],bounds[1],.01 if i in [0,1,6] else 1,weather.sample[i],func(_v): pass)
+		var slider: HSlider = row[0]
+		slider.set_meta("dragging",false)
+		slider.drag_started.connect(func(): slider.set_meta("dragging",true))
+		slider.value_changed.connect(func(v):
+			if not slider.get_meta("dragging"):
+				weather.override_value(i,v)
+				clock.checkpoint.emit())
+		slider.drag_ended.connect(func(changed):
+			slider.set_meta("dragging",false)
+			if changed:
+				weather.override_value(i,slider.value)
+				clock.checkpoint.emit())
+		_weather_rows.append(row)
+	var reset := Button.new()
+	reset.text = "恢复当前预设"
+	reset.pressed.connect(func():
+		weather.select(weather.target,true)
+		clock.checkpoint.emit())
+	advanced.add_child(reset)
 
 
 func _build_settings_panel() -> PanelContainer:
@@ -4666,7 +4752,7 @@ func _tick_debug_status(delta: float) -> void:
 		]
 		if _settings():
 			var clock = _settings().clock
-			_debug_status.text += "\n第 %d 日 %s · %.1f× · 晴" % [clock.day,_hm(int(clock.seconds/60.)),clock.speed]
+			_debug_status.text += "\n第 %d 日 %s · %.1f× · %s" % [clock.day,_hm(int(clock.seconds/60.)),clock.speed,clock.weather.status()]
 		_debug_status.size = Vector2.ZERO
 	_place_debug_status()
 

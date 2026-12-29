@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.197 = vc240，见 §11.131）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.198 = vc241，见 §11.132）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1435,3 +1435,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 保留单 Sky。project.godot 中 coast_* 全局参数传相机、风位移和天体运动。局部材质参数平时每秒最多一次、晨昏两次，跳时和返城立即刷新。无头只统计提交批次。PM 在沙箱外跑 OpenGL fix_check，真机 Mobile 核实实际辐射捕获频率、帧耗、星点稳定性、海天接缝、云上水下、室内返城与夜间透视亮度。
 - 每 0.25 秒按共享云场沿日向取六点，平滑衰减主光与阴影。屏幕天空逐帧使用全局色值，避免高倍率下晚霞跳色。水下雾、焦散与光柱也跟随天光。环境亮度会间接影响透视，请 PM 补跑 mobile_xray_check。
 - Godot 4.7.2 无头串行 v0637_check、v0603_dynamic_sky_check、v0604_ocean_tide_horizon_check、v0633_clone_perf_isolation_check 均 fails=0。正午、满月与无月主光实测 0.952、0.055、0。海浪高度最大偏差 0.00000345 m，8 分身可见材质 158 passes。
+
+### 11.132 海岸天气（0.4.198，vc241）
+
+- GameSettings 现有存档入口调用 GameClock，时钟持有 WeatherController。weather 分节保存当前过渡两端、进度、风雨相位、湿润、手动覆盖和随机状态。自动驻留 120–300 游戏分钟，过渡 30–90 游戏分钟，最快 5 现实秒。拖动时刻不抽签。0× 仍有风雨运动，手动过渡按 1× 预览。
+- DynamicSkySystem 在城市共享天光、云层、风场、雾和闪电。天空可见层走全局参数，辐射仍按普通 1 Hz、晨昏 2 Hz 合并。海面只改法线与泡沫，水高与游泳逻辑未变。地表只对 Model 下 Ground 和机场跑道的白名单表面临时覆盖材质，干燥后恢复。积雪、反射水坑不在本批。
+- CoastWeatherFX 复用两组 MultiMesh，顶点着色器按世界坐标循环降水，雨数 + 2 × 雪数 ≤ 1200，8 个地表溅射槽。相机上方 4 Hz 遮挡射线，屋檐边界按相机统一切换。渲染比例 ≤ 0.75 时预算减半、四步云、关闭光束和溅射。雷声由缓存的低通噪声生成，切图清除延迟。
+- 回归 v0638_check、v0637_check、v0603_dynamic_sky_check、v0482_no_runtime_spotlight_check。PM 在沙箱外补 OpenGL fix_check 和 Mobile mobile_xray_check，真机验证暴雨过绘、星月遮蔽、屋檐、湿地与雷声时序。720p 30 fps 与晴天基线对照 15 分钟，新增 P95 目标 CPU ≤ 0.5 ms、风暴 GPU ≤ 3 ms。

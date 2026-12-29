@@ -85,10 +85,18 @@ func evaluate(day: int, seconds: float, eye := Vector3.ZERO, delta := 0., jump :
 	horizon = Vector3(.016,.024,.052)*(1.+moon)+Vector3(.16,.15,.26)*blue
 	horizon = horizon.lerp(Vector3(.81,.905,.99),daylight)
 	glow = (Vector3(1.1,.44,.16) if morning else Vector3(1.42,.32,.085))*twilight*direct
+	var overcast := 1.-direct
+	var milk := weather.snow_fraction
+	stars *= direct
+	horizon = horizon.lerp(horizon*Vector3(.51,.53,.57)*(1.+.55*milk),overcast)
+	zenith = zenith.lerp(horizon*.67,overcast)
 	cloud_base = horizon*Vector3(.38,.53,.74)+glow*.13
 	cloud_top = horizon*.22+solar*1.12+glow*.57
+	cloud_top = cloud_top.lerp(horizon*1.18,overcast)
+	cloud_base = cloud_base.lerp(horizon*.88,milk)
 	water = Vector3(.026,.042,.078)*(1.+moon)+blue*Vector3(.12,.13,.24)
 	water = water.lerp(Vector3.ONE,daylight)+glow*.11
+	water *= 1.-overcast*.55
 	visibility = weather.visibility*(1.-twilight*(.42 if morning else .25))
 
 
@@ -111,6 +119,11 @@ func noise(p:Vector2)->float:
 
 
 # Mirror cloud_field.gdshaderinc. Input positions already include wind displacement.
+func coverage_bias(c: float) -> float:
+	# Six samples along 8192 rays, retaining the original clear-sky threshold.
+	return .277*(c-.25)+.045*smoothstep(.78,.95,c)+.14*smoothstep(.95,1.,c)-.38*(1.-smoothstep(0.,.18,c))
+
+
 func density(pos:Vector2,h:float)->float:
 	var w := (pos+Vector2(.18,-.08)*h)/1900.+Vector2(3.84,7.2)
 	var warp := Vector2(noise(w),noise(TURN*w+Vector2.ONE*17.))-Vector2.ONE*.5
@@ -119,7 +132,7 @@ func density(pos:Vector2,h:float)->float:
 	var r := TURN*q*2.732
 	var n := .34*noise(TURN*p*1.618)+.39*noise(q)+.18*noise(r)+.09*noise(TURN*r*1.618)
 	var z := 2.*(h-weather.base)/weather.thickness-1.
-	return smoothstep(.562,.592,n-.21*z*z+.55*(weather.coverage-.25))
+	return smoothstep(.562,.592,n-.21*z*z+coverage_bias(weather.coverage))
 
 
 func _sun_transmission(eye: Vector3) -> float:

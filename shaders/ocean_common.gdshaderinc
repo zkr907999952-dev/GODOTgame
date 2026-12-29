@@ -1,3 +1,10 @@
+global uniform vec4 coast_weather;
+global uniform vec2 coast_mist;
+
+// Both water passes disable engine fog. Keep the original clear horizon.
+float marine_fog(float dist){
+	return coast_mist.y*smoothstep(.065,1.,dist/coast_mist.x);
+}
 uniform float sea_level = -4.6;
 uniform float tide_offset;
 uniform float clock;
@@ -15,6 +22,7 @@ vec3 offshore(vec3 p, vec3 eye) {
 	vec2 q = p.xz*.007;
 	q += sin(golden*q*.618+clock*.038);
 	vec2 swell = sin(q+clock*.11)+.63*sin(golden*q*2.618-clock*.16);
+	swell *= .74+.05*length(coast_weather.xy);
 	vec3 n = normalize(vec3(.026*swell.x,1.,.026*swell.y));
 	float shine = max(0.,dot(reflect(d,n),sun_dir));
 	vec3 blue = water_light*vec3(.022,.198,.787)*(1.+.047*(swell.x+swell.y));
@@ -26,5 +34,6 @@ vec3 offshore(vec3 p, vec3 eye) {
 	haze += air_glow*exp(-6.*abs(d.y))*(.07+pow(max(0.,mu),4.));
 	mu = dot(d,sun_dir);
 	haze += solar*.00816/pow(max(.09,1.49-1.4*mu),1.5);
-	return mix(blue,haze,smoothstep(2600.,21800.,distance(eye,p)));
+	float dist = distance(eye,p);
+	return mix(blue,haze,max(marine_fog(dist),smoothstep(2600.,21800.,dist)));
 }

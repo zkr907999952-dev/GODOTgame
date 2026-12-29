@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/version="0.4.197"
-config/version_code=240
+config/version="0.4.198"
+config/version_code=241
 config/name="蒂法玉腹沙盒"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
@@ -97,6 +97,27 @@ textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=1
 
 [shader_globals]
+
+coast_mist={
+"type": "vec2",
+"value": Vector2(3400, 0)
+}
+coast_weather={
+"type": "vec4",
+"value": Vector4(5, 1.7, 0, 0)
+}
+coast_layer={
+"type": "vec4",
+"value": Vector4(140, 340, 0.25, 1)
+}
+coast_flash={
+"type": "vec4",
+"value": Vector4(0, 1, 0, 0)
+}
+coast_low={
+"type": "bool",
+"value": false
+}
 
 coast_eye={
 "type": "vec4",

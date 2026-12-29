@@ -1,0 +1,193 @@
+extends Node3D
+
+var rain: MultiMeshInstance3D
+var snow: MultiMeshInstance3D
+var thunder := AudioStreamPlayer.new()
+var ground := {}
+var surfaces := []
+var damp := false
+var rings: Array[MeshInstance3D] = []
+var rng := RandomNumberGenerator.new()
+var delay := -1.
+var strike := 5.
+var flash := 0.
+var bearing := Vector3.UP
+var elapsed := 0.
+var displacement := Vector2.ZERO
+var roof_age := 0.
+var covered := false
+var splash_age := 0.
+var last_eye := Vector3.INF
+
+
+func setup(model: Node):
+	rain = _batch(1200,false)
+	snow = _batch(600,true)
+	add_child(thunder)
+	thunder.volume_db = -8.
+	if not model:
+		return
+	for mesh in model.find_children("*","MeshInstance3D",true,false):
+		var site := String(mesh.name).get_slice("_MAT_",0)
+		if not (site.contains("_Ground") or site=="AirPort_Track") or "Fence" in mesh.name:
+			continue
+		for i in mesh.mesh.get_surface_count():
+			var src := mesh.get_active_material(i) as StandardMaterial3D
+			if not src or not src.albedo_texture:
+				continue
+			if not ground.has(src):
+				var mat := ShaderMaterial.new()
+				mat.shader = preload("res://shaders/coast_ground.gdshader")
+				mat.set_shader_parameter("atlas",src.albedo_texture)
+				mat.set_shader_parameter("tint",src.albedo_color)
+				mat.set_shader_parameter("dry_roughness",src.roughness)
+				ground[src] = mat
+			surfaces.append([mesh,i,mesh.get_surface_override_material(i),ground[src]])
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(.35,.35)
+	for i in 8:
+		var ring := MeshInstance3D.new()
+		ring.mesh = plane
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/coast_splash.gdshader")
+		ring.material_override = mat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.hide()
+		add_child(ring)
+		rings.append(ring)
+
+
+func _batch(count: int, flakes: bool) -> MultiMeshInstance3D:
+	var node := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = QuadMesh.new()
+	batch.instance_count = count
+	for i in count:
+		batch.set_instance_transform(i,Transform3D.IDENTITY)
+		batch.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
+	node.multimesh = batch
+	node.custom_aabb = AABB(Vector3(-11,-8,-11),Vector3(22,16,22))
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/coast_precipitation.gdshader")
+	mat.set_shader_parameter("snow",flakes)
+	node.material_override = mat
+	node.hide()
+	add_child(node)
+	return node
+
+
+func clear():
+	hide()
+	rain.hide()
+	snow.hide()
+	for ring in rings:
+		ring.hide()
+	delay = -1.
+	flash = 0.
+	roof_age = 0.
+	thunder.stop()
+
+
+func _rumble() -> AudioStreamWAV:
+	var wav := AudioStreamWAV.new()
+	wav.mix_rate = 11025
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	var data := PackedByteArray()
+	data.resize(6*wav.mix_rate)
+	var low := 0.
+	for i in 3*wav.mix_rate:
+		var t := float(i)/wav.mix_rate
+		low = lerpf(low,rng.randf_range(-1,1),.055)
+		var envelope := smoothstep(0.,.04,t)*exp(-1.45*t)*(.66+.31*sin(t*13.))
+		data.encode_s16(2*i,int(clampf(low*3.*envelope,-1,1)*32767.))
+	wav.data = data
+	return wav
+
+
+func storm(dt: float, interval: Vector2, enabled: bool):
+	flash = maxf(0.,flash-dt*4.5) if enabled else 0.
+	if delay >= 0.:
+		delay -= dt
+		if delay < 0.:
+			thunder.pitch_scale = rng.randf_range(.78,1.08)
+			thunder.play()
+	if interval.x <= 0.:
+		strike = 5.
+		return
+	if not thunder.stream:
+		thunder.stream = _rumble()
+	strike -= dt
+	if strike <= 0.:
+		strike = rng.randf_range(interval.x,maxf(interval.x,interval.y))
+		delay = rng.randf_range(380,1500)/343.
+		bearing = Vector3(1,.55,0).normalized().rotated(Vector3.UP,rng.randf()*TAU)
+		flash = .62 if enabled else 0.
+
+
+func update(cam: Camera3D, dt: float, state, low: bool):
+	var w = state.weather
+	var affected: bool = w.wetness>0. or w.precipitation*w.snow_fraction>0.
+	if affected != damp:
+		damp = affected
+		for surface in surfaces:
+			surface[0].set_surface_override_material(surface[1],surface[3] if damp else surface[2])
+	var eye := cam.global_position
+	var wind: Vector2 = w.wind*w.gust
+	var power: float = w.precipitation*(.5 if low else 1.)
+	var light: float = .15+.85*state.daylight+flash
+	if power <= 0. or eye.y >= w.base+w.thickness:
+		if visible:
+			hide()
+			for ring in rings:
+				ring.hide()
+		roof_age = 0.
+		return
+	show()
+	if eye.distance_to(last_eye)>8.:
+		roof_age = 0.
+		for ring in rings:
+			ring.hide()
+	last_eye = eye
+	roof_age -= dt
+	if roof_age <= 0.:
+		var ray := PhysicsRayQueryParameters3D.create(eye,eye+Vector3.UP*100.)
+		covered = not get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+		roof_age = .25
+	# Speeds in the vertex shader are multiples of 14/140 m/s.
+	elapsed = fmod(elapsed+dt,140.)
+	displacement = (displacement+wind*dt*.55).posmod(20.)
+	for node in [rain,snow]:
+		var share: float = w.snow_fraction if node == snow else 1.-w.snow_fraction
+		var batch: MultiMesh = node.multimesh
+		batch.visible_instance_count = int(batch.instance_count*power*share)
+		node.visible = not covered and batch.visible_instance_count>0
+		node.global_position = eye
+		if node.visible:
+			var mat: ShaderMaterial = node.material_override
+			mat.set_shader_parameter("wind",wind*.55)
+			mat.set_shader_parameter("displacement",displacement)
+			mat.set_shader_parameter("elapsed",elapsed)
+			mat.set_shader_parameter("light_level",light)
+			mat.set_shader_parameter("ceiling",w.base+w.thickness)
+	splash_age -= dt
+	for ring in rings:
+		var mat: ShaderMaterial = ring.material_override
+		if ring.visible:
+			var age := float(mat.get_shader_parameter("age"))+dt*3.
+			mat.set_shader_parameter("age",age)
+			ring.visible = age<1. and rain.visible
+		elif rain.visible and splash_age<=0. and not low:
+			splash_age = .06/maxf(.15,power)
+			var point := eye+Vector3(rng.randf_range(-3,3),0,rng.randf_range(-3,3))
+			var ray := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*8.)
+			var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+			if hit and hit.normal.y>.97 and hit.collider is StaticBody3D:
+				var surface = hit.collider.get_parent()
+				if surface is MeshInstance3D and surface.get_active_material(0) in ground.values():
+					ring.global_position = hit.position+Vector3.UP*.018
+					mat.set_shader_parameter("age",0.)
+					mat.set_shader_parameter("brightness",light)
+					ring.show()

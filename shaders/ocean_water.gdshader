@@ -55,7 +55,9 @@ void fragment() {
 	vec2 chop = medium_wave*sin(p.yx * 6.7 - clock * 3.2 + drift * 1.8);
 	vec2 fine = detail*sin(golden*p * 16. + p.yx * 7. + clock * vec2(4., -5.) + chop);
 	vec2 ripple = drift + .53 * chop + .34 * fine + .15 * detail*(1.-smoothstep(.008,.03,footprint))*sin(p.yx * 37. + fine + clock * 5.);
-	vec2 g = slope*lod_factor + ripple * .054;
+	float gale = smoothstep(5.,19.,length(coast_weather.xy));
+	vec2 g = slope*lod_factor + ripple*(.033+.004*length(coast_weather.xy));
+	g += coast_weather.xy*.006*medium_wave*chop.x;
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
@@ -82,11 +84,13 @@ void fragment() {
 	float fringe = 1. - smoothstep(.03, 1.25, contact);
 	float foam = fringe * (.14 + .52 * lace + .45 * smoothstep(.38,.95,surf + .28*fine.y))
 		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
+	foam += gale*.29*smoothstep(.72,1.42,drift.x+chop.y*.6);
 	foam = foam*medium_wave + fringe*.38*coarse*(.7+.3*sin(clock*2.6-depth_m*9.+drift.y));
 	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
 	ALBEDO = water_light*(mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(foam)) + solar*glitter + fresnel*air_glow*pow(max(0.,dot(reflect(-v,n),day_dir)),5.);
 	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);
 	float blend = max(smoothstep(1080.,1410.,radius), smoothstep(65.,350.,dist)*smoothstep(1.,6.,depth_m));
+	ALBEDO = mix(ALBEDO,air_horizon,marine_fog(dist));
 	ALBEDO = mix(ALBEDO,offshore(pos,CAMERA_POSITION_WORLD),blend);
 	ALPHA = mix(ALPHA,1.,blend);
 	if (!FRONT_FACING) {
