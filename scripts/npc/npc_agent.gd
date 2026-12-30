@@ -6,6 +6,14 @@ enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT
 const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
 const Factory = preload("res://scripts/npc/npc_factory.gd")
+const LIFE = preload("res://assets/npc/anim/npc_life.res")
+const STANDING = ["talk_phone","fold_arms","look"]
+var activity := ""
+var swimmer := false
+var ocean: Node
+var _anchor := Vector3.ZERO
+var _remaining := 0.0
+
 const LOCO = preload("res://assets/npc/anim/npc_loco.res")
 static var clips: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(
 	"res://assets/npc/anim/npc_loco.json")).clips
@@ -66,6 +74,7 @@ func _apply_appearance(descriptor: Dictionary) -> void:
 
 func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 		gender: String, kind: String, descriptor: Dictionary, persistent: bool) -> void:
+	_reset_life()
 	$Label.hide()
 	_graph = graph
 	_rng = rng
@@ -130,6 +139,8 @@ func _attach(model: Node3D, tier: LOD) -> void:
 	mixer.name = "Locomotion"
 	mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	mixer.add_animation_library("", LOCO)
+	if tier == LOD.NEAR:
+		mixer.add_animation_library("life", LIFE)
 	model.add_child(mixer)
 
 
@@ -175,6 +186,8 @@ func update_lod(distance_squared: float) -> bool:
 
 
 func _switch(target: LOD) -> void:
+	if target != LOD.NEAR and not activity.is_empty():
+		_finish_activity()
 	_leave_batch()
 	if character:
 		character.hide()
@@ -231,6 +244,22 @@ func advance_animation(delta: float) -> void:
 		return
 	var elapsed := _animation_elapsed
 	_animation_elapsed = 0.0
+	if lod == LOD.NEAR and not activity.is_empty():
+		var action := "life/" + activity
+		if player:
+			if player.current_animation != action:
+				player.play(action)
+			player.speed_scale = 1.
+			var anim := LIFE.get_animation(activity)
+			_phase += elapsed
+			if anim.loop_mode == Animation.LOOP_LINEAR:
+				_phase = fposmod(_phase, anim.length)
+			player.seek(minf(_phase,anim.length),true)
+			if $Label.visible:
+				var sk := character.get_node("Skeleton3D") as Skeleton3D
+				$Label.position.y = sk.get_bone_global_pose(sk.find_bone("head")).origin.y + character.position.y + .5
+		animation_tick.emit(elapsed)
+		return
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW]
 	var clip := ("run" if speed > 2.5 else "walk") if moving else "idle"
@@ -251,6 +280,7 @@ func advance_animation(delta: float) -> void:
 
 
 func deactivate() -> void:
+	_reset_life()
 	$Label.hide()
 	_clear_model()
 	set_active(false)
@@ -276,6 +306,9 @@ func deactivate() -> void:
 # Integrate every physics frame. The spawner schedules steering separately.
 func move_tick(delta: float) -> void:
 	_elapsed += delta
+	if swimmer:
+		_swim(delta)
+		return
 	velocity.x = _direction.x * _speed
 	velocity.z = _direction.z * _speed
 	velocity.y = -0.5 if is_on_floor() else velocity.y - 12.0*delta
@@ -285,6 +318,11 @@ func move_tick(delta: float) -> void:
 func think() -> void:
 	var dt := _elapsed
 	_elapsed = 0.0
+	if not activity.is_empty():
+		_remaining -= dt
+		if _remaining <= 0:
+			_next_activity()
+		return
 	_timer -= dt
 	match state:
 		State.IDLE, State.WAIT:
@@ -318,7 +356,7 @@ func _blocked(direction: Vector3) -> bool:
 	# Don't sidestep off a quay or follow an edge across a gap in collision.
 	var floor_ray := PhysicsRayQueryParameters3D.create(ahead, ahead + Vector3.DOWN * 1.25, 1)
 	var floor_hit := space.intersect_ray(floor_ray)
-	return floor_hit.is_empty() or floor_hit.normal.y < .8
+	return floor_hit.is_empty() or floor_hit.normal.y < .8 or too_deep(ocean,floor_hit.position)
 
 
 func _steer(dt: float) -> void:
@@ -333,6 +371,10 @@ func _steer(dt: float) -> void:
 		_direction = Vector3.ZERO
 		state = State.WAIT if _route.is_empty() else State.WALK
 		_timer = _rng.randf_range(.4, 2.4)
+		if lod == LOD.NEAR and _graph.node_kind(_last) == "beach" and _rng.randf() < .38:
+			start_rest()
+		elif state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
+			_begin(STANDING[_rng.randi_range(0,2)],_rng.randf_range(4.,9.))
 		return
 	if distance < _best - .12:
 		_best = distance
@@ -358,3 +400,112 @@ func _steer(dt: float) -> void:
 		_direction = side
 	if not _direction.is_zero_approx():
 		rotation.y = atan2(-_direction.x, -_direction.z)
+
+
+func _reset_life() -> void:
+	$Label.position.y = 2.
+	$Collision.position.y = .88
+	activity = ""
+	_remaining = 0.
+	swimmer = false
+	ocean = null
+	_anchor = Vector3.ZERO
+
+
+func _begin(action: String, duration := 0.) -> void:
+	activity = action
+	_remaining = duration if duration > 0 else LIFE.get_animation(action).length
+	_direction = Vector3.ZERO
+	velocity = Vector3.ZERO
+	_phase = 0.
+	_rate = 1.
+
+
+func _finish_activity() -> void:
+	$Label.position.y = 2.
+	activity = ""
+	_clip = "idle"
+	_phase = 0.
+	_timer = 0.
+
+
+func start_rest() -> bool:
+	if lod != LOD.NEAR or swimmer or not activity.is_empty():
+		return false
+	var zone := _graph.zone_at(global_position)
+	if not str(zone.get("id","")).begins_with("beach_") or too_deep(ocean,global_position):
+		return false
+	_begin("lie_down" if _rng.randf() < .5 else "sit_floor_enter")
+	return true
+
+
+func chat_with(other) -> bool:
+	for a in [self,other]:
+		if a.lod != LOD.NEAR or not a.activity.is_empty() or a.state not in [State.WAIT,State.IDLE,State.WALK]:
+			return false
+	var offset: Vector3 = other.global_position-global_position
+	if offset.length() < .95 or offset.length() > 2.6 or absf(offset.y) > .35:
+		return false
+	rotation.y = atan2(-offset.x,-offset.z)
+	other.rotation.y = rotation.y + PI
+	var duration := _rng.randf_range(4.,9.)
+	_begin("talk",duration)
+	other._begin("talk",duration)
+	return true
+
+
+func _next_activity() -> void:
+	match activity:
+		"sit_floor_enter": _begin("sit_floor_idle",_rng.randf_range(12.,32.))
+		"lie_down": _begin("lie_idle",_rng.randf_range(18.,45.))
+		"sit_floor_idle": _begin("sit_floor_exit")
+		"lie_idle": _begin("lie_standup")
+		"swim_idle":
+			rotation.y = _rng.randf_range(-PI,PI)
+			if global_position.distance_squared_to(_anchor) > 9:
+				var back := _anchor-global_position
+				rotation.y = atan2(-back.x,-back.z)
+			_begin("swim_fwd",_rng.randf_range(2.,5.))
+		"swim_fwd": _begin("swim_idle",_rng.randf_range(3.,7.))
+		_: _finish_activity()
+
+
+static func too_deep(water: Node, p: Vector3) -> bool:
+	if not is_instance_valid(water):
+		return false
+	# Avoid wave interpolation for the city above high tide.
+	if p.y > water.SEA + 1.5 and not water.city_pools.at(p.x,p.z):
+		return false
+	if not water.is_in_water_bounds(p.x,p.z):
+		return false
+	return water.get_water_level_at(p.x,p.z) - p.y > .25
+
+
+static func swim_site(water: Node, p: Vector3) -> bool:
+	if not water.is_in_water_bounds(p.x,p.z) or water.city_pools.at(p.x,p.z):
+		return false
+	var depth: float = water.get_water_level_at(p.x,p.z)-water.get_seabed_height_at(p.x,p.z)
+	return depth >= 1.65 and depth <= 5.5
+
+
+func start_swimming(water: Node) -> void:
+	ocean = water
+	swimmer = true
+	$Collision.position.y = -.55
+	_anchor = global_position
+	_begin("swim_idle",_rng.randf_range(2.,6.))
+	_swim(0.)
+
+
+func _swim(delta: float) -> void:
+	if not is_instance_valid(ocean):
+		return
+	var p := global_position
+	if activity == "swim_fwd":
+		var next := p - global_basis.z * (.85*delta)
+		if next.distance_squared_to(_anchor) <= 36 and swim_site(ocean,next):
+			p = next
+		else:
+			_next_activity()
+	p.y = ocean.get_water_level_at(p.x,p.z)
+	global_position = p

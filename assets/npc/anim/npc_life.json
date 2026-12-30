@@ -1,0 +1,201 @@
+{
+	"clips": {
+		"crawl": {
+			"length": 1.06666672229767,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "crawl",
+			"source_clip": "Crawling",
+			"source_file": "kaykit/Rig_Medium_MovementAdvanced.glb"
+		},
+		"death": {
+			"length": 2.375,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "death",
+			"source_clip": "Death01",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"fold_arms": {
+			"length": 2.5,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "fold_arms",
+			"source_clip": "Idle_FoldArms_Loop",
+			"source_file": "ual/UAL2_Standard.fbx"
+		},
+		"getup": {
+			"length": 1.53333333333333,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "getup",
+			"source_clip": "LayToIdle",
+			"source_file": "ual/UAL2_Standard.fbx"
+		},
+		"hit_chest": {
+			"length": 0.333333343267441,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "hit_chest",
+			"source_clip": "Hit_Chest",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"hit_head": {
+			"length": 0.416666656732559,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "hit_head",
+			"source_clip": "Hit_Head",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"hit_knockback": {
+			"length": 0.833333333333333,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "hit_knockback",
+			"source_clip": "Hit_Knockback",
+			"source_file": "ual/UAL2_Standard.fbx"
+		},
+		"hurt_walk": {
+			"length": 3.66666666666667,
+			"license": "CMU free",
+			"loop": true,
+			"name": "hurt_walk",
+			"source_clip": "91_26",
+			"source_file": "cmu/91_26.bvh"
+		},
+		"lie_down": {
+			"length": 3.0,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "lie_down",
+			"source_clip": "Lie_Down",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb",
+			"support_pose": {
+				"license": "CC0-1.0",
+				"source_clip": "LayToIdle",
+				"source_file": "ual/UAL2_Standard.fbx"
+			}
+		},
+		"lie_idle": {
+			"length": 2.66666674613953,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "lie_idle",
+			"source_clip": "Lie_Idle",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb",
+			"support_pose": {
+				"license": "CC0-1.0",
+				"source_clip": "LayToIdle",
+				"source_file": "ual/UAL2_Standard.fbx"
+			}
+		},
+		"lie_standup": {
+			"length": 2.33333325386047,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "lie_standup",
+			"source_clip": "Lie_StandUp",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb",
+			"support_pose": {
+				"license": "CC0-1.0",
+				"source_clip": "LayToIdle",
+				"source_file": "ual/UAL2_Standard.fbx"
+			}
+		},
+		"limp_walk": {
+			"length": 4.26666666666667,
+			"license": "CMU free",
+			"loop": true,
+			"name": "limp_walk",
+			"source_clip": "91_24",
+			"source_file": "cmu/91_24.bvh"
+		},
+		"look": {
+			"length": 2.5,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "look",
+			"source_clip": "Idle_Loop",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"scared": {
+			"length": 6.0,
+			"license": "CMU free",
+			"loop": true,
+			"name": "scared",
+			"source_clip": "79_73",
+			"source_file": "cmu/79_73.bvh"
+		},
+		"sit_floor_enter": {
+			"length": 1.0,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "sit_floor_enter",
+			"source_clip": "Sit_Floor_Down",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb"
+		},
+		"sit_floor_exit": {
+			"length": 1.13333332538605,
+			"license": "CC0-1.0",
+			"loop": false,
+			"name": "sit_floor_exit",
+			"source_clip": "Sit_Floor_StandUp",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb"
+		},
+		"sit_floor_idle": {
+			"length": 4.0,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "sit_floor_idle",
+			"source_clip": "Sit_Floor_Idle",
+			"source_file": "kaykit/Rig_Medium_Simulation.glb"
+		},
+		"sit_talk": {
+			"length": 2.91666674613953,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "sit_talk",
+			"source_clip": "Sitting_Talking_Loop",
+			"source_file": "ual/UAL1_Standard.gltf",
+			"support_pose": {
+				"license": "CC0-1.0",
+				"source_clip": "Sit_Floor_Idle",
+				"source_file": "kaykit/Rig_Medium_Simulation.glb"
+			}
+		},
+		"swim_fwd": {
+			"length": 1.33333337306976,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "swim_fwd",
+			"source_clip": "Swim_Fwd_Loop",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"swim_idle": {
+			"length": 3.33333325386047,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "swim_idle",
+			"source_clip": "Swim_Idle_Loop",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"talk": {
+			"length": 2.91666674613953,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "talk",
+			"source_clip": "Idle_Talking_Loop",
+			"source_file": "ual/UAL1_Standard.gltf"
+		},
+		"talk_phone": {
+			"length": 2.93333333331168,
+			"license": "CC0-1.0",
+			"loop": true,
+			"name": "talk_phone",
+			"source_clip": "Idle_TalkingPhone_Loop",
+			"source_file": "ual/UAL2_Standard.fbx"
+		}
+	},
+	"forward": "+Z"
+}

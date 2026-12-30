@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.207 = vc250，见 §11.141）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.208 = vc251，见 §11.142）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1509,3 +1509,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 仅移动顶点：拓扑、顶点顺序、53 骨骼、蒙皮权重、变形目标相对位移、面部贴图均不变；马尾发型衔接已检查。
 - 重新导出 `parts/female/Vera.glb`、`parts/male/Atlas.glb`，重生成 `assets/npc/lod/` 全部 60 个替身；`assets/npc/masks/*.json` 仅三角形位置哈希更新，遮罩三角形列表不变。各部件与 LOD 的 `min_y` 不变，贴地偏移不受影响。
 - 回归：`v0642_npc_assembly_check`、`v0644_npc_ground_label_check`、`v0641_npc_catalog_check` 均 fails=0。`shaders/organ.gdshader` SHA-256 不变，未新增 SpotLight3D。
+
+### 11.142 路人 NPC 生活系统第一批：生活动作库与海滩生活（0.4.208，vc251）
+
+- 新增 `tools/bake_npc_life.gd`，沿用 `bake_npc_loco.gd` 的重定向方法，离线烘焙 22 段动作到 `assets/npc/anim/npc_life.res`（+ `npc_life.json`）。来源与许可见 `docs/NPC_ANIM_SOURCES.md`；原始素材在仓库外 `/workspace/notes/wip/gb188/src/`。`npc_loco.res` 未改。
+- `npc_agent.gd`：新增 activity 生活动作状态，通过已有的 AnimationPlayer 手动 seek 播放 `life/*`；海滩到达时近处路人有概率坐下或躺下（进入、循环、起身）；游泳路人贴合水面，在锚点附近游动；站立时随机打电话、抱臂、张望，两人可面对面聊天。离开近处档时结束生活动作。
+- `npc_spawner.gd`：在海滩附近、水深 1.65–5.5 米的海里生成最多 2 个游泳路人；普通路人不再走进深水；定期尝试两人聊天。
+- 计划：`/workspace/notes/wip/city_systems_plan/NPC_LIFE_PLAN.md`，后续批次为威胁反应（枪声逃跑、瞄准投降）和血量、部位伤害、布娃娃、弹孔。
+- 测试：`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check` 均 fails=0。`shaders/organ.gdshader` SHA-256 不变。

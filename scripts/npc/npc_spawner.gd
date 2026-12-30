@@ -23,6 +23,7 @@ var _batches := Agent.Batches.new(self, _factory)
 var _capsule := CapsuleShape3D.new()
 var _cursor := 0
 var _cooldown := 0.0
+var _ocean: Node
 
 
 func setup(player: Node3D, map_view: Node = null) -> void:
@@ -34,9 +35,13 @@ func setup(player: Node3D, map_view: Node = null) -> void:
 
 func set_city_active(enabled: bool) -> void:
 	visible = enabled and graph.load_graph()
+	if enabled and is_inside_tree():
+		_ocean = get_tree().get_first_node_in_group("ocean_water")
 	set_physics_process(visible)
 	for agent in agents:
 		agent.set_active(visible)
+		if not agent.swimmer:
+			agent.ocean = _ocean
 
 
 func set_auto_spawn(enabled: bool) -> void:
@@ -113,17 +118,27 @@ func _physics_process(delta: float) -> void:
 	_cooldown -= delta
 	if _cooldown <= 0:
 		_cooldown = .5
-		if _trim() < population_cap and auto_enabled and tendencies.count(0.0) < tendencies.size():
-			_try_auto()
+		if not is_instance_valid(_ocean):
+			_ocean = get_tree().get_first_node_in_group("ocean_water")
+		var count := _trim()
+		if auto_enabled and population_cap > 0 and tendencies.count(0.0) < tendencies.size():
+			if not _try_swimmer(count) and count < population_cap:
+				_try_auto()
+		_try_chat()
 	_tick_agents(delta, _player.global_position)
 
 
 func _tick_agents(delta: float, center: Vector3) -> void:
 	var switches := 2
-	for agent in agents:
+	for i in range(agents.size()-1,-1,-1):
+		var agent := agents[i]
 		var dist_sq := agent.global_position.distance_squared_to(center)
+		if agent.swimmer and (dist_sq > 625 or not is_instance_valid(agent.ocean) or agent.ocean != _ocean):
+			_release(agent)
+			continue
+		agent.ocean = _ocean
 		agent.update_label(dist_sq)
-		if switches > 0 and agent.update_lod(dist_sq):
+		if (switches > 0 or not agent.activity.is_empty()) and agent.update_lod(dist_sq):
 			switches -= 1
 		agent.advance_animation(delta)
 	# Scan past agents that are not due. Resume after the last visited agent
@@ -212,6 +227,8 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 	if hit.is_empty() or not hit.collider is StaticBody3D:
 		return _fail("没有可站立的地面")
 	var foot: Vector3 = hit.position
+	if Agent.too_deep(_ocean,foot):
+		return _fail("水域过深")
 	if absf(foot.y-graph.positions[id].y) > .55 or absf(foot.y-pos.y) > .35:
 		return _fail("地面高度不符")
 	if hit.normal.y < .9:
@@ -225,6 +242,7 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 	var agent := _acquire()
 	var appearance := _factory.build_appearance(rng.randi(), sex, kind, graph.zone_at(pos))
 	agent.activate(graph, rng, foot, id, sex, kind, appearance, manual)
+	agent.ocean = _ocean
 	var dist_sq := foot.distance_squared_to(_player.global_position)
 	agent.update_lod(dist_sq)
 	agent.update_label(dist_sq)
@@ -240,3 +258,59 @@ func _acquire() -> Agent:
 	agent.batches = _batches
 	add_child(agent)
 	return agent
+
+func _try_chat() -> void:
+	for a in agents:
+		if a.lod != Agent.LOD.NEAR or a.state not in [Agent.State.IDLE,Agent.State.WAIT] or rng.randf() > .25:
+			continue
+		for b in agents:
+			if a != b and a.chat_with(b):
+				return
+
+
+func _try_swimmer(count: int) -> bool:
+	if not is_instance_valid(_ocean):
+		return false
+	var center := _player.global_position
+	var swimmers := 0
+	var distant: Agent
+	for agent in agents:
+		if agent.swimmer:
+			swimmers += 1
+		elif not agent.manual and agent.global_position.distance_squared_to(center) > 55*55:
+			distant = agent
+	if swimmers >= 2 or (count >= population_cap and not distant):
+		return false
+	# Anchor the swim area to a low beach route node. Keep the whole
+	# six-metre roaming radius within 26 m of the sand.
+	var shore := []
+	for id in graph.nearby(center,43):
+		if graph.node_kind(id) == "beach" and graph.positions[id].y < -2.:
+			shore.append(id)
+	if shore.is_empty():
+		return false
+	for attempt in 24:
+		var id: int = shore[rng.randi_range(0,shore.size()-1)]
+		var sand := graph.positions[id]
+		var pos := sand + Vector3.BACK.rotated(Vector3.UP,rng.randf()*TAU)*rng.randf_range(7.,20.)
+		if pos.distance_squared_to(center) > 23*23 or pos.distance_squared_to(center) < 8*8:
+			continue
+		if graph.is_forbidden(pos) or not Agent.swim_site(_ocean,pos):
+			continue
+		var zone := graph.zone_at(sand)
+		if not str(zone.get("id","")).begins_with("beach_"):
+			continue
+		var kind := sample_category(zone)
+		if kind.is_empty():
+			continue
+		pos.y = _ocean.get_water_level_at(pos.x,pos.z)
+		if count >= population_cap:
+			_release(distant)
+		var agent := _acquire()
+		var sex := sample_sex()
+		var appearance := _factory.build_appearance(rng.randi(),sex,kind,zone)
+		agent.activate(graph,rng,pos,id,sex,kind,appearance,false)
+		agent.start_swimming(_ocean)
+		agents.append(agent)
+		return true
+	return false
