@@ -7,16 +7,25 @@ const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
 const Factory = preload("res://scripts/npc/npc_factory.gd")
 const LOCO = preload("res://assets/npc/anim/npc_loco.res")
-static var walk_mps: float = JSON.parse_string(FileAccess.get_file_as_string(
-	"res://assets/npc/anim/npc_loco.json")).clips.walk.speed_mps
+static var clips: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(
+	"res://assets/npc/anim/npc_loco.json")).clips
+static var walk_mps: float = clips.walk.speed_mps
+const Batches = preload("res://scripts/npc/npc_batches.gd")
+var batches: Batches
+var _models := {}
+var _batch_key := ""
+var _clip := "idle"
+var _phase := 0.0
+var _rate := 1.0
 var factory: Factory
 var character: Node3D
 var player: AnimationPlayer
 
 signal animation_tick(delta: float)
 
-enum LOD { NEAR, MID, FAR }
-const LOD_HZ := [30.0, 15.0, 5.0]
+enum LOD { NEAR, MID, FAR, STATIC }
+const LIMITS := [25.0, 55.0, 80.0]
+const LOD_HZ := [30.0, 15.0, 5.0, 5.0]
 static var PALETTES := Palettes.outfits
 
 var appearance: Dictionary = {}
@@ -85,10 +94,12 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 
 
 func _clear_model() -> void:
+	_leave_batch()
 	player = null
-	if character:
-		character.free()
-		character = null
+	character = null
+	for model in _models.values():
+		model.free()
+	_models.clear()
 	$Body.show()
 	$Head.show()
 
@@ -104,15 +115,19 @@ func _build_model() -> void:
 		return
 	$Body.hide()
 	$Head.hide()
+	_attach(character, LOD.NEAR)
+
+
+func _attach(model: Node3D, tier: LOD) -> void:
+	_models[tier] = model
 	# Steering faces -Z, the kit faces +Z.
-	character.rotation.y = PI
-	add_child(character)
-	player = AnimationPlayer.new()
-	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	player.add_animation_library("", LOCO)
-	character.add_child(player)
-	player.play("idle")
-	player.advance(0)
+	model.rotation.y = PI
+	add_child(model)
+	var mixer := AnimationPlayer.new()
+	mixer.name = "Locomotion"
+	mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	mixer.add_animation_library("", LOCO)
+	model.add_child(mixer)
 
 
 func set_active(enabled: bool) -> void:
@@ -122,18 +137,71 @@ func set_active(enabled: bool) -> void:
 
 
 func reset_lod() -> void:
-	lod = LOD.NEAR
 	_elapsed = 0.0
 	_animation_elapsed = 0.0
+	_clip = "idle"
+	_phase = 0.0
+	_rate = 1.0
+	_switch(LOD.NEAR)
 
 
-func update_lod(distance_squared: float) -> void:
-	if distance_squared <= 25.0 * 25.0:
-		lod = LOD.NEAR
-	elif distance_squared <= 55.0 * 55.0:
-		lod = LOD.MID
-	else:
+func update_lod(distance_squared: float) -> bool:
+	var target: int = lod
+	while target < LOD.STATIC and distance_squared > LIMITS[target] * LIMITS[target]:
+		target += 1
+	while target > LOD.NEAR and distance_squared < pow(LIMITS[target-1] - 1.0, 2):
+		target -= 1
+	if target == lod:
+		return false
+	_switch(target as LOD)
+	return true
+
+
+func _switch(target: LOD) -> void:
+	_leave_batch()
+	if character:
+		character.hide()
+	character = null
+	player = null
+	lod = target
+	if _models.is_empty():
+		return
+	if target == LOD.STATIC:
+		if _update_batch():
+			return
 		lod = LOD.FAR
+	if not _models.has(lod):
+		var suffix := "_mid" if lod == LOD.MID else "_far"
+		var model := factory.build_standin(sex + "_" + category + suffix, appearance)
+		if model:
+			_attach(model, lod)
+	character = _models.get(lod, _models[LOD.NEAR])
+	character.show()
+	player = character.get_node("Locomotion")
+	player.speed_scale = _rate
+	player.play(_clip)
+	player.seek(_phase, true)
+
+
+func _leave_batch() -> void:
+	if not _batch_key.is_empty():
+		batches.leave(self, _batch_key)
+		_batch_key = ""
+
+
+func _update_batch() -> bool:
+	if not batches:
+		return false
+	var pose := "walk" if _clip != "idle" else ("idle" if palette_id % 2 else "contrapposto")
+	var key := sex + "_" + category + "_" + pose
+	if key == _batch_key:
+		batches.move(self, key)
+		return true
+	if not batches.join(self, key):
+		return false
+	_leave_batch()
+	_batch_key = key
+	return true
 
 
 func think_due() -> bool:
@@ -142,18 +210,27 @@ func think_due() -> bool:
 
 func advance_animation(delta: float) -> void:
 	_animation_elapsed += delta
-	if _animation_elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]:
-		var elapsed := _animation_elapsed
-		_animation_elapsed = 0.0
-		if player:
-			var speed := Vector2(velocity.x, velocity.z).length()
-			var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW]
-			var clip := "walk" if moving else "idle"
-			if player.current_animation != clip:
-				player.play(clip)
-			player.speed_scale = speed / walk_mps if moving else 1.0
-			player.advance(elapsed)
-		animation_tick.emit(elapsed)
+	if _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
+		return
+	var elapsed := _animation_elapsed
+	_animation_elapsed = 0.0
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW]
+	var clip := ("run" if speed > 2.5 else "walk") if moving else "idle"
+	_rate = speed / clips[clip].speed_mps if moving else 1.0
+	if clip != _clip:
+		_phase = 0.0
+		_clip = clip
+	if player:
+		if player.current_animation != clip:
+			player.play(clip)
+		player.speed_scale = _rate
+		player.advance(elapsed)
+		_phase = player.current_animation_position
+	elif not _batch_key.is_empty():
+		_phase = fposmod(_phase + elapsed * _rate, LOCO.get_animation(clip).length)
+		_update_batch()
+	animation_tick.emit(elapsed)
 
 
 func deactivate() -> void:

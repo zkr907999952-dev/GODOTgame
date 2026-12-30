@@ -122,7 +122,10 @@ func build_character(appearance: Dictionary) -> Node3D:
 
 
 func _instance(id: String) -> Node3D:
-	var path: String = catalog.parts[id].path
+	return _scene_instance(catalog.parts[id].path)
+
+
+func _scene_instance(path: String) -> Node3D:
 	if not _scenes.has(path):
 		if not ResourceLoader.exists(path):
 			return null
@@ -307,3 +310,46 @@ func _mask_body(body: MeshInstance3D, sex: String, masks: PackedStringArray) -> 
 		mask_builds += 1
 	body.mesh = _masked[signature]
 	return true
+
+
+func lod_material(batched: bool) -> ShaderMaterial:
+	if not _materials.has(batched):
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/npc_lod.gdshader")
+		mat.set_shader_parameter("batched", batched)
+		var upper := PackedVector3Array()
+		var lower := PackedVector3Array()
+		var skin := PackedVector3Array()
+		for outfit in Palettes.outfits:
+			upper.append(_linear(outfit[0]))
+			lower.append(_linear(outfit[1]))
+		for shade in Palettes._data.skin:
+			skin.append(_linear(Color(shade)) / _linear(Color(Palettes._data.skin[0])))
+		mat.set_shader_parameter("upper", upper)
+		mat.set_shader_parameter("lower", lower)
+		mat.set_shader_parameter("skin", skin)
+		_materials[batched] = mat
+	return _materials[batched]
+
+
+func _linear(color: Color) -> Vector3:
+	var c := color.srgb_to_linear()
+	return Vector3(c.r, c.g, c.b)
+
+
+func lod_scene(key: String) -> Node3D:
+	return _scene_instance("res://assets/npc/lod/" + key + ".glb")
+
+
+func build_standin(key: String, a: Dictionary) -> Node3D:
+	var scene := lod_scene(key)
+	if not scene:
+		return null
+	# Keep the same Skeleton3D track paths as the assembled kit.
+	var rig := scene.get_node("GameEngine") as Node3D
+	scene.remove_child(rig)
+	scene.free()
+	var mesh := rig.get_node("Skeleton3D/" + key) as MeshInstance3D
+	mesh.material_override = lod_material(false)
+	mesh.set_instance_shader_parameter("tint_ids", Vector2(a.palette_id, a.skin_id))
+	return rig

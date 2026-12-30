@@ -19,6 +19,7 @@ var _player: Node3D
 var _map_view: Node
 var _pool: Array[Agent] = []
 var _factory := Factory.new()
+var _batches := Agent.Batches.new(self, _factory)
 var _capsule := CapsuleShape3D.new()
 var _cursor := 0
 var _cooldown := 0.0
@@ -118,8 +119,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _tick_agents(delta: float, center: Vector3) -> void:
+	var switches := 2
 	for agent in agents:
-		agent.update_lod(agent.global_position.distance_squared_to(center))
+		if switches > 0 and agent.update_lod(agent.global_position.distance_squared_to(center)):
+			switches -= 1
 		agent.advance_animation(delta)
 	# Scan past agents that are not due. Resume after the last visited agent
 	# when the budget runs out, so every tier gets a turn.
@@ -230,5 +233,6 @@ func _acquire() -> Agent:
 		return _pool.pop_back()
 	var agent: Agent = PEDESTRIAN.instantiate()
 	agent.factory = _factory
+	agent.batches = _batches
 	add_child(agent)
 	return agent

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.203 = vc246，见 §11.137）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.204 = vc247，见 §11.138）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1480,3 +1480,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 六类配色与浅至小麦肤色按种子选取。胶囊与球形头部使用共享材质。25 m、55 m 划分三档，AI 轮转限额，动画更新接口为 30、15、5 Hz。对象池最多 72 个实例。
 - `assets/npc/retarget_map.json` 列出 MPFB GameEngine 骨骼映射和忽略项。后续核心工作为接入 GLB、贴图和三角面遮罩，转换及重定向动画片段，组装并验证实际角色。
 - 无头回归见 `v0641_npc_catalog_check`、`v0640_npc_check`、`v0639_city_light_check`。
+
+### 11.138 路人 NPC 第三批核心（GB-184，0.4.204，vc247）
+
+- `assets/npc/` 下的 `parts/`、`textures/`、`masks/`、`lod/`、`anim/` 共新增约 18.54 MiB。Godot 导入产物约 17.34 MiB，Deflate 约 16.05 MiB，估计 APK 增加 16–18 MiB，未打包。重建顺序为 `python3 tools/import_npc_kits.py`、`python3 tools/build_npc_catalog.py`、Godot 无头导入。
+- 135 个部件、56 套预设，女警使用 police_f / police_f2，女工装含 worker_f。服装共用 53 骨骼，遮罩网格按组合缓存，组装失败才显示胶囊。独立的 `anim/npc_loco.res` 按水平速度调速，超过 2.5 m/s 才跑。转弯、变速和不同身材仍可能滑步。
+- 距离向外越过 25 / 55 / 80 m 换档，向内留 1 m 回差。每次物理更新最多切换两名在场路人。全身、中景、远景按 30 / 15 / 5 Hz 推进，复用各自模型并保留相位。更远按性别、类别和姿势共用 MultiMesh，5 Hz 更新变换，静态姿势随人平移。服装和肤色通过实例索引读取线性乘色表。
+- 无头回归见 `v0642_npc_assembly_check`、`v0641_npc_catalog_check`、`v0640_npc_check`、`v0639_city_light_check`、`mobile_xray_check`。PM 补跑 OpenGL `fix_check`，真机确认换档、肤色、脚底接触及帧耗。

@@ -27,6 +27,16 @@ func run() -> void:
 			check(a.category == category and a.age >= 23, sex + " " + category)
 			check(a.skin_tone >= 0 and a.skin_tone <= 1, "light to wheat")
 			check_model(a)
+			if sex == "female" and category == "police":
+				check(a.preset in ["female:police_f", "female:police_f2"], "female police")
+			for tier in ["mid", "far"]:
+				var key: String = sex + "_" + category + "_" + tier
+				var model := factory.build_standin(key, a)
+				var rig := model.get_node("Skeleton3D") as Skeleton3D
+				var mesh := rig.get_node(key) as MeshInstance3D
+				check(rig.get_bone_count() == 53 and mesh.skin != null, key + " rig")
+				check(mesh.get_instance_shader_parameter("tint_ids") == Vector2(a.palette_id, a.skin_id), key + " tints")
+				model.free()
 		check_pool(sex)
 	for id in factory.catalog.presets:
 		var preset: Dictionary = factory.catalog.presets[id]
@@ -130,13 +140,73 @@ func check_pool(sex: String) -> void:
 	agent.velocity = Vector3(1.32, 0, 0)
 	agent.advance_animation(.04)
 	check(agent.player.current_animation == "walk" and is_equal_approx(agent.player.speed_scale, 1.32 / Agent.walk_mps), "walk speed")
+	check_lod(spawner, agent)
+	agent.velocity.x = 2.6
+	agent.advance_animation(.04)
+	check(agent.player.current_animation == "run", "fast run")
 	agent.state = Agent.State.WAIT
 	agent.advance_animation(.04)
 	check(agent.player.current_animation == "idle", "wait idle")
+	agent.update_lod(90*90)
+	var group: Dictionary = spawner._batches.groups[agent._batch_key]
 	spawner._release(agent)
+	check(group.mesh.visible_instance_count == 0 and agent._models.is_empty(), "static release")
 	check(agent.character == null and agent.player == null and agent.appearance.is_empty(), "pool clear")
 	check(spawner._acquire() == agent, "pool reuse")
 	var next := factory.build_appearance(2, sex, "police", {})
 	agent.activate(spawner.graph, spawner.rng, Vector3.ZERO, 0, sex, "police", next, true)
+	check(agent.lod == Agent.LOD.NEAR and agent._batch_key == "" and
+		agent.player.current_animation == "idle" and agent.player.current_animation_position == 0, "LOD reset")
 	check(agent.character.get_meta("preset") == next.preset and agent.skin_tone == next.skin_tone, "fresh appearance")
 	spawner.free()
+
+
+func check_lod(spawner: Spawner, agent: Agent) -> void:
+	var near := agent.character
+	var models := [near]
+	var ticks := [0]
+	var count := func(_dt: float) -> void: ticks[0] += 1
+	agent.animation_tick.connect(count)
+	for tier in [Agent.LOD.MID, Agent.LOD.FAR]:
+		var distance: float = Agent.LIMITS[tier-1]
+		var phase := agent.player.current_animation_position
+		agent.update_lod(pow(distance + 1, 2))
+		agent.update_lod(pow(distance - .5, 2))
+		check(agent.lod == tier and not near.visible, "hysteresis")
+		var suffix := "_mid" if tier == Agent.LOD.MID else "_far"
+		check(agent.character.has_node("Skeleton3D/" + agent.sex + "_office" + suffix), "stand-in")
+		check(agent.player.current_animation == "walk" and
+			is_equal_approx(agent.player.current_animation_position, phase), "phase")
+		models.append(agent.character)
+		ticks[0] = 0
+		for i in 60:
+			agent.advance_animation(1.0 / 60)
+		check(ticks[0] == (15 if tier == Agent.LOD.MID else 5), "rate")
+	agent.animation_tick.disconnect(count)
+	var pos := agent.player.current_animation_position
+	agent.update_lod(81*81)
+	check(agent.lod == Agent.LOD.STATIC and not agent.player and not agent.character, "static")
+	var key := agent.sex + "_office_walk"
+	var group: Dictionary = spawner._batches.groups[key]
+	var mesh: MultiMesh = group.mesh
+	check(mesh.visible_instance_count == 1 and mesh.use_custom_data, "batch join")
+	var other := spawner._acquire()
+	spawner.agents.append(other)
+	other.activate(spawner.graph, spawner.rng, Vector3.RIGHT, 0, agent.sex, "office",
+		factory.build_appearance(97, agent.sex, "office", {}), true)
+	other.update_lod(90*90)
+	var resting: Dictionary = spawner._batches.groups[other._batch_key]
+	other.state = Agent.State.WALK
+	other.velocity.x = 1.4
+	other.advance_animation(.2)
+	check(resting.mesh.visible_instance_count == 0 and mesh.visible_instance_count == 2, "pose change")
+	agent.advance_animation(.2)
+	check(mesh == group.mesh and group.members.size() == 2, "stable batch")
+	var expected := fposmod(pos + .2 * 1.32 / Agent.walk_mps, Agent.LOCO.get_animation("walk").length)
+	for tier in [Agent.LOD.FAR, Agent.LOD.MID, Agent.LOD.NEAR]:
+		agent.update_lod(pow(Agent.LIMITS[tier] - 2, 2))
+		check(agent.lod == tier and agent.character == models[tier] and agent.character.visible, "reuse")
+		check(is_equal_approx(agent.player.current_animation_position, expected), "return phase")
+	check(mesh.visible_instance_count == 1 and group.members == [other], "compact batch")
+	spawner._release(other)
+	check(mesh.visible_instance_count == 0, "empty batch")
