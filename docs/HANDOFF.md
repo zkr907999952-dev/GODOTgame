@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.208 = vc251，见 §11.142）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.209 = vc252，见 §11.143）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1517,3 +1517,9 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - `npc_spawner.gd`：在海滩附近、水深 1.65–5.5 米的海里生成最多 2 个游泳路人；普通路人不再走进深水；定期尝试两人聊天。
 - 计划：`/workspace/notes/wip/city_systems_plan/NPC_LIFE_PLAN.md`，后续批次为威胁反应（枪声逃跑、瞄准投降）和血量、部位伤害、布娃娃、弹孔。
 - 测试：`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check` 均 fails=0。`shaders/organ.gdshader` SHA-256 不变。
+
+### 11.143 恢复路人 NPC 上一版面部（0.4.209，vc252）
+
+- 应玩家要求，撤回 0.4.207 的男女路人面部精修（face6），恢复为 0.4.206 的面部；保留 0.4.208 的路人生活系统。
+- 恢复男女身体模型、60 个 LOD 模型、LOD 清单及身体遮罩。仓库外素材源也已从 backup_pre_face6/ 恢复，重新导入结果与 0.4.206 一致。后续面部修改须从恢复后的版本开始，勿重新导入 face6。
+- 测试：v0642_npc_assembly_check、v0644_npc_ground_label_check、v0645_npc_life_check、v0641_npc_catalog_check 均 fails=0。shaders/organ.gdshader SHA-256 不变。

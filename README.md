@@ -1,5 +1,9 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
+## 0.4.209（vc252）恢复路人 NPC 上一版面部
+
+应玩家要求，撤回 0.4.207 的男女路人面部精修（face6），恢复为 0.4.206 的面部；保留 0.4.208 的路人生活系统。
+
 ## 0.4.208（vc251）路人 NPC 生活系统 · 第一批：生活动作库与海滩生活
 
 从成熟的免费动作库离线重定向 22 段生活动作到路人 MPFB 骨架，生成 `assets/npc/anim/npc_life.res`：坐地、躺卧晒太阳、游泳、打电话、聊天、抱臂、张望，以及后续批次要用的受击、倒地、爬行、瘸腿、害怕等动作。来源为 Quaternius Universal Animation Library 1/2（CC0）、KayKit Character Animations（CC0）和 CMU 动作捕捉库（免费，可用于商业），详见 `docs/NPC_ANIM_SOURCES.md`。
