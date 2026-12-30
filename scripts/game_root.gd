@@ -69,6 +69,7 @@ var _busy: bool = false
 var _clones_root: Node3D
 var collision_debug: Node
 var city_lights := preload("res://scripts/city_light_system.gd").new()
+var npc_spawner := preload("res://scripts/npc/npc_spawner.gd").new()
 var settings: Node
 var bullet_cam: Node
 var vehicle_system: Node
@@ -102,6 +103,9 @@ func _ready() -> void:
 	map_view = MapViewScript.new()
 	map_view.name = "MapView"
 	add_child(map_view)
+	npc_spawner.name = "NPCSpawner"
+	add_child(npc_spawner)
+	npc_spawner.setup(_player, map_view)
 	_clones_root = Node3D.new()
 	_clones_root.name = "Clones"
 	add_child(_clones_root)
@@ -396,6 +400,7 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 		_room_mirror.visible = in_room  # 镜子只在房间
 	_city.visible = not in_room
 	city_lights.set_city_active(not in_room)
+	npc_spawner.set_city_active(not in_room and not _overhead_preview)
 	if not in_room and _city.has_method("ensure_collisions"):
 		_city.call("ensure_collisions")
 	_set_colliders_enabled(_city, not in_room)
