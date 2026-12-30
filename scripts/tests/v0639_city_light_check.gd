@@ -59,7 +59,9 @@ func check_settings(settings, system):
 		check(slider.min_value == 0. and slider.max_value == 2. and is_equal_approx(slider.step, .05), "slider range")
 		slider.value = .5
 		check(settings.night_brightness == .5 and system._levels[0] == .5, "live brightness")
+		check(Array(system._window_levels).max() == .5, "window brightness")
 		toggle.button_pressed = false
+		check(Array(system._window_levels).max() == 0., "window disable")
 		check(not settings.city_lights_enabled and not system.visible and not system.is_processing(), "live disable")
 	box.free()
 	host.remove_child(settings)
@@ -84,6 +86,60 @@ func check_settings(settings, system):
 		check(DirAccess.remove_absolute(path) == OK, "remove test settings")
 
 
+func check_coverage(system, roads: Array):
+	check(roads.size() == 723, "all road centres baked")
+	var farthest := 0.
+	for tile in roads:
+		var nearest := INF
+		for head in system._positions:
+			nearest = minf(nearest, Vector2(tile[0], tile[1]).distance_to(Vector2(head.x, head.z)))
+		farthest = maxf(farthest, nearest)
+	check(farthest <= 30., "road coverage")
+	print("road max distance=", farthest)
+
+
+func lit_windows(system, rows: Array, residential: bool) -> int:
+	var count := 0
+	for row in rows:
+		var group: int = system._window_group(int(row[0]), residential)
+		if group >= 0 and system._window_levels[group] > 0.:
+			count += 1
+	return count
+
+
+func check_windows(system, clock, zones: Dictionary):
+	check(Array(system._window_levels).max() == 0., "noon windows")
+	clock.seek(18*60+50)
+	check(system._levels[0] > 0. and Array(system._window_levels).max() == 0., "lamps before windows")
+	clock.seek(19*60+20)
+	var partial := lit_windows(system, zones.commercial, false)
+	clock.seek(22*60)
+	var shops := lit_windows(system, zones.commercial, false)
+	var homes := lit_windows(system, zones.residential, true)
+	check(partial > 0 and partial < shops, "staggered windows")
+	var commercial: float = float(shops)/zones.commercial.size()
+	var residential: float = float(homes)/zones.residential.size()
+	check(.35 <= residential and residential < commercial and commercial <= .65, "window fractions")
+	print("windows commercial=", commercial, " residential=", residential)
+	var panes := 0
+	for zone in zones:
+		for row in zones[zone]:
+			if system._window_group(int(row[0]), zone == "residential") >= 0:
+				panes += row[3].size()
+	for child in system._glow.get_children():
+		if child.multimesh.mesh.material == system._windows:
+			panes -= child.multimesh.instance_count
+	check(panes == 0, "all selected panes batched")
+	clock.seek(60)
+	var closing := lit_windows(system, zones.residential, true)
+	clock.seek(120)
+	var late := lit_windows(system, zones.residential, true)
+	check(late > 0 and late < closing and closing < homes, "gradual residential shutoff")
+	check(lit_windows(system, zones.commercial, false) == shops, "commercial stays on")
+	clock.seek(22*60)
+	check(lit_windows(system, zones.residential, true) == homes, "immediate reverse seek")
+
+
 func run():
 	var city := Node3D.new()
 	root.add_child(city)
@@ -96,7 +152,7 @@ func run():
 	var system := preload("res://scripts/city_light_system.gd").new()
 	city.add_child(system)
 	system.setup(model, player, settings, sky)
-	check(system._positions.size() == 428, "street count")
+	check(system._positions.size() == 433, "street count")
 	check(system._signs.size() == 43, "sign overrides")
 	settings.clock.seek(0)
 	settings.clock.seek(12*60)
@@ -106,6 +162,9 @@ func run():
 	for light in system._lights:
 		check(not light.visible and light.light_energy == 0., "noon Omni")
 	check_pool(city, system)
+	var data = JSON.parse_string(FileAccess.get_file_as_string(system.DATA))
+	check_coverage(system, data.roads)
+	check_windows(system, settings.clock, data.windows)
 	player.position = system._positions[0] - Vector3.UP*5.
 	settings.clock.seek(18*60+40)
 	check(not system._glow.visible and system._signs[0].emission_energy_multiplier > 0., "shops first")
@@ -145,7 +204,9 @@ func run():
 	system.set_city_active(true)
 	settings.clock.seek(320)
 	check(system._levels[0] > 0. and system._levels[0] < 1., "dawn")
+	check(Array(system._window_levels).max() > 0. and Array(system._window_levels).max() < 1., "window dawn")
 	settings.clock.seek(340)
+	check(Array(system._window_levels).max() == 0., "window sunrise")
 	check(not system._glow.visible and Array(system._levels).max() == 0. and system._assigned.max() == -1, "sunrise")
 	check_pool(city, system)
 	city.free()

@@ -28,6 +28,73 @@ var _shop_power := -1.
 var _late := 0.
 
 
+var _windows := ShaderMaterial.new()
+var _window_levels := PackedFloat32Array()
+
+
+func _window_group(seed_value: int, residential: bool) -> int:
+	if seed_value % 100 >= (46 if residential else 58):
+		return -1
+	var group := (seed_value >> 8) % 16
+	if residential and (seed_value >> 16) % 4 != 0:
+		group += 16
+	return group
+
+
+func _build_windows(zones: Dictionary) -> void:
+	_windows.shader = preload("res://shaders/city_windows.gdshader")
+	_window_levels.resize(32)
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	quad.material = _windows
+	for zone in zones:
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.use_custom_data = true
+		batch.mesh = quad
+		var count := 0
+		for row in zones[zone]:
+			if _window_group(int(row[0]), zone == "residential") >= 0:
+				count += row[3].size()
+		batch.instance_count = count
+		var index := 0
+		for row in zones[zone]:
+			# Each window stores seed, normal X/Z and glass panes [x,y,z,w,h].
+			var key := int(row[0])
+			var group := _window_group(key, zone == "residential")
+			if group < 0:
+				continue
+			var normal := Vector3(row[1], 0., row[2]).normalized()
+			var tint := float((key >> 20) % 256) / 255.
+			for pane in row[3]:
+				var basis := Basis(Vector3.UP.cross(normal)*pane[3], Vector3.UP*pane[4], normal)
+				var pos := _point(pane) + normal*.025
+				batch.set_instance_transform(index, Transform3D(basis, pos))
+				batch.set_instance_custom_data(index, Color(group/31., tint, 0.))
+				index += 1
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = batch
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_glow.add_child(instance)
+
+
+func _update_windows(minute: float, power: float) -> void:
+	# Extend the evening timeline across midnight for direct seeks.
+	var time := minute + 1440. if minute < 340. else minute
+	var changed := false
+	for i in 16:
+		var start := 1140. + i*2.6
+		var stop := 1455. + i*4.
+		var level := power * smoothstep(start, start+6., time)
+		var late := level * (1. - smoothstep(stop, stop+15., time))
+		if _window_levels[i] != level or _window_levels[i+16] != late:
+			_window_levels[i] = level
+			_window_levels[i+16] = late
+			changed = true
+	if changed:
+		_windows.set_shader_parameter("levels", _window_levels)
+
+
 func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 	_player = player
 	_settings = settings
@@ -97,6 +164,7 @@ func _build(model: Node3D) -> void:
 		_batch(streets, lens, "head", _glow, 800.)
 		_batch(streets, patch, "ground", _glow, 90.)
 		_batch(poles, post, "pos", self, 400.)
+	_build_windows(data.windows)
 	_override_signs(model, signs)
 
 
@@ -209,6 +277,7 @@ func _update_levels(state) -> void:
 				energy *= 1.6
 			if _signs[i].emission_energy_multiplier != energy:
 				_signs[i].emission_energy_multiplier = energy
+	_update_windows(minute, power)
 	if power == _power and progress == _progress:
 		return
 	_power = power

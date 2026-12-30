@@ -8,6 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
+if __package__:
+    from .extract_city_windows import windows
+else:
+    from extract_city_windows import windows
+
 MAPS = Path(__file__).resolve().parents[1] / "assets/maps"
 
 
@@ -135,6 +140,36 @@ class Terrain:
                     continue
                 break
 
+    def cover_gaps(self, lamps):
+        # Short roads can fail the 24 m continuous-road test. Start with
+        # the worst remaining gap and try clear ground by the tile edge.
+        tiles = np.array(sorted(self.tiles))
+        centers = tiles[:, 1:3]
+        while True:
+            heads = np.array([e["head"] for e in lamps])[:, ::2]
+            distances = np.linalg.norm(centers[:, None]-heads, axis=2).min(1)
+            i = distances.argmax()
+            if distances[i] <= 25:
+                print(f"tiles={len(tiles)} max distance={distances[i]:.3f} m")
+                return centers.tolist()
+            axis, x, z, width = tiles[i]
+            axis = int(axis)
+            for offset in (0, 3, -3, 6, -6, 9, -9, 12, -12):
+                for side in (-1, 1):
+                    edge = centers[i] + np.roll([offset, side*(width+.65)], axis)
+                    hit = self.sample(*edge, clearance=True)
+                    if not hit or hit[1] or abs(hit[0]) > .25:
+                        continue
+                    base = np.array([edge[0], hit[0], edge[1]])
+                    lamps.append(dict(type="street", procedural=True, pos=vec(base),
+                                      head=vec(base+[0, 5.4, 0]), ground=vec(base), axis=axis))
+                    break
+                else:
+                    continue
+                break
+            else:
+                raise ValueError(f"No clear sidewalk near {x}, {z}")
+
 
 def main():
     city = City()
@@ -164,15 +199,19 @@ def main():
         lamp["ground"] = [x, y, z]
     original = len(lamps)
     terrain.fill(lamps)
+    before = len(lamps)
+    roads = terrain.cover_gaps(lamps)
     chunks = defaultdict(list)
     rng = random.Random(183)
-    for entry in lamps + signs:
+    # Keep the original sign and lamp seeds stable.
+    for entry in lamps[:before] + signs + lamps[before:]:
         x, _, z = entry["pos"]
         seed = rng.getrandbits(32)
         entry.update(seed=seed, group=(seed >> 16) % 8)
         chunks[f"{int(x//64)},{int(z//64)}"].append(entry)
+    data = dict(version=1, chunk_size=64, chunks=chunks, roads=roads, windows=windows(city))
     with (MAPS / "city_lights.json").open("w") as file:
-        json.dump(dict(version=1, chunk_size=64, chunks=chunks), file, separators=(",", ":"))
+        json.dump(data, file, separators=(",", ":"))
         file.write("\n")
     print(f"model={original} procedural={len(lamps)-original} signs={len(signs)} chunks={len(chunks)}")
 
