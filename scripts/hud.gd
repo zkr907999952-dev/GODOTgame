@@ -108,6 +108,7 @@ var _touch_sens_slider: HSlider
 var _chk_ads_toggle: CheckButton
 var _chk_infinite_reserve: CheckButton
 var _chk_no_reload: CheckButton
+var _graphics_buttons: Dictionary[String, CheckButton] = {}
 var _res_option: OptionButton
 var _ui_scale_slider: HSlider
 var _ui_scale_value: Label
@@ -272,6 +273,7 @@ func setup(player: Node) -> void:
 	_sync_hit_force_ui()
 	_sync_pull_force_ui()
 	_sync_render_scale_ui()
+	_sync_graphics_options()
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
 	_bind_settings_changed()
@@ -2158,6 +2160,24 @@ func _build_settings_panel() -> PanelContainer:
 	_ui_scale_slider.value_changed.connect(_on_ui_scale_changed)
 	v.add_child(_ui_scale_slider)
 
+	var quality_title := Label.new()
+	quality_title.text = "画质选项（关闭可省电提帧）"
+	quality_title.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	v.add_child(quality_title)
+	for option in [
+		["city_ao_enabled", "城市环境光遮蔽", "OptCityAO"],
+		["volumetric_light_enabled", "夜景体积光与高度雾", "OptVolumetricLight"],
+		["night_atmosphere_enabled", "城市夜景漫反射", "OptNightAtmosphere"],
+		["city_bloom_enabled", "夜景辉光泛光", "OptCityBloom"],
+		["terrain_detail_enabled", "草地沙滩起伏与质感", "OptTerrainDetail"],
+		["surface_pbr_enabled", "地图法线与粗糙度质感", "OptSurfacePBR"],
+	]:
+		var key: String = option[0]
+		var button := _check(v, option[1], true, _set_graphics_option.bind(key))
+		button.name = option[2]
+		_graphics_buttons[key] = button
+	v.add_child(HSeparator.new())
+
 	var sc_row := HBoxContainer.new()
 	var sc_l := Label.new()
 	sc_l.text = "断面图厚度"
@@ -3648,6 +3668,7 @@ func _sync_from_systems() -> void:
 		_chk_infinite_reserve.set_pressed_no_signal(bool(st.get("infinite_reserve")))
 	if st and _chk_no_reload:
 		_chk_no_reload.set_pressed_no_signal(bool(st.get("no_reload")))
+	_sync_graphics_options()
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
 	_sync_flight_mode_ui()
@@ -4083,6 +4104,19 @@ func _on_infinite_reserve_changed(on: bool) -> void:
 		_wui.call("refresh")
 
 
+func _set_graphics_option(on: bool, key: String) -> void:
+	var settings := _settings()
+	if settings:
+		settings.call("set_" + key, on)
+
+
+func _sync_graphics_options() -> void:
+	var settings := _settings()
+	if settings:
+		for key in _graphics_buttons:
+			_graphics_buttons[key].set_pressed_no_signal(settings.get(key))
+
+
 func _sync_render_scale_ui() -> void:
 	var s := _settings()
 	if s == null or _res_option == null:
@@ -4117,6 +4151,7 @@ func _bind_settings_changed() -> void:
 
 
 func _on_settings_changed() -> void:
+	_sync_graphics_options()
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
 	# 其它设置改动也可以顺带重排；UI 缩放变化时必须重排，否则逻辑可见区域已经变了。

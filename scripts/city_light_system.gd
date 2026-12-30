@@ -3,6 +3,9 @@ extends Node3D
 const LAMP_SHADER := preload("res://shaders/city_lamps.gdshader")
 const DATA := "res://assets/maps/city_lights.json"
 const GROUPS := 8
+const SHAFT_COUNTS := [60, 110, 160]
+var _shafts := MultiMeshInstance3D.new()
+var _shaft_material := ShaderMaterial.new()
 const NEAR_COUNTS := [0, 4, 8]
 const POOL_RANGES := [45., 90., 140.]
 const FAR_RANGES := [400., 800., 1200.]
@@ -146,6 +149,8 @@ func _apply_quality() -> void:
 	if _quality == _settings.city_light_quality:
 		return
 	_quality = _settings.city_light_quality
+	if _shafts.multimesh:
+		_shafts.multimesh.visible_instance_count = mini(SHAFT_COUNTS[_quality], _shafts.multimesh.instance_count)
 	var count: int = NEAR_COUNTS[_quality]
 	while _lights.size() > count:
 		var light: OmniLight3D = _lights.pop_back()
@@ -218,6 +223,7 @@ func _build(model: Node3D) -> void:
 	var metal := StandardMaterial3D.new()
 	metal.albedo_color = Color("#535961")
 	post.material = metal
+	var heights := PackedFloat32Array()
 	var signs := []
 	for chunk in data.chunks.values():
 		for entry in chunk:
@@ -231,14 +237,65 @@ func _build(model: Node3D) -> void:
 				continue
 			streets.append(entry)
 			_positions.append(_point(entry.head))
+			heights.append(_point(entry.head).y - _point(entry.ground).y)
 			_groups.append(int(entry.group))
 			if entry.get("procedural", false):
 				poles.append(entry)
 		_batch(streets, lens, "head", _glow)
 		_batch(streets, patch, "ground", _glow, signs)
 		_batch(poles, post, "pos", self)
+	_build_shafts(heights)
 	_build_windows(data.windows)
 	_override_signs(model, signs)
+
+
+func _build_shafts(heights: PackedFloat32Array) -> void:
+	# Spread even the low tier across chunks without disturbing gameplay RNG.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 639
+	var candidates := range(_positions.size())
+	var chosen: Array[int] = []
+	while not candidates.is_empty() and chosen.size() < SHAFT_COUNTS.back():
+		var slot := rng.randi_range(0, candidates.size() - 1)
+		var index: int = candidates[slot]
+		candidates[slot] = candidates.back()
+		candidates.pop_back()
+		if heights[index] < 1.:
+			continue
+		var spaced := true
+		for other in chosen:
+			if _positions[index].distance_squared_to(_positions[other]) < 18. * 18.:
+				spaced = false
+				break
+		if spaced:
+			chosen.append(index)
+
+	var cone := CylinderMesh.new()
+	cone.cap_top = false
+	cone.cap_bottom = false
+	cone.top_radius = .16
+	cone.bottom_radius = 3.2
+	cone.height = 1.
+	cone.radial_segments = 12
+	cone.rings = 0
+	_shaft_material.shader = preload("res://shaders/city_volumetric.gdshader")
+	cone.material = _shaft_material
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = cone
+	batch.instance_count = chosen.size()
+	for i in chosen.size():
+		var index := chosen[i]
+		var height := heights[index]
+		var center := _positions[index] - Vector3.UP * height * .5
+		batch.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1., height, 1.)), center))
+		var cool := .75 if index % 5 == 0 else .0
+		batch.set_instance_custom_data(i, Color(float(_groups[index]) / (GROUPS - 1), cool, 0., 1.))
+	_shafts.name = "VolumetricShafts"
+	_shafts.multimesh = batch
+	_shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shafts)
 
 
 func _batch(entries: Array, mesh: Mesh, key: String, parent: Node3D, signs := []) -> void:
@@ -360,6 +417,8 @@ func _refresh() -> void:
 	visible = _active and _settings.city_lights_enabled
 	set_process(visible)
 	_apply_quality()
+	for light in _lights:
+		light.omni_range = 14. if _settings.night_atmosphere_enabled else 12.
 	_update_weather()
 	# On seek the sky has only marked itself dirty. Sample without advancing weather.
 	var sample := preload("res://scripts/environment_state.gd").new()
@@ -396,9 +455,10 @@ func _update_levels(state) -> void:
 			_pools.set_shader_parameter("closing", late)
 		_sign_dirty = true
 	_update_windows(minute, power)
+	_shafts.visible = _settings.volumetric_light_enabled and power * progress > 0.
 	if power == _power and progress == _progress:
 		return
-	for mat in [_heads, _pools]:
+	for mat in [_heads, _pools, _shaft_material]:
 		if power != _power:
 			mat.set_shader_parameter("power", power)
 		if progress != _progress:
@@ -459,6 +519,7 @@ func _select_nearest() -> void:
 
 
 func _fade(delta: float) -> void:
+	var energy := 1.75 if _settings.night_atmosphere_enabled else 1.5
 	for i in _lights.size():
 		var light := _lights[i]
 		var index := _assigned[i]
@@ -475,7 +536,7 @@ func _fade(delta: float) -> void:
 			_assigned[i] = index
 		light.visible = index >= 0
 		if index >= 0:
-			light.light_energy = move_toward(light.light_energy, 1.5*_levels[_groups[index]], delta*12.)
+			light.light_energy = move_toward(light.light_energy, energy*_levels[_groups[index]], delta*12.)
 
 
 func _process(delta: float) -> void:

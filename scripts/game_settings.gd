@@ -26,6 +26,12 @@ var npc_heatmap := false
 var npc_male_ratio := 1
 var npc_female_ratio := 8
 var npc_population_cap := 24
+var city_ao_enabled := true
+var volumetric_light_enabled := true
+var night_atmosphere_enabled := true
+var city_bloom_enabled := true
+var terrain_detail_enabled := true
+var surface_pbr_enabled := true
 var city_lights_enabled := true
 var night_brightness := 1.0
 var city_light_quality := 1
@@ -107,6 +113,12 @@ func load_cfg() -> void:
 	npc_population_cap = clampi(int(c.get_value("npc", "population_cap", 24)), 0, 60)
 	city_light_quality = clampi(int(c.get_value("graphics", "city_light_quality", 1)), 0, 2)
 	neon_glow_enabled = bool(c.get_value("graphics", "neon_glow_enabled", true))
+	city_ao_enabled = bool(c.get_value("graphics", "city_ao_enabled", true))
+	volumetric_light_enabled = bool(c.get_value("graphics", "volumetric_light_enabled", true))
+	night_atmosphere_enabled = bool(c.get_value("graphics", "night_atmosphere_enabled", true))
+	city_bloom_enabled = bool(c.get_value("graphics", "city_bloom_enabled", true))
+	terrain_detail_enabled = bool(c.get_value("graphics", "terrain_detail_enabled", true))
+	surface_pbr_enabled = bool(c.get_value("graphics", "surface_pbr_enabled", true))
 	city_lights_enabled = bool(c.get_value("graphics", "city_lights_enabled", true))
 	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", 1.0)), 0., 2.)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
@@ -159,6 +171,12 @@ func save_cfg() -> void:
 	c.set_value("npc", "population_cap", npc_population_cap)
 	c.set_value("graphics", "city_light_quality", city_light_quality)
 	c.set_value("graphics", "neon_glow_enabled", neon_glow_enabled)
+	c.set_value("graphics", "city_ao_enabled", city_ao_enabled)
+	c.set_value("graphics", "volumetric_light_enabled", volumetric_light_enabled)
+	c.set_value("graphics", "night_atmosphere_enabled", night_atmosphere_enabled)
+	c.set_value("graphics", "city_bloom_enabled", city_bloom_enabled)
+	c.set_value("graphics", "terrain_detail_enabled", terrain_detail_enabled)
+	c.set_value("graphics", "surface_pbr_enabled", surface_pbr_enabled)
 	c.set_value("graphics", "city_lights_enabled", city_lights_enabled)
 	c.set_value("graphics", "night_brightness", night_brightness)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
@@ -209,6 +227,42 @@ func set_npc_population_cap(value: int) -> void:
 	value = clampi(value, 0, 60)
 	if npc_population_cap != value:
 		npc_population_cap = value
+		save_cfg()
+
+
+func set_city_ao_enabled(on: bool) -> void:
+	if city_ao_enabled != on:
+		city_ao_enabled = on
+		save_cfg()
+
+
+func set_volumetric_light_enabled(on: bool) -> void:
+	if volumetric_light_enabled != on:
+		volumetric_light_enabled = on
+		save_cfg()
+
+
+func set_night_atmosphere_enabled(on: bool) -> void:
+	if night_atmosphere_enabled != on:
+		night_atmosphere_enabled = on
+		save_cfg()
+
+
+func set_city_bloom_enabled(on: bool) -> void:
+	if city_bloom_enabled != on:
+		city_bloom_enabled = on
+		save_cfg()
+
+
+func set_terrain_detail_enabled(on: bool) -> void:
+	if terrain_detail_enabled != on:
+		terrain_detail_enabled = on
+		save_cfg()
+
+
+func set_surface_pbr_enabled(on: bool) -> void:
+	if surface_pbr_enabled != on:
+		surface_pbr_enabled = on
 		save_cfg()
 
 

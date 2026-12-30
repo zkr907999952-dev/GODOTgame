@@ -98,6 +98,26 @@ anti_aliasing/quality/msaa_3d=1
 
 [shader_globals]
 
+city_night_glow={
+"type": "float",
+"value": 0.0
+}
+
+city_ao_strength={
+"type": "float",
+"value": 1.0
+}
+
+city_terrain_detail={
+"type": "float",
+"value": 1.0
+}
+
+city_surface_pbr={
+"type": "float",
+"value": 1.0
+}
+
 coast_mist={
 "type": "vec2",
 "value": Vector2(3400, 0)

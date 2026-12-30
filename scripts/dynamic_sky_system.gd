@@ -36,12 +36,50 @@ var sky_eye := Vector4.ZERO
 var refreshes := 0
 var _age := 0.
 var _dirty := true
+var _last_night := -1.
+var _forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
 var _previous_camera: Camera3D
 
 
 func _seek():
 	_dirty = true
 	strength = 0.
+
+
+func _sync_quality() -> void:
+	_last_night = -1.
+	_dirty = true
+	var ao: bool = settings.city_ao_enabled
+	RenderingServer.global_shader_parameter_set("city_ao_strength", float(ao))
+	RenderingServer.global_shader_parameter_set("city_terrain_detail", float(settings.terrain_detail_enabled))
+	RenderingServer.global_shader_parameter_set("city_surface_pbr", float(settings.surface_pbr_enabled))
+	rig.city_env.ssao_enabled = _forward_plus and ao
+
+
+func _apply_night(env: Environment) -> void:
+	var night := 1. - smoothstep(-.25, .015, sun_dir.y)
+	var brightness: float = settings.night_brightness
+	var glow := night * brightness if settings.city_lights_enabled and settings.night_atmosphere_enabled else 0.
+	RenderingServer.global_shader_parameter_set("city_night_glow", glow)
+	var bounce := minf(glow, 1.25)
+	fill.light_energy += .112 * bounce
+	fill.light_color = fill.light_color.lerp(Color(.56, .62, .86), minf(bounce, 1.))
+	env.ambient_light_energy += .41 * bounce
+	var haze := Color(.14, .15, .22).lightened(.03 * maxf(0., brightness - 1.))
+	env.fog_light_color = env.fog_light_color.lerp(haze, minf(bounce, 1.))
+	env.fog_depth_begin *= 1. - .28 * bounce
+
+	if night == _last_night:
+		return
+	_last_night = night
+	var bloom := night * .35 if settings.city_bloom_enabled else 0.
+	env.glow_enabled = bloom > .001
+	env.glow_intensity = bloom
+	var mist := night if settings.volumetric_light_enabled else 0.
+	env.fog_height_density = .012 * mist * clampf(brightness, .3, 1.5)
+	if _forward_plus:
+		env.volumetric_fog_enabled = mist > .001
+		env.volumetric_fog_density = .005 * mist
 
 
 func _apply_light(delta: float):
@@ -61,6 +99,8 @@ func _apply_light(delta: float):
 	env.fog_light_color = Color(state.horizon.x,state.horizon.y,state.horizon.z).linear_to_srgb()
 	env.fog_depth_end = state.visibility
 	env.fog_depth_begin = state.visibility*.065
+	if settings:
+		_apply_night(env)
 	ocean.apply_environment(state)
 	var w := state.weather
 	var layer := Vector4(w.base,w.thickness,w.coverage,w.density)
@@ -116,6 +156,9 @@ func setup(lighting, water):
 	fill = lighting.find_child("SkyFill",true,false)
 	process_priority = 31
 	rig = lighting
+	if settings:
+		settings.changed.connect(_sync_quality)
+		_sync_quality()
 	ocean = water
 	foliage = ocean.get_node_or_null("../CityFoliageSystem")
 	sun = rig.find_child("Sun", true, false)
@@ -188,6 +231,7 @@ func _map_changed(id):
 	if id == "city":
 		_apply_light(0.)
 	else:
+		RenderingServer.global_shader_parameter_set("city_night_glow", 0.)
 		_clear()
 
 

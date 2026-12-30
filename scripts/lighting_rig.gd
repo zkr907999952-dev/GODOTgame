@@ -109,6 +109,14 @@ func _make_city_env() -> Environment:
 	env.ambient_light_energy = 0.34
 	env.ambient_light_sky_contribution = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_strength = .85
+	env.glow_bloom = .18
+	env.glow_hdr_threshold = 1.15
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 1.2
+	env.ssao_power = 1.5
+	env.fog_height = 28.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = CITY_BG
@@ -197,7 +205,9 @@ func _build_city_lights() -> Node3D:
 	sun.directional_shadow_max_distance = 90.0
 	sun.directional_shadow_blend_splits = true
 	g.add_child(sun)
-	g.add_child(_dir_light("SkyFill", Vector3(-50, 40, -30), Vector3.ZERO, Color("#8eb4d8"), 0.3))
+	var fill := _dir_light("SkyFill", Vector3(-50, 40, -30), Vector3.ZERO, Color("#8eb4d8"), 0.3)
+	fill.light_cull_mask &= ~(1 << 19)
+	g.add_child(fill)
 	return g
 
 

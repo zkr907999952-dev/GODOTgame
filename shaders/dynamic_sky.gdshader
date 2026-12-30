@@ -1,6 +1,7 @@
 shader_type sky;
 #define COAST_SKY
 #include "res://shaders/cloud_field.gdshaderinc"
+global uniform float city_night_glow;
 global uniform vec4 coast_flash;
 global uniform bool coast_low;
 global uniform vec3 coast_zenith;
@@ -62,6 +63,11 @@ void sky(){
 	air = mix(air,haze,exp(-10.*abs(d.y)));
 	air = mix(air,haze*vec3(.22,.26,.27),smoothstep(.0,.32,-d.y));
 	air += glow*exp(-6.*abs(d.y))*(.07+pow(max(0.,mu),4.));
+	// Include the dome in sky radiance as well as the visible sky.
+	float elevation = abs(d.y);
+	vec3 sodium = vec3(1., .323, .061) * .095 * exp(-10. * elevation);
+	vec3 urban_haze = vec3(.024, .016, .049) * (1. - smoothstep(.06, .87, elevation));
+	air += city_night_glow * (sodium + urban_haze);
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){
