@@ -11,6 +11,11 @@ global uniform vec3 coast_solar;
 global uniform vec3 coast_key_dir;
 global uniform vec3 coast_cloud_top;
 global uniform vec3 coast_cloud_base;
+uniform float sun_halo = 1.;
+uniform float moon_size = 2.5;
+uniform float moon_gain = 1.25;
+uniform float star_gain = 1.35;
+uniform float star_pulse = 1.;
 uniform vec3 zenith;
 uniform vec3 air_horizon;
 uniform vec3 air_glow;
@@ -25,7 +30,8 @@ vec3 star_field(vec2 p, float low, float t, float pixel){
 	float r = length(fract(p)-offset);
 	float size = max(.034,pixel*.58);
 	float flux = pow(seed,24.)*.015/(size*size);
-	float pulse = 1.+low*.19*sin(t*(1.7+fract(seed*35.)*3.)+seed*917.);
+	float phase = t*(1.7+fract(seed*35.)*3.)+seed*917.;
+	float pulse = 1.+star_pulse*(.1+.23*low)*(sin(phase)+.36*sin(phase*2.31));
 	return mix(vec3(.52,.73,1.),vec3(1.,.78,.56),fract(seed*83.))*
 		flux*pulse*exp(-r*r/(size*size));
 }
@@ -51,7 +57,7 @@ void sky(){
 	vec3 d = EYEDIR;
 	vec3 sun_dir = coast_sun.xyz;
 	float mu = clamp(dot(d,sun_dir),-1.,1.);
-	float y = max(d.y,0.);
+	float y = clamp(d.y,0.,1.);
 	float altitude = AT_CUBEMAP_PASS ? 0. : coast_eye.y;
 	vec3 top_color = AT_CUBEMAP_PASS ? zenith : coast_zenith;
 	vec3 haze = AT_CUBEMAP_PASS ? air_horizon : coast_horizon;
@@ -67,6 +73,8 @@ void sky(){
 	float elevation = abs(d.y);
 	vec3 sodium = vec3(1., .323, .061) * .095 * exp(-10. * elevation);
 	vec3 urban_haze = vec3(.024, .016, .049) * (1. - smoothstep(.06, .87, elevation));
+	float night = 1.-smoothstep(-.25,0.,sun_dir.y);
+	air += night * mix(vec3(.055,.079,.145),vec3(.009,.017,.048),smoothstep(0.,.85,elevation));
 	air += city_night_glow * (sodium + urban_haze);
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
@@ -76,20 +84,21 @@ void sky(){
 		float r = length(d-sun_dir);
 		vec3 disk = mix(vec3(1.,.22,.045),vec3(1.,.94,.8),smoothstep(.0,.36,sun_dir.y));
 		air += disk*smoothstep(-.005,.003,d.y)*smoothstep(-.03,0.,sun_dir.y)*
-			(1.45*exp(-75.*r)+9.*(1.-smoothstep(.00463-pixel,.00463+pixel,r)));
+			(sun_halo*(2.8*exp(-58.*r)+.52*exp(-11.*r))+9.*(1.-smoothstep(.00463-pixel,.00463+pixel,r)));
 		vec3 moon = coast_moon.xyz;
 		float mr = length(d-moon);
+		float radius = .006*moon_size;
 		float above = smoothstep(-.005,.02,d.y);
 		if(coast_moon.w>.001 && y>.0){
-			air += galaxy(d,coast_eye.w,pixel)*coast_moon.w*smoothstep(.01,.26,y);
+			air += galaxy(d,coast_eye.w,pixel)*star_gain/(1.+city_night_glow*(1.4-y))*coast_moon.w*smoothstep(.01,.26,y);
 		}
-		vec3 tangent = (d-moon*dot(d,moon))/.006;
+		vec3 tangent = (d-moon*dot(d,moon))/radius;
 		vec3 normal = tangent-moon*sqrt(max(0.,1.-dot(tangent,tangent)));
 		float lit = smoothstep(-.045,.045,dot(normal,sun_dir));
 		float face = .74+.26*noise2d(tangent.xy*5.);
-		float mask = (1.-smoothstep(.006-pixel,.006+pixel,mr))*above;
-		air = mix(air,vec3(.006,.009,.017)+haze*.3+vec3(1.65,1.7,1.76)*face*lit,mask);
-		air += vec3(.075,.1,.16)*exp(-32.*mr)*above*(.5-.5*dot(moon,sun_dir));
+		float mask = (1.-smoothstep(radius-pixel,radius+pixel,mr))*above;
+		air = mix(air,haze*.3+moon_gain*face*(vec3(.095,.13,.21)+vec3(1.65,1.7,1.76)*lit),mask);
+		air += moon_gain*vec3(.18,.25,.42)*exp(-23.*mr)*above*(.65-.35*dot(moon,sun_dir));
 		float veil = smoothstep(.68,1.,cloud_layer.z)*(1.-smoothstep(cloud_layer.x,cloud_layer.x+cloud_layer.y,altitude));
 		air = mix(air,ambient_air,veil);
 		vec2 eye = coast_eye.xz;

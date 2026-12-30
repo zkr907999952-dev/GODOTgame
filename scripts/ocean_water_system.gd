@@ -352,6 +352,8 @@ func _build_basin():
 	var bed := ArrayMesh.new()
 	bed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	sand.shader = preload("res://shaders/underwater_seabed.gdshader")
+	for channel in ["normal", "roughness"]:
+		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
 	_mesh("Seabed", bed, sand).create_trimesh_collision()
 	water.shader = preload("res://shaders/ocean_water.gdshader")
 	for i in WAVES.size():

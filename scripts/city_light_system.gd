@@ -125,6 +125,10 @@ func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 	_pools.set_shader_parameter("pool", true)
 	_levels.resize(GROUPS)
 	_build(model)
+	_windows.set_shader_parameter("window_gain", settings.core_value("graphics_window_gain"))
+	settings.core_setting_changed.connect(func(key: String):
+		if key == "graphics_window_gain":
+			_windows.set_shader_parameter("window_gain", settings.core_value(key)))
 	for i in NEAR_COUNTS[2]:
 		var light := OmniLight3D.new()
 		light.shadow_enabled = false
@@ -536,7 +540,7 @@ func _fade(delta: float) -> void:
 			_assigned[i] = index
 		light.visible = index >= 0
 		if index >= 0:
-			light.light_energy = move_toward(light.light_energy, energy*_levels[_groups[index]], delta*12.)
+			light.light_energy = move_toward(light.light_energy, energy*_levels[_groups[index]]*_settings.core_value("graphics_lamp_gain"), delta*12.)
 
 
 func _process(delta: float) -> void:

@@ -15,6 +15,10 @@ uniform sampler2D grass_roughness : filter_linear_mipmap, repeat_enable;
 uniform sampler2D sand_roughness : filter_linear_mipmap, repeat_enable;
 uniform sampler2D asphalt_roughness : filter_linear_mipmap, repeat_enable;
 uniform sampler2D concrete_roughness : filter_linear_mipmap, repeat_enable;
+uniform sampler2D wet_normal : filter_linear_mipmap, repeat_enable;
+uniform sampler2D wet_roughness : filter_linear_mipmap, repeat_enable;
+uniform sampler2D frost_normal : filter_linear_mipmap, repeat_enable;
+uniform sampler2D frost_roughness : filter_linear_mipmap, repeat_enable;
 varying vec3 world_pos;
 varying float up;
 
@@ -64,14 +68,18 @@ vec3 tile_data(sampler2D normals, sampler2D rough, vec2 p) {
 
 void fragment() {
 	vec3 base = texture(atlas,UV).rgb*tint.rgb;
-	vec4 m = weights(base,world_pos.y);
+	// The sloping bank crosses multiple solid-colour atlas islands.
+	float bank = up*(1.-smoothstep(-1.8,-.35,world_pos.y));
+	vec3 beach = OUTPUT_IS_SRGB ? vec3(.757,.694,.58) : vec3(.534,.44,.296);
+	base = mix(base,beach,bank);
+	vec4 m = mix(weights(base,world_pos.y),vec4(0.,1.,0.,0.),bank);
 	vec2 p = world_pos.xz;
 	float organic = up*(m.x+m.y);
 	vec3 relief = vec3(0.);
 	if (city_terrain_detail + city_ao_strength > .0) {
 		relief = fbm(p*.38);
 	}
-	vec2 slope = relief.yz * .055 * organic * city_terrain_detail;
+	vec2 slope = relief.yz * vec2(-.035,.035) * organic * city_terrain_detail;
 	float rough = dot(m,vec4(.94,.89,.81,.84));
 	if (city_surface_pbr > .5) {
 		vec3 grass = tile_data(grass_normal,grass_roughness,p*.72);
@@ -82,10 +90,24 @@ void fragment() {
 		sand.z = clamp(sand.z,.84,.94);
 		vec3 detail = grass*m.x + sand*m.y + road*m.z + slab*m.w;
 		slope += detail.xy * up * .78;
-		rough = detail.z;
+		rough = mix(rough,detail.z,up);
 	}
 	float wet = coast_weather.z*up;
 	float frost = coast_weather.w*up;
+	float wet_r = .29;
+	float frost_r = .95;
+	if (city_surface_pbr > .5) {
+		if (coast_weather.z > .0) {
+			vec3 film = tile_data(wet_normal,wet_roughness,p*.31);
+			slope = mix(slope,film.xy,wet*.75);
+			wet_r = film.z;
+		}
+		if (coast_weather.w > .0) {
+			vec3 ice = tile_data(frost_normal,frost_roughness,p*.54);
+			slope = mix(slope,ice.xy,frost);
+			frost_r = ice.z;
+		}
+	}
 	float luma = dot(base,vec3(.299,.587,.114));
 	float crevice = (1.-smoothstep(.025,.32,luma))*.12;
 	float tuft = organic * (.5-.5*relief.x) * .19;
@@ -94,6 +116,6 @@ void fragment() {
 	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX)*vec3(slope.x,0.,-slope.y));
 	base *= 1.+relief.x*.14*organic*city_terrain_detail;
 	ALBEDO = mix(base*(1.-.34*wet),vec3(.8,.88,.96),frost*.32);
-	ROUGHNESS = mix(mix(rough,.29,wet),.95,frost);
+	ROUGHNESS = mix(mix(rough,wet_r,wet),frost_r,frost);
 	SPECULAR = mix(mix(dot(m,vec4(.10,.18,.42,.32)),.5,wet),.22,frost);
 }

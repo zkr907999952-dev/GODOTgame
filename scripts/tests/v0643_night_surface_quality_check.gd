@@ -116,7 +116,7 @@ func exercise(city, settings):
 				check(settings.get(key) == on, "HUD " + key)
 		sky._apply_light(0.)
 		for key in ["city_ao_strength","city_terrain_detail","city_surface_pbr","city_night_glow"]:
-			check(sky.writes.get(key,-1.) == float(on), key)
+			check(sky.writes.get(key,-1.) == float(on) * (settings.night_brightness if key == "city_night_glow" else 1.), key)
 		check(rig.city_env.glow_enabled == on, "bloom")
 		check((rig.city_env.fog_height_density > 0.) == on, "height haze")
 		check(not rig.room_env.glow_enabled and not rig.room_env.ssao_enabled, "room isolation")

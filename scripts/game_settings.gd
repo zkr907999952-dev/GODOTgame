@@ -48,6 +48,17 @@ const CORE_SETTINGS := {
 	"room_ceiling_energy": ["graphics_room", "房间吸顶灯亮度", 0.45, 0.05, 1.5, 0.05],
 	"room_desk_energy": ["graphics_room", "房间台灯亮度", 0.5, 0.05, 1.5, 0.05],
 	"graphics_msaa_samples": ["graphics", "三维 MSAA 采样指数（1/2/3 对应 2×/4×/8×）", 1.0, 1.0, 3.0, 1.0],
+	"graphics_night_exposure": ["graphics_coast", "夜间曝光", 1.65, 0.5, 3.0, 0.05],
+	"graphics_moon_light": ["graphics_coast", "月光强度", 0.38, 0.0, 1.5, 0.05],
+	"graphics_night_ambient": ["graphics_coast", "夜间环境光", 1.45, 0.0, 3.0, 0.05],
+	"graphics_camera_fill": ["graphics_coast", "角色补光", 0.65, 0.0, 3.0, 0.05],
+	"graphics_star_pulse": ["graphics_coast", "星星闪烁", 1.0, 0.0, 2.0, 0.05],
+	"graphics_star_gain": ["graphics_coast", "星空亮度", 1.35, 0.0, 3.0, 0.05],
+	"graphics_moon_size": ["graphics_coast", "月亮大小", 2.5, 0.5, 5.0, 0.05],
+	"graphics_moon_gain": ["graphics_coast", "月亮亮度", 1.25, 0.0, 3.0, 0.05],
+	"graphics_sun_halo": ["graphics_coast", "太阳光晕", 1.0, 0.0, 3.0, 0.05],
+	"graphics_lamp_gain": ["graphics_coast", "路灯光池倍率", 1.4, 0.0, 3.0, 0.05],
+	"graphics_window_gain": ["graphics_coast", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
 	"graphics_far_clouds": ["graphics_coast", "远景天空云层", true],
 	"graphics_water_glint": ["graphics_coast", "水面太阳反光", true],
 	"graphics_ocean_swell": ["graphics_coast", "海面涌浪幅度倍率", 1.0, 0.0, 2.0, 0.05],
@@ -348,7 +359,8 @@ var city_bloom_enabled := true
 var terrain_detail_enabled := true
 var surface_pbr_enabled := true
 var city_lights_enabled := true
-var night_brightness := 1.0
+const NIGHT_DEFAULT := 1.35
+var night_brightness := NIGHT_DEFAULT
 var city_light_quality := 1
 var neon_glow_enabled := true
 ## 3D 渲染分辨率倍率（0 = 按平台默认：手机 75%，PC 100%）。只缩放 3D，不影响 HUD 点击。
@@ -479,7 +491,13 @@ func load_cfg() -> void:
 	terrain_detail_enabled = bool(c.get_value("graphics", "terrain_detail_enabled", true))
 	surface_pbr_enabled = bool(c.get_value("graphics", "surface_pbr_enabled", true))
 	city_lights_enabled = bool(c.get_value("graphics", "city_lights_enabled", true))
-	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", 1.0)), 0., 2.)
+	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", NIGHT_DEFAULT)), 0., 2.)
+	if not c.has_section_key("graphics", "night_v2"):
+		if night_brightness == 1.0:
+			night_brightness = NIGHT_DEFAULT
+		c.set_value("graphics", "night_brightness", night_brightness)
+		c.set_value("graphics", "night_v2", true)
+		c.save(PATH)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
 	bullet_cam_chance = clampf(float(c.get_value("bullet_cam", "chance", 0.20)), 0.0, 1.0)
 	mouse_sensitivity = clampf(float(c.get_value("look", "mouse", 0.0025)), 0.0005, 0.02)
@@ -570,6 +588,7 @@ func save_cfg(notify := true) -> void:
 	c.set_value("graphics", "terrain_detail_enabled", terrain_detail_enabled)
 	c.set_value("graphics", "surface_pbr_enabled", surface_pbr_enabled)
 	c.set_value("graphics", "city_lights_enabled", city_lights_enabled)
+	c.set_value("graphics", "night_v2", true)
 	c.set_value("graphics", "night_brightness", night_brightness)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
 	c.set_value("bullet_cam", "chance", bullet_cam_chance)

@@ -30,6 +30,7 @@ var settings
 var fx := preload("res://scripts/coast_weather_fx.gd").new()
 var low := false
 var state := preload("res://scripts/environment_state.gd").new()
+var camera_fill := OmniLight3D.new()
 var fill: DirectionalLight3D
 var drift := Vector2.ZERO
 var sky_eye := Vector4.ZERO
@@ -61,14 +62,27 @@ func _sync_quality() -> void:
 
 
 func _apply_night(env: Environment) -> void:
-	var night := 1. - smoothstep(-.25, .015, sun_dir.y)
+	var night := 1. - smoothstep(-.25, .0, sun_dir.y)
 	var brightness: float = settings.night_brightness
 	var glow := night * brightness if settings.city_lights_enabled and settings.night_atmosphere_enabled else 0.
 	_set_city_global("city_night_glow", glow)
 	var bounce := minf(glow, 1.25)
 	fill.light_energy += .112 * bounce
 	fill.light_color = fill.light_color.lerp(Color(.56, .62, .86), minf(bounce, 1.))
-	env.ambient_light_energy += .41 * bounce
+	# Mix in a constant diffuse floor when the radiance cube is nearly black.
+	env.ambient_light_color = Color(.42,.5,.68)
+	env.ambient_light_sky_contribution = 1. - .46 * night
+	env.ambient_light_energy = lerpf(env.ambient_light_energy, settings.core_value("graphics_night_ambient"), night)
+	env.tonemap_exposure = lerpf(1.05, settings.core_value("graphics_night_exposure"), night)
+	camera_fill.light_energy = night * settings.core_value("graphics_camera_fill")
+	if night > 0.:
+		var moon := state.moon_dir
+		# Keep the key above the horizon even during a new moon.
+		moon.y = maxf(.32, moon.y)
+		sun.global_basis = Basis.looking_at(-moon.normalized(), Vector3.UP)
+		sun.light_color = Color(.67,.79,1.)
+		sun.light_energy = night * settings.core_value("graphics_moon_light") + state.energy
+		sun.shadow_opacity = .48 * night
 	var haze := Color(.14, .15, .22).lightened(.03 * maxf(0., brightness - 1.))
 	env.fog_light_color = env.fog_light_color.lerp(haze, minf(bounce, 1.))
 	env.fog_depth_begin *= 1. - .28 * bounce
@@ -142,6 +156,9 @@ func _apply_light(delta: float):
 		_age = 0.
 		_dirty = false
 		refreshes += 1
+		if settings:
+			for key in ["star_pulse", "star_gain", "moon_size", "moon_gain", "sun_halo"]:
+				sky.set_shader_parameter(key, settings.core_value("graphics_" + key))
 		sky.set_shader_parameter("cloud_base",state.cloud_base)
 		sky.set_shader_parameter("cloud_top",state.cloud_top)
 		sky.set_shader_parameter("zenith",state.zenith)
@@ -162,6 +179,13 @@ func setup(lighting, water):
 	if settings:
 		fx.apply_core_settings(settings)
 		settings.core_setting_changed.connect(_apply_core_setting)
+	camera_fill.name = "CameraFill"
+	camera_fill.light_cull_mask &= ~(1 << 19)
+	camera_fill.light_color = Color(.76,.84,1.)
+	camera_fill.omni_range = 6.
+	camera_fill.omni_attenuation = .65
+	camera_fill.light_energy = 0.
+	add_child(camera_fill)
 	fill = lighting.find_child("SkyFill",true,false)
 	process_priority = 31
 	rig = lighting
@@ -252,6 +276,8 @@ var lens_enabled := true
 
 
 func _apply_core_setting(key: String) -> void:
+	if key.begins_with("graphics_"):
+		_dirty = true
 	if key.begins_with("weather_"):
 		fx.apply_core_settings(settings)
 	elif key == "graphics_clouds":
@@ -270,6 +296,7 @@ func _apply_core_setting(key: String) -> void:
 
 
 func _clear():
+	camera_fill.light_energy = 0.
 	fx.clear()
 	clouds.hide()
 	screen.hide()
@@ -287,6 +314,7 @@ func _process(delta):
 			_clear()
 		return
 	var eye := cam.global_position
+	camera_fill.global_position = eye + cam.global_basis.y*.45 + cam.global_basis.x*.55
 	if cam != _previous_camera:
 		fx.clear()
 		_previous_camera = cam

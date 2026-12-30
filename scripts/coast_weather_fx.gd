@@ -57,7 +57,7 @@ func setup(model: Node, options = null):
 				mat.shader = preload("res://shaders/coast_ground.gdshader")
 				mat.set_shader_parameter("atlas",src.albedo_texture)
 				mat.set_shader_parameter("tint",src.albedo_color)
-				for kind in ["grass", "sand", "asphalt", "concrete"]:
+				for kind in ["grass", "sand", "asphalt", "concrete", "wet", "frost"]:
 					for channel in ["normal", "roughness"]:
 						var key: String = kind + "_" + channel
 						mat.set_shader_parameter(key, load("res://assets/maps/pbr/%s.png" % key))

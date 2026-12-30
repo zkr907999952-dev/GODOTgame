@@ -38,11 +38,14 @@ void fragment(){
 		}
 		float shafts = smoothstep(0.,.65,gaps)*exp(-.92*gaps)*.135*exp(-2.6*r)*(1.-smoothstep(.62,1.,(camera_altitude-cloud_layer.x)/cloud_layer.y));
 		vec2 axis = (.5-sun_uv)*aspect;
-		float spike = pow(abs(cos(6.*atan(p.y,p.x+.00001))),28.)*.16;
+		// Avoid undefined atan(0,0) at the optical centre on mobile.
+		float c = p.x/max(r,.0001);
+		float triple = c*(4.*c*c-3.);
+		float spike = pow(clamp(abs(2.*triple*triple-1.),0.,1.),28.)*.16;
 		float glow = (.46+spike)*exp(-14.*r)+.13*exp(-170.*abs(p.y)-6.*r);
 		vec3 ghosts = vec3(.06,.13,.14)*ghost(p-axis*1.54,.046)
 			+vec3(.11,.054,.023)*ghost(p-axis*2.23,.098);
 		result += strength*visibility_sun*(solar*(shafts+glow)+ghosts);
 	}
-	COLOR = vec4(result,1.);
+	COLOR = vec4(max(result,vec3(0.)),1.);
 }
