@@ -1,0 +1,25 @@
+{
+	"clips": {
+		"idle": {
+			"duration_s": 10.0,
+			"speed_mps": 0.0,
+			"stance_center_l": 0.0,
+			"stance_fraction": 1.0
+		},
+		"run": {
+			"duration_s": 0.6,
+			"speed_mps": 4.23076339977399,
+			"stance_center_l": 0.445,
+			"stance_fraction": 0.26
+		},
+		"walk": {
+			"duration_s": 0.8,
+			"speed_mps": 1.33470512016679,
+			"stance_center_l": 0.5,
+			"stance_fraction": 0.54
+		}
+	},
+	"forward": "+Z",
+	"path": "Skeleton3D:<joint>",
+	"speed_scale": "idle: 1, walk/run: actual_mps / speed_mps"
+}
