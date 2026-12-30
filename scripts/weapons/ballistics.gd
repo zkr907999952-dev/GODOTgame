@@ -65,6 +65,7 @@ var _decal_mat: StandardMaterial3D
 var _spark_mat: StandardMaterial3D
 var _tracer_mat: StandardMaterial3D
 var _host: Node
+var shooter: Node
 var _rng := RandomNumberGenerator.new()
 
 
@@ -1139,6 +1140,8 @@ func _apply_combat_hit(p: Dictionary, body: Node, hp: Vector3, dir: Vector3, col
 	qinfo["zone"] = zone
 	qinfo["distance"] = dist
 	qinfo["damage"] = amount
+	if body.is_in_group("pedestrian_targets") and shooter:
+		qinfo.attacker = shooter
 	var was_dead := body.has_method("is_dead") and bool(body.call("is_dead"))
 	if body.has_method("apply_damage") and not was_dead:
 		body.call("apply_damage", amount, qinfo)

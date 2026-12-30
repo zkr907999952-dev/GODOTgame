@@ -25,6 +25,18 @@ var npc_auto_spawn := true
 var npc_threats := true
 var npc_crowd := true
 var npc_decals := true
+var npc_police := true
+var npc_wanted_map := true
+var npc_police_rate := 2.0
+var npc_police_spread := 4.0
+var npc_police_delay := 0.8
+var npc_police_damage := 8
+var npc_police_reserve := 60
+var npc_police_cap := 6
+var npc_police_interval := 8.0
+var npc_wanted_radius := 90
+var npc_wanted_cooldown := 15.0
+var npc_wanted_shrink := 6.0
 var npc_vision := true
 var npc_vision_angle := 60
 var npc_vision_distance := 30
@@ -122,6 +134,18 @@ func load_cfg() -> void:
 	npc_threats = bool(c.get_value("npc", "threats", true))
 	npc_crowd = bool(c.get_value("npc", "crowd", true))
 	npc_decals = bool(c.get_value("npc", "decals", true))
+	npc_police = bool(c.get_value("npc", "police", true))
+	npc_wanted_map = bool(c.get_value("npc", "wanted_map", true))
+	npc_police_rate = clampf(float(c.get_value("npc", "police_rate", 2.0)), 1.0, 5.0)
+	npc_police_spread = clampf(float(c.get_value("npc", "police_spread", 4.0)), 1.0, 12.0)
+	npc_police_delay = clampf(float(c.get_value("npc", "police_delay", 0.8)), 0.2, 3.0)
+	npc_police_damage = clampi(roundi(c.get_value("npc", "police_damage", 8)), 1, 20)
+	npc_police_reserve = clampi(roundi(c.get_value("npc", "police_reserve", 60)), 0, 180)
+	npc_police_cap = clampi(roundi(c.get_value("npc", "police_cap", 6)), 1, 12)
+	npc_police_interval = clampf(float(c.get_value("npc", "police_interval", 8.0)), 3.0, 30.0)
+	npc_wanted_radius = clampi(roundi(c.get_value("npc", "wanted_radius", 90)), 20, 150)
+	npc_wanted_cooldown = clampf(float(c.get_value("npc", "wanted_cooldown", 15.0)), 3.0, 60.0)
+	npc_wanted_shrink = clampf(float(c.get_value("npc", "wanted_shrink", 6.0)), 1.0, 20.0)
 	npc_vision = bool(c.get_value("npc", "vision", true))
 	npc_vision_angle = clampi(int(c.get_value("npc", "vision_angle", 60)), 30, 120)
 	npc_vision_distance = clampi(int(c.get_value("npc", "vision_distance", 30)), 10, 60)
@@ -198,6 +222,18 @@ func save_cfg() -> void:
 	c.set_value("npc", "threats", npc_threats)
 	c.set_value("npc", "crowd", npc_crowd)
 	c.set_value("npc", "decals", npc_decals)
+	c.set_value("npc", "police", npc_police)
+	c.set_value("npc", "wanted_map", npc_wanted_map)
+	c.set_value("npc", "police_rate", npc_police_rate)
+	c.set_value("npc", "police_spread", npc_police_spread)
+	c.set_value("npc", "police_delay", npc_police_delay)
+	c.set_value("npc", "police_damage", npc_police_damage)
+	c.set_value("npc", "police_reserve", npc_police_reserve)
+	c.set_value("npc", "police_cap", npc_police_cap)
+	c.set_value("npc", "police_interval", npc_police_interval)
+	c.set_value("npc", "wanted_radius", npc_wanted_radius)
+	c.set_value("npc", "wanted_cooldown", npc_wanted_cooldown)
+	c.set_value("npc", "wanted_shrink", npc_wanted_shrink)
 	c.set_value("npc", "vision", npc_vision)
 	c.set_value("npc", "vision_angle", npc_vision_angle)
 	c.set_value("npc", "vision_distance", npc_vision_distance)
@@ -551,6 +587,90 @@ func set_si_mode(mode: String) -> void:
 	si_mode = n
 	save_cfg()
 	changed.emit()
+
+
+func set_npc_police(value: bool) -> void:
+	var bounded := bool(value)
+	if npc_police != bounded:
+		npc_police = bounded
+		save_cfg()
+
+
+func set_npc_wanted_map(value: bool) -> void:
+	var bounded := bool(value)
+	if npc_wanted_map != bounded:
+		npc_wanted_map = bounded
+		save_cfg()
+
+
+func set_npc_police_rate(value: float) -> void:
+	var bounded := clampf(float(value), 1.0, 5.0)
+	if npc_police_rate != bounded:
+		npc_police_rate = bounded
+		save_cfg()
+
+
+func set_npc_police_spread(value: float) -> void:
+	var bounded := clampf(float(value), 1.0, 12.0)
+	if npc_police_spread != bounded:
+		npc_police_spread = bounded
+		save_cfg()
+
+
+func set_npc_police_delay(value: float) -> void:
+	var bounded := clampf(float(value), 0.2, 3.0)
+	if npc_police_delay != bounded:
+		npc_police_delay = bounded
+		save_cfg()
+
+
+func set_npc_police_damage(value: float) -> void:
+	var bounded := clampi(roundi(value), 1, 20)
+	if npc_police_damage != bounded:
+		npc_police_damage = bounded
+		save_cfg()
+
+
+func set_npc_police_reserve(value: float) -> void:
+	var bounded := clampi(roundi(value), 0, 180)
+	if npc_police_reserve != bounded:
+		npc_police_reserve = bounded
+		save_cfg()
+
+
+func set_npc_police_cap(value: float) -> void:
+	var bounded := clampi(roundi(value), 1, 12)
+	if npc_police_cap != bounded:
+		npc_police_cap = bounded
+		save_cfg()
+
+
+func set_npc_police_interval(value: float) -> void:
+	var bounded := clampf(float(value), 3.0, 30.0)
+	if npc_police_interval != bounded:
+		npc_police_interval = bounded
+		save_cfg()
+
+
+func set_npc_wanted_radius(value: float) -> void:
+	var bounded := clampi(roundi(value), 20, 150)
+	if npc_wanted_radius != bounded:
+		npc_wanted_radius = bounded
+		save_cfg()
+
+
+func set_npc_wanted_cooldown(value: float) -> void:
+	var bounded := clampf(float(value), 3.0, 60.0)
+	if npc_wanted_cooldown != bounded:
+		npc_wanted_cooldown = bounded
+		save_cfg()
+
+
+func set_npc_wanted_shrink(value: float) -> void:
+	var bounded := clampf(float(value), 1.0, 20.0)
+	if npc_wanted_shrink != bounded:
+		npc_wanted_shrink = bounded
+		save_cfg()
 
 
 func set_npc_vision(on: bool) -> void:

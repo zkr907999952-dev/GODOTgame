@@ -30,6 +30,8 @@ var crowd_enabled := true
 var _weapons: Node
 var _shot := Vector3.INF
 var vision := preload("res://scripts/npc/npc_vision.gd").new()
+var police := preload("res://scripts/npc/npc_police.gd").new(self)
+var _sense_elapsed := 0.
 var _sense_left := 0.
 var _spread_left := 0.
 var _last_motion := Vector3.ZERO
@@ -51,6 +53,8 @@ func set_city_active(enabled: bool) -> void:
 	_shot = Vector3.INF
 	_last_motion = Vector3.ZERO
 	visible = enabled and graph.load_graph()
+	if not visible:
+		police.reset()
 	if enabled and is_inside_tree():
 		_ocean = get_tree().get_first_node_in_group("ocean_water")
 	set_physics_process(visible)
@@ -97,6 +101,8 @@ func sample_category(zone: Dictionary) -> String:
 
 
 func clear_all() -> void:
+	police.reset()
+	_sense_elapsed = 0.
 	_shot = Vector3.INF
 	_sense_left = 0.
 	while not agents.is_empty():
@@ -123,7 +129,7 @@ func _trim() -> int:
 		var agent := agents[i]
 		if agent.manual:
 			continue
-		if not auto_enabled or count >= population_cap or agent.global_position.distance_squared_to(_player.global_position) > 110*110:
+		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > 110*110):
 			_release(agent)
 		else:
 			count += 1
@@ -200,7 +206,7 @@ func _vehicle_tick(delta: float, sense: bool) -> void:
 			var end := inverse * (offset + Vector3.UP * .88)
 			var start := end + inverse * travel
 			if bounds.has_point(end) or bounds.intersects_segment(start, end) != null:
-				a.vehicle_hit(v, vehicle_damage_scale)
+				a.vehicle_hit(v, vehicle_damage_scale, _player)
 				continue
 		if not sense or not vehicle_dodge or speed <= dodge_min_speed or a.lod != Agent.LOD.NEAR or not a.can_dodge():
 			continue
@@ -335,9 +341,13 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 	query.transform = Transform3D(Basis.IDENTITY, foot + Vector3.UP*.97)
 	if not space.intersect_shape(query, 1).is_empty():
 		return _fail("空间不足")
-	var agent := _acquire()
 	var appearance := _factory.build_appearance(rng.randi(), sex, kind, graph.zone_at(pos))
+	if police.enabled and Agent.police_identity(kind, appearance) and police.count_officers() >= police.cap:
+		return _fail("警察数量已达上限")
+	var agent := _acquire()
 	agent.activate(graph, rng, foot, id, sex, kind, appearance, manual)
+	agent.on_duty = agent.officer and police.enabled
+	agent.reserve = police.reserve
 	agent.ocean = _ocean
 	var dist_sq := foot.distance_squared_to(_player.global_position)
 	agent.update_lod(dist_sq)
@@ -353,6 +363,7 @@ func _acquire() -> Agent:
 		return reused
 	var agent: Agent = PEDESTRIAN.instantiate()
 	agent.damage_enabled = damage_enabled
+	agent.assault.connect(police.witness)
 	agent.factory = _factory
 	agent.batches = _batches
 	add_child(agent)
@@ -376,7 +387,7 @@ func _try_swimmer(count: int) -> bool:
 	for agent in agents:
 		if agent.swimmer:
 			swimmers += 1
-		elif not agent.manual and agent.global_position.distance_squared_to(center) > 55*55:
+		elif not agent.manual and not agent.reinforcement and agent.global_position.distance_squared_to(center) > 55*55:
 			distant = agent
 	if swimmers >= 2 or (count >= population_cap and not distant):
 		return false
@@ -403,11 +414,13 @@ func _try_swimmer(count: int) -> bool:
 		if kind.is_empty():
 			continue
 		pos.y = _ocean.get_water_level_at(pos.x,pos.z)
+		var sex := sample_sex()
+		var appearance := _factory.build_appearance(rng.randi(),sex,kind,zone)
+		if Agent.police_identity(kind, appearance):
+			continue
 		if count >= population_cap:
 			_release(distant)
 		var agent := _acquire()
-		var sex := sample_sex()
-		var appearance := _factory.build_appearance(rng.randi(),sex,kind,zone)
 		agent.activate(graph,rng,pos,id,sex,kind,appearance,false)
 		agent.start_swimming(_ocean)
 		agents.append(agent)
@@ -434,6 +447,7 @@ func _on_shot(origin: Vector3, _dir: Vector3, _weapon_id: String) -> void:
 
 
 func _sense(delta: float, center: Vector3) -> void:
+	_sense_elapsed += delta
 	_sense_left -= delta
 	if _sense_left <= 0. and _shot.is_finite():
 		var space := get_world_3d().direct_space_state
@@ -453,6 +467,8 @@ func _sense(delta: float, center: Vector3) -> void:
 	if _sense_left > 0.:
 		return
 	_sense_left = .1
+	police.tick(_sense_elapsed, center)
+	_sense_elapsed = 0.
 	if not (crowd_enabled or threats_enabled):
 		return
 	var camera: Camera3D

@@ -335,6 +335,7 @@ func _sweep_pedestrians(player, a: Vector3, b: Vector3, dir: Vector3) -> void:
 			continue
 		_targets[id] = true
 		hit.kind = "kick" if kicking else "punch"
+		hit.attacker = player
 		hit.entry = hit.position
 		hit.origin = player.global_position
 		hit.dir = dir

@@ -88,6 +88,8 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	category = kind
 	manual = persistent
 	appearance = descriptor
+	officer = police_identity(kind, descriptor)
+	on_duty = officer
 	if not appearance.is_empty():
 		_apply_appearance(appearance)
 		$Body.material_override = Palettes.outfit_material(palette_id)
@@ -216,6 +218,7 @@ func update_lod(distance_squared: float) -> bool:
 
 func _switch(target: LOD) -> void:
 	if target != LOD.NEAR:
+		holster()
 		_hands = 0.
 		if not activity.is_empty():
 			_finish_activity()
@@ -282,7 +285,7 @@ func advance_animation(delta: float) -> void:
 		return
 	var elapsed := _animation_elapsed
 	_animation_elapsed = 0.0
-	if _injured_animation(elapsed):
+	if not drawn and _injured_animation(elapsed):
 		animation_tick.emit(elapsed)
 		return
 	if lod == LOD.NEAR and not activity.is_empty():
@@ -314,6 +317,8 @@ func advance_animation(delta: float) -> void:
 		player.speed_scale = _rate
 		player.advance(elapsed)
 		_phase = player.current_animation_position
+		if drawn:
+			_pose_pistol(elapsed)
 		if lod == LOD.NEAR and (state == State.SURRENDER or _hands > 0.):
 			_hands = move_toward(_hands, 1. if state == State.SURRENDER else 0., elapsed * 3.)
 			if _hands > 0.:
@@ -358,6 +363,8 @@ func move_tick(delta: float) -> void:
 		_recover_vehicle(delta)
 		return
 	dodge_left = maxf(0., dodge_left - delta)
+	if on_duty and state == State.FLEE and dodge_left <= 0. and not retreat():
+		end_reaction()
 	if hit_left > 0.:
 		hit_left = maxf(0.,hit_left-delta)
 	elif _fall_left > 0.:
@@ -399,6 +406,9 @@ func move_tick(delta: float) -> void:
 
 
 func think() -> void:
+	if drawn:
+		_elapsed = 0.
+		return
 	if is_dead() or recovery != Recovery.NONE or hit_left > 0.:
 		return
 	var dt := _elapsed
@@ -496,6 +506,15 @@ func _steer(dt: float) -> void:
 
 
 func _reset_life() -> void:
+	holster()
+	pistol = null
+	officer = false
+	on_duty = false
+	reinforcement = false
+	magazine = MAG_SIZE
+	reserve = 60
+	reload_left = 0.
+	cooldown = 0.
 	reset_damage()
 	_reaction_left = 0.
 	_checked_distance = 0.
@@ -540,6 +559,8 @@ func start_rest() -> bool:
 
 
 func chat_with(other) -> bool:
+	if drawn or other.drawn:
+		return false
 	for a in [self,other]:
 		if not a.injury.is_empty() or a.lod != LOD.NEAR or not a.activity.is_empty() or a.state not in [State.WAIT,State.IDLE,State.WALK]:
 			return false
@@ -635,6 +656,8 @@ func _interrupt() -> void:
 
 
 func flee(origin: Vector3, seen := false) -> void:
+	if on_duty and not retreat():
+		return
 	if is_dead() or state == State.FLEE:
 		return
 	_interrupt()
@@ -653,6 +676,8 @@ func flee(origin: Vector3, seen := false) -> void:
 
 
 func surrender(origin: Vector3) -> void:
+	if on_duty:
+		return
 	if is_dead() or swimmer or lod != LOD.NEAR or state == State.FLEE:
 		return
 	if state != State.SURRENDER:
@@ -664,6 +689,8 @@ func surrender(origin: Vector3) -> void:
 
 
 func bump(origin: Vector3) -> void:
+	if drawn:
+		return
 	if swimmer or lod != LOD.NEAR or _bump_cooldown > 0. or not activity.is_empty():
 		return
 	if state not in [State.WALK, State.AVOID, State.IDLE, State.WAIT, State.PICK_GOAL]:
@@ -796,6 +823,7 @@ func can_dodge() -> bool:
 func dodge_vehicle(side: Vector3) -> void:
 	if _blocked(side):
 		return
+	holster()
 	_interrupt()
 	state = State.FLEE
 	_reaction_left = 5.
@@ -807,7 +835,7 @@ func dodge_vehicle(side: Vector3) -> void:
 	_dodge_cooldown = 2.
 
 
-func vehicle_hit(v: Vector3, damage_scale := 1.0) -> void:
+func vehicle_hit(v: Vector3, damage_scale := 1.0, attacker: Node = null) -> void:
 	if not damage_enabled or is_dead() or vehicle_cooldown > 0. or recovery != Recovery.NONE:
 		return
 	var speed := (v - velocity).slide(Vector3.UP).length()
@@ -816,7 +844,7 @@ func vehicle_hit(v: Vector3, damage_scale := 1.0) -> void:
 		return
 	vehicle_cooldown = 1.25
 	var impulse := v.normalized() * clampf(speed * 2.5, 6., 40.)
-	apply_damage(amount, {"kind":"vehicle", "dir":v, "impulse":impulse})
+	apply_damage(amount, {"kind":"vehicle", "attacker":attacker, "dir":v, "impulse":impulse})
 	if is_dead():
 		return
 	if hp <= 35. or leg_damage >= CRAWL_DAMAGE:
@@ -957,6 +985,9 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 	elif part == "neck":
 		amount *= 2.
 	hp = maxf(0., hp - amount)
+	holster()
+	if info.get("attacker") != null:
+		assault.emit(self, info.attacker)
 	_hands = 0.
 	_finish_activity()
 	_direction = Vector3.ZERO
@@ -1076,3 +1107,80 @@ func _injured_animation(dt: float) -> bool:
 		_align(sk,elbow,hand,target-sk.get_bone_global_pose(elbow).origin)
 		_hands = 0.
 	return true
+
+
+signal assault(victim: Node3D, attacker: Node)
+const MAG_SIZE := 15
+var officer := false
+var on_duty := false
+var reinforcement := false
+var magazine := MAG_SIZE
+var reserve := 60
+var reload_left := 0.
+var cooldown := 0.
+var burst := 0
+var drawn := false
+var pistol: Node3D
+var draw_time := 0.
+var recoil := 0.
+var aim_pitch := 0.
+
+
+static func police_identity(kind: String, descriptor: Dictionary) -> bool:
+	return kind == "police" or descriptor.get("category") == "police" or descriptor.get("preset") in [
+		"female:police_f", "female:police_f2", "male:Police"]
+
+
+func retreat() -> bool:
+	return hp <= 30. or magazine + reserve <= 0
+
+
+func holster() -> void:
+	drawn = false
+	burst = 0
+	draw_time = 0.
+	aim_pitch = 0.
+	recoil = 0.
+	if is_instance_valid(pistol):
+		pistol.hide()
+
+
+func draw_pistol() -> void:
+	if drawn:
+		return
+	_interrupt()
+	_finish_activity()
+	state = State.IDLE
+	drawn = true
+	if character:
+		if not pistol:
+			var sk := character.get_node("Skeleton3D") as Skeleton3D
+			var grip := BoneAttachment3D.new()
+			grip.name = "PistolGrip"
+			sk.add_child(grip)
+			grip.bone_name = "hand_r"
+			pistol = load("res://assets/weapons/pistol/pistol.scn").instantiate()
+			grip.add_child(pistol)
+		pistol.show()
+		_pose_pistol(0.)
+
+
+# MPFB faces +Z. Drive the hand and the M1911's +X barrel in skeleton space.
+func _pose_pistol(dt: float) -> void:
+	var sk := character.get_node("Skeleton3D") as Skeleton3D
+	draw_time += dt
+	recoil = move_toward(recoil, 0., dt * 1.4)
+	var pitch := aim_pitch + recoil - .95 * (1. - smoothstep(0., .45, draw_time))
+	if reload_left > 0.:
+		pitch -= .8 * sin(reload_left * PI * .5)
+	var aim := Basis(Vector3.RIGHT, -pitch)
+	_hands = 1.
+	_align(sk, sk.find_bone("upperarm_r"), sk.find_bone("lowerarm_r"), aim * Vector3(.12,-.25,1.))
+	_align(sk, sk.find_bone("lowerarm_r"), sk.find_bone("hand_r"), aim * Vector3(.16,.28,1.))
+	_align(sk, sk.find_bone("hand_r"), sk.find_bone("index_01_r"), aim.z)
+	_align(sk, sk.find_bone("upperarm_l"), sk.find_bone("lowerarm_l"), aim * Vector3(-.3,-.42,1.))
+	_align(sk, sk.find_bone("lowerarm_l"), sk.find_bone("hand_l"), aim * Vector3(-.7,.35,1.))
+	_hands = 0.
+	var hand := sk.get_bone_global_pose(sk.find_bone("hand_r"))
+	pistol.transform = Transform3D(hand.basis.inverse() * aim * Basis(Vector3.UP, -PI*.5),
+		hand.basis.inverse() * aim * Vector3(0.,-.06,.07))

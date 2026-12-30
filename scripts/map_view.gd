@@ -83,10 +83,17 @@ func open(center: Vector3, current_player: Vector3) -> void:
 		return
 	is_open = true
 	_sync_heatmap()
+	_sync_wanted()
 	pan = Vector2(center.x, center.z)
 	player_pos = current_player
 	if height < 50.0 or height > 400.0:
 		height = H_DEFAULT
+	if _wanted_radius > 0.:
+		var half := _vis_half()
+		var offset := (Vector2(_wanted_center.x, _wanted_center.z) - pan).abs()
+		var fit := maxf((offset.x + _wanted_radius) / maxf(1., half.x),
+			(offset.y + _wanted_radius) / maxf(1., half.y))
+		height = clampf(height * maxf(1., fit * 1.08), H_MIN, H_MAX)
 	_prev_cam = get_viewport().get_camera_3d()
 	_cam.current = true
 	_drag_on = false
@@ -102,6 +109,7 @@ func close() -> void:
 		return
 	is_open = false
 	_sync_heatmap()
+	_sync_wanted()
 	_drag_on = false
 	_touches.clear()
 	_touch_meta.clear()
@@ -533,3 +541,50 @@ func _select_filter(index: int) -> void:
 		var color: Color = HEAT_COLORS[segment].lerp(HEAT_COLORS[segment + 1], t * 2 - segment)
 		color.a = .2 + .38 * t if t > 0 else 0.0
 		_heat_materials[i].albedo_color = color
+
+
+var _wanted_center := Vector3.ZERO
+var _wanted_radius := 0.
+var _ring: MeshInstance3D
+var _flash: Timer
+
+
+func set_wanted(center: Vector3, radius: float) -> void:
+	_wanted_center = center
+	_wanted_radius = radius
+	if is_open:
+		_sync_wanted()
+
+
+func _sync_wanted() -> void:
+	if not is_open or _wanted_radius <= 0.:
+		if _ring:
+			_ring.hide()
+			_flash.stop()
+		return
+	if not _ring:
+		_ring = MeshInstance3D.new()
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = .988
+		mesh.outer_radius = 1.012
+		mesh.rings = 96
+		mesh.ring_segments = 6
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.no_depth_test = true
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.render_priority = 9
+		mat.albedo_color = Color.RED
+		mesh.material = mat
+		_ring.mesh = mesh
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_ring)
+		_flash = Timer.new()
+		add_child(_flash)
+		_flash.timeout.connect(func():
+			mat.albedo_color = Color.DODGER_BLUE if mat.albedo_color == Color.RED else Color.RED)
+	_ring.global_position = _wanted_center + Vector3.UP
+	_ring.scale = Vector3.ONE * _wanted_radius
+	_ring.show()
+	if _flash.is_stopped():
+		_flash.start(.45)

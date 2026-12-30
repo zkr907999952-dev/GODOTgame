@@ -151,6 +151,7 @@ func setup(p: Node, cam: Camera3D, sk: Skeleton3D) -> void:
 		ballistics.exclude = ex
 	var host: Node = p.get_parent() if p and p.get_parent() else self
 	ballistics._host = host
+	ballistics.shooter = player
 	casings = CasingSystemScript.new()
 	casings.name = "Casings"
 	add_child(casings)

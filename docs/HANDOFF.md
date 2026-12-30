@@ -1569,3 +1569,15 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 所有数值滑条都经共享的 _slider_row 创建，并带 numeric_setting 元数据（键、最小、最大、步长），方便之后统一加「赋值模式」。
 - 同时推送 docs/PROJECT_RULES.md 长期规则文档。
 - 串行测试：v0649_npc_vision_check（新增）、v0648_npc_vehicle_check、v0647_npc_damage_check、v0646_npc_threat_check、v0645_npc_life_check、v0642_npc_assembly_check、v0644_npc_ground_label_check 均 fails=0。未改着色器。shaders/organ.gdshader SHA-256 不变。Codex 模型：视野 gpt-6.3-astra（medium），参数滑条 gpt-6.2-sol（medium）。
+
+### 11.149 警察开火与通缉圈（0.4.215，vc258）
+
+路人警察与 GTA 式通缉圈（scripts/npc/npc_police.gd）：
+
+- 警察识别：预设 female:police_f、female:police_f2、male:Police 或类别 police；血量 100，复用路人受伤、死亡和布娃娃。
+- 目击犯罪：玩家用枪击、拳脚或开车撞伤/撞死路人时，附近（近景）警察若能看到受害者或玩家（复用视野判定），即视为目击，拔出手枪。
+- 开火：手枪模型挂在右手，程序化摆出拔枪、瞄准、后坐和换弹姿势（未改玩家动作和 soft_loco.gd）。反应延迟 0.8 秒；每次点射 2–3 发，约 2 发/秒；点射间隔 1.5–2.5 秒；散布 4°，随距离增大到 8°（25 米）；单发伤害 8。射线判定，命中后走玩家现有受伤接口。
+- 换弹：弹匣 15 发，备弹默认 60，换弹 2 秒，换弹期间不开火。警察平时不逃，只有血量 ≤ 30 或弹匣加备弹为 0 时才逃跑；也不会举手投降。
+- 通缉圈：目击犯罪后以犯罪地点为圆心生成固定圆形警戒区，默认半径 90 米；俯视地图上显示红蓝交替闪烁的圆环（0.45 秒切换，地图关闭时不更新）。圈内警察看到玩家才开火，圈外警察不开火但看到玩家会把圆心移到玩家当前位置。玩家在圈内时，每隔约 8 秒在圈边随机可行走位置刷出一名警察增援，警察总数上限默认 6，并受人口上限约束。玩家离开圈外 15 秒后，圈以 6 米/秒缩小直至消失，通缉结束。
+- 「路人 NPC」新增设置（默认全开，实时生效并保存）：开关「警察系统」「通缉圈显示」；滑条「警察射速（发/秒）」1–5 默认 2、「警察散布（°）」1–12 默认 4、「警察反应延迟（秒）」0.2–3 默认 0.8、「警察单发伤害」1–20 默认 8、「警察备弹」0–180 默认 60、「警察数量上限」1–12 默认 6、「增援刷出间隔（秒）」3–30 默认 8、「通缉圈半径（米）」20–150 默认 90、「离开后冷却（秒）」3–60 默认 15、「通缉圈缩小速度（米/秒）」1–20 默认 6。数值滑条均经共享 _slider_row 创建，带 numeric_setting 元数据，可供之后的「赋值模式」使用。
+- 串行测试：v0650_npc_police_wanted_check（新增）、v0649_npc_vision_check、v0648_npc_vehicle_check、v0647_npc_damage_check、v0646_npc_threat_check、v0645_npc_life_check、v0642_npc_assembly_check、v0644_npc_ground_label_check 均 fails=0。未改着色器，shaders/organ.gdshader SHA-256 不变。Codex 模型：gpt-6.3-astra（medium）。

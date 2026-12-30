@@ -100,6 +100,7 @@ const STARTUP_ASSETS: PackedStringArray = [
 ]
 
 func _apply_npc_settings() -> void:
+	npc_spawner.police.configure(settings)
 	npc_spawner.vision.configure(settings.npc_vision, settings.npc_vision_angle,
 		settings.npc_vision_distance, settings.npc_night_vision, settings.clock,
 		settings.npc_night_vision_scale, settings.npc_awareness_radius)
