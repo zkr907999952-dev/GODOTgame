@@ -2,7 +2,8 @@ extends Node3D
 
 const Agent = preload("res://scripts/npc/npc_agent.gd")
 const PEDESTRIAN := preload("res://scenes/npc/pedestrian.tscn")
-const COLORS := [Color.SLATE_BLUE, Color.ORANGE, Color.GOLD, Color.ROYAL_BLUE, Color.GREEN_YELLOW, Color.CORAL]
+const Factory = preload("res://scripts/npc/npc_factory.gd")
+const POOL_CAP := 72
 const MANUAL_CAP := 12
 const MAX_DENSITY := 2.0
 const AI_BUDGET := 6
@@ -17,7 +18,7 @@ var tendencies := PackedFloat32Array([1, 1, 1, 1, 1, 1])
 var _player: Node3D
 var _map_view: Node
 var _pool: Array[Agent] = []
-var _materials: Array[StandardMaterial3D] = []
+var _factory := Factory.new()
 var _capsule := CapsuleShape3D.new()
 var _cursor := 0
 var _cooldown := 0.0
@@ -28,10 +29,6 @@ func setup(player: Node3D, map_view: Node = null) -> void:
 	_map_view = map_view
 	_capsule.radius = .35
 	_capsule.height = 1.82
-	for color in COLORS:
-		var material := StandardMaterial3D.new()
-		material.albedo_color = color
-		_materials.append(material)
 
 
 func set_city_active(enabled: bool) -> void:
@@ -79,14 +76,21 @@ func sample_category(zone: Dictionary) -> String:
 
 func clear_all() -> void:
 	while not agents.is_empty():
-		_release(agents.size()-1)
+		_release(agents.back())
 
 
-func _release(index: int) -> void:
-	var agent := agents[index]
+func _release(agent: Agent) -> void:
+	var index := agents.find(agent)
+	if index < 0:
+		return
 	agents.remove_at(index)
-	agent.set_active(false)
-	_pool.append(agent)
+	if index < _cursor:
+		_cursor -= 1
+	agent.deactivate()
+	if _pool.size() < POOL_CAP:
+		_pool.append(agent)
+	else:
+		agent.queue_free()
 
 
 func _trim() -> int:
@@ -96,7 +100,7 @@ func _trim() -> int:
 		if agent.manual:
 			continue
 		if not auto_enabled or count >= population_cap or agent.global_position.distance_squared_to(_player.global_position) > 110*110:
-			_release(i)
+			_release(agent)
 		else:
 			count += 1
 	return count
@@ -110,10 +114,25 @@ func _physics_process(delta: float) -> void:
 		_cooldown = .5
 		if _trim() < population_cap and auto_enabled and tendencies.count(0.0) < tendencies.size():
 			_try_auto()
-	for i in mini(AI_BUDGET, agents.size()):
+	_tick_agents(delta, _player.global_position)
+
+
+func _tick_agents(delta: float, center: Vector3) -> void:
+	for agent in agents:
+		agent.update_lod(agent.global_position.distance_squared_to(center))
+		agent.advance_animation(delta)
+	# Scan past agents that are not due. Resume after the last visited agent
+	# when the budget runs out, so every tier gets a turn.
+	var budget := AI_BUDGET
+	for i in agents.size():
 		_cursor %= agents.size()
-		agents[_cursor].think()
+		var agent := agents[_cursor]
 		_cursor += 1
+		if agent.think_due():
+			agent.think()
+			budget -= 1
+			if budget == 0:
+				break
 	for agent in agents:
 		agent.move_tick(delta)
 
@@ -198,12 +217,17 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 	query.transform = Transform3D(Basis.IDENTITY, foot + Vector3.UP*.97)
 	if not space.intersect_shape(query, 1).is_empty():
 		return _fail("空间不足")
-	var agent: Agent
-	if _pool.is_empty():
-		agent = PEDESTRIAN.instantiate()
-		add_child(agent)
-	else:
-		agent = _pool.pop_back()
-	agent.activate(graph, rng, foot, id, sex, kind, _materials[graph.categories.find(kind)], manual)
+	var agent := _acquire()
+	var appearance := _factory.build_appearance(rng.randi(), sex, kind, graph.zone_at(pos))
+	agent.activate(graph, rng, foot, id, sex, kind, appearance, manual)
+	agent.update_lod(foot.distance_squared_to(_player.global_position))
 	agents.append(agent)
 	return {"ok": true, "reason": ""}
+
+
+func _acquire() -> Agent:
+	if not _pool.is_empty():
+		return _pool.pop_back()
+	var agent: Agent = PEDESTRIAN.instantiate()
+	add_child(agent)
+	return agent

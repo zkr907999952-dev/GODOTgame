@@ -3,15 +3,17 @@ extends CharacterBody3D
 const Graph = preload("res://scripts/npc/sidewalk_graph.gd")
 enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT }
 
-# Each row is a complete outfit (top, bottom, accent). Keep indices stable.
-const PALETTES := [
-	[Color("#e7eef4"), Color("#283c55"), Color("#b84c48")],
-	[Color("#97ae92"), Color("#e8dcc1"), Color("#76513c")],
-	[Color("#bc6950"), Color("#433943"), Color("#f2c678")],
-	[Color("#c4b3d7"), Color("#4d506c"), Color("#f4ecdf")],
-	[Color("#34777b"), Color("#273941"), Color("#e8a55e")],
-	[Color("#efd1c8"), Color("#79545f"), Color("#faf3eb")],
-]
+const Palettes = preload("res://scripts/npc/npc_palettes.gd")
+
+signal animation_tick(delta: float)
+
+enum LOD { NEAR, MID, FAR }
+const LOD_HZ := [30.0, 15.0, 5.0]
+static var PALETTES := Palettes.outfits
+
+var appearance: Dictionary = {}
+var lod := LOD.NEAR
+var _animation_elapsed := 0.0
 
 var palette_id: int
 var outfit_colors: Array
@@ -34,21 +36,29 @@ var _elapsed := 0.0
 
 
 func sample_appearance(rng: RandomNumberGenerator) -> void:
-	palette_id = rng.randi_range(0, PALETTES.size() - 1)
-	outfit_colors = PALETTES[palette_id]
-	var shade := rng.randf()
-	skin_tone = clampf(shade * shade, 0.0, 1.0)
+	_apply_appearance(Palettes.sample(rng, ""))
+
+
+func _apply_appearance(descriptor: Dictionary) -> void:
+	palette_id = descriptor.palette_id
+	outfit_colors = PALETTES[palette_id].duplicate()
+	skin_tone = descriptor.skin_tone
 
 
 func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
-		gender: String, kind: String, tint: Material, persistent: bool) -> void:
+		gender: String, kind: String, descriptor: Dictionary, persistent: bool) -> void:
 	_graph = graph
 	_rng = rng
 	sex = gender
 	category = kind
 	manual = persistent
-	sample_appearance(rng)
-	$Body.material_override = tint
+	appearance = descriptor
+	if not appearance.is_empty():
+		_apply_appearance(appearance)
+		$Body.material_override = Palettes.outfit_material(palette_id)
+		$Head.material_override = Palettes.skin_material(appearance.skin_id)
+	reset_lod()
+	rotation = Vector3.ZERO
 	$Label.text = ("M " if sex == "male" else "F ") + category
 	global_position = pos
 	velocity = Vector3.ZERO
@@ -69,6 +79,54 @@ func set_active(enabled: bool) -> void:
 	visible = enabled
 	collision_layer = 2 if enabled else 0
 	collision_mask = 3 if enabled else 0
+
+
+func reset_lod() -> void:
+	lod = LOD.NEAR
+	_elapsed = 0.0
+	_animation_elapsed = 0.0
+
+
+func update_lod(distance_squared: float) -> void:
+	if distance_squared <= 25.0 * 25.0:
+		lod = LOD.NEAR
+	elif distance_squared <= 55.0 * 55.0:
+		lod = LOD.MID
+	else:
+		lod = LOD.FAR
+
+
+func think_due() -> bool:
+	return _elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]
+
+
+func advance_animation(delta: float) -> void:
+	_animation_elapsed += delta
+	if _animation_elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]:
+		var elapsed := _animation_elapsed
+		_animation_elapsed = 0.0
+		animation_tick.emit(elapsed)
+
+
+func deactivate() -> void:
+	set_active(false)
+	appearance = {}
+	palette_id = -1
+	outfit_colors = []
+	skin_tone = 0.0
+	sex = ""
+	category = ""
+	manual = false
+	_graph = null
+	_rng = null
+	_route.clear()
+	velocity = Vector3.ZERO
+	_direction = Vector3.ZERO
+	state = State.IDLE
+	reset_lod()
+	$Body.material_override = null
+	$Head.material_override = null
+	$Label.text = ""
 
 
 # Integrate every physics frame. The spawner schedules steering separately.
