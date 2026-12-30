@@ -21,6 +21,8 @@ var ads_toggle: bool = true
 var infinite_reserve: bool = true
 ## 武器无需换弹：弹匣不会打空，开火不必做换弹动作。与无限备弹独立。
 var no_reload: bool = false
+var city_lights_enabled := true
+var night_brightness := 1.0
 ## 3D 渲染分辨率倍率（0 = 按平台默认：手机 75%，PC 100%）。只缩放 3D，不影响 HUD 点击。
 var render_scale: float = 0.0
 ## UI 缩放（0 = 按平台默认：手机 80%，PC 100%）。50%..150%，步进 5%。
@@ -88,6 +90,8 @@ func load_cfg() -> void:
 	if c.load(PATH) != OK:
 		return
 	clock.read_config(c)
+	city_lights_enabled = bool(c.get_value("graphics", "city_lights_enabled", true))
+	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", 1.0)), 0., 2.)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
 	bullet_cam_chance = clampf(float(c.get_value("bullet_cam", "chance", 0.20)), 0.0, 1.0)
 	mouse_sensitivity = clampf(float(c.get_value("look", "mouse", 0.0025)), 0.0005, 0.02)
@@ -131,6 +135,8 @@ func save_cfg() -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
 	clock.write_config(c)
+	c.set_value("graphics", "city_lights_enabled", city_lights_enabled)
+	c.set_value("graphics", "night_brightness", night_brightness)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
 	c.set_value("bullet_cam", "chance", bullet_cam_chance)
 	c.set_value("look", "mouse", mouse_sensitivity)
@@ -152,6 +158,19 @@ func save_cfg() -> void:
 	c.set_value("organs", "si_mode", si_mode)
 	c.save(PATH)
 	changed.emit()
+
+
+func set_city_lights_enabled(on: bool) -> void:
+	if city_lights_enabled != on:
+		city_lights_enabled = on
+		save_cfg()
+
+
+func set_night_brightness(value: float) -> void:
+	value = clampf(value, 0., 2.)
+	if night_brightness != value:
+		night_brightness = value
+		save_cfg()
 
 
 func set_bullet_cam_enabled(on: bool) -> void:

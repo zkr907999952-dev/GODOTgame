@@ -68,6 +68,7 @@ var _overhead_preview: bool = false
 var _busy: bool = false
 var _clones_root: Node3D
 var collision_debug: Node
+var city_lights := preload("res://scripts/city_light_system.gd").new()
 var settings: Node
 var bullet_cam: Node
 var vehicle_system: Node
@@ -137,6 +138,9 @@ func _ready() -> void:
 	atmosphere.name = "DynamicSkySystem"
 	add_child(atmosphere)
 	atmosphere.setup(_lighting, _city.get_node("OceanWaterSystem"))
+	city_lights.name = "CityLightSystem"
+	_city.add_child(city_lights)
+	city_lights.setup(_city.get_node("Model"), _player, settings, atmosphere)
 	if _hud and _hud.has_method("setup_vehicles"):
 		_hud.call("setup_vehicles", vehicle_system)
 	possession = PossessionScript.new()
@@ -391,6 +395,7 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 	if _room_mirror:
 		_room_mirror.visible = in_room  # 镜子只在房间
 	_city.visible = not in_room
+	city_lights.set_city_active(not in_room)
 	if not in_room and _city.has_method("ensure_collisions"):
 		_city.call("ensure_collisions")
 	_set_colliders_enabled(_city, not in_room)
