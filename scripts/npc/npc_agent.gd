@@ -187,6 +187,8 @@ func update_label(distance_squared: float) -> void:
 
 
 func update_lod(distance_squared: float) -> bool:
+	if recovery != Recovery.NONE or dodge_left > 0.:
+		return false
 	var target: int = lod
 	while target < LOD.STATIC and distance_squared > LIMITS[target] * LIMITS[target]:
 		target += 1
@@ -268,7 +270,12 @@ func think_due() -> bool:
 
 
 func advance_animation(delta: float) -> void:
-	if is_dead():
+	if is_dead() or recovery != Recovery.NONE:
+		return
+	if dodge_left > 0. and player:
+		if player.current_animation != "life/hit_knockback":
+			player.play("life/hit_knockback")
+		player.seek(.46 - dodge_left, true)
 		return
 	_animation_elapsed += delta
 	if _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
@@ -345,6 +352,12 @@ func deactivate() -> void:
 func move_tick(delta: float) -> void:
 	if is_dead():
 		return
+	vehicle_cooldown = maxf(0., vehicle_cooldown - delta)
+	_dodge_cooldown = maxf(0., _dodge_cooldown - delta)
+	if recovery != Recovery.NONE:
+		_recover_vehicle(delta)
+		return
+	dodge_left = maxf(0., dodge_left - delta)
 	if hit_left > 0.:
 		hit_left = maxf(0.,hit_left-delta)
 	elif _fall_left > 0.:
@@ -367,6 +380,13 @@ func move_tick(delta: float) -> void:
 		speed = minf(speed, {"crawl":.42,"foot":.85,"leg":1.15,"body":1.35,"neck":1.2}.get(injury,2.2))
 		if hit_left > 0. or _fall_left > 0.:
 			speed = 0.
+	if not _knockback.is_zero_approx():
+		velocity = _knockback + Vector3.DOWN * .5
+		move_and_slide()
+		_knockback = _knockback.move_toward(Vector3.ZERO, 18. * delta)
+		return
+	if dodge_left > 0.:
+		speed = 6.
 	if state in [State.FLEE, State.BUMP, State.WITHDRAW] and not _direction.is_zero_approx():
 		# Never outrun the last floor probe, even when the AI budget is exhausted.
 		_checked_distance -= speed * delta
@@ -379,7 +399,7 @@ func move_tick(delta: float) -> void:
 
 
 func think() -> void:
-	if is_dead() or hit_left > 0.:
+	if is_dead() or recovery != Recovery.NONE or hit_left > 0.:
 		return
 	var dt := _elapsed
 	_elapsed = 0.0
@@ -697,6 +717,13 @@ func _react(dt: float) -> void:
 	if _timer > 0. or (_checked_distance > .16 and not _direction.is_zero_approx()):
 		return
 	_direction = Vector3.ZERO
+	if dodge_left > 0.:
+		if not _blocked(_escape):
+			_direction = _escape
+			_checked_distance = .63
+		else:
+			dodge_left = 0.
+		return
 	var turn := PI / 3. if _rng.randf() < .5 else -PI / 3.
 	for step in [0, 1, -1, 2, -2, 3]:
 		var candidate := _escape.rotated(Vector3.UP, turn * step)
@@ -747,6 +774,120 @@ func _align(sk: Skeleton3D, bone: int, child: int, target: Vector3) -> void:
 const Damage = preload("res://scripts/npc/npc_damage.gd")
 const CORPSE_SECONDS := 20.
 const CRAWL_DAMAGE := 42.
+enum Recovery { NONE, SIMULATING, DOWN, GETUP }
+const DOWN_SECONDS := .32
+var recovery := Recovery.NONE
+var _recovery_time := 0.
+var _down_pose: Array[Transform3D] = []
+var vehicle_cooldown := 0.
+var dodge_left := 0.
+var _dodge_cooldown := 0.
+var _knockback := Vector3.ZERO
+
+
+static func vehicle_damage(speed: float) -> float:
+	return 0. if speed < 2. else minf(120., (speed - 1.) * (5. + .2 * speed))
+
+
+func can_dodge() -> bool:
+	return recovery == Recovery.NONE and _dodge_cooldown <= 0. and hit_left <= 0. and injury != "crawl" and activity.is_empty()
+
+
+func dodge_vehicle(side: Vector3) -> void:
+	if _blocked(side):
+		return
+	_interrupt()
+	state = State.FLEE
+	_reaction_left = 5.
+	_escape = side
+	_direction = side
+	_checked_distance = .63
+	rotation.y = atan2(-side.x, -side.z)
+	dodge_left = .46
+	_dodge_cooldown = 2.
+
+
+func vehicle_hit(v: Vector3) -> void:
+	if not damage_enabled or is_dead() or vehicle_cooldown > 0. or recovery != Recovery.NONE:
+		return
+	var speed := (v - velocity).slide(Vector3.UP).length()
+	var amount := vehicle_damage(speed)
+	if amount <= 0.:
+		return
+	vehicle_cooldown = 1.25
+	var impulse := v.normalized() * clampf(speed * 2.5, 6., 40.)
+	apply_damage(amount, {"kind":"vehicle", "dir":v, "impulse":impulse})
+	if is_dead():
+		return
+	if hp <= 35. or leg_damage >= CRAWL_DAMAGE:
+		injury = "crawl"
+	if lod != LOD.NEAR or not character:
+		_knockback = impulse.slide(Vector3.UP) * .18
+		return
+	hit_left = 0.
+	_fall_left = 0.
+	_elapsed = 0.
+	recovery = Recovery.SIMULATING
+	_recovery_time = 0.
+	ragdoll.start(character.get_node("Skeleton3D"), impulse, global_position + Vector3.UP)
+
+
+# Recover where the pelvis landed if the capsule can follow safely. Keep the
+# frozen bones in world space while moving the character origin underneath.
+func _follow_pelvis(sk: Skeleton3D) -> void:
+	var idx := sk.find_bone("pelvis")
+	var pose := sk.get_bone_global_pose(idx)
+	var target := sk.to_global(pose.origin)
+	var travel := (target - global_position).slide(Vector3.UP)
+	if travel.length_squared() < .01 or _blocked(travel.normalized()):
+		return
+	var dest := global_position + travel
+	if _graph.is_forbidden(dest):
+		return
+	var ray := PhysicsRayQueryParameters3D.create(dest + Vector3.UP * .5, dest + Vector3.DOWN * .5, 1)
+	if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+		return
+	move_and_collide(travel)
+	pose.origin = sk.to_local(target)
+	sk.set_bone_global_pose(idx, pose)
+
+
+func _recover_vehicle(delta: float) -> void:
+	_recovery_time += delta
+	var sk := character.get_node("Skeleton3D") as Skeleton3D
+	if recovery == Recovery.SIMULATING:
+		# The shared cap may have already frozen this skeleton.
+		if ragdoll.sim and _recovery_time < 3.:
+			var pelvis := ragdoll.sim.get_child(0) as PhysicalBone3D
+			if _recovery_time < .65 or pelvis.linear_velocity.length_squared() > .16:
+				return
+		ragdoll.freeze()
+		_follow_pelvis(sk)
+		for i in sk.get_bone_count():
+			_down_pose.append(sk.get_bone_pose(i))
+		recovery = Recovery.DOWN
+		_recovery_time = 0.
+		player.play("life/lie_idle")
+	if recovery == Recovery.DOWN:
+		player.seek(0., true)
+		var weight := minf(1., _recovery_time / DOWN_SECONDS)
+		for i in _down_pose.size():
+			sk.set_bone_pose(i, _down_pose[i].interpolate_with(sk.get_bone_pose(i), weight))
+		if weight < 1.:
+			return
+		_down_pose.clear()
+		_recovery_time = 0.
+		if injury == "crawl":
+			recovery = Recovery.NONE
+			return
+		recovery = Recovery.GETUP
+		player.play("life/getup")
+	var duration := LIFE.get_animation("getup").length
+	player.seek(minf(_recovery_time, duration - .001), true)
+	if _recovery_time >= duration:
+		recovery = Recovery.NONE
+
+
 var ragdoll := Damage.new()
 var damage_enabled := true
 var hp := 100.
@@ -768,8 +909,19 @@ func _exit_tree() -> void:
 func is_dead() -> bool:
 	return hp <= 0.
 
-func reset_damage() -> void:
+func _cancel_recovery() -> void:
 	ragdoll.freeze()
+	recovery = Recovery.NONE
+	_recovery_time = 0.
+	_down_pose.clear()
+	dodge_left = 0.
+	_knockback = Vector3.ZERO
+
+
+func reset_damage() -> void:
+	_cancel_recovery()
+	vehicle_cooldown = 0.
+	_dodge_cooldown = 0.
 	hp = 100.
 	injury = ""
 	leg_damage = 0.
@@ -795,6 +947,7 @@ func pedestrian_trace(a: Vector3, b: Vector3, padding := 0., poses := {}) -> Dic
 func apply_damage(amount: float, info: Dictionary) -> void:
 	if not damage_enabled or is_dead() or amount <= 0.:
 		return
+	_cancel_recovery()
 	var part: String = info.get("part", info.get("zone","body"))
 	var kind: String = info.get("kind","gun")
 	var impact: Vector3 = info.get("entry",global_position + Vector3.UP)
@@ -818,7 +971,7 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 			_switch(LOD.FAR)
 		if character:
 			if lod == LOD.NEAR:
-				ragdoll.start(character.get_node("Skeleton3D"), dir.normalized()*7., impact)
+				ragdoll.start(character.get_node("Skeleton3D"), info.get("impulse", dir.normalized()*7.), impact)
 			else:
 				_animated_death = true
 				_seek_death()

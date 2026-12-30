@@ -100,6 +100,8 @@ const STARTUP_ASSETS: PackedStringArray = [
 ]
 
 func _apply_npc_settings() -> void:
+	npc_spawner.vehicle_hits = settings.npc_vehicle_hits
+	npc_spawner.vehicle_dodge = settings.npc_vehicle_dodge
 	npc_spawner.set_damage(settings.npc_damage, settings.npc_decals)
 	npc_spawner.set_reactions(settings.npc_threats, settings.npc_crowd)
 	npc_spawner.set_auto_spawn(settings.npc_auto_spawn)
@@ -141,6 +143,7 @@ func _ready() -> void:
 	if _hud and _hud.has_method("setup"):
 		_hud.call("setup", _player)
 	vehicle_system = VehicleSystemScript.new()
+	npc_spawner.vehicle_system = vehicle_system
 	vehicle_system.name = "VehicleSystem"
 	# After the player so occupancy cameras run later in the tree.
 	add_child(vehicle_system)

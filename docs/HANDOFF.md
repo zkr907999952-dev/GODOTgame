@@ -1546,3 +1546,14 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 来源：仓库外 /workspace/notes/wip/npc_mpfb/face7/report.md；原始版本备份于 /workspace/notes/wip/npc_mpfb/backup_pre_face7/，导入前备份于 /workspace/notes/wip/npc_mpfb/backup_pre_face7_import_0212/。
 - 更新 assets/npc/parts/female/Vera.glb、assets/npc/parts/male/Atlas.glb，用 lod_far/build_lods.py 重新生成 60 个 LOD，运行 tools/import_npc_kits.py。遮罩仅更新三角形位置哈希；LOD 最低点不变。
 - 串行测试：v0642_npc_assembly_check、v0644_npc_ground_label_check、v0645_npc_life_check、v0646_npc_threat_check、v0647_npc_damage_check、v0641_npc_catalog_check 均 fails=0。shaders/organ.gdshader SHA-256 不变。
+
+### 11.147 路人载具碰撞与躲避（0.4.213，vc256）
+
+玩家驾驶的汽车撞到路人时，按相对撞击速度计算伤害：低于 2 m/s 不结算，3 m/s 约 11，8 m/s 约 46，14 m/s 以上致死，上限 120。支持倒车和跨帧扫掠，同一路人 1.25 秒内只结算一次。
+
+- 近处路人每次被撞都会进入布娃娃，沿车速方向被撞飞，共用布娃娃上限 4；中距离用简化击退，远距离不处理。生命值归零直接死亡，沿用尸体淡出回收。
+- 存活者在布娃娃稳定或最多 3 秒后定格，过渡到倒地姿势，再起身继续逃跑；生命值不高于 35 或腿部重伤时改为爬走。
+- 路人看到车速超过 4 m/s、预计 1.5 秒内会撞上且横向偏差小于 2 米的来车时，向侧面躲开，然后逃跑。
+- 设置「路人 NPC」新增「载具撞伤路人」「路人躲避车辆」，默认开启并保存。
+- 本批只处理汽车，飞机暂未接入。
+- 串行测试：v0648_npc_vehicle_check（新增）、v0647_npc_damage_check、v0646_npc_threat_check、v0645_npc_life_check、v0642_npc_assembly_check、v0644_npc_ground_label_check 均 fails=0。未改着色器。shaders/organ.gdshader SHA-256 不变。Codex 模型：gpt-6.3-astra（medium）。

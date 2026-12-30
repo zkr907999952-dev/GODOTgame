@@ -143,6 +143,68 @@ func _physics_process(delta: float) -> void:
 	_tick_agents(delta, _player.global_position)
 
 
+var vehicle_system: VehicleSystem
+var vehicle_hits := true
+var vehicle_dodge := true
+var _last_car: CarController
+var _last_position := Vector3.ZERO
+
+
+func _sees_car(a: Agent, car: CarController, offset: Vector3) -> bool:
+	if a.global_basis.z.dot(offset.normalized()) < -.25:
+		return false
+	var eye := a.global_position + Vector3.UP * 1.5
+	var ray := PhysicsRayQueryParameters3D.create(eye, car.global_position + Vector3.UP * .8, 1, [car.get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func _vehicle_tick(delta: float, sense: bool) -> void:
+	var car := vehicle_system.occupied as CarController if vehicle_system else null
+	if not car or not car.visuals or not (vehicle_hits or vehicle_dodge):
+		_last_car = null
+		return
+	var v := car.linear_velocity
+	var pos := car.global_position
+	var travel := pos - _last_position
+	# Don't sweep across a teleport or a change of driver.
+	if car != _last_car or travel.length() > v.length() * delta * 2. + 1.:
+		travel = v * delta
+	_last_car = car
+	_last_position = pos
+	var flat := v.slide(Vector3.UP)
+	var speed := flat.length()
+	if speed < .1 or (not vehicle_hits and not sense):
+		return
+	var heading := flat / speed
+	var inverse := car.global_basis.transposed()
+	var visual := car.visuals
+	# Expand the oriented car box by the upright pedestrian capsule.
+	var half := Vector3(visual.half_w + .32, visual.height * .5 + .88, visual.half_l + .32)
+	var bounds := AABB(Vector3.UP * visual.height * .5 - half, half * 2.)
+	for a in agents:
+		if a.is_dead() or a.swimmer or a.lod > Agent.LOD.MID:
+			continue
+		var offset := a.global_position - pos
+		if vehicle_hits and damage_enabled and a.vehicle_cooldown <= 0.:
+			var end := inverse * (offset + Vector3.UP * .88)
+			var start := end + inverse * travel
+			if bounds.has_point(end) or bounds.intersects_segment(start, end) != null:
+				a.vehicle_hit(v)
+				continue
+		if not sense or not vehicle_dodge or speed <= 4. or a.lod != Agent.LOD.NEAR or not a.can_dodge():
+			continue
+		if absf(offset.y) > 1.8:
+			continue
+		offset.y = 0.
+		var along := offset.dot(heading)
+		if along <= 0. or along > speed * 1.5:
+			continue
+		var side := heading.cross(Vector3.UP)
+		var miss := offset.dot(side)
+		if absf(miss) < 2. and _sees_car(a, car, offset):
+			a.dodge_vehicle(side if miss >= 0. else -side)
+
+
 func _tick_agents(delta: float, center: Vector3) -> void:
 	var switches := 2
 	for i in range(agents.size()-1,-1,-1):
@@ -162,6 +224,7 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		if (switches > 0 or not agent.activity.is_empty()) and agent.update_lod(dist_sq):
 			switches -= 1
 		agent.advance_animation(delta)
+	_vehicle_tick(delta, _sense_left <= delta)
 	_sense(delta, center)
 	# Scan past agents that are not due. Resume after the last visited agent
 	# when the budget runs out, so every tier gets a turn.
@@ -347,7 +410,7 @@ func set_reactions(threats: bool, crowd: bool) -> void:
 	if not threats:
 		_shot = Vector3.INF
 	for a in agents:
-		if not threats and a.state in [Agent.State.FLEE, Agent.State.SURRENDER, Agent.State.WITHDRAW]:
+		if not threats and a.recovery == Agent.Recovery.NONE and a.dodge_left <= 0. and a.state in [Agent.State.FLEE, Agent.State.SURRENDER, Agent.State.WITHDRAW]:
 			a.end_reaction()
 		elif not crowd and a.state == Agent.State.BUMP:
 			a.end_reaction()
@@ -377,9 +440,11 @@ func _sense(delta: float, center: Vector3) -> void:
 		_spread_left = .4
 		_spread_panic()
 	_sense_left -= delta
-	if _sense_left > 0. or not (crowd_enabled or threats_enabled):
+	if _sense_left > 0.:
 		return
 	_sense_left = .1
+	if not (crowd_enabled or threats_enabled):
+		return
 	var camera: Camera3D
 	if threats_enabled and is_instance_valid(_weapons) and _weapons.ads and _weapons.is_armed():
 		camera = _weapons.camera
