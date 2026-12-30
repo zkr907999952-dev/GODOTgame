@@ -29,6 +29,7 @@ var threats_enabled := true
 var crowd_enabled := true
 var _weapons: Node
 var _shot := Vector3.INF
+var vision := preload("res://scripts/npc/npc_vision.gd").new()
 var _sense_left := 0.
 var _spread_left := 0.
 var _last_motion := Vector3.ZERO
@@ -96,6 +97,8 @@ func sample_category(zone: Dictionary) -> String:
 
 
 func clear_all() -> void:
+	_shot = Vector3.INF
+	_sense_left = 0.
 	while not agents.is_empty():
 		_release(agents.back())
 
@@ -150,12 +153,9 @@ var _last_car: CarController
 var _last_position := Vector3.ZERO
 
 
-func _sees_car(a: Agent, car: CarController, offset: Vector3) -> bool:
-	if a.global_basis.z.dot(offset.normalized()) < -.25:
-		return false
-	var eye := a.global_position + Vector3.UP * 1.5
-	var ray := PhysicsRayQueryParameters3D.create(eye, car.global_position + Vector3.UP * .8, 1, [car.get_rid()])
-	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+func _sees_car(a: Agent, car: CarController) -> bool:
+	return vision.can_see(get_world_3d().direct_space_state, a.global_position + Vector3.UP * 1.5,
+		-a.global_basis.z, car.global_position + Vector3.UP * .8, car.get_rid(), INF)
 
 
 func _vehicle_tick(delta: float, sense: bool) -> void:
@@ -201,7 +201,7 @@ func _vehicle_tick(delta: float, sense: bool) -> void:
 			continue
 		var side := heading.cross(Vector3.UP)
 		var miss := offset.dot(side)
-		if absf(miss) < 2. and _sees_car(a, car, offset):
+		if absf(miss) < 2. and _sees_car(a, car):
 			a.dodge_vehicle(side if miss >= 0. else -side)
 
 
@@ -416,30 +416,29 @@ func set_reactions(threats: bool, crowd: bool) -> void:
 			a.end_reaction()
 
 
-# Collect all pellets from this physics step before querying the world.
+# Coalesce pellets until the next sense tick.
 func _on_shot(origin: Vector3, _dir: Vector3, _weapon_id: String) -> void:
 	if threats_enabled and visible:
 		_shot = origin
 
 
-func _clear_sight(origin: Vector3, target: Vector3) -> bool:
-	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
-	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
-
-
 func _sense(delta: float, center: Vector3) -> void:
-	if _shot.is_finite():
+	_sense_left -= delta
+	if _sense_left <= 0. and _shot.is_finite():
+		var space := get_world_3d().direct_space_state
 		for a in agents:
+			if a.is_dead() or a.state == Agent.State.FLEE:
+				continue
 			var eye := a.global_position + Vector3.UP * (0. if a.swimmer else 1.5)
-			var d := eye.distance_squared_to(_shot)
-			if d <= 45. * 45. and a.state != Agent.State.FLEE:
-				a.flee(_shot, d <= 900. and _clear_sight(_shot, eye))
+			var heard := eye.distance_squared_to(_shot) <= 45. * 45.
+			var seen := a.lod == Agent.LOD.NEAR and vision.can_see(space, eye, -a.global_basis.z, _shot)
+			if heard or seen:
+				a.flee(_shot, seen)
 		_shot = Vector3.INF
 	_spread_left -= delta
 	if threats_enabled and _spread_left <= 0.:
 		_spread_left = .4
 		_spread_panic()
-	_sense_left -= delta
 	if _sense_left > 0.:
 		return
 	_sense_left = .1
@@ -464,7 +463,8 @@ func _sense(delta: float, center: Vector3) -> void:
 			var height := forward.y * forward.dot(to_feet) - to_feet.y
 			var target := a.global_position + Vector3.UP * clampf(height, .35, 1.7)
 			var sight := (target - camera.global_position).normalized()
-			if sight.dot(forward) >= cos(deg_to_rad(12.)) and _clear_sight(camera.global_position, target):
+			if sight.dot(forward) >= cos(deg_to_rad(12.)) and vision.clear_sight(
+					get_world_3d().direct_space_state, camera.global_position, target):
 				a.surrender(center)
 				continue
 		if not crowd_enabled:

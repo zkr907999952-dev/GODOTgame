@@ -100,6 +100,8 @@ const STARTUP_ASSETS: PackedStringArray = [
 ]
 
 func _apply_npc_settings() -> void:
+	npc_spawner.vision.configure(settings.npc_vision, settings.npc_vision_angle,
+		settings.npc_vision_distance, settings.npc_night_vision, settings.clock)
 	npc_spawner.vehicle_hits = settings.npc_vehicle_hits
 	npc_spawner.vehicle_dodge = settings.npc_vehicle_dodge
 	npc_spawner.set_damage(settings.npc_damage, settings.npc_decals)

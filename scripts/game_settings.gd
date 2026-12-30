@@ -25,6 +25,10 @@ var npc_auto_spawn := true
 var npc_threats := true
 var npc_crowd := true
 var npc_decals := true
+var npc_vision := true
+var npc_vision_angle := 60
+var npc_vision_distance := 30
+var npc_night_vision := true
 var npc_vehicle_hits := true
 var npc_vehicle_dodge := true
 var npc_damage := true
@@ -113,6 +117,10 @@ func load_cfg() -> void:
 	npc_threats = bool(c.get_value("npc", "threats", true))
 	npc_crowd = bool(c.get_value("npc", "crowd", true))
 	npc_decals = bool(c.get_value("npc", "decals", true))
+	npc_vision = bool(c.get_value("npc", "vision", true))
+	npc_vision_angle = clampi(int(c.get_value("npc", "vision_angle", 60)), 30, 120)
+	npc_vision_distance = clampi(int(c.get_value("npc", "vision_distance", 30)), 10, 60)
+	npc_night_vision = bool(c.get_value("npc", "night_vision", true))
 	npc_vehicle_hits = bool(c.get_value("npc", "vehicle_hits", true))
 	npc_vehicle_dodge = bool(c.get_value("npc", "vehicle_dodge", true))
 	npc_damage = bool(c.get_value("npc", "damage", true))
@@ -180,6 +188,10 @@ func save_cfg() -> void:
 	c.set_value("npc", "threats", npc_threats)
 	c.set_value("npc", "crowd", npc_crowd)
 	c.set_value("npc", "decals", npc_decals)
+	c.set_value("npc", "vision", npc_vision)
+	c.set_value("npc", "vision_angle", npc_vision_angle)
+	c.set_value("npc", "vision_distance", npc_vision_distance)
+	c.set_value("npc", "night_vision", npc_night_vision)
 	c.set_value("npc", "vehicle_hits", npc_vehicle_hits)
 	c.set_value("npc", "vehicle_dodge", npc_vehicle_dodge)
 	c.set_value("npc", "damage", npc_damage)
@@ -524,6 +536,32 @@ func set_si_mode(mode: String) -> void:
 	si_mode = n
 	save_cfg()
 	changed.emit()
+
+
+func set_npc_vision(on: bool) -> void:
+	if npc_vision != on:
+		npc_vision = on
+		save_cfg()
+
+
+func set_npc_vision_angle(value: float) -> void:
+	var bounded := clampi(roundi(value), 30, 120)
+	if npc_vision_angle != bounded:
+		npc_vision_angle = bounded
+		save_cfg()
+
+
+func set_npc_vision_distance(value: float) -> void:
+	var bounded := clampi(roundi(value), 10, 60)
+	if npc_vision_distance != bounded:
+		npc_vision_distance = bounded
+		save_cfg()
+
+
+func set_npc_night_vision(on: bool) -> void:
+	if npc_night_vision != on:
+		npc_night_vision = on
+		save_cfg()
 
 
 func set_npc_vehicle_hits(on: bool) -> void:
