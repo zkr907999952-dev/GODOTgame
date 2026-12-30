@@ -99,6 +99,12 @@ const STARTUP_ASSETS: PackedStringArray = [
 	"res://scripts/surgery/surgery_flap_verlet.gd",
 ]
 
+func _apply_npc_settings() -> void:
+	npc_spawner.set_auto_spawn(settings.npc_auto_spawn)
+	npc_spawner.set_ratio(settings.npc_male_ratio, settings.npc_female_ratio)
+	npc_spawner.set_cap(settings.npc_population_cap)
+
+
 func _ready() -> void:
 	map_view = MapViewScript.new()
 	map_view.name = "MapView"
@@ -118,6 +124,8 @@ func _ready() -> void:
 	settings = GameSettingsScript.new()
 	settings.name = "GameSettings"
 	add_child(settings)
+	settings.changed.connect(_apply_npc_settings)
+	_apply_npc_settings()
 	if _player and _player.has_method("apply_saved_look_settings"):
 		_player.call("apply_saved_look_settings")
 		_player.call("apply_screen_orientation")

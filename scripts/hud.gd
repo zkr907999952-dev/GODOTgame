@@ -277,6 +277,8 @@ func setup(player: Node) -> void:
 	_bind_settings_changed()
 	if _settings() and not _weather_status:
 		_weather_controls(_weather_box,_settings().clock)
+	if _settings() and not _npc_hint:
+		_build_npc_controls(_settings())
 	if _touch:
 		_touch.call("setup", player, self, get_parent())
 		set_touch_ui(is_touch_device())
@@ -1823,6 +1825,74 @@ func _weather_controls(box: Control, clock):
 	advanced.add_child(reset)
 
 
+var _npc_box: VBoxContainer
+var _npc_hint: Label
+var _npc_ray: Array = []
+
+
+func _build_npc_controls(s: Node) -> void:
+	var auto := _check(_npc_box, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
+	var row := HBoxContainer.new()
+	_npc_box.add_child(row)
+	var male := SpinBox.new()
+	var female := SpinBox.new()
+	male.prefix = "男"
+	female.prefix = "女"
+	for spin in [male, female]:
+		spin.max_value = 99
+		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(spin)
+		if spin == male:
+			var separator := Label.new()
+			separator.text = ":"
+			row.add_child(separator)
+		spin.value_changed.connect(func(_value):
+			s.set_npc_ratio(int(male.value), int(female.value))
+			# 两项不能同时为零。
+			spin.set_value_no_signal(s.npc_male_ratio if spin == male else s.npc_female_ratio))
+	var cap := _slider_row(_npc_box, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap)
+	var sync_controls := func():
+		auto.set_pressed_no_signal(s.npc_auto_spawn)
+		male.set_value_no_signal(s.npc_male_ratio)
+		female.set_value_no_signal(s.npc_female_ratio)
+		cap[0].set_value_no_signal(s.npc_population_cap)
+		cap[1].text = str(s.npc_population_cap)
+	s.changed.connect(sync_controls)
+	sync_controls.call()
+	for sex in ["female", "male"]:
+		var button := Button.new()
+		button.text = "准星生成随机女性" if sex == "female" else "准星生成随机男性"
+		button.pressed.connect(_spawn_npc.bind(sex))
+		_npc_box.add_child(button)
+	var clear := Button.new()
+	clear.text = "清除全部路人"
+	clear.pressed.connect(func():
+		get_parent().npc_spawner.clear_all()
+		_npc_hint.text = "已清除，自动生成仍开启" if s.npc_auto_spawn else "已清除全部路人")
+	_npc_box.add_child(clear)
+	_npc_hint = Label.new()
+	_npc_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_npc_box.add_child(_npc_hint)
+
+
+func _npc_center_ray() -> Array:
+	if not _player or not _player.has_method("camera_ray"):
+		return []
+	return _player.camera_ray(get_viewport().get_visible_rect().get_center())
+
+
+func _spawn_npc(sex: String) -> Dictionary:
+	var ray := _npc_ray if not _npc_ray.is_empty() else _npc_center_ray()
+	var result := {"ok": false, "reason": "准星未命中地面"}
+	if not ray.is_empty():
+		var query := PhysicsRayQueryParameters3D.create(ray[0], ray[0] + ray[1] * 200.0, 1)
+		var hit := get_viewport().find_world_3d().direct_space_state.intersect_ray(query)
+		if not hit.is_empty():
+			result = get_parent().npc_spawner.spawn_manual(sex, hit.position)
+	_npc_hint.text = "已生成路人" if result.ok else result.reason
+	return result
+
+
 func _build_settings_panel() -> PanelContainer:
 	var p := PanelContainer.new()
 	p.custom_minimum_size = Vector2(260, 0)
@@ -1888,6 +1958,14 @@ func _build_settings_panel() -> PanelContainer:
 	si_box.add_child(si_hint)
 	v.add_child(si_box)
 	_build_time_controls(v)
+	var npc_toggle := Button.new()
+	npc_toggle.text = "路人 NPC"
+	npc_toggle.toggle_mode = true
+	v.add_child(npc_toggle)
+	_npc_box = VBoxContainer.new()
+	_npc_box.hide()
+	v.add_child(_npc_box)
+	npc_toggle.toggled.connect(_npc_box.set_visible)
 	_opt_si_mode = null  # 改用两个按钮；保留变量以免旧引用崩
 
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
@@ -3385,6 +3463,8 @@ func _toggle_panel(id: PanelId) -> void:
 		_close_all_panels()
 		return
 	var map_changed := _open == PanelId.MAP or id == PanelId.MAP
+	if id == PanelId.SETTINGS:
+		_npc_ray = _npc_center_ray()
 	_open = id
 	_panel_settings.visible = id == PanelId.SETTINGS
 	_panel_interact.visible = id == PanelId.INTERACT
@@ -3394,6 +3474,8 @@ func _toggle_panel(id: PanelId) -> void:
 	if _panel_vehicle:
 		_panel_vehicle.visible = id == PanelId.VEHICLE
 	if id == PanelId.SETTINGS:
+		if _npc_hint:
+			_npc_hint.text = "使用打开设置前的准星落点"
 		# 0.4.64：打开设置时滚到顶部，保证「小肠模式」在第一屏
 		var sc := _panel_scroll(_panel_settings)
 		if sc:

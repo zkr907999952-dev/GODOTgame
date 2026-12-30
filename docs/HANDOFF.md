@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.199 = vc242，见 §11.133）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.200 = vc243，见 §11.134）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1450,3 +1450,12 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 「时间与天气」的「城市夜灯」「夜景亮度」对应 `user://settings.cfg` 的 `[graphics]` 下 `city_lights_enabled`（默认开启）、`night_brightness`（默认 1，0–2，步长 0.05）。setter 经 save_cfg 发出 changed。
 - 近景复用 4 盏无阴影 OmniLight3D，排除脏器层（1 << 19），不用 SpotLight3D。室内停用。回归见 `v0639_city_light_check`。PM 补跑 OpenGL fix_check，Mobile 夜景待真机确认。
 - 第二批及后续待做楼窗灯光、雨雪反射、画质分档、广告牌。
+
+### 11.134 城市路人 NPC 第一批（GB-184，0.4.200，vc243）
+
+- 用 `python3 tools/build_city_population.py` 离线生成 `assets/maps/city_population.json`。共 6 个区域、6 类路人、5821 个禁区矩形、2757 个节点、2841 条无向边。25 个连通分量，最大 1375 点。按烘焙规则复查 26 m 内跨分量候选，144 条穿过障碍，另 2 条缺少连续地面。漫游限于当前分量。
+- `scripts/npc/sidewalk_graph.gd` 管区域、空间索引和寻路，`npc_spawner.gd` 管抽样、落点检查、对象池和调度，`npc_agent.gd` 管行走、等待、避让和卡住恢复。`scenes/npc/pedestrian.tscn` 用胶囊占位，按类别共享材质。每物理帧最多 6 人更新决策，所有活跃路人持续移动积分。
+- `game_settings.gd` 读写 `user://settings.cfg` 的 `[npc]`，默认 `auto_spawn=true`、`male_ratio=1`、`female_ratio=8`（各 0–99，不可同为 0）、`population_cap=24`（0–60）。`game_root.gd` 在启动和 settings.changed 时应用设置。HUD 打开设置前保存中心射线，点击时检测地面，失败显示原因。
+- `game_root.npc_spawner` 提供 `set_auto_spawn(on)`、`set_ratio(male, female)`、`set_cap(n)`、`set_tendencies(weights)`（按 JSON 类别顺序传 6 个倍率）、`spawn_manual(sex, hit_pos)`（male/female，返回 `{ok, reason}`）和 `clear_all()`。自动每 0.5 秒最多补 1 人，距离 25–80 m，超过 110 m 回收。手动另限 12 人，切图停用后可恢复，保留至清除或结束游戏。清除不关闭自动生成。
+- 自动、手动和对象池复用都在 activate 时调用 `sample_appearance(rng)`。用 `palette_id` 索引 6 套 PALETTES，`outfit_colors` 按上装、下装、点缀顺序引用整套颜色。`skin_tone` 取均匀随机数的平方并限制在 [0, 1]，偏向浅色，0 为最浅，1 为小麦色上限。当前只存数据。
+- 回归见 `v0640_npc_check`。第二批完善区域、落点和热力图，第三批接入正式零件、材质配色和动画重定向，第四批优化人口调度、LOD 和对象池。密集人群性能待真机确认。

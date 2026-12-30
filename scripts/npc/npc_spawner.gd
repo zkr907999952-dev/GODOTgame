@@ -161,6 +161,8 @@ func spawn_manual(sex: String, hit_pos: Vector3) -> Dictionary:
 			count += 1
 	if count >= MANUAL_CAP:
 		return _fail("手动路人已达上限")
+	if graph.is_forbidden(hit_pos):
+		return _fail("建筑禁区")
 	var id := graph.nearest_node(hit_pos, 14)
 	if id < 0:
 		return _fail("距离步行路线太远")

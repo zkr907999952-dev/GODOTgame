@@ -3,6 +3,19 @@ extends CharacterBody3D
 const Graph = preload("res://scripts/npc/sidewalk_graph.gd")
 enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT }
 
+# Each row is a complete outfit (top, bottom, accent). Keep indices stable.
+const PALETTES := [
+	[Color("#e7eef4"), Color("#283c55"), Color("#b84c48")],
+	[Color("#97ae92"), Color("#e8dcc1"), Color("#76513c")],
+	[Color("#bc6950"), Color("#433943"), Color("#f2c678")],
+	[Color("#c4b3d7"), Color("#4d506c"), Color("#f4ecdf")],
+	[Color("#34777b"), Color("#273941"), Color("#e8a55e")],
+	[Color("#efd1c8"), Color("#79545f"), Color("#faf3eb")],
+]
+
+var palette_id: int
+var outfit_colors: Array
+var skin_tone: float  # 0 = lightest, 1 = wheat/light tan.
 var sex: String
 var category: String
 var manual: bool
@@ -20,6 +33,13 @@ var _stuck := 0.0
 var _elapsed := 0.0
 
 
+func sample_appearance(rng: RandomNumberGenerator) -> void:
+	palette_id = rng.randi_range(0, PALETTES.size() - 1)
+	outfit_colors = PALETTES[palette_id]
+	var shade := rng.randf()
+	skin_tone = clampf(shade * shade, 0.0, 1.0)
+
+
 func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 		gender: String, kind: String, tint: Material, persistent: bool) -> void:
 	_graph = graph
@@ -27,6 +47,7 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	sex = gender
 	category = kind
 	manual = persistent
+	sample_appearance(rng)
 	$Body.material_override = tint
 	$Label.text = ("M " if sex == "male" else "F ") + category
 	global_position = pos

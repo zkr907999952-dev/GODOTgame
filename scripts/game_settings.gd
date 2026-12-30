@@ -21,6 +21,10 @@ var ads_toggle: bool = true
 var infinite_reserve: bool = true
 ## 武器无需换弹：弹匣不会打空，开火不必做换弹动作。与无限备弹独立。
 var no_reload: bool = false
+var npc_auto_spawn := true
+var npc_male_ratio := 1
+var npc_female_ratio := 8
+var npc_population_cap := 24
 var city_lights_enabled := true
 var night_brightness := 1.0
 ## 3D 渲染分辨率倍率（0 = 按平台默认：手机 75%，PC 100%）。只缩放 3D，不影响 HUD 点击。
@@ -90,6 +94,13 @@ func load_cfg() -> void:
 	if c.load(PATH) != OK:
 		return
 	clock.read_config(c)
+	npc_auto_spawn = bool(c.get_value("npc", "auto_spawn", true))
+	npc_male_ratio = clampi(int(c.get_value("npc", "male_ratio", 1)), 0, 99)
+	npc_female_ratio = clampi(int(c.get_value("npc", "female_ratio", 8)), 0, 99)
+	if npc_male_ratio + npc_female_ratio == 0:
+		npc_male_ratio = 1
+		npc_female_ratio = 8
+	npc_population_cap = clampi(int(c.get_value("npc", "population_cap", 24)), 0, 60)
 	city_lights_enabled = bool(c.get_value("graphics", "city_lights_enabled", true))
 	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", 1.0)), 0., 2.)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
@@ -135,6 +146,10 @@ func save_cfg() -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
 	clock.write_config(c)
+	c.set_value("npc", "auto_spawn", npc_auto_spawn)
+	c.set_value("npc", "male_ratio", npc_male_ratio)
+	c.set_value("npc", "female_ratio", npc_female_ratio)
+	c.set_value("npc", "population_cap", npc_population_cap)
 	c.set_value("graphics", "city_lights_enabled", city_lights_enabled)
 	c.set_value("graphics", "night_brightness", night_brightness)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
@@ -158,6 +173,28 @@ func save_cfg() -> void:
 	c.set_value("organs", "si_mode", si_mode)
 	c.save(PATH)
 	changed.emit()
+
+
+func set_npc_auto_spawn(on: bool) -> void:
+	if npc_auto_spawn != on:
+		npc_auto_spawn = on
+		save_cfg()
+
+
+func set_npc_ratio(male: int, female: int) -> void:
+	male = clampi(male, 0, 99)
+	female = clampi(female, 0, 99)
+	if male + female > 0 and (male != npc_male_ratio or female != npc_female_ratio):
+		npc_male_ratio = male
+		npc_female_ratio = female
+		save_cfg()
+
+
+func set_npc_population_cap(value: int) -> void:
+	value = clampi(value, 0, 60)
+	if npc_population_cap != value:
+		npc_population_cap = value
+		save_cfg()
 
 
 func set_city_lights_enabled(on: bool) -> void:
