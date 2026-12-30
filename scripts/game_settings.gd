@@ -24,6 +24,8 @@ var no_reload: bool = false
 var npc_auto_spawn := true
 var npc_threats := true
 var npc_crowd := true
+var npc_decals := true
+var npc_damage := true
 var npc_heatmap := false
 var npc_male_ratio := 1
 var npc_female_ratio := 8
@@ -108,6 +110,8 @@ func load_cfg() -> void:
 	npc_auto_spawn = bool(c.get_value("npc", "auto_spawn", true))
 	npc_threats = bool(c.get_value("npc", "threats", true))
 	npc_crowd = bool(c.get_value("npc", "crowd", true))
+	npc_decals = bool(c.get_value("npc", "decals", true))
+	npc_damage = bool(c.get_value("npc", "damage", true))
 	npc_heatmap = bool(c.get_value("npc", "heatmap", false))
 	npc_male_ratio = clampi(int(c.get_value("npc", "male_ratio", 1)), 0, 99)
 	npc_female_ratio = clampi(int(c.get_value("npc", "female_ratio", 8)), 0, 99)
@@ -171,6 +175,8 @@ func save_cfg() -> void:
 	c.set_value("npc", "auto_spawn", npc_auto_spawn)
 	c.set_value("npc", "threats", npc_threats)
 	c.set_value("npc", "crowd", npc_crowd)
+	c.set_value("npc", "decals", npc_decals)
+	c.set_value("npc", "damage", npc_damage)
 	c.set_value("npc", "heatmap", npc_heatmap)
 	c.set_value("npc", "male_ratio", npc_male_ratio)
 	c.set_value("npc", "female_ratio", npc_female_ratio)
@@ -512,3 +518,15 @@ func set_si_mode(mode: String) -> void:
 	si_mode = n
 	save_cfg()
 	changed.emit()
+
+
+func set_npc_damage(on: bool) -> void:
+	if npc_damage != on:
+		npc_damage = on
+		save_cfg()
+
+
+func set_npc_decals(on: bool) -> void:
+	if npc_decals != on:
+		npc_decals = on
+		save_cfg()

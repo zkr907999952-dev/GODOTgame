@@ -11,7 +11,12 @@ const PROJ_SCENE := preload("res://assets/weapons/shared/projectiles.scn")
 ## 弹头网格在离摄像机这么远之后才绘制，避免第一人称贴脸巨大弹头。拖尾不受影响。
 const MESH_CAM_DIST := 0.85
 const MAX_LIVE := 64
-const MAX_DECALS := 48
+const MAX_DECALS := 64
+var decals_enabled := true:
+	set(value):
+		decals_enabled = value
+		if not value:
+			clear_decals()
 ## 0.3.8：弹孔贴图（assets/props/bullet_hole.png）。中心黑孔约 1cm，裂纹扩散到 DECAL_SIZE；
 ## 停留 DECAL_HOLD 秒后在 DECAL_FADE 秒内淡出并释放节点。
 const DECAL_TEX := "res://assets/props/bullet_hole.png"
@@ -55,6 +60,7 @@ var _pool: Array[MeshInstance3D] = []
 var _decals: Array = []
 var _spent: Array = []  # 短暂留在命中点的弹头
 var _decal_mesh: Mesh
+var _blood_mat: StandardMaterial3D
 var _decal_mat: StandardMaterial3D
 var _spark_mat: StandardMaterial3D
 var _tracer_mat: StandardMaterial3D
@@ -294,6 +300,8 @@ func _step_decals(dt: float) -> void:
 			continue
 		var age := float(mi.get_meta("decal_age", 0.0)) + dt
 		mi.set_meta("decal_age", age)
+		if mi.get_child_count():
+			mi.get_child(0).transparency = mi.transparency
 		if age >= DECAL_HOLD + DECAL_FADE:
 			mi.queue_free()
 			continue
@@ -311,6 +319,7 @@ func _step(p: Dictionary, dt: float) -> bool:
 	var par: Dictionary = p["par"]
 	var drag: float = par["drag"]
 	var remain := dt
+	var poses := {}
 	var guard := 0
 	while remain > 1e-5 and guard < 48:
 		guard += 1
@@ -348,7 +357,7 @@ func _step(p: Dictionary, dt: float) -> bool:
 			var to_c := from + (vel + vel_c) * 0.5 * remain
 			var saved0 := hit_owner
 			hit_owner = allow_owner0
-			var clear := _ray(from, to_c, p.get("skip", [])).is_empty() and _character_segment_hit(from, to_c, p.get("skip", []), p.get("skip_bodies", [])).is_empty()
+			var clear := _ray(from, to_c, p.get("skip", []), poses).is_empty() and _character_segment_hit(from, to_c, p.get("skip", []), p.get("skip_bodies", [])).is_empty()
 			hit_owner = saved0
 			if clear and to_c.is_finite():
 				p["pos"] = to_c
@@ -360,7 +369,7 @@ func _step(p: Dictionary, dt: float) -> bool:
 		var allow_owner := bool(p.get("hit_owner", false))
 		var saved_owner := hit_owner
 		hit_owner = allow_owner
-		var hitd := _ray(from, to, p.get("skip", []))
+		var hitd := _ray(from, to, p.get("skip", []), poses)
 		var chit := _character_segment_hit(from, to, p.get("skip", []), p.get("skip_bodies", []))
 		hit_owner = saved_owner
 		if not chit.is_empty():
@@ -378,7 +387,7 @@ func _step(p: Dictionary, dt: float) -> bool:
 		p["vel"] = vel2
 		var body := _body_of(col)
 		if body:
-			return _on_body(p, body, hp, hn, dir, mid_s, col)
+			return _on_body(p, body, hp, hn, dir, mid_s, col, hitd)
 		# 世界
 		last_hit = hitd
 		hit.emit(hp, hn, col, str(p["id"]))
@@ -390,12 +399,15 @@ func _step(p: Dictionary, dt: float) -> bool:
 	return true
 
 
-func _on_body(p: Dictionary, body: Node, hp: Vector3, hn: Vector3, dir: Vector3, speed: float, col: Object = null) -> bool:
+func _on_body(p: Dictionary, body: Node, hp: Vector3, hn: Vector3, dir: Vector3, speed: float, col: Object = null, contact := {}) -> bool:
 	var par: Dictionary = p["par"]
 	var organs: Node = body.get_organs() if body.has_method("get_organs") else null
 	var qinfo := {}
 	if organs and organs.has_method("ballistic_query"):
 		qinfo = organs.call("ballistic_query", hp - dir * 0.05, dir, par)
+	if body.is_in_group("pedestrian_targets"):
+		qinfo["part"] = contact.get("part",CombatDamage.zone_of(body,hp,col))
+		qinfo["bone"] = contact.get("bone","spine_03")
 	qinfo["body"] = body
 	qinfo["organs"] = organs
 	qinfo["weapon_id"] = p["id"]
@@ -432,7 +444,7 @@ func _on_body(p: Dictionary, body: Node, hp: Vector3, hn: Vector3, dir: Vector3,
 		_place(p)
 		return true
 	_commit_impact(p, body, hp, dir, col, par, qinfo, organs)
-	var exit_p := _body_exit(body, hp, dir, qinfo)
+	var exit_p := hp + dir*.02 if body.is_in_group("pedestrian_targets") else _body_exit(body, hp, dir, qinfo)
 	# 同一具身体不再二次拦截（角色胶囊往往比腹截面大，出口后还会再撞上）
 	var skip: Array = []
 	var prev_skip = p.get("skip")
@@ -493,7 +505,7 @@ func _is_torso_collider(col: Object) -> bool:
 func _body_of(n: Object) -> Node:
 	var x := n as Node
 	while x:
-		if x.is_in_group("wound_body"):
+		if x.is_in_group("wound_body") or x.is_in_group("pedestrian_targets"):
 			return x
 		if x.has_method("get_organs") and x != self:
 			return x
@@ -613,10 +625,33 @@ func _aabb_ray_t(aabb: AABB, ro: Vector3, rd: Vector3, max_t: float) -> float:
 	return tmin if tmin <= max_t and tmin >= 0.0 else -1.0
 
 
-func _ray(from: Vector3, to: Vector3, extra: Array = []) -> Dictionary:
+func _ray(from: Vector3, to: Vector3, extra: Array = [], poses := {}) -> Dictionary:
 	var w3 := _world()
 	if w3 == null or not from.is_finite() or not to.is_finite() or from.distance_squared_to(to) < 1e-12:
 		return {}
+	var nearest := {}
+	if not get_tree().has_group("pedestrian_targets"):
+		return _surface_ray(w3,from,to,extra)
+	var skip := extra.duplicate()
+	for npc in get_tree().get_nodes_in_group("pedestrian_targets"):
+		if not npc.visible or npc.is_dead() or not npc.character or npc.get_rid() in extra or (not hit_owner and npc.get_rid() in exclude):
+			continue
+		var center: Vector3 = npc.global_position + Vector3.UP*.85
+		if Geometry3D.get_closest_point_to_segment(center,from,to).distance_squared_to(center) > 4.:
+			continue
+		skip.append(npc.get_rid())
+		var contact: Dictionary = npc.pedestrian_trace(from,to,0.,poses)
+		if not contact.is_empty() and (nearest.is_empty() or from.distance_squared_to(contact.position) < from.distance_squared_to(nearest.position)):
+			nearest = contact
+			nearest.collider = npc
+			nearest.rid = npc.get_rid()
+	var world := _surface_ray(w3,from,to,skip)
+	if not nearest.is_empty() and (world.is_empty() or from.distance_squared_to(nearest.position) < from.distance_squared_to(world.position)):
+		return nearest
+	return world
+
+
+func _surface_ray(w3: World3D, from: Vector3, to: Vector3, extra: Array) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from, to)
 	var ex: Array[RID] = []
 	if not hit_owner:
@@ -937,7 +972,9 @@ func _decal_parent_for(col: Object) -> Node:
 
 
 func _spawn_decal(p: Vector3, n: Vector3, spark: bool, col: Object = null) -> void:
-	var par := _decal_parent_for(col)
+	if not decals_enabled:
+		return
+	var par := col as Node if col is BoneAttachment3D else _decal_parent_for(col)
 	if par == null:
 		return
 	var mi := MeshInstance3D.new()
@@ -955,10 +992,23 @@ func _spawn_decal(p: Vector3, n: Vector3, spark: bool, col: Object = null) -> vo
 	bas = bas.scaled_local(Vector3.ONE * _rng.randf_range(0.85, 1.15))
 	mi.global_transform = Transform3D(bas, p + n.normalized() * 0.003)
 	mi.set_meta("decal_parent_static", not (par is PhysicsBody3D))
+	if par is BoneAttachment3D:
+		var blood := MeshInstance3D.new()
+		blood.name = "Blood"
+		blood.mesh = _decal_mesh
+		if not _blood_mat:
+			_blood_mat = _decal_mat.duplicate() as StandardMaterial3D
+			_blood_mat.albedo_color = Color(.52,.008,.012)
+			_blood_mat.render_priority = 0
+		blood.material_override = _blood_mat
+		blood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.add_child(blood)
+		blood.scale = Vector3(1.65,2.2,1.)
+		blood.position = Vector3(0,-.016,-.001)
 	mi.set_meta("decal_age", 0.0)
 	_decals.append(mi)
 	while _decals.size() > MAX_DECALS:
-		var o: Node = _decals.pop_front()
+		var o = _decals.pop_front()
 		if is_instance_valid(o):
 			o.queue_free()
 	if spark:
@@ -999,7 +1049,7 @@ func floating_decal_count() -> int:
 		if not (d is MeshInstance3D) or not is_instance_valid(d) or not (d as MeshInstance3D).visible:
 			continue
 		var mi := d as MeshInstance3D
-		if mi.get_parent() is PhysicsBody3D:
+		if mi.get_parent() is PhysicsBody3D or mi.get_parent() is BoneAttachment3D:
 			continue
 		if w3 == null:
 			continue
@@ -1070,6 +1120,19 @@ func _apply_combat_hit(p: Dictionary, body: Node, hp: Vector3, dir: Vector3, col
 	var origin: Vector3 = p.get("origin", hp)
 	var dist := origin.distance_to(hp)
 	var zone := CombatDamage.zone_of(body, hp, col)
+	if body.is_in_group("pedestrian_targets") and qinfo.has("part"):
+		zone = "limb" if qinfo.part in ["leg","arm","foot"] else qinfo.part
+		if decals_enabled and body.character and body.damage_enabled:
+			var sk: Skeleton3D = body.character.get_node("Skeleton3D")
+			var key := "Wound_" + str(qinfo.bone)
+			var anchor := sk.get_node_or_null(key) as BoneAttachment3D
+			if not anchor:
+				anchor = BoneAttachment3D.new()
+				anchor.name = key
+				sk.add_child(anchor)
+				anchor.bone_name = qinfo.bone
+				anchor.transform = sk.get_bone_global_pose(sk.find_bone(qinfo.bone))
+			_spawn_decal(hp,qinfo.get("normal",-dir),false,anchor)
 	var dmg := float(par.get("damage", CombatDamage.base_damage(str(p.get("id", "")), null)))
 	var cat := str(par.get("category", CombatDamage.category_of(str(p.get("id", "")), null)))
 	var amount := dmg * CombatDamage.zone_mult(zone) * CombatDamage.falloff_mult(cat, dist)

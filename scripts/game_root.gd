@@ -100,6 +100,7 @@ const STARTUP_ASSETS: PackedStringArray = [
 ]
 
 func _apply_npc_settings() -> void:
+	npc_spawner.set_damage(settings.npc_damage, settings.npc_decals)
 	npc_spawner.set_reactions(settings.npc_threats, settings.npc_crowd)
 	npc_spawner.set_auto_spawn(settings.npc_auto_spawn)
 	npc_spawner.set_ratio(settings.npc_male_ratio, settings.npc_female_ratio)

@@ -304,6 +304,7 @@ func sweep(player, loco) -> void:
 	if own:
 		_query.exclude = own.rids()
 	var space := sk.get_world_3d().direct_space_state
+	_sweep_pedestrians(player,a,b,dir)
 	for result in space.intersect_shape(_query, 128):
 		var col: StaticBody3D = result.collider as StaticBody3D
 		if not col or not col.has_meta("hitbox_host"):
@@ -320,3 +321,21 @@ func sweep(player, loco) -> void:
 		var hit := Geometry3D.get_closest_point_to_segment(col.global_position, a, b) if a != b else a
 		player.melee_hit.emit({"target": target, "collider": col, "bone": bone, "zone": zone,
 			"limb": limb, "hit": hit, "dir": dir, "clip": current, "swing_id": swing_id})
+
+
+func _sweep_pedestrians(player, a: Vector3, b: Vector3, dir: Vector3) -> void:
+	for npc in player.get_tree().get_nodes_in_group("pedestrian_targets"):
+		var id: int = npc.get_instance_id()
+		if _targets.has(id) or npc.lod != 0 or not npc.visible or npc.is_dead() or not npc.damage_enabled:
+			continue
+		if npc.global_position.distance_squared_to(b) > 6.25:
+			continue
+		var hit: Dictionary = npc.pedestrian_trace(a,b,_volume.radius)
+		if hit.is_empty():
+			continue
+		_targets[id] = true
+		hit.kind = "kick" if kicking else "punch"
+		hit.entry = hit.position
+		hit.origin = player.global_position
+		hit.dir = dir
+		npc.apply_damage(23. if kicking else 12.,hit)

@@ -1,7 +1,7 @@
 extends CharacterBody3D
 
 const Graph = preload("res://scripts/npc/sidewalk_graph.gd")
-enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT, SURRENDER, BUMP, WITHDRAW }
+enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT, SURRENDER, BUMP, WITHDRAW, DEAD }
 
 const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
@@ -152,6 +152,13 @@ func _attach(model: Node3D, tier: LOD) -> void:
 
 func set_active(enabled: bool) -> void:
 	visible = enabled
+	if enabled and not is_in_group("pedestrian_targets"):
+		add_to_group("pedestrian_targets")
+	elif not enabled and is_in_group("pedestrian_targets"):
+		remove_from_group("pedestrian_targets")
+	if not enabled:
+		ragdoll.freeze()
+	enabled = enabled and not is_dead()
 	collision_layer = 2 if enabled else 0
 	collision_mask = 3 if enabled else 0
 
@@ -185,9 +192,23 @@ func update_lod(distance_squared: float) -> bool:
 		target += 1
 	while target > LOD.NEAR and distance_squared < pow(LIMITS[target-1] - 1.0, 2):
 		target -= 1
+	# A standing MultiMesh cannot represent a fallen pose.
+	if is_dead():
+		target = mini(target,LOD.FAR)
 	if target == lod:
 		return false
-	_switch(target as LOD)
+	if is_dead() and character:
+		ragdoll.freeze()
+		var old := character.get_node("Skeleton3D") as Skeleton3D
+		_switch(target as LOD)
+		var sk := character.get_node("Skeleton3D") as Skeleton3D
+		for i in old.get_bone_count():
+			var idx := sk.find_bone(old.get_bone_name(i))
+			if idx >= 0:
+				sk.set_bone_pose(idx,old.get_bone_pose(i))
+		_fade_meshes.clear()
+	else:
+		_switch(target as LOD)
 	return true
 
 
@@ -247,11 +268,16 @@ func think_due() -> bool:
 
 
 func advance_animation(delta: float) -> void:
+	if is_dead():
+		return
 	_animation_elapsed += delta
 	if _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
 		return
 	var elapsed := _animation_elapsed
 	_animation_elapsed = 0.0
+	if _injured_animation(elapsed):
+		animation_tick.emit(elapsed)
+		return
 	if lod == LOD.NEAR and not activity.is_empty():
 		var action := "life/" + activity
 		if player:
@@ -317,6 +343,17 @@ func deactivate() -> void:
 
 # Integrate every physics frame. The spawner schedules steering separately.
 func move_tick(delta: float) -> void:
+	if is_dead():
+		return
+	if hit_left > 0.:
+		hit_left = maxf(0.,hit_left-delta)
+	elif _fall_left > 0.:
+		_fall_left = maxf(0.,_fall_left-delta)
+	if not injury.is_empty() and state not in [State.FLEE,State.SURRENDER] and injury != "crawl":
+		hp = minf(100.,hp+delta*4.)
+		leg_damage = maxf(0.,leg_damage-delta*4.)
+		if hp >= 100.:
+			injury = ""
 	_elapsed += delta
 	panic_cooldown = maxf(0., panic_cooldown - delta)
 	_bump_cooldown = maxf(0., _bump_cooldown - delta)
@@ -326,6 +363,10 @@ func move_tick(delta: float) -> void:
 	var speed := _speed
 	if state == State.FLEE:
 		speed = lerpf(_speed, 4.4, clampf(_reaction_left / 1.4, 0., 1.))
+	if not injury.is_empty():
+		speed = minf(speed, {"crawl":.42,"foot":.85,"leg":1.15,"body":1.35,"neck":1.2}.get(injury,2.2))
+		if hit_left > 0. or _fall_left > 0.:
+			speed = 0.
 	if state in [State.FLEE, State.BUMP, State.WITHDRAW] and not _direction.is_zero_approx():
 		# Never outrun the last floor probe, even when the AI budget is exhausted.
 		_checked_distance -= speed * delta
@@ -338,6 +379,8 @@ func move_tick(delta: float) -> void:
 
 
 func think() -> void:
+	if is_dead() or hit_left > 0.:
+		return
 	var dt := _elapsed
 	_elapsed = 0.0
 	if swimmer and state == State.FLEE:
@@ -403,7 +446,7 @@ func _steer(dt: float) -> void:
 		_timer = _rng.randf_range(.4, 2.4)
 		if lod == LOD.NEAR and _graph.node_kind(_last) == "beach" and _rng.randf() < .38:
 			start_rest()
-		elif state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
+		elif injury.is_empty() and state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
 			_begin(STANDING[_rng.randi_range(0,2)],_rng.randf_range(4.,9.))
 		return
 	if distance < _best - .12:
@@ -433,6 +476,7 @@ func _steer(dt: float) -> void:
 
 
 func _reset_life() -> void:
+	reset_damage()
 	_reaction_left = 0.
 	_checked_distance = 0.
 	_escape = Vector3.ZERO
@@ -466,7 +510,7 @@ func _finish_activity() -> void:
 
 
 func start_rest() -> bool:
-	if lod != LOD.NEAR or swimmer or not activity.is_empty():
+	if not injury.is_empty() or lod != LOD.NEAR or swimmer or not activity.is_empty():
 		return false
 	var zone := _graph.zone_at(global_position)
 	if not str(zone.get("id","")).begins_with("beach_") or too_deep(ocean,global_position):
@@ -477,7 +521,7 @@ func start_rest() -> bool:
 
 func chat_with(other) -> bool:
 	for a in [self,other]:
-		if a.lod != LOD.NEAR or not a.activity.is_empty() or a.state not in [State.WAIT,State.IDLE,State.WALK]:
+		if not a.injury.is_empty() or a.lod != LOD.NEAR or not a.activity.is_empty() or a.state not in [State.WAIT,State.IDLE,State.WALK]:
 			return false
 	var offset: Vector3 = other.global_position-global_position
 	if offset.length() < .95 or offset.length() > 2.6 or absf(offset.y) > .35:
@@ -571,7 +615,7 @@ func _interrupt() -> void:
 
 
 func flee(origin: Vector3, seen := false) -> void:
-	if state == State.FLEE:
+	if is_dead() or state == State.FLEE:
 		return
 	_interrupt()
 	state = State.FLEE
@@ -589,7 +633,7 @@ func flee(origin: Vector3, seen := false) -> void:
 
 
 func surrender(origin: Vector3) -> void:
-	if swimmer or lod != LOD.NEAR or state == State.FLEE:
+	if is_dead() or swimmer or lod != LOD.NEAR or state == State.FLEE:
 		return
 	if state != State.SURRENDER:
 		_interrupt()
@@ -698,3 +742,184 @@ func _align(sk: Skeleton3D, bone: int, child: int, target: Vector3) -> void:
 	var local := pose.basis.inverse()
 	var turn := Quaternion((local * axis).normalized(), (local * target).normalized())
 	sk.set_bone_pose_rotation(bone, sk.get_bone_pose_rotation(bone) * Quaternion.IDENTITY.slerp(turn, _hands))
+
+
+const Damage = preload("res://scripts/npc/npc_damage.gd")
+const CORPSE_SECONDS := 20.
+const CRAWL_DAMAGE := 42.
+var ragdoll := Damage.new()
+var damage_enabled := true
+var hp := 100.
+var injury := ""
+var leg_damage := 0.
+var wound_bone := ""
+var wound_local := Vector3.ZERO
+var reaction := ""
+var hit_left := 0.
+var corpse_age := 0.
+var _animated_death := false
+var _fall_left := 0.
+var _injury_phase := 0.
+var _fade_meshes: Array[Node] = []
+
+func _exit_tree() -> void:
+	ragdoll.freeze()
+
+func is_dead() -> bool:
+	return hp <= 0.
+
+func reset_damage() -> void:
+	ragdoll.freeze()
+	hp = 100.
+	injury = ""
+	leg_damage = 0.
+	wound_bone = ""
+	wound_local = Vector3.ZERO
+	reaction = ""
+	hit_left = 0.
+	corpse_age = 0.
+	_animated_death = false
+	_fall_left = 0.
+	_injury_phase = 0.
+	_fade_meshes.clear()
+	$Body.transparency = 0.
+	$Head.transparency = 0.
+
+func pedestrian_trace(a: Vector3, b: Vector3, padding := 0., poses := {}) -> Dictionary:
+	if not character or is_dead():
+		return {}
+	if not poses.has(self):
+		poses[self] = Damage.sample_pose(character.get_node("Skeleton3D"))
+	return Damage.trace(poses[self],a,b,padding)
+
+func apply_damage(amount: float, info: Dictionary) -> void:
+	if not damage_enabled or is_dead() or amount <= 0.:
+		return
+	var part: String = info.get("part", info.get("zone","body"))
+	var kind: String = info.get("kind","gun")
+	var impact: Vector3 = info.get("entry",global_position + Vector3.UP)
+	var dir: Vector3 = info.get("dir",Vector3.FORWARD)
+	if part == "head" and kind == "gun":
+		amount = hp
+	elif part == "neck":
+		amount *= 2.
+	hp = maxf(0., hp - amount)
+	_hands = 0.
+	_finish_activity()
+	_direction = Vector3.ZERO
+	velocity = Vector3.ZERO
+	if is_dead():
+		state = State.DEAD
+		swimmer = false
+		$Label.hide()
+		collision_layer = 0
+		collision_mask = 0
+		if lod == LOD.STATIC:
+			_switch(LOD.FAR)
+		if character:
+			if lod == LOD.NEAR:
+				ragdoll.start(character.get_node("Skeleton3D"), dir.normalized()*7., impact)
+			else:
+				_animated_death = true
+				_seek_death()
+		return
+	if part in ["foot","leg"]:
+		leg_damage += amount
+	if injury != "crawl":
+		injury = "crawl" if leg_damage >= CRAWL_DAMAGE else part
+		if injury == "crawl":
+			_fall_left = .65
+		wound_bone = info.get("bone","spine_03")
+		if character:
+			var sk := character.get_node("Skeleton3D") as Skeleton3D
+			var idx := sk.find_bone(wound_bone)
+			if idx >= 0:
+				wound_local = sk.get_bone_global_pose(idx).affine_inverse() * sk.to_local(impact)
+	state = State.IDLE
+	flee(info.get("origin",global_position-dir))
+	if not swimmer:
+		_finish_activity()
+	reaction = {"gun":"hit_chest","punch":"hit_head","kick":"hit_knockback"}.get(kind,"hit_chest")
+	hit_left = .55 if kind == "kick" else .34
+	_injury_phase = 0.
+
+func _seek_death() -> void:
+	if not player.has_animation_library("life"):
+		player.add_animation_library("life", LIFE)
+	if player.current_animation != "life/death":
+		player.play("life/death")
+	player.seek(minf(corpse_age,LIFE.get_animation("death").length),true)
+
+func corpse_tick(delta: float) -> bool:
+	corpse_age += delta
+	if ragdoll.sim and corpse_age >= 5.:
+		ragdoll.freeze()
+	if _animated_death:
+		_animation_elapsed += delta
+		if _animation_elapsed >= 1. / LOD_HZ[lod]:
+			_animation_elapsed = 0.
+			_seek_death()
+			_animated_death = corpse_age < LIFE.get_animation("death").length
+	if corpse_age >= CORPSE_SECONDS - 2.:
+		if _fade_meshes.is_empty():
+			_fade_meshes = find_children("*","MeshInstance3D",true,false)
+		for mesh in _fade_meshes:
+			if is_instance_valid(mesh):
+				mesh.transparency = clampf((corpse_age - CORPSE_SECONDS + 2.)*.5,0.,1.)
+	return corpse_age >= CORPSE_SECONDS
+
+func _injured_animation(dt: float) -> bool:
+	if not player or injury.is_empty() or swimmer or lod != LOD.NEAR:
+		return false
+	if _fall_left > 0. and hit_left <= 0.:
+		if player.current_animation != "life/getup":
+			player.play("life/getup")
+		player.seek((LIFE.get_animation("getup").length - .001) * _fall_left / .65,true)
+		return true
+	var clip: String = reaction if hit_left > 0. else {
+		"body":"hurt_walk","neck":"hurt_walk","leg":"limp_walk","foot":"walk","crawl":"crawl"
+	}.get(injury,"")
+	if clip.is_empty():
+		return false
+	var key := "walk" if clip == "walk" else "life/" + clip
+	if player.current_animation != key:
+		player.play(key)
+		_injury_phase = 0.
+	var length := player.get_animation(key).length
+	if hit_left > 0.:
+		_injury_phase = minf(length,_injury_phase + dt)
+	elif not _direction.is_zero_approx():
+		_injury_phase = fposmod(_injury_phase + dt * (.64 if injury == "foot" else 1.),length)
+	player.seek(_injury_phase,true)
+	var sk := character.get_node("Skeleton3D") as Skeleton3D
+	if hit_left > 0.:
+		var spine := sk.find_bone("spine_03")
+		sk.set_bone_pose_rotation(spine,sk.get_bone_pose_rotation(spine)*Quaternion(Vector3.RIGHT,.14*sin(hit_left*34.)))
+	elif injury == "foot":
+		var side := wound_bone.right(2)
+		# Hold the trailing knee nearly straight and point the toe down.
+		for bone in ["thigh","calf","foot"]:
+			var idx := sk.find_bone(bone+side)
+			if idx >= 0:
+				var rest := sk.get_bone_rest(idx).basis.get_rotation_quaternion()
+				var angle := .48 if bone == "foot" else -.22 if bone == "thigh" else .04
+				sk.set_bone_pose_rotation(idx,rest * Quaternion(Vector3.RIGHT,angle))
+	elif injury in ["body","neck"] and sk.find_bone(wound_bone) >= 0:
+		var target := sk.get_bone_global_pose(sk.find_bone(wound_bone)) * wound_local
+		var side := "_r" if target.x > 0 else "_l"
+		var upper := sk.find_bone("upperarm"+side)
+		var elbow := sk.find_bone("lowerarm"+side)
+		var hand := sk.find_bone("hand"+side)
+		var shoulder := sk.get_bone_global_pose(upper).origin
+		var mid := sk.get_bone_global_pose(elbow).origin
+		var u := shoulder.distance_to(mid)
+		var v := mid.distance_to(sk.get_bone_global_pose(hand).origin)
+		var axis := shoulder.direction_to(target)
+		var reach := clampf(shoulder.distance_to(target),.01,u+v)
+		var along := (u*u-v*v+reach*reach)/(2.*reach)
+		var pole := Vector3(signf(shoulder.x),-1.,.6).slide(axis).normalized()
+		_hands = 1.
+		_align(sk,upper,elbow,axis*along + pole*sqrt(maxf(0.,u*u-along*along)))
+		_align(sk,elbow,hand,target-sk.get_bone_global_pose(elbow).origin)
+		_hands = 0.
+	return true

@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.210 = vc253，见 §11.144）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.211 = vc254，见 §11.145）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1530,3 +1530,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 开镜瞄准约 12 米、12° 内且无遮挡的近处路人会程序性举手，停止瞄准约 3 秒后离开。近处路人有被撞反应和人群避让；对象池回收时重置反应状态。
 - 设置（默认开）：`npc_threats`、`npc_crowd`，保存在 `npc` 段。
 - 测试：`v0646_npc_threat_check`、`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check` 均 0 失败。`v0640` 仍有原有的 `coast_weather_fx.gd:49` 空网格报错。`shaders/organ.gdshader` SHA-256 不变。
+
+### 11.145 路人 NPC 生活系统第三批：部位伤害与布娃娃（0.4.211，vc254）
+
+- `scripts/npc/npc_damage.gd` 与 `npc_agent.gd`：路人 HP 100；按弹道和 MPFB 骨骼判定部位，头部枪击秒杀，颈部 2 倍伤害。胸腹捂伤、脚伤拖腿、腿伤跛行，腿部累计伤害 42 后倒地爬行；轻伤在威胁解除后逐渐恢复。
+- `ballistics.gd` 使用路人骨骼命中判定；`melee_combat.gd` 增加近处路人拳脚判定（拳 12、踢 23），原有分身逻辑不变。
+- 25 米内死亡启用 12 根物理骨骼的布娃娃，最多同时 4 个；中远档播放死亡动作。尸体 18 秒开始淡出，20 秒回收。弹孔与血迹共用最多 64 个的先进先出池。
+- 设置（默认开）：`npc_damage`、`npc_decals`。关闭路人伤害会使路人不受伤并清除现存尸体。
+- 测试：`v0647_npc_damage_check`、`v0646_npc_threat_check`、`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check`、`mobile_xray_check` 均 0 失败。`v0640` 仍有原有的 `coast_weather_fx.gd:49` 空网格报错。`shaders/organ.gdshader` SHA-256 不变。

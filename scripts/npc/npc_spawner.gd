@@ -11,6 +11,7 @@ const AI_BUDGET := 6
 var graph := preload("res://scripts/npc/sidewalk_graph.gd").new()
 var rng := RandomNumberGenerator.new()
 var agents: Array[Agent] = []
+var damage_enabled := true
 var auto_enabled := true
 var population_cap := 24
 var male_probability := 1.0/9.0
@@ -147,6 +148,12 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 	for i in range(agents.size()-1,-1,-1):
 		var agent := agents[i]
 		var dist_sq := agent.global_position.distance_squared_to(center)
+		if agent.is_dead():
+			if switches > 0 and agent.update_lod(dist_sq):
+				switches -= 1
+			if agent.corpse_tick(delta):
+				_release(agent)
+			continue
 		if agent.swimmer and (dist_sq > 625 or not is_instance_valid(agent.ocean) or agent.ocean != _ocean):
 			_release(agent)
 			continue
@@ -163,7 +170,7 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		_cursor %= agents.size()
 		var agent := agents[_cursor]
 		_cursor += 1
-		if agent.think_due():
+		if not agent.is_dead() and agent.think_due():
 			agent.think()
 			budget -= 1
 			if budget == 0:
@@ -267,8 +274,11 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 
 func _acquire() -> Agent:
 	if not _pool.is_empty():
-		return _pool.pop_back()
+		var reused: Agent = _pool.pop_back()
+		reused.damage_enabled = damage_enabled
+		return reused
 	var agent: Agent = PEDESTRIAN.instantiate()
+	agent.damage_enabled = damage_enabled
 	agent.factory = _factory
 	agent.batches = _batches
 	add_child(agent)
@@ -380,7 +390,7 @@ func _sense(delta: float, center: Vector3) -> void:
 	var previous := _last_motion
 	_last_motion = motion
 	for a in agents:
-		if a.lod != Agent.LOD.NEAR or a.swimmer or a.state == Agent.State.FLEE:
+		if a.is_dead() or a.lod != Agent.LOD.NEAR or a.swimmer or a.state == Agent.State.FLEE:
 			continue
 		var offset := a.global_position - center
 		if camera and offset.length_squared() <= 144.:
@@ -401,7 +411,7 @@ func _sense(delta: float, center: Vector3) -> void:
 		if a.state != Agent.State.WALK or not a.activity.is_empty():
 			continue
 		for peer in agents:
-			if peer == a or peer.lod != Agent.LOD.NEAR:
+			if peer.is_dead() or peer == a or peer.lod != Agent.LOD.NEAR:
 				continue
 			var gap := peer.global_position - a.global_position
 			if gap.length_squared() < 2.56 and gap.dot(a._direction) > 0.:
@@ -422,3 +432,16 @@ func _spread_panic() -> void:
 			if a.global_position.distance_squared_to(source) <= 64.:
 				a.flee(source)
 				break
+
+
+func set_damage(enabled: bool, decals: bool) -> void:
+	if _weapons and _weapons.ballistics:
+		_weapons.ballistics.decals_enabled = decals
+	damage_enabled = enabled
+	for a in agents.duplicate():
+		a.damage_enabled = enabled
+		if not enabled:
+			if a.is_dead():
+				_release(a)
+			elif a.hp < 100.:
+				a.reset_damage()
