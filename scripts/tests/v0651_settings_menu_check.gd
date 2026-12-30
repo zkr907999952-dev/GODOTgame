@@ -117,6 +117,7 @@ func run():
 			check(slider.custom_minimum_size.y >= 48, "large slider " + slider.name)
 	check(not hud._blade_box.visible and not hud._fist_box.visible, "conditional tools remain hidden")
 	check(not hud._btn_vehicle.get_global_rect().intersects(hud._btn_camera.get_global_rect()), "phone top bars")
+	var breast_slider: HSlider = hud._core_controls["breast_strength"]
 	for i in panels.size():
 		hud._toggle_panel(i + 1)
 		await frames(5)
@@ -132,7 +133,7 @@ func run():
 			check(not header.button_pressed, "tap after drag")
 			header.button_pressed = true
 			await frames(2)
-			var slider := hud._breast_slider
+			var slider := breast_slider
 			sc.ensure_control_visible(slider)
 			await frames(2)
 			var from := slider.get_global_rect().get_center() + Vector2(30, 0)
@@ -172,7 +173,7 @@ func run():
 	var prefs := hud._menu_preferences
 	groups[0].get_child(0).button_pressed = false
 	prefs.get_child(0).button_pressed = false
-	check(hud._breast_slider.custom_minimum_size.y < 48, "compact rows")
+	check(breast_slider.custom_minimum_size.y < 48, "compact rows")
 	prefs.get_child(1).button_pressed = false
 	for slider in prefs.find_children("*", "HSlider", true, false):
 		slider.value = slider.max_value

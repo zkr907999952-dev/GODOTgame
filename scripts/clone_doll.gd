@@ -17,7 +17,7 @@ const CombatDamage := preload("res://scripts/combat_damage.gd")
 const CharacterHitboxesScript := preload("res://scripts/character_hitboxes.gd")
 const GetupBlendScript := preload("res://scripts/getup_blend.gd")
 const CHAR_LIGHT_LAYER := 1 << 17
-const SEC_SYNC := ["hair_enabled", "hair_damp", "hair_inertia", "hair_gravity", "hair_wind", "blink_enabled", "breath_enabled", "breath_amp", "breath_speed"]
+const SEC_SYNC := ["hair_enabled", "hair_damp", "hair_inertia", "hair_gravity", "hair_wind", "blink_enabled", "blink_rate", "blink_speed", "breath_enabled", "breath_amp", "breath_speed"]
 
 var passenger_vehicle_system: Node
 var source_player: Node = null
@@ -580,6 +580,9 @@ func _sync_from_source() -> void:
 	if ssec and sec:
 		for k in SEC_SYNC:
 			sec.set(k, ssec.get(k))
+		if sec.breasts and ssec.breasts:
+			sec.breasts.enabled = ssec.breasts.enabled
+			sec.breasts.strength = ssec.breasts.strength
 
 
 func is_on_exam_bed() -> bool:

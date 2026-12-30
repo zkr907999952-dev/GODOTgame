@@ -451,18 +451,14 @@ func _set_flow_preset(index: int) -> void:
 
 
 func _set_flow_rate(em: EndoscopeMode, rate: float, force_max := false) -> void:
-	if not flow_box.visible or not em.active or em.extracting or not em.suction_available():
+	if not flow_box.visible or not em.active or em.extracting or not em.flow_tool_selected():
 		return
-	if em.tool_id == "enema":
-		em.set_fluid_flow_rate(rate)
-	else:
-		em.set_gas_flow_rate(rate)
-	em.force_max_flow = force_max
+	em.set_flow_preference(rate, force_max)
 	_refresh_flow_panel(em)
 
 
 func _refresh_flow_panel(em: EndoscopeMode) -> void:
-	flow_box.visible = em != null and em.active and em.suction_available()
+	flow_box.visible = em != null and em.active and em.flow_tool_selected()
 	if not flow_box.visible:
 		return
 	var rate := em.get_fluid_flow_rate() if em.tool_id == "enema" else em.get_gas_flow_rate()
@@ -651,8 +647,9 @@ func _suction(on: bool) -> void:
 ## t206u：电压拉条 → EndoscopeMode.set_shock_voltage。
 func set_voltage(x: float) -> void:
 	var em := endoscope()
-	if em and em.has_method("set_shock_voltage"):
-		em.call("set_shock_voltage", x)
+	if em:
+		em.call("set_voltage_preference", x)
+		x = float(em.get("shock_voltage"))
 	if voltage_slider and absf(voltage_slider.value - x) > 0.01:
 		voltage_slider.set_value_no_signal(x)
 	_refresh_voltage_label()
@@ -678,13 +675,14 @@ func _refresh_tool_buttons() -> void:
 	var cur := str(em.get("tool_id")) if em else "inflate"
 	for tid in tool_buttons.keys():
 		var b: Button = tool_buttons[tid]
+		b.disabled = em != null and not bool(em.call("tool_enabled", str(tid)))
 		var on := str(tid) == cur
 		b.set_pressed_no_signal(on)
 		hud.call("_style_button", b, on)
 	if btn_tool_trigger:
 		var ready := em != null and em.has_method("tool_ready") and bool(em.call("tool_ready"))
 		var lab := str(EndoscopeModeScript.TOOL_LABEL.get(cur, cur))
-		btn_tool_trigger.text = lab if ready else "%s（开发中）" % lab
+		btn_tool_trigger.text = lab if ready else ("无可用工具" if cur.is_empty() else "%s（开发中）" % lab)
 		if cur == "drill" and em != null and bool(em.get("tool_trigger")):
 			btn_tool_trigger.text = "钻孔 %d%%" % int(round(float(em.call("drill_progress")) * 100.0))
 		if voltage_box:
@@ -701,7 +699,7 @@ func _refresh_tool_buttons() -> void:
 			var sid: int = int(em.call("tip_segment_id"))
 			btn_tool_trigger.text = "取出气球" if (gp != null and sid >= 0 and gp.has_balloon(sid)) else "放置气球"
 		if btn_suction:
-			var show_s := is_active() and (cur == "inflate" or cur == "enema")
+			var show_s := is_active() and em != null and bool(em.call("suction_available"))
 			btn_suction.visible = show_s
 			btn_suction.text = "抽气" if cur == "inflate" else "抽液"
 			if not show_s and em != null and bool(em.get("suction")):

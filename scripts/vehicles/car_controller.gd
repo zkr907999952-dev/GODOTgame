@@ -298,8 +298,8 @@ func spawn_lift() -> float:
 
 func set_driver_input(throttle: float, steer: float, brake: float, hb: bool, nt: bool) -> void:
 	throttle_in = clampf(throttle, -1.0, 1.0)
-	steer_in = clampf(steer, -1.0, 1.0)
-	brake_in = clampf(brake, 0.0, 1.0)
+	steer_in = clampf(steer, -1.0, 1.0) if core_options.get("car_steering", true) else 0.0
+	brake_in = clampf(brake, 0.0, 1.0) if core_options.get("car_service_brake", true) else 0.0
 	handbrake = hb and core_options.get("vehicle_handbrake", true)
 	nitro = nt
 
@@ -334,7 +334,7 @@ func _drive(delta: float) -> void:
 		_launch_slip = minf(_launch_slip + delta * 5.0, 0.18)
 	else:
 		_launch_slip = maxf(_launch_slip - delta * 4.0, 0.0)
-	var steer_limit := MAX_STEER / (1.0 + speed * 0.022)
+	var steer_limit := MAX_STEER * float(core_options.get("car_steer_scale", 1.)) / (1.0 + speed * 0.022)
 	var steer_target := steer_in * steer_limit
 	steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
 	var wheel_r := visuals.wheel_r if visuals else 0.34
@@ -390,9 +390,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var point := ray.get_collision_point()
 		var dist := attach.distance_to(point)
 		var spring_length := clampf(dist - r, 0.0, REST_DISTANCE)
-		var spring_force := SPRING_STRENGTH * (REST_DISTANCE - spring_length)
+		var spring_force := SPRING_STRENGTH * float(core_options.get("car_spring_scale", 1.)) * (REST_DISTANCE - spring_length)
 		var spring_vel := (_wheel_prev_len[i] - spring_length) / dt
-		var damper := SPRING_DAMP * spring_vel
+		var damper := SPRING_DAMP * float(core_options.get("car_damper_scale", 1.)) * spring_vel
 		_wheel_prev_len[i] = spring_length
 		var susp_n := spring_force + damper
 		var wheel_up := (xf.basis * ray.basis).y.normalized()
@@ -425,7 +425,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if handbrake:
 			long_force *= HANDBRAKE_MULT
 		elif brake_in > 0.05:
-			long_force += -signf(long_v) * brake_in * power * BRAKE_FORCE_MULT / float(maxi(_wheels.size(), 1))
+			long_force += -signf(long_v) * brake_in * power * BRAKE_FORCE_MULT * (float(core_options.get("car_brake_scale", 1.)) if occupied else 1.) / float(maxi(_wheels.size(), 1))
 		# Drive: rear wheels, force along the visual nose (-Z), capped by
 		# tire friction so a hard launch can spin the wheels (burnout).
 		if occupied and _wheel_drive[i] and not handbrake:

@@ -12,6 +12,7 @@ const H_DEFAULT := 120.0
 const DRAG_PX := 7.0
 
 var is_open: bool = false
+var core_options: Dictionary = {}
 var height: float = H_DEFAULT
 var pan: Vector2 = Vector2.ZERO  # 世界 x,z
 var marker: Variant = null  # Vector3 or null
@@ -123,7 +124,7 @@ func close() -> void:
 
 
 func set_marker(m: Variant) -> void:
-	marker = m
+	marker = m if core_options.get("map_click_teleport", true) else null
 	marker_changed.emit(marker)
 	_update_cam()
 
@@ -409,9 +410,9 @@ func _update_cam() -> void:
 	_cam.global_transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), Vector3(pan.x, height, pan.y))
 	_cam.far = height + 800.0
 	var s := maxf(1.0, height * 0.022)
-	_player_mi.visible = true
+	_player_mi.visible = core_options.get("map_player_pin", true)
 	_player_mi.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(s, 1.0, s)), player_pos + Vector3(0, 1.5, 0))
-	_marker_mi.visible = marker != null
+	_marker_mi.visible = marker != null and core_options.get("map_destination_pin", true)
 	if marker != null:
 		_marker_mi.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(s, 1.0, s)), (marker as Vector3) + Vector3(0, 1.0, 0))
 

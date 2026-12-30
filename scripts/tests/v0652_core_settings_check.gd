@@ -10,6 +10,12 @@ const GROUP_TITLES := {
 	"npc_police": "警察与增援", "npc_wanted": "通缉与追捕",
 	"vehicle": "载具物理与动力", "weather": "天气效果", "graphics": "画面与性能",
 	"organs": "手术模式", "xray": "透视与脏器",
+	"vehicle_car": "跑车制动、转向与乘坐", "vehicle_plane": "战机操纵与悬挂",
+	"vehicle_camera": "载具镜头", "combat_feedback": "枪械与命中反馈",
+	"npc_reactions": "听觉、伤势与休息", "companion_detail": "伙伴细分行为",
+	"pair_actions": "双人动作", "graphics_room": "室内灯光", "graphics_coast": "海岸与天气材质",
+	"map_detail": "俯视地图选项", "props": "道具生成与使用", "endoscope_detail": "内窥镜功能",
+	"surgery_tools": "手术工具与切口", "peristalsis": "肠道蠕动",
 }
 
 var fails := 0
@@ -42,6 +48,11 @@ func check_controls() -> void:
 	var panels := {
 		"interaction": hud._panel_interact, "camera": hud._panel_camera, "vehicle": hud._panel_vehicle,
 		"xray": hud._panel_camera, "companions": hud._panel_interact,
+		"pair_actions": hud._panel_interact, "companion_detail": hud._panel_interact,
+		"vehicle_car": hud._panel_vehicle, "vehicle_plane": hud._panel_vehicle,
+		"vehicle_camera": hud._panel_vehicle, "props": hud._panel_vehicle,
+		"map_detail": hud._panel_map, "endoscope_detail": hud._panel_interact,
+		"peristalsis": hud._panel_camera,
 	}
 	for key: String in Settings.CORE_SETTINGS:
 		var def: Array = Settings.CORE_SETTINGS[key]
@@ -51,7 +62,7 @@ func check_controls() -> void:
 			check(false, "missing control " + key)
 			continue
 		var box := control.get_parent()
-		check(box.get_parent().get_meta("menu_group", "") == GROUP_TITLES[group] and not box.visible, "collapsed group " + key)
+		check(box.get_parent().get_meta("menu_group", "") == GROUP_TITLES.get(group, "") and not box.visible, "collapsed group " + key)
 		var panel: Control = panels.get(group, hud._panel_settings)
 		check(panel.is_ancestor_of(control), "panel " + key)
 		check(settings.core_value(key) == def[2], "old save default " + key)
@@ -256,6 +267,115 @@ func check_surgery() -> void:
 	check(not surgery.enter_surgery(), "surgery gate")
 
 
+func check_more() -> void:
+	put("blink_enabled", false)
+	put("blink_speed", 1.5)
+	check(not player.get_secondary().blink_enabled and player.get_secondary().blink_speed == 1.5,
+		"secondary preferences apply live")
+	var secondary: RefCounted = player.get_secondary()
+	secondary._rng.seed = 10
+	secondary._start_blink(true)
+	var fast_duration: float = secondary.blink_dur
+	put("blink_speed", 1.)
+	secondary._rng.seed = 10
+	secondary._start_blink(true)
+	check(is_equal_approx(secondary.blink_dur, fast_duration * 1.5), "blink speed changes animation duration")
+	put("breast_enabled", false)
+	put("breast_strength", 0.7)
+	check(not secondary.breasts.enabled and is_equal_approx(secondary.breasts.strength, 0.7), "secondary motion preferences")
+	put("swim_buoyancy", 13.)
+	check(player.swim.options.get("swim_buoyancy") == 13., "swim motor reads the live option")
+	put("player_step_up", false)
+	check(not player._try_step_up(Vector3.FORWARD), "automatic stair step gate")
+	var weapons: Node = player.get_weapons()
+	var sound := AudioStreamWAV.new()
+	weapons._play(sound, "weapon_fire_audio")
+	put("weapon_fire_audio", false)
+	check(not weapons._audio.playing, "disabling shots stops an active sound")
+	weapons._play(sound, "weapon_fire_audio")
+	check(not weapons._audio.playing, "disabled firing sound stays stopped")
+	put("weapon_audio_db", -12.)
+	check(weapons._audio.volume_db == -12., "weapon volume applies immediately")
+	put("pair_style_pair_belly_strike", false)
+	check(not main.companion_system.interaction_enabled("pair_belly_strike_2")
+		and main.companion_system.interaction_enabled("pair_stomp_belly"), "pair action family gates are independent")
+	var car := preload("res://scripts/vehicles/car_controller.gd").new()
+	car.core_options = settings.core_overrides()
+	put("car_service_brake", false)
+	car.set_driver_input(0., 1., 1., true, false)
+	check(car.brake_in == 0. and car.handbrake and car.steer_in == 1., "independent car service brake")
+	car.free()
+	var plane := PlaneController.new()
+	plane.core_options = settings.core_overrides()
+	put("plane_roll", false)
+	put("plane_yaw_scale", 0.5)
+	put("plane_wheel_brake", false)
+	plane.set_pilot_input(0.7, 0.8, 1., 0., 1., 0.7)
+	check(plane.ctrl_roll == 0. and is_equal_approx(plane.ctrl_pitch, 0.7)
+		and is_equal_approx(plane.ctrl_yaw, 0.5), "independent flight axes")
+	check(plane.wheel_brake == 0. and plane.speed_brake == 1., "wheel and aerodynamic braking are independent")
+	plane.free()
+	put("room_desk_light", false)
+	check(not main.get_node("Lighting/RoomLights/Lamp").visible
+		and main.get_node("Lighting/RoomLights/CeilingLamp").visible, "independent room lights")
+	put("graphics_msaa_samples", 2.)
+	put("graphics_msaa", true)
+	check(root.msaa_3d == Viewport.MSAA_4X, "MSAA sample level")
+	main.open_overhead()
+	check(main.map_view.is_open, "map opens with saved defaults")
+	put("map_player_pin", false)
+	check(not main.map_view._player_mi.visible, "hide player map marker live")
+	put("map_click_teleport", false)
+	main.map_view.set_marker(Vector3.ZERO)
+	check(main.map_view.marker == null, "map selection gate")
+	put("map_overhead", false)
+	check(not main.map_view.is_open and player.is_physics_processing(), "close map and restore player")
+	put("prop_bed_spawn", false)
+	check(main.vehicle_system.spawn_at_aim("exam_bed") == null, "bed spawn gate")
+	put("xray_amount", 0.52)
+	put("peristalsis_on", false)
+	put("gut_speed", 0.63)
+	var organs: Node = player.get_organs()
+	check(is_equal_approx(organs.xray_amount, 0.52) and not organs.peristalsis_on
+		and is_equal_approx(organs.gut_speed, 0.63), "live organ preferences")
+	var scope: Node = player.get_endoscope()
+	put("endoscope_tool_inflate", false)
+	check(not scope.set_tool("inflate") and scope.tool_id == "enema", "endoscope disables the current tool and selects the next available one")
+	scope.set_flow_preference(12., false)
+	check(is_equal_approx(settings.core_value("endoscope_fluid_flow"), 12.), "scope UI writes persistent flow preference")
+	scope.set_flow_preference(35., true)
+	scope.reset_flow_rates()
+	check(not scope.force_max_flow and is_equal_approx(scope.get_fluid_flow_rate(), 12.), "reset restores preferred flow and clears temporary override")
+	put("endoscope_suction", false)
+	check(scope.flow_tool_selected() and not scope.suction_available(), "suction independent of injection")
+	put("endoscope_shock_voltage", 120.)
+	check(is_equal_approx(scope.shock_voltage, 120.), "scope voltage live update")
+	put("endoscope_speed", 2.)
+	check(is_equal_approx(scope.hold_speed(), 0.1), "endoscope movement speed")
+	var surgery: Node = player.get_surgery()
+	put("surgery_access", true)
+	put("surgery_standing", true)
+	check(surgery.enter_surgery_standing(), "standing surgery starts for independent tool checks")
+	surgery.set_tool("grab")
+	put("surgery_tool_grab", false)
+	check(surgery.current_tool().is_empty(), "disabled surgery tool is stowed")
+	surgery.set_tool("grab")
+	check(surgery.current_tool().is_empty(), "disabled surgery tool cannot be selected")
+	surgery._lock_pose_for_stroke(true)
+	put("breath_enabled", false)
+	put("breath_enabled", true)
+	put("breath_amp", 0.4)
+	check(not secondary.breath_enabled and is_zero_approx(secondary.breath_amp), "breathing settings respect surgery pose lock")
+	surgery._lock_pose_for_stroke(false)
+	check(secondary.breath_enabled and is_equal_approx(secondary.breath_amp, 0.18), "breathing preferences resume during surgery")
+	surgery.set_tool("forceps")
+	put("surgery_forceps_pull", false)
+	check(surgery.current_tool().is_empty() and surgery.get_forceps_mode() == "putback", "disabling pull selects safe forceps mode")
+	surgery.set_forceps_mode("pull")
+	check(surgery.get_forceps_mode() == "putback", "disabled forceps mode cannot be selected")
+	surgery.exit_surgery()
+
+
 func run() -> void:
 	var existed := FileAccess.file_exists(Settings.PATH)
 	var original := FileAccess.get_file_as_bytes(Settings.PATH) if existed else PackedByteArray()
@@ -274,6 +394,7 @@ func run() -> void:
 	check_npcs()
 	check_world()
 	check_surgery()
+	check_more()
 	var saved := Settings.new()
 	saved.load_cfg()
 	for key: String in Settings.CORE_SETTINGS:

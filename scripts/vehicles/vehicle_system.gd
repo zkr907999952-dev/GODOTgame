@@ -105,6 +105,12 @@ var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "prop_bed_actions" and not core_options.get(key, true):
+		stop_bed_action()
+	if key == "car_doors" and not core_options.get(key, true) and _board_phase != 0:
+		_tick_board_anim(_board_timer)
+	if key == "car_passengers" and not core_options.get(key, true) and is_instance_valid(_passenger):
+		unboard(_passenger)
 	if key == "vehicle_handbrake" and not core_options.get(key, true) and occupied is CarController:
 		if occupied.handbrake:
 			occupied.handbrake = false
@@ -904,6 +910,7 @@ func _spawn_exam_bed(pos: Vector3, yaw: float, defaulted: bool, map_id: String, 
 
 func _spawn_endo_monitor(pos: Vector3, yaw: float, defaulted: bool, map_id: String, menu: bool = false) -> Node:
 	var v: Node3D = EndoMonitorScript.new()
+	v.core_options = core_options
 	_register(v, _next_id("endo_monitor", defaulted), defaulted, menu, map_id)
 	v.global_position = pos
 	v.rotation.y = yaw
@@ -912,7 +919,7 @@ func _spawn_endo_monitor(pos: Vector3, yaw: float, defaulted: bool, map_id: Stri
 
 ## t149u：靠近「内窥镜显示器」按上载具（F / 屏幕按钮）→ 打开内窥镜（不占用、不改角色状态）。
 func use_endo_monitor(v: Node) -> String:
-	if v == null or kind_of(v) != "endo_monitor" or not v.has_method("interact"):
+	if not core_options.get("prop_monitor_access", true) or v == null or kind_of(v) != "endo_monitor" or not v.has_method("interact"):
 		return ""
 	return str(v.call("interact"))
 
@@ -1122,6 +1129,8 @@ func try_enter() -> bool:
 	if kind_of(nearest) == "endo_monitor":
 		return use_endo_monitor(nearest) != ""
 	var v := nearest
+	if kind_of(v) == "exam_bed" and not core_options.get("prop_bed_access", true):
+		return false
 	player.pose_transition.begin(player, kind_of(v) == "exam_bed")
 	occupied = v
 	_board_companions(v)
@@ -1174,7 +1183,7 @@ func try_enter() -> bool:
 		_sync_vehicle_look_from_heading()
 		# 0.4.07：不再隐藏身体，坐到驾驶位（坐姿 + 手握方向盘 / 操纵杆）。
 		_begin_seat(v, k)
-		if k == "car":
+		if k == "car" and core_options.get("car_doors", true):
 			_begin_board_anim(1)
 	occupancy_changed.emit(v)
 	proximity_changed.emit(v, true)
@@ -1186,7 +1195,7 @@ func try_exit() -> bool:
 		return false
 	if _board_phase < 0:
 		return true  # already opening the door to step out
-	if kind_of(occupied) == "car":
+	if kind_of(occupied) == "car" and core_options.get("car_doors", true):
 		_begin_board_anim(-1)
 		return true
 	var dest := _exit_stand_dest(occupied)
@@ -1994,7 +2003,7 @@ func bed_action_list() -> Array:
 
 
 func toggle_bed_action(id: String) -> bool:
-	if not bed_actions_available():
+	if not core_options.get("prop_bed_actions", true) or not bed_actions_available():
 		return false
 	player.finish_pose_transition()
 	if bed_actions.has_method("toggle_on"):
@@ -2192,7 +2201,7 @@ func _vehicle_camera(delta: float) -> void:
 		_chase_dir = Vector3.ZERO
 		_chase_basis = xf.basis.orthonormalized()
 		_cam_ready = true
-	if not held:
+	if not held and core_options.get("vehicle_cam_recenter", true):
 		# Soft, slightly slower recenter from a dragged orbit, not a snap
 		# (tau ≈ 0.77 s / 0.83 s). Recenter target is vehicle-forward.
 		_orbit_yaw += wrapf(0.0 - _orbit_yaw, -PI, PI) * (1.0 - exp(-1.3 * dt))
@@ -2221,7 +2230,7 @@ func _vehicle_camera(delta: float) -> void:
 	# nose attitude (with a little lag on hard turns) and rolls with the
 	# airframe — a hardcore fighter view, not a horizon-locked inertia cam.
 	cam.cull_mask |= (1 << 18)  # 第三人称看得到驾驶员的头
-	var dist := (8.5 if k == "car" else 16.0) * clampf(_cam_dist, CAM_DIST_MIN, CAM_DIST_MAX)
+	var dist := (8.5 if k == "car" else 16.0) * clampf(_cam_dist, CAM_DIST_MIN, CAM_DIST_MAX) * float(core_options.get("vehicle_cam_distance", 1.))
 	var height := 2.4 if k == "car" else 4.6
 	var look_y_off := 1.2 if k == "car" else 1.8
 	var fwd := _vehicle_forward(xf)
@@ -2269,13 +2278,13 @@ func _vehicle_camera(delta: float) -> void:
 		if to_tgt.length_squared() < 1e-8:
 			to_tgt = cfwd
 		# looking_at with the aircraft up so the camera rolls with the jet.
-		var want_xf := Transform3D(Basis.looking_at(to_tgt, up_ref), cam_pos)
+		var want_xf := Transform3D(Basis.looking_at(to_tgt, up_ref if core_options.get("vehicle_cam_plane_roll", true) or absf(to_tgt.normalized().y) > 0.999 else Vector3.UP), cam_pos)
 		_apply_vehicle_cam_xform(pivot, cam, want_xf, just_ready)
 	else:
 		var vel := Vector3.ZERO
 		if occupied is RigidBody3D:
 			vel = (occupied as RigidBody3D).linear_velocity
-		var motion := vel
+		var motion := vel if core_options.get("vehicle_cam_car_slide", true) else Vector3.ZERO
 		motion.y = 0.0
 		var motion_dir := fwd
 		if motion.length() > 1.4:
@@ -2300,7 +2309,7 @@ func _vehicle_camera(delta: float) -> void:
 			to_tgt = chase if chase.length_squared() > 1e-8 else Vector3(0, 0, -1)
 		var want_xf := Transform3D(Basis.looking_at(to_tgt, up_ref), cam_pos)
 		_apply_vehicle_cam_xform(pivot, cam, want_xf, just_ready)
-	cam.fov = 55.0 if k == "car" else 62.0
+	cam.fov = core_options.get("vehicle_cam_car_fov", 55.) if k == "car" else core_options.get("vehicle_cam_plane_fov", 62.)
 	cam.near = 0.15
 	cam.current = true
 
@@ -2320,6 +2329,8 @@ func _apply_vehicle_cam_xform(pivot: Node3D, cam: Camera3D, xf: Transform3D, sna
 # ------------------------------------------------------------------ menu
 
 func spawn_at_aim(kind: String) -> Node:
+	if (kind == "exam_bed" and not core_options.get("prop_bed_spawn", true)) or (kind == "endo_monitor" and not core_options.get("prop_monitor_spawn", true)):
+		return null
 	var pos := aim_point(kind)
 	var yaw := 0.0
 	if player:
@@ -2488,7 +2499,7 @@ func passenger_seat_global() -> Transform3D:
 
 
 func _board_companions(v: Node) -> void:
-	if passenger_seat_count(v) == 0:
+	if not core_options.get("car_passengers", true) or passenger_seat_count(v) == 0:
 		return
 	var sys = game.companion_system
 	var candidates: Array = sys.get_companions()

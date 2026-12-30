@@ -100,9 +100,6 @@ var _hand_buttons: Dictionary = {}  # id -> Button
 var _panel_camera: PanelContainer
 var _status: Label
 var _help_label: Label
-var _chk_breath: CheckButton
-var _chk_blink: CheckButton
-var _chk_hair: CheckButton
 var _sens_slider: HSlider
 var _touch_sens_slider: HSlider
 var _chk_ads_toggle: CheckButton
@@ -125,17 +122,10 @@ var _chk_gut_route: CheckButton
 var _opt_si_mode: OptionButton  # 0.4.64 起不用，改用下面两个按钮
 var _btn_si_realistic: Button
 var _btn_si_classic: Button
-var _xray_slider: HSlider
-var _xray_value: Label
-var _chk_organs: CheckButton
-var _chk_peri: CheckButton
-var _chk_breast: CheckButton
-var _breast_slider: HSlider
 ## t183u：腹部膨胀测试拉条（0–5000 ml，0 = 完全由体内真实量驱动；> 0 预览 max(拉条, 真实)，所有身体）
 var _belly_slider: HSlider
 var _belly_value: Label
 const OrganRigScript := preload("res://scripts/organs/organ_rig.gd")
-var _breast_value: Label
 var _tp_box: VBoxContainer
 var _fist_box: VBoxContainer
 var _blade_box: VBoxContainer
@@ -192,7 +182,6 @@ var _thrust_bar_tag: Label
 var _panel_map: PanelContainer
 var _map_list: VBoxContainer
 var _map_current: Label
-var _peri_sliders: Dictionary = {}  # key -> [HSlider, Label]
 var _overhead_ui: Control
 var _overhead_info: Label
 var _overhead_clear: Button
@@ -820,6 +809,7 @@ func _build_map_panel() -> PanelContainer:
 	_map_current.add_theme_font_size_override("font_size", 12)
 	_map_current.add_theme_color_override("font_color", Color(0.7, 0.74, 0.8))
 	v.add_child(_map_current)
+	_core_group(v, "俯视地图选项", "map_detail")
 	v = _menu_group(v, "切换地图与传送")
 	_map_list = VBoxContainer.new()
 	_map_list.add_theme_constant_override("separation", 4)
@@ -1214,6 +1204,10 @@ func _build_vehicle_panel() -> PanelContainer:
 	note.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72, 0.85))
 	col.add_child(note)
 	_core_group(body, "载具物理与动力", "vehicle")
+	_core_group(body, "道具生成与使用", "props")
+	_core_group(body, "跑车制动、转向与乘坐", "vehicle_car")
+	_core_group(body, "战机操纵与悬挂", "vehicle_plane")
+	_core_group(body, "载具镜头", "vehicle_camera")
 	var flight := _menu_group(body, "飞行控制")
 	_flight_group = flight.get_parent()
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
@@ -1909,6 +1903,7 @@ func _build_npc_controls(s: Node) -> void:
 	var traffic := _menu_group(_npc_box, "交通与避让")
 	var spawn := _menu_group(_npc_box, "生成与清除")
 	_core_groups["npc_life"] = life
+	_core_group(life, "听觉、伤势与休息", "npc_reactions")
 	_core_groups["npc_police"] = police_box
 	_core_groups["npc_wanted"] = wanted
 	var heatmap := _check(life, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
@@ -2064,34 +2059,6 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
 	v.add_child(_chk_touch)
 
-	_chk_breath = CheckButton.new()
-	_chk_breath.text = "呼吸"
-	_chk_breath.button_pressed = true
-	_chk_breath.toggled.connect(_on_breath_toggled)
-	v.add_child(_chk_breath)
-
-	_chk_blink = CheckButton.new()
-	_chk_blink.text = "眨眼"
-	_chk_blink.button_pressed = true
-	_chk_blink.toggled.connect(_on_blink_toggled)
-	v.add_child(_chk_blink)
-
-	_chk_hair = CheckButton.new()
-	_chk_hair.text = "头发物理"
-	_chk_hair.button_pressed = true
-	_chk_hair.toggled.connect(_on_hair_toggled)
-	v.add_child(_chk_hair)
-
-	_chk_breast = CheckButton.new()
-	_chk_breast.text = "乳摇物理"
-	_chk_breast.button_pressed = true
-	_chk_breast.toggled.connect(_on_breast_toggled)
-	v.add_child(_chk_breast)
-
-	var breast_row := _slider_row(v, "乳摇强度", 0.0, 1.0, 0.01, 0.5, _on_breast_strength)
-	_breast_slider = breast_row[0]
-	_breast_value = breast_row[1]
-	_breast_value.text = "0.50"
 	var sens_row := _slider_row(v, "鼠标灵敏度", 0.0005, 0.012, 0.0001, 0.0025, _on_sens_changed)
 	_sens_slider = sens_row[0]
 	var touch_sens_row := _slider_row(v, "触屏划屏灵敏度", 0.002, 0.04, 0.0005, 0.014, _on_touch_sens_changed)
@@ -2104,6 +2071,7 @@ func _build_settings_panel() -> PanelContainer:
 
 	v = _menu_group(body, "战斗与武器")
 	_core_group(v, "开火、近战与特效", "combat")
+	_core_group(v, "枪械与命中反馈", "combat_feedback")
 	_chk_ads_toggle = CheckButton.new()
 	_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）"
 	_chk_ads_toggle.button_pressed = true
@@ -2148,6 +2116,8 @@ func _build_settings_panel() -> PanelContainer:
 
 	v = _menu_group(body, "画面与性能")
 	_core_groups["graphics"] = v
+	_core_group(v, "室内灯光", "graphics_room")
+	_core_group(v, "海岸与天气材质", "graphics_coast")
 	var res_l := Label.new()
 	res_l.text = "画面分辨率"
 	res_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
@@ -2178,6 +2148,7 @@ func _build_settings_panel() -> PanelContainer:
 
 	v = _menu_group(body, "脏器与膨胀")
 	_core_group(v, "手术模式", "organs")
+	_core_group(v, "手术工具与切口", "surgery_tools")
 	var belly_row := _slider_row(v, "腹部膨胀（测试）", 0.0, OrganRigScript.BELLY_MAX_ML, 50.0, 0.0, _on_belly_test)
 	_belly_slider = belly_row[0]
 	_belly_value = belly_row[1]
@@ -2312,6 +2283,7 @@ func _build_interact_panel() -> PanelContainer:
 
 	v = _menu_group(body, "互动模式与工具")
 	_core_groups["interaction"] = v
+	_core_group(v, "内窥镜功能", "endoscope_detail")
 	var hint := Label.new()
 	hint.text = "左键点腹部：拖拽=按住拖动软组织，打击=点击释放环状冲击；拳交=按住拖动手臂（往里推=深入，左右=倾斜）；刺刀/长刺刀=先点腹部选入口，再按住刀柄往里推；肚脐=按住往里拖让她的手指插入肚脐。观察视角用光标点，角色控制以屏幕中心为准；本体和分身都能互动。T 循环模式，R 复位。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2353,6 +2325,8 @@ func _build_interact_panel() -> PanelContainer:
 	var clones := _menu_group(body, "分身与附身")
 	_build_clone_box(clones)
 	_core_group(clones, "伙伴与双人互动", "companions")
+	_core_group(clones, "伙伴细分行为", "companion_detail")
+	_core_group(clones, "双人动作", "pair_actions")
 	_build_gut_seg_box(_menu_group(body, "肠段状态"))
 	_build_interact_action_bar(_menu_group(body, "互动动作"))
 	_refresh_interact_status()
@@ -3371,46 +3345,16 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_gut_route.toggled.connect(_on_gut_route_toggled)
 	v.add_child(_chk_gut_route)
 
-	var xray_row := _slider_row(v, "腹部半透明", 0.0, 1.0, 0.01, 0.38, _on_xray_amount)
-	_xray_slider = xray_row[0]
-	_xray_value = xray_row[1]
-	_xray_value.text = "0.38"
-
-	_chk_organs = CheckButton.new()
-	_chk_organs.text = "显示脏器"
-	_chk_organs.button_pressed = true
-	_chk_organs.toggled.connect(_on_organs_toggled)
-	v.add_child(_chk_organs)
-
 	v = _menu_group(body, "肠道蠕动")
-	_chk_peri = CheckButton.new()
-	_chk_peri.text = "肠蠕动"
-	_chk_peri.button_pressed = true
-	_chk_peri.toggled.connect(_on_peri_toggled)
-	v.add_child(_chk_peri)
-
-	# 肠蠕动参数（实时生效；网页 gutAmp / gutSpeed + 波密度 / 分节）
-	_peri_sliders.clear()
-	for spec in [
-		["gut_amp", "蠕动幅度", 0.0, 1.0, 0.01, 0.3],
-		["gut_speed", "蠕动速度", 0.0, 1.0, 0.01, 0.5],
-		["peri_waves", "蠕动波密度", 0.4, 4.0, 0.05, 1.55],
-		["peri_seg", "分节收缩", 0.0, 2.0, 0.01, 1.0],
-	]:
-		var key: String = spec[0]
-		_peri_sliders[key] = _slider_row(v, spec[1], spec[2], spec[3], spec[4], spec[5], func(val: float):
-			var o := _org()
-			if o:
-				o.set(key, val), key)
+	_core_groups["peristalsis"] = v
 	var peri_reset := Button.new()
 	peri_reset.text = "蠕动参数复位"
 	peri_reset.custom_minimum_size = Vector2(200, 30)
 	_style_button(peri_reset, false)
 	peri_reset.pressed.connect(func():
-		var o := _org()
-		if o:
-			o.call("reset_peristalsis")
-		_sync_from_systems())
+		var settings := _settings()
+		for key in ["peristalsis_on", "gut_amp", "gut_speed", "peri_waves", "peri_seg"]:
+			settings.set_core_value(settings.CORE_SETTINGS[key][2], key))
 	v.add_child(peri_reset)
 
 	return p
@@ -3623,38 +3567,7 @@ func _sync_from_systems() -> void:
 			_chk_xray.set_pressed_no_signal(bool(org.get("xray_enabled")))
 		_sync_xray_chrome()
 		_sync_si_mode_ui()
-		if _xray_slider:
-			_xray_slider.set_value_no_signal(float(org.get("xray_amount")))
-		if _xray_value:
-			_xray_value.text = "%.2f" % float(org.get("xray_amount"))
-		if _chk_organs:
-			_chk_organs.set_pressed_no_signal(bool(org.get("show_organs")))
-		if _chk_peri:
-			_chk_peri.set_pressed_no_signal(bool(org.get("peristalsis_on")))
-		for k in _peri_sliders.keys():
-			var pair: Array = _peri_sliders[k]
-			var val := float(org.get(k))
-			(pair[0] as HSlider).set_value_no_signal(val)
-			(pair[1] as Label).text = "%.2f" % val
 		org.call("set_interact_mode", _interact_mode)
-	var sec: RefCounted = null
-	if _player.has_method("get_secondary"):
-		sec = _player.call("get_secondary")
-	if sec != null:
-		if _chk_breath:
-			_chk_breath.set_pressed_no_signal(bool(sec.get("breath_enabled")))
-		if _chk_blink:
-			_chk_blink.set_pressed_no_signal(bool(sec.get("blink_enabled")))
-		if _chk_hair:
-			_chk_hair.set_pressed_no_signal(bool(sec.get("hair_enabled")))
-		var br: RefCounted = sec.get("breasts")
-		if br != null:
-			if _chk_breast:
-				_chk_breast.set_pressed_no_signal(bool(br.get("enabled")))
-			if _breast_slider:
-				_breast_slider.set_value_no_signal(float(br.get("strength")))
-			if _breast_value:
-				_breast_value.text = "%.2f" % float(br.get("strength"))
 	_sync_bullet_cam_ui()
 	_sync_hit_force_ui()
 	_sync_pull_force_ui()
@@ -3766,88 +3679,11 @@ func _on_xray_toggled(on: bool) -> void:
 	_sync_xray_chrome()
 
 
-func _on_xray_amount(v: float) -> void:
-	var g := _game()
-	if g and g.has_method("apply_xray_amount"):
-		g.call("apply_xray_amount", v)
-		var o0 := _org()
-		if o0 and v > 0.001 and not bool(o0.get("xray_enabled")):
-			if g.has_method("apply_xray_enabled"):
-				g.call("apply_xray_enabled", true)
-			if _chk_xray:
-				_chk_xray.set_pressed_no_signal(true)
-	else:
-		var o := _org()
-		if o:
-			o.call("set_xray_amount", v)
-			if v > 0.001 and not bool(o.get("xray_enabled")):
-				o.call("set_xray_enabled", true)
-				if _chk_xray:
-					_chk_xray.set_pressed_no_signal(true)
-	if _xray_value:
-		_xray_value.text = "%.2f" % v
-
-
-func _on_organs_toggled(on: bool) -> void:
-	var g := _game()
-	if g and g.has_method("apply_show_organs"):
-		g.call("apply_show_organs", on)
-		return
-	var o := _org()
-	if o:
-		o.call("set_show_organs", on)
-
-
-func _on_peri_toggled(on: bool) -> void:
-	var o := _org()
-	if o:
-		o.set("peristalsis_on", on)
-
-
-func _on_breath_toggled(on: bool) -> void:
-	var sec := _sec()
-	if sec:
-		sec.set("breath_enabled", on)
-
-
-func _on_blink_toggled(on: bool) -> void:
-	var sec := _sec()
-	if sec:
-		sec.set("blink_enabled", on)
-
-
-func _on_hair_toggled(on: bool) -> void:
-	var sec := _sec()
-	if sec:
-		sec.set("hair_enabled", on)
-
-
-func _breasts() -> RefCounted:
-	var sec := _sec()
-	if sec == null:
-		return null
-	return sec.get("breasts")
-
-
-func _on_breast_toggled(on: bool) -> void:
-	var br := _breasts()
-	if br:
-		br.set("enabled", on)
-
-
 func _on_belly_test(v: float) -> void:
 	var r := clampf(v / OrganRigScript.BELLY_MAX_ML, 0.0, 1.0)
 	OrganRigScript.belly_test_ratio = r
 	if _belly_value:
 		_belly_value.text = "0 ml（真实）" if v < 1.0 else "%d ml · %d%%" % [int(v), int(round(r * 100.0))]
-
-
-func _on_breast_strength(v: float) -> void:
-	var br := _breasts()
-	if br:
-		br.set("strength", v)
-	if _breast_value:
-		_breast_value.text = "%.2f" % v
 
 
 func _on_focus(f: String) -> void:

@@ -487,8 +487,9 @@ func _sense(delta: float, center: Vector3) -> void:
 			if a.is_dead() or a.state == Agent.State.FLEE:
 				continue
 			var eye := a.global_position + Vector3.UP * (0. if a.swimmer else 1.5)
-			var heard := eye.distance_squared_to(_shot) <= 45. * 45.
-			var seen := a.lod == Agent.LOD.NEAR and vision.can_see(space, eye, -a.global_basis.z, _shot)
+			var radius: float = core_options.get("npc_gun_hearing_radius", 45.)
+			var heard := bool(core_options.get("npc_gun_hearing", true)) and eye.distance_squared_to(_shot) <= radius * radius
+			var seen := bool(core_options.get("npc_gun_sight", true)) and a.lod == Agent.LOD.NEAR and vision.can_see(space, eye, -a.global_basis.z, _shot)
 			if heard or seen:
 				a.flee(_shot, seen)
 		_shot = Vector3.INF

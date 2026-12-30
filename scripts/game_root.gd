@@ -99,7 +99,44 @@ const STARTUP_ASSETS: PackedStringArray = [
 	"res://scripts/surgery/surgery_flap_verlet.gd",
 ]
 
+const ORGAN_PREFERENCES := ["xray_amount", "show_organs", "peristalsis_on", "gut_amp", "gut_speed", "peri_waves", "peri_seg"]
+
+
+func _apply_organ_preference(rig: Node, key: String) -> void:
+	var value: Variant = settings.core_value(key)
+	match key:
+		"xray_amount":
+			var session: Variant = rig.get_meta("xray_session", [])
+			if session is Array and session.size() >= 2:
+				session[1] = value
+			else:
+				rig.set_xray_amount(value)
+		"show_organs":
+			rig.set_show_organs(value)
+		_:
+			rig.set(key, value)
+
+
 func _apply_core_world_setting(key: String) -> void:
+	if key in ORGAN_PREFERENCES:
+		for rig in all_organ_rigs():
+			_apply_organ_preference(rig, key)
+	if key.begins_with("surgery_tool_") or key.begins_with("surgery_grab_") or key.begins_with("surgery_forceps_") or key in ["surgery_cut_straight", "surgery_cut_ring"]:
+		if not settings.core_value(key):
+			for host in [_player] + get_clones():
+				var surgery := surgery_system_of(host)
+				if surgery and surgery.has_method("apply_tool_setting"):
+					surgery.apply_tool_setting(key)
+	if key.begins_with("room_"):
+		_lighting.set_room_lamps(settings)
+	if key == "map_overhead" and not settings.core_value(key):
+		close_overhead()
+	if key == "map_room_preview" and not settings.core_value(key) and _overhead_preview:
+		close_overhead()
+	if key == "map_click_teleport" and not settings.core_value(key) and map_view.is_open:
+		map_view.set_marker(null)
+	if key in ["map_player_pin", "map_destination_pin"] and map_view.is_open:
+		map_view._update_cam()
 	if key == "xray_viscera_mode" and not settings.core_value(key):
 		for rig in all_organ_rigs():
 			if rig.viscera_only:
@@ -159,7 +196,12 @@ func _ready() -> void:
 	settings.changed.connect(_apply_npc_settings)
 	settings.core_setting_changed.connect(_apply_core_world_setting)
 	_apply_core_world_setting("graphics_key_shadows")
+	_lighting.set_room_lamps(settings)
+	map_view.core_options = settings.core_overrides()
 	_apply_core_world_setting("xray_viscera_mode")
+	for key in ORGAN_PREFERENCES:
+		if settings.core_overrides().has(key):
+			_apply_core_world_setting(key)
 	_apply_npc_settings()
 	npc_spawner.bind_core_settings(settings)
 	if _player and _player.has_method("apply_saved_look_settings"):
@@ -636,6 +678,8 @@ func _place_on_ground(x: float, z: float, yaw: float, top: float = 320.0) -> voi
 # ------------------------------------------------------------------ overhead map（网页 CityMapPanel）
 
 func open_overhead() -> void:
+	if settings and (not settings.core_value("map_overhead") or (current_map == "room" and not settings.core_value("map_room_preview"))):
+		return
 	if map_view.is_open:
 		return
 	if current_map == "room":
@@ -665,7 +709,7 @@ func close_overhead(restore: bool = true) -> void:
 
 ## 网页「传送」：到选点（城市）。
 func overhead_teleport() -> void:
-	if not map_view.is_open or map_view.marker == null:
+	if not map_view.is_open or map_view.marker == null or (settings and not settings.core_value("map_click_teleport")):
 		return
 	var p: Vector3 = map_view.marker
 	_overhead_preview = false
@@ -881,6 +925,9 @@ func spawn_clone(at: Variant = null) -> String:
 	var co: Node = c.call("get_organs") if c.has_method("get_organs") else null
 	if co:
 		co.set("xray_independent", true)
+		for key in ORGAN_PREFERENCES:
+			if settings.core_overrides().has(key):
+				_apply_organ_preference(co, key)
 		if co.has_method("set_xray_enabled"):
 			co.call("set_xray_enabled", false)
 		if co.has_method("set_viscera_only"):

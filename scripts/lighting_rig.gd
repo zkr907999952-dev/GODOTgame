@@ -68,6 +68,15 @@ func set_key_shadows(on: bool) -> void:
 	_city.get_node("Sun").shadow_enabled = on
 
 
+func set_room_lamps(settings: Node) -> void:
+	var ceiling := _room.get_node("CeilingLamp") as OmniLight3D
+	var desk := _room.get_node("Lamp") as OmniLight3D
+	ceiling.visible = settings.core_value("room_ceiling_light")
+	ceiling.light_energy = settings.core_value("room_ceiling_energy")
+	desk.visible = settings.core_value("room_desk_light")
+	desk.light_energy = settings.core_value("room_desk_energy")
+
+
 func set_map(id: String) -> void:
 	current = "room" if id == "room" else "city"
 	var in_room := current == "room"

@@ -389,11 +389,75 @@ func _game() -> Node:
 	return player.get_parent() if player else null
 
 
-## 能否进入：活着、在检查床上或观察视角站立，阴道互动 / 手术都没开。
-func _access_allowed() -> bool:
+func _scope_settings() -> Node:
 	var host := _game()
-	var settings := host.get_node_or_null("GameSettings") if host else null
-	return not settings or settings.core_value("endoscope_access")
+	while host:
+		var settings := host.get_node_or_null("GameSettings")
+		if settings:
+			return settings
+		host = host.get_parent()
+	return null
+
+
+func _scope_option(key: String, fallback: Variant) -> Variant:
+	var settings := _scope_settings()
+	return settings.core_value(key) if settings else fallback
+
+
+func apply_core_setting(key: String) -> void:
+	match key:
+		"endoscope_gas_flow":
+			set_gas_flow_rate(_scope_option(key, GAS_FLOW_DEFAULT))
+		"endoscope_fluid_flow":
+			set_fluid_flow_rate(_scope_option(key, FLUID_FLOW_DEFAULT))
+		"endoscope_shock_voltage":
+			set_shock_voltage(_scope_option(key, GutPhysics.SHOCK_V_DEFAULT))
+		"endoscope_suction":
+			if not suction_available():
+				suction = false
+		_:
+			if key.begins_with("endoscope_tool_"):
+				sync_enabled_tools()
+
+
+func set_flow_preference(rate: float, force_max: bool) -> void:
+	var fluid := tool_id == TOOL_ENEMA
+	var key := "endoscope_fluid_flow" if fluid else "endoscope_gas_flow"
+	var settings := _scope_settings()
+	if settings and not force_max:
+		settings.set_core_value(rate, key)
+		rate = settings.core_value(key)
+	if fluid:
+		set_fluid_flow_rate(rate)
+	else:
+		set_gas_flow_rate(rate)
+	force_max_flow = force_max
+
+
+func set_voltage_preference(volts: float) -> void:
+	var settings := _scope_settings()
+	if settings:
+		settings.set_core_value(volts, "endoscope_shock_voltage")
+		volts = settings.core_value("endoscope_shock_voltage")
+	set_shock_voltage(volts)
+
+
+func _access_allowed() -> bool:
+	return _scope_option("endoscope_access", true)
+
+
+func tool_enabled(id: String) -> bool:
+	return id in TOOLS and _scope_option("endoscope_tool_" + id, true)
+
+
+func sync_enabled_tools() -> void:
+	if tool_id != "" and tool_enabled(tool_id):
+		return
+	for id: String in TOOLS:
+		if tool_enabled(id):
+			set_tool(id)
+			return
+	set_tool("")
 
 
 func can_enter() -> bool:
@@ -429,6 +493,7 @@ func can_enter_classic() -> bool:
 
 
 func enter(p_site: String = "anus") -> bool:
+	sync_enabled_tools()
 	if not _access_allowed():
 		return false
 	if player and player.has_method("finish_pose_transition"):
@@ -675,25 +740,26 @@ func depth_speed_k() -> float:
 	var L := path_length()
 	if L <= 1e-6:
 		return 1.0
-	return lerpf(1.0, DEPTH_SLOW_K, clampf(depth / L, 0.0, 1.0))
+	return lerpf(1.0, _scope_option("endoscope_depth_slow", DEPTH_SLOW_K), clampf(depth / L, 0.0, 1.0))
 
 
 ## t144u：按住前进 / 后退的速度（恒速，不随按住时间加速）。
 func hold_speed() -> float:
-	return (HOLD_SPEED_VAG if site == "vagina" else HOLD_SPEED) * depth_speed_k()
+	return (HOLD_SPEED_VAG if site == "vagina" else HOLD_SPEED) * depth_speed_k() * float(_scope_option("endoscope_speed", 1.))
 
 
 ## 手机按钮按住：1 = 前进，-1 = 后退，0 = 停。
 func set_tool(id: String) -> bool:
-	if not TOOLS.has(id):
+	if id != "" and (not TOOLS.has(id) or not tool_enabled(id)):
 		return false
 	if id != tool_id:
 		_cancel_forced_flow()
 		_reset_drill()
 		tool_trigger = false
 		suction = false
+		balloon_hold = 0
 	tool_id = id
-	if not bool(TOOL_READY.get(id, false)):
+	if id != "" and not bool(TOOL_READY.get(id, false)):
 		tool_flash = "开发中"
 		tool_flash_t = 1.2
 	return true
@@ -701,10 +767,11 @@ func set_tool(id: String) -> bool:
 
 func cycle_tool(dir: int = 1) -> String:
 	var i := TOOLS.find(tool_id)
-	if i < 0:
-		i = 0
-	i = (i + dir + TOOLS.size()) % TOOLS.size()
-	set_tool(str(TOOLS[i]))
+	for step in TOOLS.size():
+		i = posmod(i + dir, TOOLS.size())
+		if tool_enabled(TOOLS[i]):
+			set_tool(TOOLS[i])
+			break
 	return tool_id
 
 
@@ -734,9 +801,9 @@ func _cancel_forced_flow() -> void:
 	if not force_max_flow:
 		return
 	if tool_id == TOOL_ENEMA:
-		set_fluid_flow_rate(FLUID_FLOW_DEFAULT)
+		set_fluid_flow_rate(_scope_option("endoscope_fluid_flow", FLUID_FLOW_DEFAULT))
 	else:
-		set_gas_flow_rate(GAS_FLOW_DEFAULT)
+		set_gas_flow_rate(_scope_option("endoscope_gas_flow", GAS_FLOW_DEFAULT))
 
 
 func set_suction(on: bool) -> void:
@@ -745,8 +812,12 @@ func set_suction(on: bool) -> void:
 		_cancel_forced_flow()
 
 
-func suction_available() -> bool:
+func flow_tool_selected() -> bool:
 	return tool_id == TOOL_INFLATE or tool_id == TOOL_ENEMA
+
+
+func suction_available() -> bool:
+	return flow_tool_selected() and _scope_option("endoscope_suction", true)
 
 
 func set_gas_flow_rate(v: float) -> void:
@@ -773,12 +844,12 @@ func get_fluid_flow_rate() -> float:
 
 func reset_flow_rates() -> void:
 	force_max_flow = false
-	_gas_flow_rate = GAS_FLOW_DEFAULT
-	_fluid_flow_rate = FLUID_FLOW_DEFAULT
+	_gas_flow_rate = _scope_option("endoscope_gas_flow", GAS_FLOW_DEFAULT)
+	_fluid_flow_rate = _scope_option("endoscope_fluid_flow", FLUID_FLOW_DEFAULT)
 	flow_protection_enabled = true
-	if suction_available():
+	if flow_tool_selected():
 		set_tool_trigger(false)
-		suction = false
+	suction = false
 
 
 func _protected_flow_rate(level: int) -> float:
@@ -2540,7 +2611,7 @@ func spray_mode() -> String:
 
 
 func _spray_strength() -> float:
-	if not active or extracting or suction or not tool_trigger or not suction_available():
+	if not active or extracting or suction or not tool_trigger or not flow_tool_selected():
 		return 0.0
 	var rate := flow_feedback().z
 	return rate / (FLUID_FLOW_MAX if tool_id == TOOL_ENEMA else GAS_FLOW_MAX)
@@ -2797,7 +2868,8 @@ func _update_content_overlay(snap: bool = false) -> void:
 	_content_ex = lerpf(_content_ex, float(tg["expand"]), k)
 	_push_scope_dilate(tip_segment_id() if active else -1)
 	if _cam != null:
-		_cam.fov = PROBE_FOV + PROBE_FOV_EXPAND * smoothstep(0.1, 1.0, _content_ex) if active else PROBE_FOV
+		var fov: float = _scope_option("endoscope_fov", PROBE_FOV)
+		_cam.fov = fov + PROBE_FOV_EXPAND * smoothstep(0.1, 1.0, _content_ex) if active else fov
 	if float(tg["lf"]) < 0.005 and _content_lf < 0.012:
 		_content_lf = 0.0
 	if float(tg["gf"]) < 0.005 and _content_gf < 0.012:

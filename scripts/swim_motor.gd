@@ -29,9 +29,10 @@ func probe(actor, game) -> bool:
 	var p: Vector3 = actor.global_position
 	if not ocean or not ocean.is_visible_in_tree() or not ocean.is_in_water_bounds(p.x, p.z):
 		return false
-	surface = ocean.get_water_level_at(p.x, p.z) - DRAFT
+	surface = ocean.get_water_level_at(p.x, p.z) - float(options.get("swim_surface_draft", DRAFT))
 	floor_y = ocean.get_seabed_height_at(p.x, p.z)
-	return climbing or ocean.get_submersion_depth(p) >= (0.87 if active else 1.05)
+	var entry_depth: float = options.get("swim_entry_depth", 1.05)
+	return (climbing and options.get("swim_climb_shore", true)) or ocean.get_submersion_depth(p) >= (entry_depth - 0.18 if active else entry_depth)
 
 
 # With 20 m/s² gravity this clears the 1.18 m draft plus a low ledge.
@@ -51,7 +52,7 @@ func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float)
 	var target := wish * float(options.get("swim_fast_speed", 3.3) if fast and not diving else options.get("swim_speed", 2.05))
 	var p := body.global_position
 	if not diving:
-		target.y = clampf((surface - p.y) * 9., -2., 2.)
+		target.y = clampf((surface - p.y) * float(options.get("swim_buoyancy", 9.)), -2., 2.)
 	elif descend:
 		if p.y <= surface - .72:
 			descend = false
@@ -61,9 +62,9 @@ func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float)
 	# procedural basin. Lift only toward a walkable shelf below the waves.
 	climbing = false
 	var flat := Vector3(wish.x, 0., wish.z)
-	if flat.length_squared() > .01 and (floor_y > surface - 1.5 or body.is_on_wall()):
+	if options.get("swim_climb_shore", true) and flat.length_squared() > .01 and (floor_y > surface - 1.5 or body.is_on_wall()):
 		var ahead := p + flat.normalized() * .46
-		ahead.y = surface + DRAFT
+		ahead.y = surface + float(options.get("swim_surface_draft", DRAFT))
 		var ray := PhysicsRayQueryParameters3D.create(ahead, ahead - Vector3.UP * 1.45, 1)
 		var hit := body.get_world_3d().direct_space_state.intersect_ray(ray)
 		if not hit.is_empty() and hit.normal.y > .72 and hit.position.y > p.y + .01:

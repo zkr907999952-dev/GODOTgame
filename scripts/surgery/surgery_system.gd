@@ -328,7 +328,7 @@ func set_cut_mode(m: String) -> void:
 		mode = "ring"
 	elif m == "straight" or m == "line":
 		mode = "straight"
-	if _cut_anim:
+	if _cut_anim or not _surgery_option("surgery_cut_" + mode):
 		return
 	if cut_mode == mode:
 		return
@@ -1283,7 +1283,25 @@ func is_body_pristine() -> bool:
 	return not cut_open and not flap_peeled and bullet_holes == 0 and flap_node == null and _trail_bind.is_empty() and not is_speculum_present() and (_dress == null or _dress_mesh_orig == null or _dress.mesh == _dress_mesh_orig or active)
 
 
+func apply_tool_setting(key: String) -> void:
+	if key == "surgery_tool_" + tool:
+		_end_grab(false)
+		stow_tools_for_other_mode()
+	if key == "surgery_forceps_" + forceps_mode:
+		if tool == "forceps":
+			stow_tools_for_other_mode()
+		set_forceps_mode("pull" if forceps_mode == "putback" else "putback")
+	if _grab_active and key == "surgery_grab_" + _grab_kind:
+		_end_grab(false)
+	if key == "surgery_cut_" + cut_mode and not _cut_anim:
+		cancel_stroke()
+		_drop_preview_on_tool_leave()
+		set_cut_mode("straight" if cut_mode == "ring" else "ring")
+
+
 func set_tool(t: String) -> void:
+	if t in ["scalpel", "grab", "retractor", "forceps", "speculum"] and not _surgery_option("surgery_tool_" + t):
+		return
 	# 再点已选工具则取消选择，恢复视角控制。
 	# 扩张器已取出但工具仍选中：再点一次是重新插入，而不是取消选择。
 	if t == tool:
@@ -1411,14 +1429,18 @@ func begin_stroke(origin: Vector3, dir: Vector3) -> bool:
 	if tool == "retractor":
 		return _begin_retractor(origin, dir)
 	if tool == "forceps":
-		return _begin_forceps_pointer(origin, dir)
+		if not _surgery_option("surgery_forceps_" + forceps_mode):
+			set_forceps_mode("pull" if forceps_mode == "putback" else "putback")
+		return _surgery_option("surgery_forceps_" + forceps_mode) and _begin_forceps_pointer(origin, dir)
 	if tool == "speculum":
 		if speculum and speculum.is_ready() and speculum.hits_ray(origin, dir):
 			return speculum.request_remove()
 		return false
 	if tool != "scalpel":
 		return false
-	if _cut_anim:
+	if not _surgery_option("surgery_cut_" + cut_mode):
+		set_cut_mode("straight" if cut_mode == "ring" else "ring")
+	if _cut_anim or not _surgery_option("surgery_cut_" + cut_mode):
 		return false
 	_lock_pose_for_stroke(true)
 	var hit: Variant = _mesh_hit(origin, dir)
@@ -1711,7 +1733,7 @@ func debug_drag_preview_end(which: String, bind_p: Vector3) -> bool:
 
 func confirm_cut(animate: bool = true) -> bool:
 	## 按下「切割」后执行：手术刀沿预览轨迹走一圈/一段，再提交切口。
-	if not can_confirm_cut():
+	if not can_confirm_cut() or not _surgery_option("surgery_cut_" + cut_mode):
 		return false
 	var path := _preview_path_bind()
 	if path.size() < 2:
@@ -1764,6 +1786,8 @@ func try_peel_at(origin: Vector3, dir: Vector3) -> bool:
 
 
 func peel_flap() -> bool:
+	if not _surgery_option("surgery_grab_flap"):
+		return false
 	_bake_pull()
 	if free_flap_ready and not (loop_ready and not flap_peeled):
 		return _peel_free_flap()
@@ -3495,6 +3519,19 @@ func _posed_world() -> PackedVector3Array:
 	return _posed_cache
 
 
+func apply_breath_preference(key: String, value: Variant) -> void:
+	var sec: RefCounted = player.call("get_secondary")
+	if not sec:
+		return
+	if key == "breath_enabled" and pose_locked:
+		_breath_enabled_saved = value
+		return
+	if key == "breath_amp" and _breath_amp_saved >= 0.0:
+		_breath_amp_saved = float(value)
+		value = 0.0 if pose_locked else _breath_amp_saved * 0.45
+	sec.set(key, value)
+
+
 func _dampen_breath(on: bool) -> void:
 	if player == null or not player.has_method("get_secondary"):
 		return
@@ -4617,6 +4654,8 @@ func _soft_point_count(soft: SoftBody3D) -> int:
 
 
 func _begin_flap_grab(origin: Vector3, dir: Vector3) -> bool:
+	if not _surgery_option("surgery_grab_flap"):
+		return false
 	var hit := _grab_plane_hit(origin, dir, flap_centroid())
 	_grab_kind = "flap"
 	_grab_active = true
@@ -4633,6 +4672,8 @@ func _begin_flap_grab(origin: Vector3, dir: Vector3) -> bool:
 
 
 func _begin_skin_grab(origin: Vector3, dir: Vector3) -> bool:
+	if not _surgery_option("surgery_grab_skin"):
+		return false
 	_refresh_posed()
 	var hit: Variant = Geom.ray_hit_mesh(_outer, _pick_world(), origin, dir)
 	var world_p: Vector3
@@ -5418,7 +5459,7 @@ var gut_putbacks_done: int = 0
 
 func set_forceps_mode(m: String) -> void:
 	m = "putback" if m == "putback" else "pull"
-	if m == forceps_mode:
+	if m == forceps_mode or not _surgery_option("surgery_forceps_" + m):
 		return
 	forceps_mode = m
 	forceps_mode_changed.emit(m)
@@ -8679,6 +8720,8 @@ func is_organ_grab_active() -> bool:
 
 
 func _begin_organ_grab(origin: Vector3, dir: Vector3) -> bool:
+	if not _surgery_option("surgery_grab_organ"):
+		return false
 	if not active:
 		return false
 	var d := dir.normalized()

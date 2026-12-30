@@ -111,6 +111,7 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 	var depth := SEA + tide_offset - heights[(cell.y+BORDER)*WIDTH + cell.x+BORDER]
 	var y := SEA + tide_offset + _swash(depth,clock)
 	var scale := smoothstep(0., SHORE, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
+	scale *= float(core_options.get("graphics_ocean_swell", 1.))
 	for wave: Vector4 in WAVES:
 		var k := Vector2(wave.x,wave.y)
 		var phase := k.dot(point) + wave.z * clock
@@ -460,6 +461,8 @@ func _process(delta):
 		cam.far = 25000.
 	var depth := get_submersion_depth(p)
 	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y >= get_seabed_height_at(p.x,p.z)-.05 and p.y < get_water_height_at(p) + .015)
+	if not core_options.get("graphics_underwater", true):
+		return
 	if submerged and not camera:
 		camera = cam
 		original = cam.environment
@@ -480,7 +483,7 @@ func _process(delta):
 		overlay.material.set_shader_parameter("strength", fade)
 		var forward := -cam.global_basis.z
 		forward.y = 0
-		shafts.visible = forward.length_squared() > .01
+		shafts.visible = core_options.get("graphics_underwater_shafts", true) and forward.length_squared() > .01
 		shafts.position = p + forward.normalized() * 7.
 		shafts.position.y = get_water_height_at(p) - 4. if city_pools.at(p.x,p.z) else SEA - 4.
 		shafts.rotation.y = atan2(forward.x, forward.z)
@@ -537,9 +540,20 @@ var core_options: Dictionary = {}
 func bind_core_settings(settings: Node) -> void:
 	core_options = settings.core_overrides()
 	settings.core_setting_changed.connect(_apply_core_setting)
+	_apply_core_setting("graphics_ocean_swell")
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "graphics_ocean_swell":
+		var scale: float = core_options.get(key, 1.)
+		for i in WAVES.size():
+			var wave: Vector4 = WAVES[i]
+			wave.w *= scale
+			water.set_shader_parameter("wave%d" % i, wave)
+	if key == "graphics_underwater" and not core_options.get(key, true):
+		_restore()
+	if key == "graphics_underwater_shafts" and not core_options.get(key, true):
+		shafts.hide()
 	if key == "graphics_water_splashes" and not core_options.get(key, true):
 		for fx in pool:
 			fx.hide()
@@ -716,7 +730,7 @@ func set_sun(direction: Vector3, solar: Vector3):
 
 
 func apply_environment(state):
-	set_sun(state.key_dir,state.solar)
+	set_sun(state.key_dir, state.solar if core_options.get("graphics_water_glint", true) else Vector3.ZERO)
 	for mat in [water,horizon_mat,city_pools.water]:
 		mat.set_shader_parameter("water_light",state.water)
 		mat.set_shader_parameter("air_horizon",state.horizon)

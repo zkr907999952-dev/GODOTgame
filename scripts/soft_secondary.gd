@@ -62,6 +62,7 @@ var lid_kind: Dictionary = {}
 var blink_t: float = -1.0
 var blink_dur := 0.22
 var _closing := 0.075
+var _blink_hold := 0.022
 var _lag := 0.006
 var _depth := 1.0
 var _double := false
@@ -356,10 +357,11 @@ func _start_blink(forced: bool) -> void:
 	_blink_cooldown = 0.85
 	if forced:
 		_double = false
-	var scale := lerpf(2.2, 1.0, clampf(blink_speed, 0, 1))
+	var scale := 1.0 / maxf(blink_speed, 0.01)
 	_closing = _rng.randf_range(0.065, 0.085) * scale
-	blink_dur = _closing + 0.022 + _rng.randf_range(0.13, 0.18) * scale
-	_lag = _rng.randf_range(0.004, 0.009) * (-1 if _rng.randf() < 0.5 else 1)
+	_blink_hold = 0.022 * scale
+	blink_dur = _closing + _blink_hold + _rng.randf_range(0.13, 0.18) * scale
+	_lag = _rng.randf_range(0.004, 0.009) * scale * (-1 if _rng.randf() < 0.5 else 1)
 	_depth = 1.0
 	if not forced and not _double and _rng.randf() < 0.12:
 		_depth = _rng.randf_range(0.18, 0.36)
@@ -840,7 +842,7 @@ func _nudge_look_bone(name: String, pitch: float, yaw: float, roll := 0.0, posed
 
 
 func _blink_curve(t: float) -> float:
-	var opening := clampf((t - _closing - 0.022) / (blink_dur - _closing - 0.022),0,1)
+	var opening := clampf((t - _closing - _blink_hold) / (blink_dur - _closing - _blink_hold),0,1)
 	return _depth * smoothstep(0, _closing, t) * (1-opening) * (1-opening)
 
 

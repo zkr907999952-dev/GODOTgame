@@ -751,11 +751,21 @@ func bind_core_settings(s: Node) -> void:
 
 
 func _apply_core_setting(key: String) -> void:
+	if _weapons and key.begins_with("weapon_"):
+		_weapons.apply_core_effect(key)
+	if _endoscope and key.begins_with("endoscope_"):
+		_endoscope.apply_core_setting(key)
 	match key:
-		"breath_amp", "breath_speed", "blink_rate", "hair_damp":
+		"breath_enabled", "blink_enabled", "hair_enabled", "breath_amp", "breath_speed", "blink_rate", "blink_speed", "hair_damp", "hair_inertia", "hair_gravity":
 			var secondary := get_secondary()
-			if secondary:
+			if _surgery and key in ["breath_enabled", "breath_amp"]:
+				_surgery.apply_breath_preference(key, _core_options[key])
+			elif secondary:
 				secondary.set(key, _core_options[key])
+		"breast_enabled", "breast_strength":
+			var secondary := get_secondary()
+			if secondary and secondary.breasts:
+				secondary.breasts.set(key.trim_prefix("breast_"), _core_options[key])
 		"endoscope_access":
 			if _endoscope and not _core_options.get(key, true):
 				if _scope_drag:
@@ -784,9 +794,6 @@ func _apply_core_setting(key: String) -> void:
 		"camera_collision", "camera_observe_collision", "camera_melee_fov", "camera_ots_fov", "camera_ots_ads_fov":
 			if occupancy == "":
 				_apply_camera()
-		"weapon_flash", "weapon_flash_light", "weapon_shells", "weapon_recoil_scale", "weapon_tracer":
-			if _weapons:
-				_weapons.apply_core_effect(key)
 		"player_swim":
 			if not _core_options.get(key, true):
 				reset_swim()
@@ -1446,9 +1453,12 @@ func adopt_rig(r: Dictionary) -> void:
 	var sec := get_secondary()
 	if sec:
 		sec.set("corpse_mode", false)
-		for key in ["breath_amp", "breath_speed", "blink_rate", "hair_damp"]:
+		for key in ["breath_enabled", "blink_enabled", "hair_enabled", "breath_amp", "breath_speed", "blink_rate", "blink_speed", "hair_damp", "hair_inertia", "hair_gravity"]:
 			if _core_options.has(key):
 				sec.set(key, _core_options[key])
+		for key in ["breast_enabled", "breast_strength"]:
+			if _core_options.has(key) and sec.breasts:
+				sec.breasts.set(key.trim_prefix("breast_"), _core_options[key])
 	if _organs:
 		_organs.set("frozen", false)
 	_getup = null
@@ -4113,7 +4123,7 @@ func debug_next_body_yaw(look_yaw: float, body_yaw: float, moving: bool) -> floa
 ## 落差 ≤ STEP_HEIGHT 且抬高后能前进（头顶有空间、不是墙）就把角色抬到台阶高度。
 ## 胶囊圆底落在台阶棱上时法线是斜的，旧的「胶囊下落找地面」会判成悬空，所以改用脚底探测。
 func _try_step_up(motion: Vector3) -> bool:
-	if motion.length_squared() < 1e-8:
+	if not _core_options.get("player_step_up", true) or motion.length_squared() < 1e-8:
 		return false
 	var xf := global_transform
 	var hit := KinematicCollision3D.new()
@@ -4122,11 +4132,12 @@ func _try_step_up(motion: Vector3) -> bool:
 	if hit.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
 		return false  # 可走的坡，交给 move_and_slide
 	var probe := motion.normalized() * maxf(motion.length(), 0.08)
-	var sy := _foot_support_y(xf.origin + probe, STEP_HEIGHT, 0.02)
+	var step_height: float = _core_options.get("player_step_height", STEP_HEIGHT)
+	var sy := _foot_support_y(xf.origin + probe, step_height, 0.02)
 	if is_nan(sy):
 		return false  # 前方没有可站的台面（墙 / 悬空 / 太陡）
 	var rise := sy - xf.origin.y
-	if rise < 0.01 or rise > STEP_HEIGHT + 0.001:
+	if rise < 0.01 or rise > step_height + 0.001:
 		return false
 	var lift := Vector3.UP * (rise + 0.004)
 	if test_move(xf, lift, null, safe_margin):
@@ -4179,9 +4190,9 @@ func _foot_support_y(at: Vector3, up: float, down: float) -> float:
 ## 胶囊站在台阶棱上 / 下台阶：move_and_slide 判不出地面时，用脚底支撑把角色托住或贴到下一级。
 func _apply_ledge_support(jumped: bool) -> void:
 	_ledge_support = false
-	if is_on_floor() or jumped or velocity.y > 0.0 or not _was_grounded:
+	if not _core_options.get("player_step_down", true) or is_on_floor() or jumped or velocity.y > 0.0 or not _was_grounded:
 		return
-	var sy := _foot_support_y(global_position, 0.25, STEP_HEIGHT)
+	var sy := _foot_support_y(global_position, 0.25, _core_options.get("player_step_height", STEP_HEIGHT))
 	if is_nan(sy):
 		return
 	var rise := sy - global_position.y
@@ -4404,7 +4415,8 @@ func _physics_process(delta: float) -> void:
 		global_position = _body_hold_pos
 		velocity = Vector3.ZERO
 	_was_grounded = is_on_floor() or _ledge_support
-	_stomp_ragdolls(delta)
+	if _core_options.get("corpse_stomp", true):
+		_stomp_ragdolls(delta)
 	_fti_tick()
 	if _was_grounded:
 		_coyote = _core_options.get("player_coyote_time", COYOTE_TIME)

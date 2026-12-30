@@ -50,6 +50,15 @@ var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key.begins_with("pair_style_") and _partner and not interaction_enabled(_kind):
+		end_interaction(_partner, "settings")
+	if key in ["companion_swim_follow", "companion_stance", "companion_sprint", "companion_greeting"]:
+		for c in members:
+			var m: Member = members[c]
+			m.delay = 0.
+			if key == "companion_greeting" and not core_options.get(key, true) and m.greeting > 0.:
+				m.greeting = 0.
+				c.gaze_offset = Vector3.ZERO
 	match key:
 		"pair_access":
 			if not core_options.get(key, true) and _partner:
@@ -216,8 +225,17 @@ func interacting_with(c: Node) -> bool:
 	return c != null and c == _partner
 
 
+func interaction_enabled(kind: String) -> bool:
+	var style := kind
+	for family in ["pair_fisting", "pair_belly_strike"]:
+		if kind.begins_with(family + "_"):
+			style = family
+			break
+	return core_options.get("pair_style_" + style, true)
+
+
 func can_interact(c: Node, kind := "") -> bool:
-	if _partner or not core_options.get("pair_access", true):
+	if _partner or not core_options.get("pair_access", true) or not interaction_enabled(kind):
 		return false
 	if is_companion(c):
 		return companion_can_follow(c)
@@ -338,7 +356,7 @@ func _physics_process(delta: float) -> void:
 		if m.state == State.SUSPENDED:
 			_refresh(c)
 		var d: float = c.global_position.distance_to(player.global_position)
-		if m.last_distance > 2.2 and m.last_distance < INF and d <= 2.2:
+		if core_options.get("companion_greeting", true) and m.last_distance > 2.2 and m.last_distance < INF and d <= 2.2:
 			m.greeting = 0.6
 		m.last_distance = d
 		if m.greeting > 0:
@@ -433,6 +451,9 @@ func _steer(c, dir: Vector3) -> Vector3:
 func _decide(c, m: Member, d: float) -> void:
 	c.autonomous = true
 	if player.is_swimming() or c.is_swimming():
+		if not core_options.get("companion_swim_follow", true):
+			_stop(c, m)
+			return
 		if c.get_stance() != "stand":
 			c.set_stance("stand")
 		var offset: Vector3 = player.global_position - c.global_position
@@ -441,7 +462,7 @@ func _decide(c, m: Member, d: float) -> void:
 		var distance := offset.length()
 		m.waypoint = player.global_position
 		m.broken = false
-		m.sprinting = distance > SWIM_SPRINT
+		m.sprinting = core_options.get("companion_sprint", true) and distance > SWIM_SPRINT
 		c.running = m.sprinting and not player.is_underwater_diving()
 		var spacing := DIVE_STOP if player.is_underwater_diving() else SWIM_STOP
 		if m.state != State.FOLLOW:
@@ -463,7 +484,7 @@ func _decide(c, m: Member, d: float) -> void:
 				if away.length() < SWIM_SEPARATION:
 					c.drive += away.normalized() * (SWIM_SEPARATION - away.length()) * 2.
 		return
-	m.desired_stance = player.get_stance()
+	m.desired_stance = player.get_stance() if core_options.get("companion_stance", true) else "stand"
 	if c.get_stance() != m.desired_stance:
 		c.set_stance(m.desired_stance)
 	var stand: bool = c.get_stance() == "stand"
@@ -484,7 +505,7 @@ func _decide(c, m: Member, d: float) -> void:
 		side *= 1.0 + spread * (0.18 if room else 0.22) * (m.slot_index >> 1)
 		var back := (1.52 if room else 1.86) + 0.12 * (m.slot_index >> 1)
 		goal = _route(c, m, feet - forward * back + forward.cross(Vector3.UP) * side)
-		m.sprinting = stand and (d > 7.0 or (player.velocity * FLAT).length() > 3)
+		m.sprinting = stand and core_options.get("companion_sprint", true) and (d > 7.0 or (player.velocity * FLAT).length() > 3)
 		speed = 4.9 if m.sprinting else 1.06
 		if not stand:
 			speed = 0.24 if c.get_stance() == "prone" else 0.85

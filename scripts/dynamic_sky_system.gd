@@ -108,13 +108,15 @@ func _apply_light(delta: float):
 	ocean.apply_environment(state)
 	var w := state.weather
 	var layer := Vector4(w.base,w.thickness,w.coverage,w.density)
-	var wind := w.wind*w.gust
+	var water_wind := w.wind * w.gust if not settings or settings.core_value("graphics_water_wind") else Vector2.ZERO
+	var wetness := w.wetness if not settings or settings.core_value("graphics_wet_ground") else 0.
+	var snow := w.snow_fraction * smoothstep(0., .48, w.precipitation) if not settings or settings.core_value("graphics_snow_ground") else 0.
 	var b := fx.bearing
-	RenderingServer.global_shader_parameter_set("coast_layer",layer)
+	RenderingServer.global_shader_parameter_set("coast_layer", layer if not settings or settings.core_value("graphics_far_clouds") else Vector4(w.base, w.thickness, 0., 0.))
 	RenderingServer.global_shader_parameter_set("coast_flash",Vector4(b.x,b.y,b.z,fx.flash))
 	RenderingServer.global_shader_parameter_set("coast_low",low)
 	RenderingServer.global_shader_parameter_set("coast_mist",Vector2(state.visibility,1.-smoothstep(1800.,3400.,w.visibility)))
-	RenderingServer.global_shader_parameter_set("coast_weather",Vector4(wind.x,wind.y,w.wetness,w.snow_fraction*smoothstep(0.,.48,w.precipitation)))
+	RenderingServer.global_shader_parameter_set("coast_weather",Vector4(water_wind.x, water_wind.y, wetness, snow))
 	for mat in [puff,optics]:
 		mat.set_shader_parameter("cloud_layer",layer)
 		mat.set_shader_parameter("cloud_base",state.cloud_base)
@@ -302,7 +304,8 @@ func _process(delta):
 	RenderingServer.global_shader_parameter_set("coast_eye",sky_eye)
 	_apply_light(delta)
 	if foliage:
-		foliage.sync_sky(wind_time,w.wind.normalized(),state.key_dir,state.solar,w.wind.length()/WIND.length()*w.gust)
+		var wind_strength := w.wind.length() / WIND.length() * w.gust if not settings or settings.core_value("graphics_foliage_wind") else 0.
+		foliage.sync_sky(wind_time, w.wind.normalized(), state.key_dir, state.solar, wind_strength)
 	if submerged:
 		_clear()
 		return

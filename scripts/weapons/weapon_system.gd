@@ -65,6 +65,18 @@ var core_options: Dictionary = {}
 
 func apply_core_effect(key: String) -> void:
 	match key:
+		"weapon_fire_audio", "weapon_reload_audio", "weapon_dry_audio":
+			if _audio and _audio_kind == key and not core_options.get(key, true):
+				_audio.stop()
+		"weapon_audio_db":
+			if _audio:
+				_audio.volume_db = core_options.get(key, 0.)
+		"weapon_pump":
+			if _pump_t >= 0. and gun_ap and not core_options.get(key, true):
+				gun_ap.seek(0., true)
+				_pump_t = -1.
+		"weapon_impact_surface", "weapon_impact_blood", "weapon_impact_sparks":
+			ballistics.sync_impact_effects()
 		"weapon_tracer":
 			ballistics.sync_tracers()
 		"weapon_flash":
@@ -428,7 +440,7 @@ func reload() -> bool:
 	reload_started.emit(current, _reload_empty)
 	sfx.emit("reload", current)
 	if w.sfx_reload:
-		_play(w.sfx_reload)
+		_play(w.sfx_reload, "weapon_reload_audio")
 	if w.shell_reload:
 		_shell_phase = "start"
 		state_len = maxf(0.05, _clips.length("reload_start"))
@@ -593,7 +605,7 @@ func _try_fire(delta: float) -> void:
 				dry_fired.emit(current)
 				sfx.emit("dry", current)
 				if w.sfx_dry:
-					_play(w.sfx_dry)
+					_play(w.sfx_dry, "weapon_dry_audio")
 				if has_reserve(current):
 					reload()
 			return
@@ -678,14 +690,15 @@ func _fire_once(w: WeaponDef) -> void:
 	for i in maxi(1, w.pellets):
 		var dir := _spread_dir(fwd, spread)
 		shot_fired.emit(origin, dir, current)
-		_water_impact(origin,dir,w.range_m)
+		if core_options.get("weapon_water_impact", true):
+			_water_impact(origin,dir,w.range_m)
 		ballistics.fire_projectile(origin, dir, current, w)
 	if ballistics and ballistics.has_method("end_shot"):
 		ballistics.call("end_shot")
 	fired.emit(current)
 	sfx.emit("fire", current)
 	if w.sfx_fire:
-		_play(w.sfx_fire)
+		_play(w.sfx_fire, "weapon_fire_audio")
 	spread_extra = minf(w.spread_max_deg, spread_extra + w.bloom_deg)
 	var k := 0.6 if ads else 1.0
 	var recoil_scale: float = core_options.get("weapon_recoil_scale", 1.)
@@ -789,7 +802,14 @@ func _sprinting() -> bool:
 	return player != null and Vector2(player.velocity.x, player.velocity.z).length() > 3.0
 
 
-func _play(s: AudioStream) -> void:
+var _audio_kind := ""
+
+
+func _play(s: AudioStream, key: String) -> void:
+	if not core_options.get(key, true):
+		return
+	_audio_kind = key
+	_audio.volume_db = core_options.get("weapon_audio_db", 0.)
 	_audio.stream = s
 	_audio.play()
 
@@ -1348,7 +1368,8 @@ func _try_eject_mag(w: WeaponDef) -> void:
 	var kind := "mag_" + w.id
 	casings.call("register_mesh", kind, mesh)
 	var body_vel: Vector3 = player.get("velocity") if player else Vector3.ZERO
-	casings.call("eject_mag", kind, xf, body_vel)
+	if core_options.get("weapon_magazines", true):
+		casings.call("eject_mag", kind, xf, body_vel)
 	_mag_ejected = true
 	_hide_mag_visual()
 
@@ -1531,6 +1552,8 @@ func _scan_mag_throw_time() -> float:
 
 
 func _start_pump(w: WeaponDef) -> void:
+	if not core_options.get("weapon_pump", true):
+		return
 	var an := gun_ap.get_animation("fire")
 	if an == null or an.length <= 0.05:
 		return

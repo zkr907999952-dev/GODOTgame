@@ -23,6 +23,16 @@ func sync_tracers() -> void:
 			trail.visible = enabled
 
 
+func sync_impact_effects() -> void:
+	for decal in _decals:
+		if is_instance_valid(decal):
+			var key := "weapon_impact_blood" if decal.get_parent() is BoneAttachment3D else "weapon_impact_surface"
+			decal.visible = core_options.get(key, true)
+	for effect in _spent:
+		if effect.get("spark", false) and is_instance_valid(effect.n):
+			effect.n.visible = core_options.get("weapon_impact_sparks", true)
+
+
 var decals_enabled := true:
 	set(value):
 		decals_enabled = value
@@ -991,6 +1001,7 @@ func _spawn_decal(p: Vector3, n: Vector3, spark: bool, col: Object = null) -> vo
 		return
 	var mi := MeshInstance3D.new()
 	mi.name = "BulletDecal"
+	mi.visible = core_options.get("weapon_impact_blood" if par is BoneAttachment3D else "weapon_impact_surface", true)
 	mi.mesh = _decal_mesh
 	mi.material_override = _decal_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1023,7 +1034,7 @@ func _spawn_decal(p: Vector3, n: Vector3, spark: bool, col: Object = null) -> vo
 		var o = _decals.pop_front()
 		if is_instance_valid(o):
 			o.queue_free()
-	if spark:
+	if spark and core_options.get("weapon_impact_sparks", true):
 		var s := MeshInstance3D.new()
 		var sph := SphereMesh.new()
 		sph.radius = 0.012
@@ -1035,7 +1046,7 @@ func _spawn_decal(p: Vector3, n: Vector3, spark: bool, col: Object = null) -> vo
 		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_host_add(s)
 		s.global_position = p + n * 0.01
-		_spent.append({"n": s, "t": 0.08})
+		_spent.append({"n": s, "t": 0.08, "spark": true})
 
 
 func _step_spent(dt: float) -> void:

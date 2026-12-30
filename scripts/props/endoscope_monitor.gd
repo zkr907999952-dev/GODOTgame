@@ -35,6 +35,7 @@ var _screen_mat: ShaderMaterial   # t146u：unshaded 鱼眼屏幕（scripts/fx/p
 var _notifier: VisibleOnScreenNotifier3D
 var _shown_tex: Texture2D = null
 var _powered := false
+var core_options: Dictionary = {}
 
 
 func _ready() -> void:
@@ -137,12 +138,12 @@ func screen_texture() -> Texture2D:
 
 ## 这台显示器在主相机里能看到（决定保持中的探头画面要不要继续刷新）。
 func is_watched() -> bool:
-	return is_visible_in_tree() and _notifier != null and _notifier.is_on_screen()
+	return core_options.get("prop_monitor_video", true) and is_visible_in_tree() and _notifier != null and _notifier.is_on_screen()
 
 
 func _process(_dt: float) -> void:
 	var em := endoscope()
-	var on := em != null and bool(em.call("is_powered"))
+	var on := bool(core_options.get("prop_monitor_video", true)) and em != null and bool(em.call("is_powered"))
 	var tex: Texture2D = em.call("probe_texture") if on else null
 	if tex == _shown_tex and on == _powered:
 		return
@@ -154,6 +155,8 @@ func _process(_dt: float) -> void:
 ## t149u：像上载具一样交互。有镜子在体内 → 进内窥镜模式；没有 → 打开插入位置选择（HUD 的 endoscope_ui）。
 ## 返回 "resume" / "picker" / ""（失败）。
 func interact() -> String:
+	if not core_options.get("prop_monitor_access", true):
+		return ""
 	var em := endoscope()
 	if em == null:
 		return ""

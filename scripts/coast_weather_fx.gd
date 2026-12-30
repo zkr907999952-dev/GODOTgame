@@ -184,7 +184,9 @@ func storm(dt: float, interval: Vector2, enabled: bool):
 
 func update(cam: Camera3D, dt: float, state, low: bool):
 	var w = state.weather
-	var affected: bool = w.wetness>0. or w.precipitation*w.snow_fraction>0.
+	var wet_allowed: bool = not settings or settings.core_value("graphics_wet_ground")
+	var snow_allowed: bool = not settings or settings.core_value("graphics_snow_ground")
+	var affected: bool = (wet_allowed and w.wetness > 0.) or (snow_allowed and w.precipitation * w.snow_fraction > 0.)
 	if affected != damp:
 		damp = affected
 		_refresh_ground()

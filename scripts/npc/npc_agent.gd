@@ -574,8 +574,24 @@ func apply_core_toggle(key: String) -> void:
 		"npc_chat":
 			if activity == "talk":
 				_finish_activity()
-		"npc_rest":
-			if activity in ["sit_floor_enter", "sit_floor_idle", "lie_down", "lie_idle"]:
+		"npc_hit_reaction":
+			hit_left = 0.
+			_injury_phase = 0.
+		"npc_injury_foot", "npc_injury_leg", "npc_injury_body", "npc_injury_neck", "npc_injury_crawl":
+			if key == "npc_injury_" + injury:
+				injury = ""
+				_fall_left = 0.
+				_injury_phase = 0.
+		"npc_vehicle_getup":
+			if recovery == Recovery.GETUP:
+				recovery = Recovery.DOWN
+				_recovery_time = 0.
+				var sk := character.get_node("Skeleton3D") as Skeleton3D
+				for i in sk.get_bone_count():
+					_down_pose.append(sk.get_bone_pose(i))
+				player.play("life/lie_idle")
+		"npc_rest", "npc_rest_sit", "npc_rest_lie":
+			if (key != "npc_rest_lie" and activity in ["sit_floor_enter", "sit_floor_idle"]) or (key != "npc_rest_sit" and activity in ["lie_down", "lie_idle"]):
 				_interrupt()
 		"npc_idle_actions":
 			if activity in STANDING:
@@ -596,7 +612,11 @@ func start_rest() -> bool:
 	var zone := _graph.zone_at(global_position)
 	if not str(zone.get("id","")).begins_with("beach_") or too_deep(ocean,global_position):
 		return false
-	_begin("lie_down" if _rng.randf() < .5 else "sit_floor_enter")
+	var lie: bool = core_options.get("npc_rest_lie", true)
+	var sit: bool = core_options.get("npc_rest_sit", true)
+	if not (lie or sit):
+		return false
+	_begin("lie_down" if lie and (not sit or _rng.randf() < .5) else "sit_floor_enter")
 	return true
 
 
@@ -895,7 +915,7 @@ func vehicle_hit(v: Vector3, damage_scale := 1.0, attacker: Node = null) -> void
 	apply_damage(amount, {"kind":"vehicle", "attacker":attacker, "dir":v, "impulse":impulse})
 	if is_dead():
 		return
-	if hp <= 35. or leg_damage >= CRAWL_DAMAGE:
+	if core_options.get("npc_injury_crawl", true) and (hp <= 35. or leg_damage >= CRAWL_DAMAGE):
 		injury = "crawl"
 	if not core_options.get("npc_vehicle_ragdoll", true) or lod != LOD.NEAR or not character:
 		_knockback = impulse.slide(Vector3.UP) * .18
@@ -946,10 +966,12 @@ func _recover_vehicle(delta: float) -> void:
 		player.play("life/lie_idle")
 	if recovery == Recovery.DOWN:
 		player.seek(0., true)
-		var weight := minf(1., _recovery_time / DOWN_SECONDS)
+		var weight := minf(1., _recovery_time / float(core_options.get("npc_vehicle_down_time", DOWN_SECONDS)))
 		for i in _down_pose.size():
 			sk.set_bone_pose(i, _down_pose[i].interpolate_with(sk.get_bone_pose(i), weight))
 		if weight < 1.:
+			return
+		if injury != "crawl" and not core_options.get("npc_vehicle_getup", true):
 			return
 		_down_pose.clear()
 		_recovery_time = 0.
@@ -1058,7 +1080,8 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 	if part in ["foot","leg"]:
 		leg_damage += amount
 	if injury != "crawl":
-		injury = "crawl" if leg_damage >= CRAWL_DAMAGE else part
+		var crawl: bool = core_options.get("npc_injury_crawl", true) and leg_damage >= CRAWL_DAMAGE
+		injury = "crawl" if crawl else (part if core_options.get("npc_injury_" + part, true) else "")
 		if injury == "crawl":
 			_fall_left = .65
 		wound_bone = info.get("bone","spine_03")
@@ -1072,7 +1095,7 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 	if not swimmer:
 		_finish_activity()
 	reaction = {"gun":"hit_chest","punch":"hit_head","kick":"hit_knockback"}.get(kind,"hit_chest")
-	hit_left = .55 if kind == "kick" else .34
+	hit_left = (.55 if kind == "kick" else .34) if core_options.get("npc_hit_reaction", true) else 0.
 	_injury_phase = 0.
 
 func _seek_death() -> void:
@@ -1101,7 +1124,7 @@ func corpse_tick(delta: float) -> bool:
 	return corpse_age >= CORPSE_SECONDS
 
 func _injured_animation(dt: float) -> bool:
-	if not player or injury.is_empty() or swimmer or lod != LOD.NEAR:
+	if not player or (injury.is_empty() and hit_left <= 0.) or swimmer or lod != LOD.NEAR:
 		return false
 	if _fall_left > 0. and hit_left <= 0.:
 		if player.current_animation != "life/getup":

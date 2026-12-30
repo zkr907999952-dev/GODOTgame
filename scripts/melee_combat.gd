@@ -45,16 +45,18 @@ func press(loco, kick: bool, pitch := 0.0) -> bool:
 	if clips.is_empty():
 		return false
 	var sequence := KICK if kick else PUNCH
+	var combo: bool = core_options.get("melee_combo", true)
 	if current != "":
 		var window: Array = _clip.events.cancel
-		if kick != _last_kick or elapsed < window[0] or elapsed > window[1]:
+		var window_start := maxf(0., window[1] - (window[1] - window[0]) * float(core_options.get("melee_combo_window", 1.)))
+		if not combo or kick != _last_kick or elapsed < window_start or elapsed > window[1]:
 			return false
 		# Continue from the actual blended pose, including partial fade-out.
 		var sk: Skeleton3D = loco.skeleton
 		for bone in clips[current].bones:
 			_entry[bone] = sk.get_bone_pose_rotation(loco.bone_idx[bone])
 	else:
-		if _remaining <= 0 or kick != _last_kick:
+		if not combo or _remaining <= 0 or kick != _last_kick:
 			_next = 0
 		if loco.face_expression:
 			_hands = loco.face_expression.capture_hand_targets()
@@ -104,7 +106,7 @@ func tick(loco, delta: float, allowed: bool) -> void:
 	_hands = {}
 	_entry.clear()
 	current = ""
-	_remaining = RESET if allowed else 0.0
+	_remaining = core_options.get("melee_combo_reset", RESET) if allowed else 0.0
 
 
 func apply(loco, pitch := 0.0, _delta := 0.0) -> void:
@@ -340,4 +342,5 @@ func _sweep_pedestrians(player, a: Vector3, b: Vector3, dir: Vector3) -> void:
 		hit.entry = hit.position
 		hit.origin = player.global_position
 		hit.dir = dir
-		npc.apply_damage((23. if kicking else 12.) * float(core_options.get("melee_damage_scale", 1.)), hit)
+		var damage: float = core_options.get("melee_kick_damage", 23.) if kicking else core_options.get("melee_punch_damage", 12.)
+		npc.apply_damage(damage * float(core_options.get("melee_damage_scale", 1.)), hit)

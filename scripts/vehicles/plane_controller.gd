@@ -73,6 +73,7 @@ var ctrl_pitch: float = 0.0
 var ctrl_roll: float = 0.0
 var ctrl_yaw: float = 0.0
 var speed_brake: float = 0.0
+var wheel_brake: float = 0.0
 var gear: float = 1.0  # 1 down, 0 up
 var gear_want: float = 1.0
 var airborne: bool = false
@@ -195,13 +196,14 @@ func _freeze_parked(on: bool) -> void:
 
 
 func set_pilot_input(pitch: float, roll: float, yaw: float, throttle_delta: float, brake: float, steer: float) -> void:
-	ctrl_pitch = clampf(pitch, -1.0, 1.0)
-	ctrl_roll = clampf(roll, -1.0, 1.0)
-	ctrl_yaw = clampf(yaw, -1.0, 1.0)
+	ctrl_pitch = clampf(pitch, -1.0, 1.0) * float(core_options.get("plane_pitch_scale", 1.)) if core_options.get("plane_pitch", true) else 0.0
+	ctrl_roll = clampf(roll, -1.0, 1.0) * float(core_options.get("plane_roll_scale", 1.)) if core_options.get("plane_roll", true) else 0.0
+	ctrl_yaw = clampf(yaw, -1.0, 1.0) * float(core_options.get("plane_yaw_scale", 1.)) if core_options.get("plane_yaw", true) else 0.0
 	if throttle_delta != 0.0:
 		thrust = clampf(thrust + throttle_delta, 0.0, throttle_limit())
-	speed_brake = clampf(brake, 0.0, 1.0)
-	steer_angle = clampf(steer, -1.0, 1.0) * 0.55
+	speed_brake = clampf(brake, 0.0, 1.0) if core_options.get("plane_speed_brake", true) else 0.0
+	wheel_brake = clampf(brake, 0.0, 1.0) if core_options.get("plane_wheel_brake", true) else 0.0
+	steer_angle = clampf(steer, -1.0, 1.0) * 0.55 if core_options.get("plane_taxi_steer", true) else 0.0
 
 
 var core_options: Dictionary = {}
@@ -507,7 +509,8 @@ func _apply_gear_suspension(state: PhysicsDirectBodyState3D, xf: Transform3D, _f
 			nrm = nrm.normalized()
 		var r_arm: Vector3 = hit_p - xf.origin
 		var rel_v := (vel + state.angular_velocity.cross(r_arm)).dot(nrm)
-		var spring := GEAR_STIFF * maxf(compression, 0.0) - GEAR_DAMP * rel_v
+		var spring := GEAR_STIFF * float(core_options.get("plane_spring_scale", 1.)) * maxf(compression, 0.0)
+		spring -= GEAR_DAMP * float(core_options.get("plane_damper_scale", 1.)) * rel_v
 		spring = clampf(spring, -MASS_KG * 12.0, MASS_KG * 18.0)
 		state.apply_force(nrm * spring, r_arm)
 	# Weight-on-wheels is decided in _probe_ground (which also measures AGL
@@ -564,15 +567,15 @@ func _taxi_force(state: PhysicsDirectBodyState3D, fwd: Vector3, vel: Vector3, _t
 	if absf(long) > 0.05:
 		f += -fwd * signf(long) * roll
 	f += -fwd * long * MASS_KG * 0.04
-	if speed_brake > 0.02 or not occupied:
-		f += -fwd * long * MASS_KG * (2.8 * maxf(speed_brake, 0.25 if not occupied else 0.0))
+	if wheel_brake > 0.02 or not occupied:
+		f += -fwd * long * MASS_KG * (2.8 * maxf(wheel_brake, 0.25 if not occupied else 0.0))
 	# Nose-wheel steering couples a bit of lateral force already via torque.
 	return f
 
 
 func _taxi_torque(state: PhysicsDirectBodyState3D, fwd: Vector3, up: Vector3, right: Vector3, vel: Vector3) -> Vector3:
 	var steer := steer_angle if occupied else 0.0
-	if occupied and absf(ctrl_yaw) > absf(steer):
+	if occupied and core_options.get("plane_taxi_steer", true) and absf(ctrl_yaw) > absf(steer):
 		steer = ctrl_yaw * 0.55
 	var long := vel.dot(fwd)
 	# Steering torque about up, speed-sensitive (less at high taxi speed).
@@ -632,6 +635,7 @@ func on_exit() -> void:
 	ctrl_roll = 0.0
 	ctrl_yaw = 0.0
 	speed_brake = 1.0
+	wheel_brake = 1.0
 	_decel_boost = 0.0
 	_decel_hold_t = 0.0
 	get_tree().create_timer(0.9).timeout.connect(func():
