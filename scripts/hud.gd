@@ -1786,6 +1786,10 @@ func _weather_controls(box: Control, clock):
 		weather.flashes = on
 		clock.checkpoint.emit())
 	box.add_child(flash)
+	var settings := _settings()
+	_check(box,"城市夜灯",settings.city_lights_enabled,settings.set_city_lights_enabled).name = "CityLights"
+	var brightness := _slider_row(box,"夜景亮度",0,2,.05,settings.night_brightness,settings.set_night_brightness)
+	brightness[0].name = "NightBrightness"
 	var toggle := Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "高级天气参数"

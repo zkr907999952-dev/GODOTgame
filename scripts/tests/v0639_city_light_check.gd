@@ -17,6 +17,73 @@ func _initialize():
 	run.call_deferred()
 
 
+func check_pool(city, system):
+	var lights := system.find_children("*", "OmniLight3D", true, false) as Array
+	check(lights.size() == 4 and system._lights.size() == 4, "four real lights")
+	check(system._assigned.size() - system._assigned.count(-1) <= 4, "assignment budget")
+	check(city.find_children("*", "SpotLight3D", true, false).is_empty(), "no city spots")
+	for light in lights:
+		check(not light.shadow_enabled and not (light.light_cull_mask & (1 << 19)), "light budget")
+
+
+func check_settings(settings, system):
+	var path: String = settings.PATH
+	var existed := FileAccess.file_exists(path)
+	var backup := PackedByteArray()
+	if existed:
+		var file := FileAccess.open(path, FileAccess.READ)
+		if not file:
+			check(false, "read settings backup")
+			return
+		backup = file.get_buffer(file.get_length())
+		if backup.size() != file.get_length():
+			check(false, "complete settings backup")
+			return
+		file.close()
+
+	# Keep both nodes outside the tree to avoid loading or saving on entry/exit.
+	var host := Node.new()
+	settings.name = "GameSettings"
+	host.add_child(settings)
+	var hud := preload("res://scripts/hud.gd").new()
+	host.add_child(hud)
+	hud.add_child(hud.pair_menu)
+	hud.pair_menu.setup(hud)
+	var box := VBoxContainer.new()
+	root.add_child(box)
+	hud._weather_controls(box, settings.clock)
+	var toggle := box.find_child("CityLights", true, false) as CheckButton
+	var slider := box.find_child("NightBrightness", true, false) as HSlider
+	check(toggle != null and slider != null, "night controls")
+	if toggle and slider:
+		check(slider.min_value == 0. and slider.max_value == 2. and is_equal_approx(slider.step, .05), "slider range")
+		slider.value = .5
+		check(settings.night_brightness == .5 and system._levels[0] == .5, "live brightness")
+		toggle.button_pressed = false
+		check(not settings.city_lights_enabled and not system.visible and not system.is_processing(), "live disable")
+	box.free()
+	host.remove_child(settings)
+	host.free()
+	settings.set_night_brightness(1.25)
+	settings.set_city_lights_enabled(true)
+	settings.set_city_lights_enabled(false)
+	settings.save_cfg()
+	settings.city_lights_enabled = true
+	settings.night_brightness = 1.
+	settings.load_cfg()
+	check(not settings.city_lights_enabled and settings.night_brightness == 1.25, "settings round trip")
+	settings.set_night_brightness(1.)
+	settings.set_city_lights_enabled(true)
+	if existed:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file:
+			file.store_buffer(backup)
+			file.close()
+		check(file != null and FileAccess.get_file_as_bytes(path) == backup, "restore settings")
+	else:
+		check(DirAccess.remove_absolute(path) == OK, "remove test settings")
+
+
 func run():
 	var city := Node3D.new()
 	root.add_child(city)
@@ -31,20 +98,26 @@ func run():
 	system.setup(model, player, settings, sky)
 	check(system._positions.size() == 428, "street count")
 	check(system._signs.size() == 43, "sign overrides")
-	check(not system._glow.visible, "noon")
-	check(system._lights.size() == 4, "pool size")
+	settings.clock.seek(0)
+	settings.clock.seek(12*60)
+	check(not system._glow.visible and Array(system._levels).max() == 0. and system._assigned.max() == -1, "seek noon")
+	for mat in system._signs:
+		check(mat.emission_energy_multiplier == 0., "noon sign")
 	for light in system._lights:
-		check(not light.shadow_enabled and not (light.light_cull_mask & (1 << 19)), "light budget")
+		check(not light.visible and light.light_energy == 0., "noon Omni")
+	check_pool(city, system)
 	player.position = system._positions[0] - Vector3.UP*5.
 	settings.clock.seek(18*60+40)
 	check(not system._glow.visible and system._signs[0].emission_energy_multiplier > 0., "shops first")
 	settings.clock.seek(19*60)
-	check(system._levels[0] > system._levels[7] and system._levels[7] > 0., "stagger")
+	check(system._levels[0] < 1. and system._levels[0] > system._levels[7] and system._levels[7] > 0., "stagger")
 	settings.clock.advance(15.)
 	sky.state.evaluate(settings.clock.day, settings.clock.seconds)
 	system._process(.25)
 	check(system._levels[7] > .99, "clock progression")
 	settings.clock.seek(0)
+	check(Array(system._levels).min() == 1. and Array(system._levels).max() == 1., "midnight full")
+	check_pool(city, system)
 	check(system._lights[0].visible and system._lights[0].light_energy > 0., "near lamp")
 	settings.clock.seek(120)
 	var open := 0
@@ -53,9 +126,11 @@ func run():
 			open += 1
 	check(open > 0 and open < 43, "late subset")
 	settings.clock.speed = 0.
+	var paused_levels := system._levels.duplicate()
+	var paused_slots := system._assigned.duplicate()
 	settings.clock.advance(100.)
 	system._process(.3)
-	check(system._levels[0] == 1., "paused")
+	check(system._levels == paused_levels and system._assigned == paused_slots, "paused")
 	var first := system._assigned[0]
 	player.position += Vector3.RIGHT*2000.
 	system._process(.25)
@@ -63,22 +138,16 @@ func run():
 	player.position = system._positions[first] - Vector3.UP*5.
 	system._process(.25)
 	check(first in system._assigned, "return to lit street while clock paused")
-	settings.night_brightness = .5
-	settings.changed.emit()
-	check(system._levels[0] == .5, "brightness")
-	settings.city_lights_enabled = false
-	settings.changed.emit()
-	check(not system.visible and not system.is_processing(), "disabled")
-	settings.city_lights_enabled = true
-	settings.night_brightness = 1.
-	settings.changed.emit()
+	check_pool(city, system)
+	check_settings(settings, system)
 	system.set_city_active(false)
 	check(not system.visible and not system._lights[0].visible, "room")
 	system.set_city_active(true)
 	settings.clock.seek(320)
 	check(system._levels[0] > 0. and system._levels[0] < 1., "dawn")
 	settings.clock.seek(340)
-	check(not system._glow.visible and not system._lights[0].visible, "sunrise")
+	check(not system._glow.visible and Array(system._levels).max() == 0. and system._assigned.max() == -1, "sunrise")
+	check_pool(city, system)
 	city.free()
 	settings.clock.free()
 	settings.free()

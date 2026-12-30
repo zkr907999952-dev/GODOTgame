@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.198 = vc241，见 §11.132）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.199 = vc242，见 §11.133）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1442,3 +1442,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - DynamicSkySystem 在城市共享天光、云层、风场、雾和闪电。天空可见层走全局参数，辐射仍按普通 1 Hz、晨昏 2 Hz 合并。海面只改法线与泡沫，水高与游泳逻辑未变。地表只对 Model 下 Ground 和机场跑道的白名单表面临时覆盖材质，干燥后恢复。积雪、反射水坑不在本批。
 - CoastWeatherFX 复用两组 MultiMesh，顶点着色器按世界坐标循环降水，雨数 + 2 × 雪数 ≤ 1200，8 个地表溅射槽。相机上方 4 Hz 遮挡射线，屋檐边界按相机统一切换。渲染比例 ≤ 0.75 时预算减半、四步云、关闭光束和溅射。雷声由缓存的低通噪声生成，切图清除延迟。
 - 回归 v0638_check、v0637_check、v0603_dynamic_sky_check、v0482_no_runtime_spotlight_check。PM 在沙箱外补 OpenGL fix_check 和 Mobile mobile_xray_check，真机验证暴雨过绘、星月遮蔽、屋檐、湿地与雷声时序。720p 30 fps 与晴天基线对照 15 分钟，新增 P95 目标 CPU ≤ 0.5 ms、风暴 GPU ≤ 3 ms。
+
+### 11.133 城市夜灯第一批（0.4.199，vc242）
+
+- 用 `python3 tools/extract_city_lights.py` 从 city.glb 提取到 `assets/maps/city_lights.json`。144 个 64 m 分块包含 421 盏模型路灯、7 盏补灯、43 处招牌。CityLightSystem 用 MultiMesh 绘制灯头、地面光斑和补灯杆，招牌按实例覆盖材质。
+- 招牌 18:30–19:00 渐亮，普通商铺 23:30–00:30 渐灭，部分招牌通宵。路灯 18:45–19:15 分 8 组点亮。05:00–05:40 晨间渐灭。跳时立即重算，暂停保留时段，移动仍更新附近灯光。
+- 「时间与天气」的「城市夜灯」「夜景亮度」对应 `user://settings.cfg` 的 `[graphics]` 下 `city_lights_enabled`（默认开启）、`night_brightness`（默认 1，0–2，步长 0.05）。setter 经 save_cfg 发出 changed。
+- 近景复用 4 盏无阴影 OmniLight3D，排除脏器层（1 << 19），不用 SpotLight3D。室内停用。回归见 `v0639_city_light_check`。PM 补跑 OpenGL fix_check，Mobile 夜景待真机确认。
+- 第二批及后续待做楼窗灯光、雨雪反射、画质分档、广告牌。
