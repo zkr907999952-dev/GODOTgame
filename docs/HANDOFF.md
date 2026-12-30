@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.206 = vc249，见 §11.140）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.207 = vc250，见 §11.141）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1502,3 +1502,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 站立高度贴地：`tools/import_npc_kits.py` 与 `tools/build_npc_catalog.py` 为全部部件与 LOD 替身记录精确 `min_y`；`npc_factory.gd`、`npc_agent.gd` 与 `npc_batches.gd` 对 NEAR（0–97.0 mm）、MID（0–84.1 mm）、FAR（0–99.8 mm）及 STATIC（0 mm）施加垂直地面偏移，修复高跟鞋/厚底鞋/靴子穿地；`tools/bake_npc_loco.gd` 重烘焙 `npc_loco.res`，为待机/走路/跑步增加 4.4 / 8.8 / 11.4 mm 鞋底余量。
 - 头顶名字近距显示：`scenes/npc/pedestrian.tscn` 的 `Label` 默认隐藏，`npc_agent.gd` 新增 `update_label(distance_squared)`（7 m 内不透明、7–10 m 平滑渐隐、10 m 外隐藏），由 `npc_spawner.gd` 在生成与每帧调度时更新。
 - 回归见 `v0644_npc_ground_label_check`、`v0642_npc_assembly_check`、`v0641_npc_catalog_check`、`v0640_npc_check`（全部 0 失败）。`shaders/organ.gdshader` SHA-256 保持不变。
+
+### 11.141 路人 NPC 男女面部精修（0.4.207，vc250）
+
+- Blender 精修（仓库外 `/workspace/notes/wip/npc_mpfb/`，修改前备份 `backup_pre_face6/`）：女性 `kit_v5` 的 `Vera` 及眉毛、睫毛，男性 `kit_male_v1` 的 `Atlas` 及眉毛。女性：下颌每侧最多内收约 6.4 mm，下巴更柔和，鼻翼内收约 2.3 mm，嘴唇前移约 1.9 mm，外眼角与眼睑上提，眉形更自然。男性：下颌每侧最多内收约 10.2 mm，下巴与颧部更清晰，眼睛不再被眉弓压住，鼻翼收窄，嘴唇略饱满，更显年轻英俊。保留 v4 女性脸型特征，风格写实。
+- 仅移动顶点：拓扑、顶点顺序、53 骨骼、蒙皮权重、变形目标相对位移、面部贴图均不变；马尾发型衔接已检查。
+- 重新导出 `parts/female/Vera.glb`、`parts/male/Atlas.glb`，重生成 `assets/npc/lod/` 全部 60 个替身；`assets/npc/masks/*.json` 仅三角形位置哈希更新，遮罩三角形列表不变。各部件与 LOD 的 `min_y` 不变，贴地偏移不受影响。
+- 回归：`v0642_npc_assembly_check`、`v0644_npc_ground_label_check`、`v0641_npc_catalog_check` 均 fails=0。`shaders/organ.gdshader` SHA-256 不变，未新增 SpotLight3D。
