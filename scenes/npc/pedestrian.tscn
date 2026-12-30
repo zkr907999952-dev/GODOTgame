@@ -37,6 +37,7 @@ position = Vector3(0, 0.88, 0)
 shape = SubResource("Body")
 
 [node name="Label" type="Label3D" parent="."]
+visible = false
 position = Vector3(0, 2, 0)
 billboard = 1
 pixel_size = 0.006

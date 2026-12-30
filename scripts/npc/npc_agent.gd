@@ -24,6 +24,8 @@ var player: AnimationPlayer
 signal animation_tick(delta: float)
 
 enum LOD { NEAR, MID, FAR, STATIC }
+const LABEL_FADE_START := 7.0
+const LABEL_FADE_END := 10.0
 const LIMITS := [25.0, 55.0, 80.0]
 const LOD_HZ := [30.0, 15.0, 5.0, 5.0]
 static var PALETTES := Palettes.outfits
@@ -64,6 +66,7 @@ func _apply_appearance(descriptor: Dictionary) -> void:
 
 func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 		gender: String, kind: String, descriptor: Dictionary, persistent: bool) -> void:
+	$Label.hide()
 	_graph = graph
 	_rng = rng
 	sex = gender
@@ -143,6 +146,20 @@ func reset_lod() -> void:
 	_phase = 0.0
 	_rate = 1.0
 	_switch(LOD.NEAR)
+
+
+func update_label(distance_squared: float) -> void:
+	var label := $Label as Label3D
+	var in_range := distance_squared < LABEL_FADE_END * LABEL_FADE_END
+	if not in_range and not label.visible:
+		return
+	var alpha := 1.0 - smoothstep(LABEL_FADE_START, LABEL_FADE_END, sqrt(distance_squared))
+	if not is_equal_approx(label.modulate.a, alpha):
+		label.modulate.a = alpha
+	if not is_equal_approx(label.outline_modulate.a, alpha):
+		label.outline_modulate.a = alpha
+	if label.visible != in_range:
+		label.visible = in_range
 
 
 func update_lod(distance_squared: float) -> bool:
@@ -234,6 +251,7 @@ func advance_animation(delta: float) -> void:
 
 
 func deactivate() -> void:
+	$Label.hide()
 	_clear_model()
 	set_active(false)
 	appearance = {}

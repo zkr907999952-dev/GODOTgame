@@ -27,7 +27,7 @@ func join(agent: Node3D, key: String) -> bool:
 		scene.free()
 		batch.multimesh = mm
 		parent.add_child(batch)
-		groups[key] = {"mesh": mm, "members": []}
+		groups[key] = {"mesh": mm, "members": [], "ground_offset": factory.lod_ground_offset(key)}
 	var members: Array = groups[key].members
 	var mesh: MultiMesh = groups[key].mesh
 	members.append(agent)
@@ -35,9 +35,9 @@ func join(agent: Node3D, key: String) -> bool:
 	if mesh.instance_count < members.size():
 		mesh.instance_count = maxi(2, mesh.instance_count * 2)
 		for i in members.size():
-			_write(mesh, i, members[i])
+			_write(mesh, i, members[i], groups[key].ground_offset)
 	else:
-		_write(mesh, members.size()-1, agent)
+		_write(mesh, members.size()-1, agent, groups[key].ground_offset)
 	mesh.visible_instance_count = members.size()
 	return true
 
@@ -49,19 +49,21 @@ func leave(agent: Node3D, key: String) -> void:
 	var last: Node3D = members.pop_back()
 	if last != agent:
 		members[slot] = last
-		_write(mesh, slot, last)
+		_write(mesh, slot, last, groups[key].ground_offset)
 	mesh.visible_instance_count = members.size()
 
 
 func move(agent: Node3D, key: String) -> void:
 	var group: Dictionary = groups[key]
-	group.mesh.set_instance_transform(group.members.find(agent), _pose(agent))
+	group.mesh.set_instance_transform(group.members.find(agent), _pose(agent, group.ground_offset))
 
 
-func _write(mesh: MultiMesh, slot: int, agent) -> void:
-	mesh.set_instance_transform(slot, _pose(agent))
+func _write(mesh: MultiMesh, slot: int, agent, ground_offset: float) -> void:
+	mesh.set_instance_transform(slot, _pose(agent, ground_offset))
 	mesh.set_instance_custom_data(slot, Color(agent.palette_id, agent.appearance.skin_id, 0))
 
 
-func _pose(agent: Node3D) -> Transform3D:
-	return agent.transform.rotated_local(Vector3.UP, PI)
+func _pose(agent: Node3D, ground_offset: float) -> Transform3D:
+	var pose := agent.transform.rotated_local(Vector3.UP, PI)
+	pose.origin.y += ground_offset
+	return pose

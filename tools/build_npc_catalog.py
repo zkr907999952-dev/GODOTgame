@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Normalize preview manifests without reading geometry, textures or triangle masks."""
+"""Normalize preview manifests and read rest bounds from GLB headers."""
 import argparse
 import json
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,19 @@ SWIM = set("CoralTop CoralBrief Triangle String Bandeau HighCut Racer Surf Plung
 RULES = ("requires_any", "requires_all", "excludes", "shoe_options")
 
 
-def normalize(data, sex, catalog):
+def glb_header(stream):
+    stream.seek(12)
+    size = struct.unpack("<I", stream.read(4))[0]
+    stream.seek(20)
+    return json.loads(stream.read(size))
+
+
+def rest_min_y(doc):
+    return min(doc["accessors"][primitive["attributes"]["POSITION"]]["min"][1]
+               for mesh in doc["meshes"] for primitive in mesh["primitives"])
+
+
+def normalize(data, sex, catalog, folder):
     def ns(name):
         return f"{sex}:{name}"
 
@@ -52,7 +65,10 @@ def normalize(data, sex, catalog):
         if name == "CoralBrief":
             tags.append("underwear")
         mask = part.get("mask", name if name in mask_names else None)
+        with (folder / part["file"]).open("rb") as stream:
+            min_y = rest_min_y(glb_header(stream))
         record = {
+            "min_y": min_y,
             "sex": sex, "slot": slot, "tags": tags, "tris": part["tris"],
             "tints": list(part.get("tints", {})) if part.get("tintable", True) else [],
             "bodies": [ns(b) for b in part.get("compatible_bodies", [body])],
@@ -99,7 +115,8 @@ def main():
         "accessory_slots": {}, "parts": {}, "presets": {},
     }
     for sex in ("female", "male"):
-        normalize(json.loads(getattr(args, sex).read_text()), sex, catalog)
+        manifest = getattr(args, sex)
+        normalize(json.loads(manifest.read_text()), sex, catalog, manifest.parent)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(catalog, separators=(",", ":")) + "\n")
 

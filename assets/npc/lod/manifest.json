@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "female_office_mid.glb",
-      "tris": 1239,
-      "bytes": 73508,
+      "tris": 1238,
+      "bytes": 73500,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -12,12 +12,13 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 609
+      "hidden_body_triangles": 609,
+      "min_y": -0.08299999684095383
     },
     {
       "path": "female_office_far.glb",
-      "tris": 375,
-      "bytes": 36676,
+      "tris": 376,
+      "bytes": 36680,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -26,12 +27,13 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 609
+      "hidden_body_triangles": 609,
+      "min_y": -0.08299999684095383
     },
     {
       "path": "female_office_idle.glb",
       "tris": 276,
-      "bytes": 11124,
+      "bytes": 11128,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -40,12 +42,13 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 609
+      "hidden_body_triangles": 609,
+      "min_y": 0.0
     },
     {
       "path": "female_office_walk.glb",
-      "tris": 276,
-      "bytes": 11272,
+      "tris": 275,
+      "bytes": 11052,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -54,12 +57,13 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 609
+      "hidden_body_triangles": 609,
+      "min_y": 0.0
     },
     {
       "path": "female_office_contrapposto.glb",
-      "tris": 276,
-      "bytes": 11108,
+      "tris": 275,
+      "bytes": 11068,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -68,12 +72,13 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 609
+      "hidden_body_triangles": 609,
+      "min_y": 0.0
     },
     {
       "path": "female_student_mid.glb",
-      "tris": 1235,
-      "bytes": 73368,
+      "tris": 1236,
+      "bytes": 73484,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -82,12 +87,13 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": -0.01107762660831213
     },
     {
       "path": "female_student_far.glb",
-      "tris": 378,
-      "bytes": 36136,
+      "tris": 379,
+      "bytes": 36032,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -96,12 +102,13 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": -0.016725577414035797
     },
     {
       "path": "female_student_idle.glb",
-      "tris": 273,
-      "bytes": 10792,
+      "tris": 272,
+      "bytes": 10676,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -110,12 +117,13 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "female_student_walk.glb",
-      "tris": 275,
-      "bytes": 10836,
+      "tris": 273,
+      "bytes": 10716,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -124,12 +132,13 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "female_student_contrapposto.glb",
       "tris": 273,
-      "bytes": 10808,
+      "bytes": 10736,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -138,7 +147,8 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "female_worker_mid.glb",
@@ -152,7 +162,8 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 506
+      "hidden_body_triangles": 506,
+      "min_y": -0.01799999549984932
     },
     {
       "path": "female_worker_far.glb",
@@ -166,7 +177,8 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 506
+      "hidden_body_triangles": 506,
+      "min_y": -0.01799999549984932
     },
     {
       "path": "female_worker_idle.glb",
@@ -180,7 +192,8 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 506
+      "hidden_body_triangles": 506,
+      "min_y": 0.0
     },
     {
       "path": "female_worker_walk.glb",
@@ -194,7 +207,8 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 506
+      "hidden_body_triangles": 506,
+      "min_y": 0.0
     },
     {
       "path": "female_worker_contrapposto.glb",
@@ -208,12 +222,13 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 506
+      "hidden_body_triangles": 506,
+      "min_y": 0.0
     },
     {
       "path": "female_police_mid.glb",
       "tris": 1238,
-      "bytes": 68008,
+      "bytes": 68064,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -222,12 +237,13 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 54
+      "hidden_body_triangles": 54,
+      "min_y": -0.08409510552883148
     },
     {
       "path": "female_police_far.glb",
       "tris": 381,
-      "bytes": 34920,
+      "bytes": 34976,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -236,12 +252,13 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 54
+      "hidden_body_triangles": 54,
+      "min_y": -0.09975127875804901
     },
     {
       "path": "female_police_idle.glb",
       "tris": 277,
-      "bytes": 10024,
+      "bytes": 9984,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -250,12 +267,13 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 54
+      "hidden_body_triangles": 54,
+      "min_y": 0.0
     },
     {
       "path": "female_police_walk.glb",
-      "tris": 277,
-      "bytes": 10020,
+      "tris": 276,
+      "bytes": 9940,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -264,12 +282,13 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 54
+      "hidden_body_triangles": 54,
+      "min_y": 0.0
     },
     {
       "path": "female_police_contrapposto.glb",
-      "tris": 276,
-      "bytes": 10028,
+      "tris": 277,
+      "bytes": 10000,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -278,12 +297,13 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 54
+      "hidden_body_triangles": 54,
+      "min_y": 0.0
     },
     {
       "path": "female_tourist_mid.glb",
-      "tris": 1236,
-      "bytes": 69172,
+      "tris": 1237,
+      "bytes": 69460,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -292,12 +312,13 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 22
+      "hidden_body_triangles": 22,
+      "min_y": -0.08339454233646393
     },
     {
       "path": "female_tourist_far.glb",
-      "tris": 379,
-      "bytes": 35248,
+      "tris": 378,
+      "bytes": 35352,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -306,12 +327,13 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 22
+      "hidden_body_triangles": 22,
+      "min_y": -0.09585027396678925
     },
     {
       "path": "female_tourist_idle.glb",
-      "tris": 276,
-      "bytes": 10160,
+      "tris": 277,
+      "bytes": 10060,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -320,12 +342,13 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 22
+      "hidden_body_triangles": 22,
+      "min_y": 0.0
     },
     {
       "path": "female_tourist_walk.glb",
       "tris": 276,
-      "bytes": 10304,
+      "bytes": 10264,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -334,12 +357,13 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 22
+      "hidden_body_triangles": 22,
+      "min_y": 0.0
     },
     {
       "path": "female_tourist_contrapposto.glb",
-      "tris": 274,
-      "bytes": 10200,
+      "tris": 276,
+      "bytes": 10140,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -348,7 +372,8 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 22
+      "hidden_body_triangles": 22,
+      "min_y": 0.0
     },
     {
       "path": "female_nude_bikini_mid.glb",
@@ -362,7 +387,8 @@
       "lod": "mid",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.003431658959016204
     },
     {
       "path": "female_nude_bikini_far.glb",
@@ -376,12 +402,13 @@
       "lod": "far",
       "pose": "rest",
       "skinned": true,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.004061003681272268
     },
     {
       "path": "female_nude_bikini_idle.glb",
-      "tris": 280,
-      "bytes": 10444,
+      "tris": 279,
+      "bytes": 10044,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -390,12 +417,13 @@
       "lod": "static",
       "pose": "idle",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "female_nude_bikini_walk.glb",
-      "tris": 280,
-      "bytes": 10408,
+      "tris": 279,
+      "bytes": 10044,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -404,12 +432,13 @@
       "lod": "static",
       "pose": "walk",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "female_nude_bikini_contrapposto.glb",
-      "tris": 280,
-      "bytes": 10456,
+      "tris": 279,
+      "bytes": 10060,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -418,7 +447,8 @@
       "lod": "static",
       "pose": "contrapposto",
       "skinned": false,
-      "hidden_body_triangles": 0
+      "hidden_body_triangles": 0,
+      "min_y": 0.0
     },
     {
       "path": "male_office_mid.glb",
@@ -433,7 +463,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.002410835586488247
     },
     {
       "path": "male_office_far.glb",
@@ -448,7 +479,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.01288642082363367
     },
     {
       "path": "male_office_idle.glb",
@@ -463,7 +495,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_office_walk.glb",
@@ -478,7 +511,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_office_contrapposto.glb",
@@ -493,7 +527,8 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_student_mid.glb",
@@ -508,7 +543,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 785,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.01394901517778635
     },
     {
       "path": "male_student_far.glb",
@@ -523,7 +559,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 785,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.010379879735410213
     },
     {
       "path": "male_student_idle.glb",
@@ -538,7 +575,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 785,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_student_walk.glb",
@@ -553,7 +591,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 785,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_student_contrapposto.glb",
@@ -568,7 +607,8 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 785,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_worker_mid.glb",
@@ -583,7 +623,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.017225265502929688
     },
     {
       "path": "male_worker_far.glb",
@@ -598,7 +639,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.006605957634747028
     },
     {
       "path": "male_worker_idle.glb",
@@ -613,7 +655,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_worker_walk.glb",
@@ -628,7 +671,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_worker_contrapposto.glb",
@@ -643,7 +687,8 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_police_mid.glb",
@@ -658,7 +703,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.017225265502929688
     },
     {
       "path": "male_police_far.glb",
@@ -673,7 +719,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.017496278509497643
     },
     {
       "path": "male_police_idle.glb",
@@ -688,7 +735,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_police_walk.glb",
@@ -703,7 +751,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_police_contrapposto.glb",
@@ -718,7 +767,8 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 1464,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_tourist_mid.glb",
@@ -733,7 +783,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.01394901517778635
     },
     {
       "path": "male_tourist_far.glb",
@@ -748,7 +799,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": -0.010379879735410213
     },
     {
       "path": "male_tourist_idle.glb",
@@ -763,7 +815,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_tourist_walk.glb",
@@ -778,7 +831,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_tourist_contrapposto.glb",
@@ -793,7 +847,8 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 1041,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_nude_bikini_mid.glb",
@@ -808,7 +863,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 138,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0023446877021342516
     },
     {
       "path": "male_nude_bikini_far.glb",
@@ -823,7 +879,8 @@
       "pose": "rest",
       "skinned": true,
       "hidden_body_triangles": 138,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.008063741959631443
     },
     {
       "path": "male_nude_bikini_idle.glb",
@@ -838,7 +895,8 @@
       "pose": "idle",
       "skinned": false,
       "hidden_body_triangles": 138,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_nude_bikini_walk.glb",
@@ -853,7 +911,8 @@
       "pose": "walk",
       "skinned": false,
       "hidden_body_triangles": 138,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     },
     {
       "path": "male_nude_bikini_contrapposto.glb",
@@ -868,16 +927,17 @@
       "pose": "contrapposto",
       "skinned": false,
       "hidden_body_triangles": 138,
-      "build": "Fit"
+      "build": "Fit",
+      "min_y": 0.0
     }
   ],
   "storage": {
-    "glb_total_bytes": 1650316,
+    "glb_total_bytes": 1648756,
     "glb_count": 60,
     "bytes_by_tier": {
-      "mid": 853076,
-      "far": 424164,
-      "static": 373076
+      "mid": 853528,
+      "far": 424224,
+      "static": 371004
     }
   },
   "distance_m": {

@@ -12,7 +12,7 @@ import zlib
 
 from PIL import Image
 
-from build_npc_catalog import KITS, ROOT
+from build_npc_catalog import KITS, ROOT, glb_header, rest_min_y
 
 OUT = ROOT / "assets/npc"
 written = set()
@@ -43,9 +43,9 @@ def texture(data):
 
 def glb(source, dest):
     raw = source.read_bytes()
-    size = struct.unpack_from("<I", raw, 12)[0]
-    doc = json.loads(raw[20:20+size])
-    binary = raw[28+size:]
+    stream = io.BytesIO(raw)
+    doc = glb_header(stream)
+    binary = raw[stream.tell()+8:]
     views = doc["bufferViews"]
     removed = set()
     for image in doc.get("images", []):
@@ -67,6 +67,7 @@ def glb(source, dest):
             view["byteOffset"] = len(buf)
             buf.extend(binary[start:start+view["byteLength"]])
             buf.extend(bytes(-len(buf) % 4))
+        binary = buf
         doc["buffers"][0]["byteLength"] = len(buf)
         header = json.dumps(doc, separators=(",", ":")).encode()
         header += b" " * (-len(header) % 4)
@@ -144,9 +145,12 @@ def main():
     kit("female", KITS / "kit_v5")
     kit("male", KITS / "kit_male_v1")
     lod = KITS / "lod_far"
-    for path in sorted(lod.glob("*.glb")):
-        glb(path, OUT / "lod" / path.name)
-    write(OUT / "lod/manifest.json", (lod / "manifest.json").read_bytes())
+    manifest = json.loads((lod / "manifest.json").read_bytes())
+    for record in manifest["files"]:
+        path = lod / record["path"]
+        doc, _ = glb(path, OUT / "lod" / path.name)
+        record["min_y"] = rest_min_y(doc)
+    write(OUT / "lod/manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
     subprocess.run([sys.executable, ROOT / "tools/build_npc_catalog.py"], check=True)
     for folder in sorted({p.parent for p in written}):
         files = [p for p in written if p.parent == folder]

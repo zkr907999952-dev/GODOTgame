@@ -121,7 +121,9 @@ func _physics_process(delta: float) -> void:
 func _tick_agents(delta: float, center: Vector3) -> void:
 	var switches := 2
 	for agent in agents:
-		if switches > 0 and agent.update_lod(agent.global_position.distance_squared_to(center)):
+		var dist_sq := agent.global_position.distance_squared_to(center)
+		agent.update_label(dist_sq)
+		if switches > 0 and agent.update_lod(dist_sq):
 			switches -= 1
 		agent.advance_animation(delta)
 	# Scan past agents that are not due. Resume after the last visited agent
@@ -223,7 +225,9 @@ func _place(sex: String, pos: Vector3, id: int, kind: String, manual: bool) -> D
 	var agent := _acquire()
 	var appearance := _factory.build_appearance(rng.randi(), sex, kind, graph.zone_at(pos))
 	agent.activate(graph, rng, foot, id, sex, kind, appearance, manual)
-	agent.update_lod(foot.distance_squared_to(_player.global_position))
+	var dist_sq := foot.distance_squared_to(_player.global_position)
+	agent.update_lod(dist_sq)
+	agent.update_label(dist_sq)
 	agents.append(agent)
 	return {"ok": true, "reason": ""}
 

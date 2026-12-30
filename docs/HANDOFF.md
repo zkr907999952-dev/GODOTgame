@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.205 = vc248，见 §11.139）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.206 = vc249，见 §11.140）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1495,3 +1495,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 自然地表与共享 PBR：`tools/generate_city_pbr.py` 生成 `assets/maps/pbr/` 下 6 组共 12 张 256×256 无缝法线与粗糙度贴图（PNG 合计 665,898 字节 / 650 KiB，磁盘含 `.import` 约 728 KiB）。`shaders/coast_ground.gdshader` 与 `coast_weather_fx.gd` 改为晴雨常驻应用，按颜色分类草地、沙滩、沥青与人行道；干草粗糙度均值 0.9279 消除塑料反光，并对草地与沙滩叠加限幅程序化噪声顶点起伏与多尺度世界空间法线细节。`scripts/city_surface_system.gd` + `shaders/city_surface.gdshader` 复用共享贴图与材质（跳过 `city_light_system` 招牌与 `coast_weather_fx` 地表），关闭对应开关时恢复原始材质跳过额外采样。
 - 画质设置：`game_settings.gd`（`[graphics]`）与 `hud.gd` 新增 6 项独立持久化开关（默认全开）：`city_ao_enabled`、`volumetric_light_enabled`、`night_atmosphere_enabled`、`city_bloom_enabled`、`terrain_detail_enabled`、`surface_pbr_enabled`。
 - 回归见 `v0643_night_surface_quality_check`、`v0639_city_light_check`、`mobile_xray_check`，并在 OpenGL3 下通过 `fix_check` 与 `v0643_night_surface_quality_check` 着色器编译验证。`shaders/organ.gdshader` SHA-256 保持不变。Android 真机帧率与视觉观感待实机确认。
+
+### 11.140 路人 NPC 模型精修、站立贴地与头顶名字近距渐隐（0.4.206，vc249）
+
+- Blender 女性零件库（`kit_v5`，备份在仓库外 `/workspace/notes/wip/npc_mpfb/backup_v5_pre_fix4/`）：修复 12 个发型的马尾悬空衔接并重刷 `head` 蒙皮权重（最大缝隙 46.02 mm → 0 mm，游离发束岛屿清零，零未绑定顶点）；平滑精修 `Vera` 胸部上坡/下缘与腰臀过渡（208 顶点微调、最大位移 8 mm，头部/面部 2,095 顶点 0.0 m 零改动保留 v4 脸型）；219 组服装配置穿模三角形对由 28,478 降至 72（降幅 99.75%，CoralTop/Ivory/Raven/Knit/Blouse/Patrol/HiVis 均归零）；重导出 101 个女性部件 GLB 并重生成 30 个女性 LOD 替身（30 个男性 LOD 不变）。
+- 站立高度贴地：`tools/import_npc_kits.py` 与 `tools/build_npc_catalog.py` 为全部部件与 LOD 替身记录精确 `min_y`；`npc_factory.gd`、`npc_agent.gd` 与 `npc_batches.gd` 对 NEAR（0–97.0 mm）、MID（0–84.1 mm）、FAR（0–99.8 mm）及 STATIC（0 mm）施加垂直地面偏移，修复高跟鞋/厚底鞋/靴子穿地；`tools/bake_npc_loco.gd` 重烘焙 `npc_loco.res`，为待机/走路/跑步增加 4.4 / 8.8 / 11.4 mm 鞋底余量。
+- 头顶名字近距显示：`scenes/npc/pedestrian.tscn` 的 `Label` 默认隐藏，`npc_agent.gd` 新增 `update_label(distance_squared)`（7 m 内不透明、7–10 m 平滑渐隐、10 m 外隐藏），由 `npc_spawner.gd` 在生成与每帧调度时更新。
+- 回归见 `v0644_npc_ground_label_check`、`v0642_npc_assembly_check`、`v0641_npc_catalog_check`、`v0640_npc_check`（全部 0 失败）。`shaders/organ.gdshader` SHA-256 保持不变。

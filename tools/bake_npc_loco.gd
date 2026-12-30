@@ -1,6 +1,6 @@
 extends SceneTree
 ## godot --headless --path . -s tools/bake_npc_loco.gd
-## Reads only GLB JSON chunks. +Z forward, AnimationPlayer root has child Skeleton3D.
+## Reads GLB bind poses and imported sole geometry. NPCs face +Z.
 const KIT := "/workspace/notes/wip/npc_mpfb/"
 const OUT := "res://assets/npc/anim/"
 const SIDES := ["l", "r"]
@@ -18,8 +18,15 @@ var parents := {}
 var mapping := {}
 var correction := {}
 var scale_y: float
+var rig: Skeleton3D
+var mixer: AnimationPlayer
+var sole_probes: Array = []
 
-func _init():
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func run() -> void:
 	var config = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/retarget_map.json"))
 	var source := read_rest("res://assets/characters/tifa/Tifa_Web_Skinned.glb", {})
 	var atlas := read_rest(KIT + "kit_male_v1/parts/Atlas.glb", {})
@@ -40,13 +47,17 @@ func _init():
 		correction["hand_" + side] = correction["lowerarm_" + side]
 	var clips = JSON.parse_string(FileAccess.get_file_as_string(sampler.CLIPS_PATH)).clips
 	var library := AnimationLibrary.new()
+	setup_grounding(library)
 	var meta := {"path": "Skeleton3D:<joint>", "forward": "+Z", "speed_scale": "idle: 1, walk/run: actual_mps / speed_mps", "clips": {}}
 	for key in GAITS:
 		var g: Array = GAITS[key]
 		var stride: float = g[2] * leg_length("l") / (distance(source, "L_UpperLeg_a", "L_Foreleg_a") + distance(source, "L_Foreleg_a", "L_Foot_a"))
 		var info := {"duration_s": g[1], "speed_mps": stride / g[1], "stance_center_l": g[3], "stance_fraction": g[4]}
 		meta.clips[key] = info
-		library.add_animation(key, bake(config.joints, clips[g[0]], info))
+		var anim := bake(config.joints, clips[g[0]], info)
+		library.add_animation(key, anim)
+		ground_clip(key, anim)
+	rig.get_parent().free()
 	sampler.free()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	var err := ResourceSaver.save(library, OUT + "npc_loco.res", ResourceSaver.FLAG_COMPRESS)
@@ -232,3 +243,94 @@ func bake(joints, clip, info) -> Animation:
 			anim.rotation_track_insert_key(k, u * anim.length, rot.get_rotation_quaternion())
 		anim.position_track_insert_key(pos, u * anim.length, pose.Root.affine_inverse() * pose.pelvis.origin)
 	return anim
+
+# The same clips drive both bodies, footwear and rigged stand-ins. Measure
+# how far each skinned sole can fall relative to its own rest ground offset.
+func setup_grounding(library: AnimationLibrary) -> void:
+	var model := Node3D.new()
+	root.add_child(model)
+	var scene := (load("res://assets/npc/parts/female/Vera.glb") as PackedScene).instantiate()
+	rig = scene.find_child("Skeleton3D", true, false)
+	rig.owner = null
+	rig.reparent(model, false)
+	scene.free()
+	mixer = AnimationPlayer.new()
+	mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	model.add_child(mixer)
+	mixer.add_animation_library("", library)
+	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/npc_catalog.json"))
+	for part in catalog.parts.values():
+		if part.min_y < 0.04 and ResourceLoader.exists(part.path):
+			collect_soles(part.path, part.min_y)
+	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/lod/manifest.json"))
+	for entry in manifest.files:
+		if entry.skinned:
+			collect_soles("res://assets/npc/lod/" + entry.path, entry.min_y)
+
+
+func collect_soles(path: String, min_y: float) -> void:
+	var scene := (load(path) as PackedScene).instantiate()
+	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var skin := mesh.skin
+		var bones := PackedInt32Array()
+		for i in skin.get_bind_count():
+			bones.append(rig.find_bone(skin.get_bind_name(i)))
+		for surface in mesh.mesh.get_surface_count():
+			var arrays := mesh.mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			@warning_ignore("integer_division")
+			var stride := joints.size() / vertices.size()
+			for i in vertices.size():
+				if vertices[i].y > 0.04:
+					continue
+				var binds := PackedInt32Array()
+				var points := PackedVector3Array()
+				var influences := PackedFloat32Array()
+				for j in stride:
+					var index := i * stride + j
+					if weights[index] > 0.0:
+						var bind := joints[index]
+						binds.append(bones[bind])
+						points.append(skin.get_bind_pose(bind) * vertices[i])
+						influences.append(weights[index])
+				sole_probes.append([binds, points, influences, maxf(0.0, -min_y)])
+	scene.free()
+
+
+func ground_clip(key: String, anim: Animation) -> void:
+	var track := anim.find_track("Skeleton3D:pelvis", Animation.TYPE_POSITION_3D)
+	var frames := anim.track_get_key_count(track) - 1
+	var lifts := PackedFloat32Array()
+	lifts.resize(frames)
+	mixer.play(key)
+	# Cover keys and midpoints. Share midpoint corrections between their two
+	# neighboring keys so interpolation preserves the clearance.
+	for i in frames * 2:
+		mixer.seek(anim.length * i / (frames * 2), true)
+		var poses: Array[Transform3D] = []
+		for bone in rig.get_bone_count():
+			poses.append(rig.get_bone_global_pose(bone))
+		var lowest := INF
+		for probe in sole_probes:
+			var y: float = probe[3]
+			for j in probe[0].size():
+				var point: Vector3 = poses[probe[0][j]] * probe[1][j]
+				y += point.y * probe[2][j]
+			lowest = minf(lowest, y)
+		var lift := maxf(0.0, 0.0005 - lowest)
+		@warning_ignore("integer_division")
+		var frame := i / 2
+		lifts[frame] = maxf(lifts[frame], lift)
+		if i % 2:
+			var next := (frame + 1) % frames
+			lifts[next] = maxf(lifts[next], lift)
+	var up: Vector3 = rest.Root.basis.inverse() * Vector3.UP
+	var max_lift := 0.0
+	for i in range(frames + 1):
+		var lift := lifts[i % frames]
+		max_lift = maxf(lift, max_lift)
+		var position: Vector3 = anim.track_get_key_value(track, i)
+		anim.track_set_key_value(track, i, position + up * lift)
+	print(key, " sole clearance correction <= ", max_lift, " m")

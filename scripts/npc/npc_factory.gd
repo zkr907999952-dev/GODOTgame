@@ -16,9 +16,13 @@ var catalog := Catalog.new()
 var _groups: Dictionary = {}
 var _hair: Dictionary = {}
 var _accessories: Dictionary = {}
+var _lod_offsets: Dictionary = {}
 
 
 func _init() -> void:
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/lod/manifest.json"))
+	for entry in manifest.files:
+		_lod_offsets[entry.path.get_basename()] = maxf(0.0, -entry.min_y)
 	if not catalog.load_catalog():
 		push_error("Cannot load the pedestrian catalog")
 		return
@@ -166,7 +170,9 @@ func _assemble(a: Dictionary, id: String, outfit: Array) -> Node3D:
 	var ordered := outfit.duplicate()
 	ordered.erase(preset.body)
 	ordered.push_front(preset.body)
+	var lowest := 0.0
 	for part in ordered:
+		lowest = minf(lowest, catalog.parts[part].min_y)
 		var source := sk if part == preset.body else _instance(part)
 		if not source:
 			model.free()
@@ -186,6 +192,7 @@ func _assemble(a: Dictionary, id: String, outfit: Array) -> Node3D:
 		if not valid:
 			model.free()
 			return null
+	model.position.y = -lowest
 	return model
 
 
@@ -337,6 +344,10 @@ func _linear(color: Color) -> Vector3:
 	return Vector3(c.r, c.g, c.b)
 
 
+func lod_ground_offset(key: String) -> float:
+	return _lod_offsets.get(key, 0.0)
+
+
 func lod_scene(key: String) -> Node3D:
 	return _scene_instance("res://assets/npc/lod/" + key + ".glb")
 
@@ -352,4 +363,5 @@ func build_standin(key: String, a: Dictionary) -> Node3D:
 	var mesh := rig.get_node("Skeleton3D/" + key) as MeshInstance3D
 	mesh.material_override = lod_material(false)
 	mesh.set_instance_shader_parameter("tint_ids", Vector2(a.palette_id, a.skin_id))
+	rig.position.y += lod_ground_offset(key)
 	return rig
