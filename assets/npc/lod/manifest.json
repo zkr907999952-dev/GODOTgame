@@ -3,7 +3,7 @@
     {
       "path": "female_office_mid.glb",
       "tris": 1238,
-      "bytes": 73500,
+      "bytes": 73556,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -17,8 +17,8 @@
     },
     {
       "path": "female_office_far.glb",
-      "tris": 376,
-      "bytes": 36680,
+      "tris": 377,
+      "bytes": 36744,
       "category": "office",
       "sex": "female",
       "source_preset": "city",
@@ -92,8 +92,8 @@
     },
     {
       "path": "female_student_far.glb",
-      "tris": 379,
-      "bytes": 36032,
+      "tris": 380,
+      "bytes": 36092,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -138,7 +138,7 @@
     {
       "path": "female_student_contrapposto.glb",
       "tris": 273,
-      "bytes": 10736,
+      "bytes": 10732,
       "category": "student",
       "sex": "female",
       "source_preset": "college",
@@ -242,8 +242,8 @@
     },
     {
       "path": "female_police_far.glb",
-      "tris": 381,
-      "bytes": 34976,
+      "tris": 380,
+      "bytes": 34912,
       "category": "police",
       "sex": "female",
       "source_preset": "police_f",
@@ -302,8 +302,8 @@
     },
     {
       "path": "female_tourist_mid.glb",
-      "tris": 1237,
-      "bytes": 69460,
+      "tris": 1236,
+      "bytes": 69396,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -318,7 +318,7 @@
     {
       "path": "female_tourist_far.glb",
       "tris": 378,
-      "bytes": 35352,
+      "bytes": 35348,
       "category": "tourist",
       "sex": "female",
       "source_preset": "lagoon",
@@ -377,8 +377,8 @@
     },
     {
       "path": "female_nude_bikini_mid.glb",
-      "tris": 1238,
-      "bytes": 70424,
+      "tris": 1237,
+      "bytes": 70420,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -407,8 +407,8 @@
     },
     {
       "path": "female_nude_bikini_idle.glb",
-      "tris": 279,
-      "bytes": 10044,
+      "tris": 280,
+      "bytes": 10084,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -422,8 +422,8 @@
     },
     {
       "path": "female_nude_bikini_walk.glb",
-      "tris": 279,
-      "bytes": 10044,
+      "tris": 280,
+      "bytes": 10084,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -438,7 +438,7 @@
     {
       "path": "female_nude_bikini_contrapposto.glb",
       "tris": 279,
-      "bytes": 10060,
+      "bytes": 10096,
       "category": "nude_bikini",
       "sex": "female",
       "source_preset": "nude",
@@ -452,8 +452,8 @@
     },
     {
       "path": "male_office_mid.glb",
-      "tris": 1234,
-      "bytes": 67028,
+      "tris": 1235,
+      "bytes": 67092,
       "category": "office",
       "sex": "male",
       "source_preset": "Office",
@@ -532,8 +532,8 @@
     },
     {
       "path": "male_student_mid.glb",
-      "tris": 1237,
-      "bytes": 71416,
+      "tris": 1236,
+      "bytes": 71408,
       "category": "student",
       "sex": "male",
       "source_preset": "Sport",
@@ -628,8 +628,8 @@
     },
     {
       "path": "male_worker_far.glb",
-      "tris": 378,
-      "bytes": 36748,
+      "tris": 377,
+      "bytes": 36688,
       "category": "worker",
       "sex": "male",
       "source_preset": "Construction",
@@ -660,8 +660,8 @@
     },
     {
       "path": "male_worker_walk.glb",
-      "tris": 279,
-      "bytes": 11360,
+      "tris": 278,
+      "bytes": 11316,
       "category": "worker",
       "sex": "male",
       "source_preset": "Construction",
@@ -692,8 +692,8 @@
     },
     {
       "path": "male_police_mid.glb",
-      "tris": 1235,
-      "bytes": 71296,
+      "tris": 1236,
+      "bytes": 71356,
       "category": "police",
       "sex": "male",
       "source_preset": "Police",
@@ -772,8 +772,8 @@
     },
     {
       "path": "male_tourist_mid.glb",
-      "tris": 1236,
-      "bytes": 75388,
+      "tris": 1237,
+      "bytes": 75452,
       "category": "tourist",
       "sex": "male",
       "source_preset": "Casual",
@@ -868,8 +868,8 @@
     },
     {
       "path": "male_nude_bikini_far.glb",
-      "tris": 379,
-      "bytes": 34128,
+      "tris": 378,
+      "bytes": 34120,
       "category": "nude_bikini",
       "sex": "male",
       "source_preset": "Beach",
@@ -932,12 +932,12 @@
     }
   ],
   "storage": {
-    "glb_total_bytes": 1648756,
+    "glb_total_bytes": 1648980,
     "glb_count": 60,
     "bytes_by_tier": {
-      "mid": 853528,
-      "far": 424224,
-      "static": 371004
+      "mid": 853696,
+      "far": 424212,
+      "static": 371072
     }
   },
   "distance_m": {

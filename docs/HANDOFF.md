@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.211 = vc254，见 §11.145）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.212 = vc255，见 §11.146）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1538,3 +1538,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 25 米内死亡启用 12 根物理骨骼的布娃娃，最多同时 4 个；中远档播放死亡动作。尸体 18 秒开始淡出，20 秒回收。弹孔与血迹共用最多 64 个的先进先出池。
 - 设置（默认开）：`npc_damage`、`npc_decals`。关闭路人伤害会使路人不受伤并清除现存尸体。
 - 测试：`v0647_npc_damage_check`、`v0646_npc_threat_check`、`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check`、`mobile_xray_check` 均 0 失败。`v0640` 仍有原有的 `coast_weather_fx.gd:49` 空网格报错。`shaders/organ.gdshader` SHA-256 不变。
+
+### 11.146 导入已认可的路人 NPC 面部（0.4.212，vc255）
+
+- face7 imported after user approval
+- 从 0.4.206 的面部重新精修，并导入用户已认可的新面部：女性柔化眼下、调整上脸颊、眉毛和睫毛，男性理顺眉毛、调整鼻梁并带放松的微笑。身体其他部位、发型、服装、骨骼、蒙皮、贴图及路人生活系统保持不变。
+- 来源：仓库外 /workspace/notes/wip/npc_mpfb/face7/report.md；原始版本备份于 /workspace/notes/wip/npc_mpfb/backup_pre_face7/，导入前备份于 /workspace/notes/wip/npc_mpfb/backup_pre_face7_import_0212/。
+- 更新 assets/npc/parts/female/Vera.glb、assets/npc/parts/male/Atlas.glb，用 lod_far/build_lods.py 重新生成 60 个 LOD，运行 tools/import_npc_kits.py。遮罩仅更新三角形位置哈希；LOD 最低点不变。
+- 串行测试：v0642_npc_assembly_check、v0644_npc_ground_label_check、v0645_npc_life_check、v0646_npc_threat_check、v0647_npc_damage_check、v0641_npc_catalog_check 均 fails=0。shaders/organ.gdshader SHA-256 不变。
