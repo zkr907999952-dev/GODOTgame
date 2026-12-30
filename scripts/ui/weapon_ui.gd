@@ -8,6 +8,7 @@ var hud: Node
 var weapons: Node
 var panel: PanelContainer
 var embed_root: Control
+var standalone := false
 var cards: Dictionary = {}  # id -> {btn, ammo}
 var ammo_box: PanelContainer
 var _ammo_icon: TextureRect
@@ -29,7 +30,9 @@ func build_panel() -> PanelContainer:
 	v.add_theme_constant_override("separation", 8)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(v)
-	_fill_menu(v)
+	var group: VBoxContainer = hud.call("_menu_group", v, "武器选择")
+	_fill_menu(group)
+	group.visibility_changed.connect(refresh)
 	return panel
 
 
@@ -64,14 +67,18 @@ func _fill_menu(v: Control) -> void:
 	v.add_child(b)
 
 
+func show_list(use_panel: bool) -> void:
+	if standalone != use_panel:
+		standalone = use_panel
+		rebuild()
+	else:
+		refresh()
+
+
 func _list() -> VBoxContainer:
-	if embed_root:
-		var l: Node = embed_root.find_child("WeaponList", true, false)
-		if l:
-			return l
-	if panel:
-		return panel.find_child("WeaponList", true, false)
-	return null
+	var host := panel if standalone or not embed_root else embed_root
+	_status = host.find_child("WeaponStatus", true, false)
+	return host.find_child("WeaponList", true, false)
 
 
 ## 武器列表（按类别分组）；武器数据变化时重建

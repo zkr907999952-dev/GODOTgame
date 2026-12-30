@@ -103,7 +103,7 @@ func setup(owner_hud: Node) -> void:
 	scroll.custom_minimum_size = Vector2(246,232)
 	column.add_child(scroll)
 	choices.size_flags_horizontal = SIZE_EXPAND_FILL
-	scroll.add_child(choices)
+	hud._menu_content(scroll, choices)
 	button("关闭",column,close)
 	panel.hide()
 	hide()

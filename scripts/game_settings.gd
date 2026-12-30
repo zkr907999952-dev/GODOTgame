@@ -4,6 +4,11 @@ const PATH := "user://settings.cfg"
 
 signal changed
 
+var menu_roomy := true
+var menu_collapsible := true
+var menu_scroll_width := 34
+var menu_spacing := 10
+
 var default_third_person := false
 var ots_distance := 2.4
 
@@ -129,6 +134,10 @@ func load_cfg() -> void:
 	var c := ConfigFile.new()
 	if c.load(PATH) != OK:
 		return
+	menu_roomy = bool(c.get_value("menu", "roomy", true))
+	menu_collapsible = bool(c.get_value("menu", "collapsible", true))
+	menu_scroll_width = clampi(int(c.get_value("menu", "scroll_width", 34)), 26, 48)
+	menu_spacing = clampi(int(c.get_value("menu", "spacing", 10)), 6, 18)
 	clock.read_config(c)
 	npc_auto_spawn = bool(c.get_value("npc", "auto_spawn", true))
 	npc_threats = bool(c.get_value("npc", "threats", true))
@@ -217,6 +226,10 @@ func load_cfg() -> void:
 func save_cfg() -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
+	c.set_value("menu", "roomy", menu_roomy)
+	c.set_value("menu", "collapsible", menu_collapsible)
+	c.set_value("menu", "scroll_width", menu_scroll_width)
+	c.set_value("menu", "spacing", menu_spacing)
 	clock.write_config(c)
 	c.set_value("npc", "auto_spawn", npc_auto_spawn)
 	c.set_value("npc", "threats", npc_threats)

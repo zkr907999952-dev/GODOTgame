@@ -134,8 +134,8 @@ func run():
 	core = sys.pair_interactions()
 	var hud = g._hud
 	var touch: bool = hud.touch_ui
-	for sc in [hud.pair_menu.choices.get_parent(),hud._map_sidebar_list.get_parent()]:
-		check(sc.get_v_scroll_bar().custom_minimum_size.x==(22 if touch else 16),"installed")
+	for sc in [hud.pair_menu.choices.get_parent().get_parent(),hud._map_sidebar_list.get_parent().get_parent()]:
+		check(sc.get_v_scroll_bar().custom_minimum_size.x==g.get_node("GameSettings").menu_scroll_width,"installed")
 		for mode in [true,false]:
 			hud.touch_ui = mode
 			hud.style_menu_scroll(sc)

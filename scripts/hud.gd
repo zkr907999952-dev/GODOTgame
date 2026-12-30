@@ -214,6 +214,7 @@ var touch_ui: bool = false
 var compact: bool = false
 var _touch: Control
 var _chk_touch: CheckButton
+var _flight_group: Control
 var _flight_mode_row: Control
 var _flight_mode_option: OptionButton
 var _chk_bullet_cam: CheckButton
@@ -238,6 +239,7 @@ var _pull_force_value: Label
 var _btn_sheet_close: Button
 var _safe: Vector4 = Vector4.ZERO  # 逻辑像素：左 上 右 下
 var _debug_safe: Variant = null
+var _chrome_extra_y := 0.0
 var _mobile_scale: float = 0.0  # > 0：按 DPI 设置界面缩放（手机）
 
 var _hp_box: Control
@@ -277,6 +279,8 @@ func setup(player: Node) -> void:
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
 	_bind_settings_changed()
+	if _settings() and _menu_preferences.get_child_count() == 0:
+		_build_menu_preferences(_settings())
 	if _settings() and not _weather_status:
 		_weather_controls(_weather_box,_settings().clock)
 	if _settings() and not _npc_hint:
@@ -346,6 +350,7 @@ func _build_ui() -> void:
 	# 武器菜单已并入「互动」，顶栏不再单独显示武器按钮。
 	_btn_weapon.visible = false
 	_btn_weapon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_bar.add_child(_btn_weapon)
 
 	_btn_xray = _make_chrome_button("透视")
 	_btn_xray.name = "XrayButton"
@@ -374,6 +379,7 @@ func _build_ui() -> void:
 
 	_panel_settings = _build_settings_panel()
 	_panel_settings.position = Vector2(16, 88)
+	_wrap_scroll(_panel_settings)
 	root.add_child(_panel_settings)
 
 	_panel_interact = _build_interact_panel()
@@ -386,10 +392,12 @@ func _build_ui() -> void:
 
 	_panel_map = _build_map_panel()
 	_panel_map.position = Vector2(16, 88)
+	_wrap_scroll(_panel_map)
 	root.add_child(_panel_map)
 
 	_panel_vehicle = _build_vehicle_panel()
 	_panel_vehicle.position = Vector2(16, 88)
+	_wrap_scroll(_panel_vehicle)
 	root.add_child(_panel_vehicle)
 	_build_vehicle_touch(root)
 	_build_layout_overlay(root)
@@ -408,18 +416,17 @@ func _build_ui() -> void:
 	_panel_weapon = _wui.call("build_panel")
 	_panel_weapon.visible = false
 	_panel_weapon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wrap_scroll(_panel_weapon)
 	root.add_child(_panel_weapon)
 	var interact_body: Control = _panel_interact.find_child("InteractBody", true, false) if _panel_interact else null
 	if interact_body:
-		_wui.call("build_into", interact_body)
+		var weapons := _menu_group(interact_body, "武器选择")
+		_wui.call("build_into", weapons)
+		weapons.visibility_changed.connect(Callable(_wui, "refresh"))
 	_wui.call("build_ammo_hud", root)
 	_build_health_ui(root)
 	_build_debug_status(root)
 	_build_reticle(root)
-	_wrap_scroll(_panel_settings)
-	_wrap_scroll(_panel_map)
-	_wrap_scroll(_panel_weapon)
-	_wrap_scroll(_panel_vehicle)
 	# 手机底部抽屉的「收起」把手
 	_btn_sheet_close = Button.new()
 	_btn_sheet_close.text = "收起 ▾"
@@ -766,7 +773,7 @@ func _no_focus(n: Node) -> void:
 		_no_focus(c)
 
 
-func _slider_row(parent: Control, label: String, lo: float, hi: float, step: float, value: float, cb: Callable) -> Array:
+func _slider_row(parent: Control, label: String, lo: float, hi: float, step: float, value: float, cb: Callable, key := "") -> Array:
 	var row := HBoxContainer.new()
 	var l := Label.new()
 	l.text = label
@@ -774,7 +781,9 @@ func _slider_row(parent: Control, label: String, lo: float, hi: float, step: flo
 	l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
 	row.add_child(l)
 	var vl := Label.new()
-	vl.text = "%.2f" % value
+	vl.set_meta("menu_value", true)
+	var fmt := "%.4f" if step < 0.001 else ("%.0f" if step >= 1 else "%.2f")
+	vl.text = fmt % value
 	vl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	row.add_child(vl)
 	parent.add_child(row)
@@ -783,11 +792,12 @@ func _slider_row(parent: Control, label: String, lo: float, hi: float, step: flo
 	sl.max_value = hi
 	sl.step = step
 	sl.value = value
-	sl.set_meta("numeric_setting", {"key": cb.get_method(), "min": lo, "max": hi, "step": step})
+	sl.set_meta("numeric_setting", {"key": cb.get_method() if key.is_empty() else key, "min": lo, "max": hi, "step": step})
 	sl.custom_minimum_size = Vector2(200, 18)
 	sl.value_changed.connect(func(v: float):
-		vl.text = "%.2f" % v
-		cb.call(v))
+		vl.text = fmt % v
+		if cb.is_valid():
+			cb.call(v))
 	parent.add_child(sl)
 	return [sl, vl]
 
@@ -808,6 +818,7 @@ func _build_map_panel() -> PanelContainer:
 	_map_current.add_theme_font_size_override("font_size", 12)
 	_map_current.add_theme_color_override("font_color", Color(0.7, 0.74, 0.8))
 	v.add_child(_map_current)
+	v = _menu_group(v, "切换地图与传送")
 	_map_list = VBoxContainer.new()
 	_map_list.add_theme_constant_override("separation", 4)
 	v.add_child(_map_list)
@@ -998,7 +1009,7 @@ func _build_map_sidebar(ui: Control) -> void:
 	_map_sidebar_list.name = "MapSidebarList"
 	_map_sidebar_list.add_theme_constant_override("separation", 4)
 	_map_sidebar_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(_map_sidebar_list)
+	_menu_content(sc, _map_sidebar_list)
 	_map_sidebar_arrow = Button.new()
 	_map_sidebar_arrow.name = "MapSidebarArrow"
 	_map_sidebar_arrow.text = ">"
@@ -1157,6 +1168,8 @@ func _build_vehicle_panel() -> PanelContainer:
 	title.text = "载具"
 	title.add_theme_font_size_override("font_size", 16)
 	col.add_child(title)
+	var body := col
+	col = _menu_group(body, "生成载具与道具")
 	var hint := Label.new()
 	hint.text = "在准星 / 指针指向的地面生成。PC 靠近按 F 上下车；手机用屏幕按钮。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1171,6 +1184,7 @@ func _build_vehicle_panel() -> PanelContainer:
 		_style_button(b, false)
 		b.pressed.connect(_on_spawn_vehicle.bind(item[1]))
 		col.add_child(b)
+	col = _menu_group(body, "清理与重置")
 	var clr := Button.new()
 	clr.text = "清除生成的载具"
 	clr.custom_minimum_size = Vector2(0, 36)
@@ -1197,6 +1211,22 @@ func _build_vehicle_panel() -> PanelContainer:
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72, 0.85))
 	col.add_child(note)
+	var flight := _menu_group(body, "飞行控制")
+	_flight_group = flight.get_parent()
+	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
+	_flight_mode_row = VBoxContainer.new()
+	_flight_mode_row.add_theme_constant_override("separation", 4)
+	var fm_l := Label.new()
+	fm_l.text = "飞机控制（仅手机）"
+	fm_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_flight_mode_row.add_child(fm_l)
+	_flight_mode_option = OptionButton.new()
+	_flight_mode_option.add_item("滑块", 0)
+	_flight_mode_option.add_item("摇杆", 1)
+	_flight_mode_option.add_item("按键", 2)
+	_flight_mode_option.item_selected.connect(_on_flight_mode_selected)
+	_flight_mode_row.add_child(_flight_mode_option)
+	flight.add_child(_flight_mode_row)
 	return p
 
 
@@ -1695,7 +1725,7 @@ func _sync_time():
 
 
 func _clock_control(box: Control, time: bool):
-	var controls := _slider_row(box,"时刻" if time else "时间倍率",0,1440 if time else 60,1 if time else .1,0,func(_v): pass)
+	var controls := _slider_row(box,"时刻" if time else "时间倍率",0,1440 if time else 60,1 if time else .1,0,Callable(), "time_of_day" if time else "time_speed")
 	var slider: HSlider = controls[0]
 	var label: Label = controls[1]
 	slider.name = "TimeOfDay" if time else "TimeSpeed"
@@ -1719,7 +1749,8 @@ func _clock_control(box: Control, time: bool):
 			apply.call(slider.value)
 		else:
 			_sync_time())
-	var row := HBoxContainer.new()
+	var row := GridContainer.new()
+	row.columns = 2
 	box.add_child(row)
 	var labels := ["日出","正午","日落","午夜"] if time else ["0×","1×","10×","60×"]
 	var values := [360,720,1080,0] if time else [0,1,10,60]
@@ -1732,15 +1763,7 @@ func _clock_control(box: Control, time: bool):
 
 
 func _build_time_controls(parent: Control):
-	var toggle := Button.new()
-	toggle.text = "时间与天气"
-	toggle.toggle_mode = true
-	parent.add_child(toggle)
-	var box := VBoxContainer.new()
-	box.hide()
-	parent.add_child(box)
-	toggle.toggled.connect(box.set_visible)
-	toggle.toggled.connect(func(_on): _sync_time())
+	var box := _menu_group(parent, "时间与天气 · 夜景照明")
 	var note := Label.new()
 	note.text = "室内继续走时，返城可见天色"
 	note.add_theme_font_size_override("font_size",13)
@@ -1782,7 +1805,7 @@ func _weather_controls(box: Control, clock):
 			weather.select(i,instant.button_pressed)
 			clock.checkpoint.emit())
 		grid.add_child(button)
-	var duration := _slider_row(box,"过渡（游戏分钟）",5,90,1,weather.minutes,func(v): weather.minutes = v)
+	var duration := _slider_row(box,"过渡（游戏分钟）",5,90,1,weather.minutes,func(v): weather.minutes = v, "weather_minutes")
 	duration[0].drag_ended.connect(func(_changed): clock.checkpoint.emit())
 	var flash := CheckButton.new()
 	flash.text = "闪电亮光"
@@ -1795,7 +1818,7 @@ func _weather_controls(box: Control, clock):
 	_check(box,"城市夜灯",settings.city_lights_enabled,settings.set_city_lights_enabled).name = "CityLights"
 	var brightness := _slider_row(box,"夜景亮度",0,2,.05,settings.night_brightness,settings.set_night_brightness)
 	brightness[0].name = "NightBrightness"
-	var quality_row := HBoxContainer.new()
+	var quality_row := VBoxContainer.new()
 	box.add_child(quality_row)
 	var caption := Label.new()
 	caption.text = "夜景画质"
@@ -1808,18 +1831,11 @@ func _weather_controls(box: Control, clock):
 	quality.item_selected.connect(settings.set_city_light_quality)
 	quality_row.add_child(quality)
 	_check(box,"霓虹光晕",settings.neon_glow_enabled,settings.set_neon_glow_enabled).name = "NeonGlow"
-	var toggle := Button.new()
-	toggle.toggle_mode = true
-	toggle.text = "高级天气参数"
-	box.add_child(toggle)
-	var advanced := VBoxContainer.new()
-	advanced.hide()
-	box.add_child(advanced)
-	toggle.toggled.connect(advanced.set_visible)
+	var advanced := _menu_group(box, "高级天气参数")
 	var names := ["云量","密度","云底 m","厚度 m","风向 °","风速 m/s","降水","能见度 m"]
 	for i in names.size():
 		var bounds: Array = weather.LIMITS[i]
-		var row := _slider_row(advanced,names[i],bounds[0],bounds[1],.01 if i in [0,1,6] else 1,weather.sample[i],func(_v): pass)
+		var row := _slider_row(advanced,names[i],bounds[0],bounds[1],.01 if i in [0,1,6] else 1,weather.sample[i],Callable(), "weather_%d" % i)
 		var slider: HSlider = row[0]
 		slider.set_meta("dragging",false)
 		slider.drag_started.connect(func(): slider.set_meta("dragging",true))
@@ -1847,37 +1863,43 @@ var _npc_ray: Array = []
 
 
 func _build_npc_controls(s: Node) -> void:
-	var heatmap := _check(_npc_box, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
-	var threats := _check(_npc_box, "路人威胁反应（枪声逃跑/举手投降）", s.npc_threats, s.set_npc_threats)
-	var crowd := _check(_npc_box, "路人碰撞与人群避让", s.npc_crowd, s.set_npc_crowd)
-	var decals := _check(_npc_box, "弹孔与血迹", s.npc_decals, s.set_npc_decals)
-	var police := _check(_npc_box, "警察系统", s.npc_police, s.set_npc_police)
-	var wanted_map := _check(_npc_box, "通缉圈显示", s.npc_wanted_map, s.set_npc_wanted_map)
-	var police_rate := _slider_row(_npc_box, "警察射速（发/秒）", 1.0, 5.0, 0.1, s.npc_police_rate, s.set_npc_police_rate)
-	var police_spread := _slider_row(_npc_box, "警察散布（°）", 1.0, 12.0, 0.5, s.npc_police_spread, s.set_npc_police_spread)
-	var police_delay := _slider_row(_npc_box, "警察反应延迟（秒）", 0.2, 3.0, 0.1, s.npc_police_delay, s.set_npc_police_delay)
-	var police_damage := _slider_row(_npc_box, "警察单发伤害", 1, 20, 1, s.npc_police_damage, s.set_npc_police_damage)
-	var police_reserve := _slider_row(_npc_box, "警察备弹", 0, 180, 1, s.npc_police_reserve, s.set_npc_police_reserve)
-	var police_cap := _slider_row(_npc_box, "警察数量上限", 1, 12, 1, s.npc_police_cap, s.set_npc_police_cap)
-	var police_interval := _slider_row(_npc_box, "增援刷出间隔（秒）", 3.0, 30.0, 0.5, s.npc_police_interval, s.set_npc_police_interval)
-	var wanted_radius := _slider_row(_npc_box, "通缉圈半径（米）", 20, 150, 1, s.npc_wanted_radius, s.set_npc_wanted_radius)
-	var wanted_cooldown := _slider_row(_npc_box, "离开后冷却（秒）", 3.0, 60.0, 0.5, s.npc_wanted_cooldown, s.set_npc_wanted_cooldown)
-	var wanted_shrink := _slider_row(_npc_box, "通缉圈缩小速度（米/秒）", 1.0, 20.0, 0.5, s.npc_wanted_shrink, s.set_npc_wanted_shrink)
-	var vision := _check(_npc_box, "路人视野", s.npc_vision, s.set_npc_vision)
-	var vision_angle := _slider_row(_npc_box, "视野角度（°）", 30, 120, 1, s.npc_vision_angle, s.set_npc_vision_angle)
-	var vision_distance := _slider_row(_npc_box, "视野距离（米）", 10, 60, 1, s.npc_vision_distance, s.set_npc_vision_distance)
-	var night_vision := _check(_npc_box, "夜间视野缩短", s.npc_night_vision, s.set_npc_night_vision)
-	var night_scale := _slider_row(_npc_box, "夜间视野系数", 0.2, 1.0, 0.05, s.npc_night_vision_scale, s.set_npc_night_vision_scale)
-	var awareness := _slider_row(_npc_box, "近距全向感知（米）", 0.0, 8.0, 0.5, s.npc_awareness_radius, s.set_npc_awareness_radius)
-	var vehicle_hits := _check(_npc_box, "载具撞伤路人", s.npc_vehicle_hits, s.set_npc_vehicle_hits)
-	var hit_scale := _slider_row(_npc_box, "载具撞击伤害倍率", 0.1, 3.0, 0.05, s.npc_vehicle_damage_scale, s.set_npc_vehicle_damage_scale)
-	var vehicle_dodge := _check(_npc_box, "路人躲避车辆", s.npc_vehicle_dodge, s.set_npc_vehicle_dodge)
-	var dodge_speed := _slider_row(_npc_box, "躲避触发车速（米/秒）", 1.0, 15.0, 0.5, s.npc_dodge_min_speed, s.set_npc_dodge_min_speed)
-	var dodge_time := _slider_row(_npc_box, "躲避预判时间（秒）", 0.5, 3.0, 0.1, s.npc_dodge_prediction_time, s.set_npc_dodge_prediction_time)
-	var damage := _check(_npc_box, "路人受伤与布娃娃", s.npc_damage, s.set_npc_damage)
-	var auto := _check(_npc_box, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
-	var row := HBoxContainer.new()
-	_npc_box.add_child(row)
+	var life := _menu_group(_npc_box, "人口与日常行为")
+	var police_box := _menu_group(_npc_box, "警察与增援")
+	var wanted := _menu_group(_npc_box, "通缉与追捕")
+	var senses := _menu_group(_npc_box, "视野与感知")
+	var traffic := _menu_group(_npc_box, "交通与避让")
+	var spawn := _menu_group(_npc_box, "生成与清除")
+	var heatmap := _check(life, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
+	var threats := _check(life, "路人威胁反应（枪声逃跑/举手投降）", s.npc_threats, s.set_npc_threats)
+	var crowd := _check(life, "路人碰撞与人群避让", s.npc_crowd, s.set_npc_crowd)
+	var decals := _check(life, "弹孔与血迹", s.npc_decals, s.set_npc_decals)
+	var police := _check(police_box, "警察系统", s.npc_police, s.set_npc_police)
+	var wanted_map := _check(wanted, "通缉圈显示", s.npc_wanted_map, s.set_npc_wanted_map)
+	var police_rate := _slider_row(police_box, "警察射速（发/秒）", 1.0, 5.0, 0.1, s.npc_police_rate, s.set_npc_police_rate)
+	var police_spread := _slider_row(police_box, "警察散布（°）", 1.0, 12.0, 0.5, s.npc_police_spread, s.set_npc_police_spread)
+	var police_delay := _slider_row(police_box, "警察反应延迟（秒）", 0.2, 3.0, 0.1, s.npc_police_delay, s.set_npc_police_delay)
+	var police_damage := _slider_row(police_box, "警察单发伤害", 1, 20, 1, s.npc_police_damage, s.set_npc_police_damage)
+	var police_reserve := _slider_row(police_box, "警察备弹", 0, 180, 1, s.npc_police_reserve, s.set_npc_police_reserve)
+	var police_cap := _slider_row(police_box, "警察数量上限", 1, 12, 1, s.npc_police_cap, s.set_npc_police_cap)
+	var police_interval := _slider_row(police_box, "增援刷出间隔（秒）", 3.0, 30.0, 0.5, s.npc_police_interval, s.set_npc_police_interval)
+	var wanted_radius := _slider_row(wanted, "通缉圈半径（米）", 20, 150, 1, s.npc_wanted_radius, s.set_npc_wanted_radius)
+	var wanted_cooldown := _slider_row(wanted, "离开后冷却（秒）", 3.0, 60.0, 0.5, s.npc_wanted_cooldown, s.set_npc_wanted_cooldown)
+	var wanted_shrink := _slider_row(wanted, "通缉圈缩小速度（米/秒）", 1.0, 20.0, 0.5, s.npc_wanted_shrink, s.set_npc_wanted_shrink)
+	var vision := _check(senses, "路人视野", s.npc_vision, s.set_npc_vision)
+	var vision_angle := _slider_row(senses, "视野角度（°）", 30, 120, 1, s.npc_vision_angle, s.set_npc_vision_angle)
+	var vision_distance := _slider_row(senses, "视野距离（米）", 10, 60, 1, s.npc_vision_distance, s.set_npc_vision_distance)
+	var night_vision := _check(senses, "夜间视野缩短", s.npc_night_vision, s.set_npc_night_vision)
+	var night_scale := _slider_row(senses, "夜间视野系数", 0.2, 1.0, 0.05, s.npc_night_vision_scale, s.set_npc_night_vision_scale)
+	var awareness := _slider_row(senses, "近距全向感知（米）", 0.0, 8.0, 0.5, s.npc_awareness_radius, s.set_npc_awareness_radius)
+	var vehicle_hits := _check(traffic, "载具撞伤路人", s.npc_vehicle_hits, s.set_npc_vehicle_hits)
+	var hit_scale := _slider_row(traffic, "载具撞击伤害倍率", 0.1, 3.0, 0.05, s.npc_vehicle_damage_scale, s.set_npc_vehicle_damage_scale)
+	var vehicle_dodge := _check(traffic, "路人躲避车辆", s.npc_vehicle_dodge, s.set_npc_vehicle_dodge)
+	var dodge_speed := _slider_row(traffic, "躲避触发车速（米/秒）", 1.0, 15.0, 0.5, s.npc_dodge_min_speed, s.set_npc_dodge_min_speed)
+	var dodge_time := _slider_row(traffic, "躲避预判时间（秒）", 0.5, 3.0, 0.1, s.npc_dodge_prediction_time, s.set_npc_dodge_prediction_time)
+	var damage := _check(life, "路人受伤与布娃娃", s.npc_damage, s.set_npc_damage)
+	var auto := _check(life, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
+	var row := VBoxContainer.new()
+	life.add_child(row)
 	var male := SpinBox.new()
 	var female := SpinBox.new()
 	male.prefix = "男"
@@ -1886,15 +1908,12 @@ func _build_npc_controls(s: Node) -> void:
 		spin.max_value = 99
 		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(spin)
-		if spin == male:
-			var separator := Label.new()
-			separator.text = ":"
-			row.add_child(separator)
+		spin.set_meta("numeric_setting", {"key": "npc_male_ratio" if spin == male else "npc_female_ratio", "min": 0, "max": 99, "step": 1})
 		spin.value_changed.connect(func(_value):
 			s.set_npc_ratio(int(male.value), int(female.value))
 			# 两项不能同时为零。
 			spin.set_value_no_signal(s.npc_male_ratio if spin == male else s.npc_female_ratio))
-	var cap := _slider_row(_npc_box, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap)
+	var cap := _slider_row(life, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap)
 	var sync_controls := func():
 		heatmap.set_pressed_no_signal(s.npc_heatmap)
 		auto.set_pressed_no_signal(s.npc_auto_spawn)
@@ -1947,16 +1966,16 @@ func _build_npc_controls(s: Node) -> void:
 		var button := Button.new()
 		button.text = "准星生成随机女性" if sex == "female" else "准星生成随机男性"
 		button.pressed.connect(_spawn_npc.bind(sex))
-		_npc_box.add_child(button)
+		spawn.add_child(button)
 	var clear := Button.new()
 	clear.text = "清除全部路人"
 	clear.pressed.connect(func():
 		get_parent().npc_spawner.clear_all()
 		_npc_hint.text = "已清除，自动生成仍开启" if s.npc_auto_spawn else "已清除全部路人")
-	_npc_box.add_child(clear)
+	spawn.add_child(clear)
 	_npc_hint = Label.new()
 	_npc_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_npc_box.add_child(_npc_hint)
+	spawn.add_child(_npc_hint)
 
 
 func _npc_center_ray() -> Array:
@@ -1991,19 +2010,129 @@ func _build_settings_panel() -> PanelContainer:
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	v.add_child(title)
 
-	_chk_debug_status = CheckButton.new()
-	_chk_debug_status.name = "DebugStatusToggle"
-	_chk_debug_status.text = "调试状态角标（FPS）"
-	_chk_debug_status.button_pressed = true
-	_chk_debug_status.toggled.connect(_on_debug_status_toggled)
-	v.add_child(_chk_debug_status)
-
+	var body := v
+	v = _menu_group(body, "玩家与操作")
 	_chk_touch = CheckButton.new()
 	_chk_touch.text = "触屏操作（摇杆 / 手势）"
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
 	v.add_child(_chk_touch)
 
-	# 0.4.60 / 0.4.63 / 0.4.64：小肠模式置顶，两个大按钮（真机第一屏必见）。
+	_chk_breath = CheckButton.new()
+	_chk_breath.text = "呼吸"
+	_chk_breath.button_pressed = true
+	_chk_breath.toggled.connect(_on_breath_toggled)
+	v.add_child(_chk_breath)
+
+	_chk_blink = CheckButton.new()
+	_chk_blink.text = "眨眼"
+	_chk_blink.button_pressed = true
+	_chk_blink.toggled.connect(_on_blink_toggled)
+	v.add_child(_chk_blink)
+
+	_chk_hair = CheckButton.new()
+	_chk_hair.text = "头发物理"
+	_chk_hair.button_pressed = true
+	_chk_hair.toggled.connect(_on_hair_toggled)
+	v.add_child(_chk_hair)
+
+	_chk_breast = CheckButton.new()
+	_chk_breast.text = "乳摇物理"
+	_chk_breast.button_pressed = true
+	_chk_breast.toggled.connect(_on_breast_toggled)
+	v.add_child(_chk_breast)
+
+	var breast_row := _slider_row(v, "乳摇强度", 0.0, 1.0, 0.01, 0.5, _on_breast_strength)
+	_breast_slider = breast_row[0]
+	_breast_value = breast_row[1]
+	_breast_value.text = "0.50"
+	var sens_row := _slider_row(v, "鼠标灵敏度", 0.0005, 0.012, 0.0001, 0.0025, _on_sens_changed)
+	_sens_slider = sens_row[0]
+	var touch_sens_row := _slider_row(v, "触屏划屏灵敏度", 0.002, 0.04, 0.0005, 0.014, _on_touch_sens_changed)
+	_touch_sens_slider = touch_sens_row[0]
+	_btn_restore_body = Button.new()
+	_btn_restore_body.text = "复原身体"
+	_btn_restore_body.custom_minimum_size = Vector2(220, 34)
+	_btn_restore_body.pressed.connect(_on_restore_body_pressed)
+	v.add_child(_btn_restore_body)
+
+	v = _menu_group(body, "战斗与武器")
+	_chk_ads_toggle = CheckButton.new()
+	_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）"
+	_chk_ads_toggle.button_pressed = true
+	_chk_ads_toggle.toggled.connect(_on_ads_toggle_changed)
+	v.add_child(_chk_ads_toggle)
+
+	_chk_infinite_reserve = CheckButton.new()
+	_chk_infinite_reserve.text = "无限备弹（显示∞，仍需换弹）"
+	_chk_infinite_reserve.button_pressed = true
+	_chk_infinite_reserve.toggled.connect(_on_infinite_reserve_changed)
+	v.add_child(_chk_infinite_reserve)
+
+	_chk_no_reload = CheckButton.new()
+	_chk_no_reload.text = "武器无需换弹"
+	_chk_no_reload.button_pressed = false
+	_chk_no_reload.toggled.connect(_on_no_reload_changed)
+	v.add_child(_chk_no_reload)
+
+	_chk_bullet_cam = CheckButton.new()
+	_chk_bullet_cam.text = "弹道特写"
+	_chk_bullet_cam.button_pressed = true
+	_chk_bullet_cam.toggled.connect(_on_bullet_cam_toggled)
+	v.add_child(_chk_bullet_cam)
+
+	_chk_bullet_hole = CheckButton.new()
+	_chk_bullet_hole.text = "弹孔贯穿"
+	_chk_bullet_hole.button_pressed = false
+	_chk_bullet_hole.toggled.connect(_on_bullet_hole_toggled)
+	v.add_child(_chk_bullet_hole)
+
+	var cam_chance_row := _slider_row(v, "特写概率", 0.0, 100.0, 1.0, 20.0, _on_bullet_cam_chance)
+	_cam_chance_slider = cam_chance_row[0]
+	_cam_chance_value = cam_chance_row[1]
+	_cam_chance_value.text = "20%"
+	var hit_force_row := _slider_row(v, "受击力度", 0.35, 2.0, 0.05, 1.0, _on_hit_force_changed)
+	_hit_force_slider = hit_force_row[0]
+	_hit_force_value = hit_force_row[1]
+	_hit_force_value.text = "1.00"
+
+	_npc_box = _menu_group(body, "路人 NPC · 警察与通缉")
+	_build_time_controls(body)
+
+	v = _menu_group(body, "画面与性能")
+	var res_l := Label.new()
+	res_l.text = "画面分辨率"
+	res_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	v.add_child(res_l)
+	_res_option = OptionButton.new()
+	_res_option.add_item("100%", 100)
+	_res_option.add_item("75%", 75)
+	_res_option.add_item("50%", 50)
+	_res_option.item_selected.connect(_on_render_scale_selected)
+	v.add_child(_res_option)
+
+	var quality_title := Label.new()
+	quality_title.text = "画质选项（关闭可省电提帧）"
+	quality_title.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	v.add_child(quality_title)
+	for option in [
+		["city_ao_enabled", "城市环境光遮蔽", "OptCityAO"],
+		["volumetric_light_enabled", "夜景体积光与高度雾", "OptVolumetricLight"],
+		["night_atmosphere_enabled", "城市夜景漫反射", "OptNightAtmosphere"],
+		["city_bloom_enabled", "夜景辉光泛光", "OptCityBloom"],
+		["terrain_detail_enabled", "草地沙滩起伏与质感", "OptTerrainDetail"],
+		["surface_pbr_enabled", "地图法线与粗糙度质感", "OptSurfacePBR"],
+	]:
+		var key: String = option[0]
+		var button := _check(v, option[1], true, _set_graphics_option.bind(key))
+		button.name = option[2]
+		_graphics_buttons[key] = button
+
+	v = _menu_group(body, "脏器与膨胀")
+	var belly_row := _slider_row(v, "腹部膨胀（测试）", 0.0, OrganRigScript.BELLY_MAX_ML, 50.0, 0.0, _on_belly_test)
+	_belly_slider = belly_row[0]
+	_belly_value = belly_row[1]
+	_belly_value.text = "0 ml（真实）"
+	_belly_slider.name = "BellyInflateSlider"
 	var si_box := VBoxContainer.new()
 	si_box.name = "SiModeBox"
 	si_box.add_theme_constant_override("separation", 4)
@@ -2041,96 +2170,7 @@ func _build_settings_panel() -> PanelContainer:
 	si_hint.add_theme_color_override("font_color", Color(0.70, 0.74, 0.80))
 	si_box.add_child(si_hint)
 	v.add_child(si_box)
-	_build_time_controls(v)
-	var npc_toggle := Button.new()
-	npc_toggle.text = "路人 NPC"
-	npc_toggle.toggle_mode = true
-	v.add_child(npc_toggle)
-	_npc_box = VBoxContainer.new()
-	_npc_box.hide()
-	v.add_child(_npc_box)
-	npc_toggle.toggled.connect(_npc_box.set_visible)
 	_opt_si_mode = null  # 改用两个按钮；保留变量以免旧引用崩
-
-	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
-	_flight_mode_row = VBoxContainer.new()
-	_flight_mode_row.add_theme_constant_override("separation", 4)
-	var fm_l := Label.new()
-	fm_l.text = "飞机控制（仅手机）"
-	fm_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	_flight_mode_row.add_child(fm_l)
-	_flight_mode_option = OptionButton.new()
-	_flight_mode_option.add_item("滑块", 0)
-	_flight_mode_option.add_item("摇杆", 1)
-	_flight_mode_option.add_item("按键", 2)
-	_flight_mode_option.item_selected.connect(_on_flight_mode_selected)
-	_flight_mode_row.add_child(_flight_mode_option)
-	v.add_child(_flight_mode_row)
-
-	_chk_breath = CheckButton.new()
-	_chk_breath.text = "呼吸"
-	_chk_breath.button_pressed = true
-	_chk_breath.toggled.connect(_on_breath_toggled)
-	v.add_child(_chk_breath)
-
-	_chk_blink = CheckButton.new()
-	_chk_blink.text = "眨眼"
-	_chk_blink.button_pressed = true
-	_chk_blink.toggled.connect(_on_blink_toggled)
-	v.add_child(_chk_blink)
-
-	_chk_hair = CheckButton.new()
-	_chk_hair.text = "头发物理"
-	_chk_hair.button_pressed = true
-	_chk_hair.toggled.connect(_on_hair_toggled)
-	v.add_child(_chk_hair)
-
-	_chk_breast = CheckButton.new()
-	_chk_breast.text = "乳摇物理"
-	_chk_breast.button_pressed = true
-	_chk_breast.toggled.connect(_on_breast_toggled)
-	v.add_child(_chk_breast)
-
-	var br_row := HBoxContainer.new()
-	var br_l := Label.new()
-	br_l.text = "乳摇强度"
-	br_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	br_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	br_row.add_child(br_l)
-	_breast_value = Label.new()
-	_breast_value.text = "0.50"
-	_breast_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	br_row.add_child(_breast_value)
-	v.add_child(br_row)
-	_breast_slider = HSlider.new()
-	_breast_slider.min_value = 0.0
-	_breast_slider.max_value = 1.0
-	_breast_slider.step = 0.01
-	_breast_slider.value = 0.5
-	_breast_slider.custom_minimum_size = Vector2(220, 18)
-	_breast_slider.value_changed.connect(_on_breast_strength)
-	v.add_child(_breast_slider)
-
-	var bl_row := HBoxContainer.new()
-	var bl_l := Label.new()
-	bl_l.text = "腹部膨胀（测试）"
-	bl_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bl_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	bl_row.add_child(bl_l)
-	_belly_value = Label.new()
-	_belly_value.text = "0 ml（真实）"
-	_belly_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	bl_row.add_child(_belly_value)
-	v.add_child(bl_row)
-	_belly_slider = HSlider.new()
-	_belly_slider.name = "BellyInflateSlider"
-	_belly_slider.min_value = 0.0
-	_belly_slider.max_value = OrganRigScript.BELLY_MAX_ML
-	_belly_slider.step = 50.0
-	_belly_slider.value = 0.0
-	_belly_slider.custom_minimum_size = Vector2(220, 18)
-	_belly_slider.value_changed.connect(_on_belly_test)
-	v.add_child(_belly_slider)
 	# t210u：肠管膨胀散开两个开关（全局、不存档、默认开；效果不好可单独关掉对比，见 HANDOFF §12.36）
 	_chk_gut_spread_a = CheckButton.new()
 	_chk_gut_spread_a.name = "GutSpreadA"
@@ -2145,139 +2185,29 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_gut_spread_c.toggled.connect(func(on: bool) -> void: OrganRigScript.gut_spread_clamp = on)
 	v.add_child(_chk_gut_spread_c)
 
-	var sens_row := HBoxContainer.new()
-	var sens_l := Label.new()
-	sens_l.text = "鼠标灵敏度"
-	sens_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sens_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	sens_row.add_child(sens_l)
-	v.add_child(sens_row)
-
-	_sens_slider = HSlider.new()
-	_sens_slider.min_value = 0.0005
-	_sens_slider.max_value = 0.012
-	_sens_slider.step = 0.0001
-	_sens_slider.value = 0.0025
-	_sens_slider.custom_minimum_size = Vector2(220, 18)
-	_sens_slider.value_changed.connect(_on_sens_changed)
-	v.add_child(_sens_slider)
-
-	var ts_row := HBoxContainer.new()
-	var ts_l := Label.new()
-	ts_l.text = "触屏划屏灵敏度"
-	ts_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ts_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	ts_row.add_child(ts_l)
-	v.add_child(ts_row)
-	_touch_sens_slider = HSlider.new()
-	_touch_sens_slider.min_value = 0.002
-	_touch_sens_slider.max_value = 0.04
-	_touch_sens_slider.step = 0.0005
-	_touch_sens_slider.value = 0.014
-	_touch_sens_slider.custom_minimum_size = Vector2(220, 18)
-	_touch_sens_slider.value_changed.connect(_on_touch_sens_changed)
-	v.add_child(_touch_sens_slider)
-
-	_chk_ads_toggle = CheckButton.new()
-	_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）"
-	_chk_ads_toggle.button_pressed = true
-	_chk_ads_toggle.toggled.connect(_on_ads_toggle_changed)
-	v.add_child(_chk_ads_toggle)
-
-	_chk_infinite_reserve = CheckButton.new()
-	_chk_infinite_reserve.text = "无限备弹（显示∞，仍需换弹）"
-	_chk_infinite_reserve.button_pressed = true
-	_chk_infinite_reserve.toggled.connect(_on_infinite_reserve_changed)
-	v.add_child(_chk_infinite_reserve)
-
-	_chk_no_reload = CheckButton.new()
-	_chk_no_reload.text = "武器无需换弹"
-	_chk_no_reload.button_pressed = false
-	_chk_no_reload.toggled.connect(_on_no_reload_changed)
-	v.add_child(_chk_no_reload)
-
-	var res_l := Label.new()
-	res_l.text = "画面分辨率"
-	res_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	v.add_child(res_l)
-	_res_option = OptionButton.new()
-	_res_option.add_item("100%", 100)
-	_res_option.add_item("75%", 75)
-	_res_option.add_item("50%", 50)
-	_res_option.item_selected.connect(_on_render_scale_selected)
-	v.add_child(_res_option)
-
-	var us_row := HBoxContainer.new()
-	var us_l := Label.new()
-	us_l.text = "UI缩放"
-	us_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	us_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	us_row.add_child(us_l)
-	_ui_scale_value = Label.new()
+	v = _menu_group(body, "界面与调试")
+	_menu_preferences = VBoxContainer.new()
+	v.add_child(_menu_preferences)
+	var ui_scale_row := _slider_row(v, "UI缩放", 50.0, 150.0, 5.0, 100.0, _on_ui_scale_changed)
+	_ui_scale_slider = ui_scale_row[0]
+	_ui_scale_value = ui_scale_row[1]
 	_ui_scale_value.text = "100%"
-	_ui_scale_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	us_row.add_child(_ui_scale_value)
-	v.add_child(us_row)
-	_ui_scale_slider = HSlider.new()
-	_ui_scale_slider.min_value = 50.0
-	_ui_scale_slider.max_value = 150.0
-	_ui_scale_slider.step = 5.0
-	_ui_scale_slider.value = 100.0
-	_ui_scale_slider.custom_minimum_size = Vector2(220, 18)
-	_ui_scale_slider.value_changed.connect(_on_ui_scale_changed)
-	v.add_child(_ui_scale_slider)
+	_btn_layout = Button.new()
+	_btn_layout.text = "自定义按键布局"
+	_btn_layout.custom_minimum_size = Vector2(0, 36)
+	_btn_layout.focus_mode = Control.FOCUS_NONE
+	_style_button(_btn_layout, false)
+	_btn_layout.pressed.connect(_open_layout_editor)
+	v.add_child(_btn_layout)
 
-	var quality_title := Label.new()
-	quality_title.text = "画质选项（关闭可省电提帧）"
-	quality_title.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	v.add_child(quality_title)
-	for option in [
-		["city_ao_enabled", "城市环境光遮蔽", "OptCityAO"],
-		["volumetric_light_enabled", "夜景体积光与高度雾", "OptVolumetricLight"],
-		["night_atmosphere_enabled", "城市夜景漫反射", "OptNightAtmosphere"],
-		["city_bloom_enabled", "夜景辉光泛光", "OptCityBloom"],
-		["terrain_detail_enabled", "草地沙滩起伏与质感", "OptTerrainDetail"],
-		["surface_pbr_enabled", "地图法线与粗糙度质感", "OptSurfacePBR"],
-	]:
-		var key: String = option[0]
-		var button := _check(v, option[1], true, _set_graphics_option.bind(key))
-		button.name = option[2]
-		_graphics_buttons[key] = button
-	v.add_child(HSeparator.new())
+	_chk_debug_status = CheckButton.new()
+	_chk_debug_status.name = "DebugStatusToggle"
+	_chk_debug_status.text = "调试状态角标（FPS）"
+	_chk_debug_status.button_pressed = true
+	_chk_debug_status.toggled.connect(_on_debug_status_toggled)
+	v.add_child(_chk_debug_status)
 
-	var sc_row := HBoxContainer.new()
-	var sc_l := Label.new()
-	sc_l.text = "断面图厚度"
-	sc_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	sc_row.add_child(sc_l)
-	_section_cap_value = Label.new()
-	_section_cap_value.text = "100%"
-	_section_cap_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	sc_row.add_child(_section_cap_value)
-	v.add_child(sc_row)
-	_section_cap_slider = HSlider.new()
-	_section_cap_slider.min_value = 40.0
-	_section_cap_slider.max_value = 200.0
-	_section_cap_slider.step = 5.0
-	_section_cap_slider.value = 100.0
-	_section_cap_slider.custom_minimum_size = Vector2(220, 18)
-	_section_cap_slider.value_changed.connect(_on_section_cap_changed)
-	v.add_child(_section_cap_slider)
-
-	_chk_bullet_cam = CheckButton.new()
-	_chk_bullet_cam.text = "弹道特写"
-	_chk_bullet_cam.button_pressed = true
-	_chk_bullet_cam.toggled.connect(_on_bullet_cam_toggled)
-	v.add_child(_chk_bullet_cam)
-
-	_chk_bullet_hole = CheckButton.new()
-	_chk_bullet_hole.text = "弹孔贯穿"
-	_chk_bullet_hole.button_pressed = false
-	_chk_bullet_hole.toggled.connect(_on_bullet_hole_toggled)
-	v.add_child(_chk_bullet_hole)
-
-	# 0.3.8：显示碰撞（所有碰撞体半透明覆盖）与复原身体（本体 + 所有分身满血、复活、清伤口 / 弹孔 / 手术切口）。
+	# 显示碰撞（所有碰撞体半透明覆盖）。
 	_chk_show_collision = CheckButton.new()
 	_chk_show_collision.text = "显示碰撞"
 	_chk_show_collision.button_pressed = false
@@ -2290,80 +2220,6 @@ func _build_settings_panel() -> PanelContainer:
 	_chk_lift_debug.toggled.connect(_on_lift_debug_toggled)
 	v.add_child(_chk_lift_debug)
 
-	_btn_restore_body = Button.new()
-	_btn_restore_body.text = "复原身体"
-	_btn_restore_body.custom_minimum_size = Vector2(220, 34)
-	_btn_restore_body.pressed.connect(_on_restore_body_pressed)
-	v.add_child(_btn_restore_body)
-
-	var ch_row := HBoxContainer.new()
-	var ch_l := Label.new()
-	ch_l.text = "特写概率"
-	ch_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ch_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	ch_row.add_child(ch_l)
-	_cam_chance_value = Label.new()
-	_cam_chance_value.text = "20%"
-	_cam_chance_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	ch_row.add_child(_cam_chance_value)
-	v.add_child(ch_row)
-	_cam_chance_slider = HSlider.new()
-	_cam_chance_slider.min_value = 0.0
-	_cam_chance_slider.max_value = 100.0
-	_cam_chance_slider.step = 1.0
-	_cam_chance_slider.value = 20.0
-	_cam_chance_slider.custom_minimum_size = Vector2(220, 18)
-	_cam_chance_slider.value_changed.connect(_on_bullet_cam_chance)
-	v.add_child(_cam_chance_slider)
-
-	var hf_row := HBoxContainer.new()
-	var hf_l := Label.new()
-	hf_l.text = "受击力度"
-	hf_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hf_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	hf_row.add_child(hf_l)
-	_hit_force_value = Label.new()
-	_hit_force_value.text = "1.00"
-	_hit_force_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	hf_row.add_child(_hit_force_value)
-	v.add_child(hf_row)
-	_hit_force_slider = HSlider.new()
-	_hit_force_slider.min_value = 0.35
-	_hit_force_slider.max_value = 2.0
-	_hit_force_slider.step = 0.05
-	_hit_force_slider.value = 1.0
-	_hit_force_slider.custom_minimum_size = Vector2(220, 18)
-	_hit_force_slider.value_changed.connect(_on_hit_force_changed)
-	v.add_child(_hit_force_slider)
-
-	var pf_row := HBoxContainer.new()
-	var pf_l := Label.new()
-	pf_l.text = "拉扯力度"
-	pf_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pf_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	pf_row.add_child(pf_l)
-	_pull_force_value = Label.new()
-	_pull_force_value.text = "1.00"
-	_pull_force_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	pf_row.add_child(_pull_force_value)
-	v.add_child(pf_row)
-	_pull_force_slider = HSlider.new()
-	_pull_force_slider.min_value = 0.35
-	_pull_force_slider.max_value = 2.5
-	_pull_force_slider.step = 0.05
-	_pull_force_slider.value = 1.0
-	_pull_force_slider.custom_minimum_size = Vector2(220, 18)
-	_pull_force_slider.value_changed.connect(_on_pull_force_changed)
-	v.add_child(_pull_force_slider)
-
-	_btn_layout = Button.new()
-	_btn_layout.text = "自定义按键布局"
-	_btn_layout.custom_minimum_size = Vector2(0, 36)
-	_btn_layout.focus_mode = Control.FOCUS_NONE
-	_style_button(_btn_layout, false)
-	_btn_layout.pressed.connect(_open_layout_editor)
-	v.add_child(_btn_layout)
-
 	var help_chk := CheckButton.new()
 	help_chk.text = "显示本面板说明"
 	help_chk.button_pressed = true
@@ -2371,7 +2227,7 @@ func _build_settings_panel() -> PanelContainer:
 	v.add_child(help_chk)
 
 	_help_label = Label.new()
-	_help_label.text = "开关次级动画（呼吸 B / 眨眼 / 头发 / 乳摇）、鼠标与触屏灵敏度、举枪瞄准（切换/长按），画面分辨率（只缩放 3D，不影响按钮点击；手机默认 75%），UI缩放（50%–150%，同时调整按钮、菜单和断面图窗口大小，不影响 3D 分辨率；手机默认 80%，电脑默认 100%），以及弹道特写（默认开，判定将命中肠道/子宫时按概率进入狙击精英式慢动作：从枪口跟随，入体后停在伤口旁环绕，局部球形透视，连发不会叠特写）。「弹孔贯穿」默认关闭：只有开启且这发确实触发了特写时，才会在腹网上冲压去掉圆心皮瓣的柱状弹孔通道；关闭时即使特写也只保留原来的伤口贴花。受击力度调节子弹对布娃娃的撞击强弱。拉扯力度调节拖拽尸体时的拉力。「武器无需换弹」开启后开火不必换弹，与「无限备弹」独立。电脑瞄准为按住，手机为切换。手机可在设置里把飞机控制切成滑块（默认：右侧加速键、长条偏航滑块、减速键）、摇杆（一个摇杆管偏航和加减速）或按键。飞行时右侧显示当前推力百分比（0% 怠速，80% 军用推力，100% 加力）。Esc 关闭面板，H 隐藏界面。点击或触摸可跳过特写。"
+	_help_label.text = "开关次级动画（呼吸 B / 眨眼 / 头发 / 乳摇）、鼠标与触屏灵敏度、举枪瞄准（切换/长按），画面分辨率（只缩放 3D，不影响按钮点击；手机默认 75%），UI缩放（50%–150%，同时调整按钮、菜单和断面图窗口大小，不影响 3D 分辨率；手机默认 80%，电脑默认 100%），以及弹道特写（默认开，判定将命中肠道/子宫时按概率进入狙击精英式慢动作：从枪口跟随，入体后停在伤口旁环绕，局部球形透视，连发不会叠特写）。「弹孔贯穿」默认关闭：只有开启且这发确实触发了特写时，才会在腹网上冲压去掉圆心皮瓣的柱状弹孔通道；关闭时即使特写也只保留原来的伤口贴花。受击力度调节子弹对布娃娃的撞击强弱。拉扯力度调节拖拽尸体时的拉力。「武器无需换弹」开启后开火不必换弹，与「无限备弹」独立。电脑瞄准为按住，手机为切换。手机可在载具菜单里把飞机控制切成滑块（默认：右侧加速键、长条偏航滑块、减速键）、摇杆（一个摇杆管偏航和加减速）或按键。飞行时右侧显示当前推力百分比（0% 怠速，80% 军用推力，100% 加力）。Esc 关闭面板，H 隐藏界面。点击或触摸可跳过特写。"
 	_help_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_help_label.custom_minimum_size = Vector2(230, 0)
 	_help_label.add_theme_font_size_override("font_size", 12)
@@ -2394,7 +2250,7 @@ func _build_interact_panel() -> PanelContainer:
 	v.name = "InteractBody"
 	v.add_theme_constant_override("separation", 8)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(v)
+	_menu_content(sc, v)
 
 	var title := Label.new()
 	title.text = "互动"
@@ -2402,6 +2258,9 @@ func _build_interact_panel() -> PanelContainer:
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	v.add_child(title)
 
+	var body := v
+
+	v = _menu_group(body, "互动模式与工具")
 	var hint := Label.new()
 	hint.text = "左键点腹部：拖拽=按住拖动软组织，打击=点击释放环状冲击；拳交=按住拖动手臂（往里推=深入，左右=倾斜）；刺刀/长刺刀=先点腹部选入口，再按住刀柄往里推；肚脐=按住往里拖让她的手指插入肚脐。观察视角用光标点，角色控制以屏幕中心为准；本体和分身都能互动。T 循环模式，R 复位。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2434,11 +2293,15 @@ func _build_interact_panel() -> PanelContainer:
 	_interact_status.add_theme_font_size_override("font_size", 13)
 	_interact_status.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
 	v.add_child(_interact_status)
-	_build_expression_test_box(v)
 	_build_tool_boxes(v)
-	_build_clone_box(v)
-	_build_gut_seg_box(v)
-	_build_interact_action_bar(v)
+	var pull_force_row := _slider_row(v, "拉扯力度", 0.35, 2.5, 0.05, 1.0, _on_pull_force_changed)
+	_pull_force_slider = pull_force_row[0]
+	_pull_force_value = pull_force_row[1]
+	_pull_force_value.text = "1.00"
+	_build_expression_test_box(_menu_group(body, "表情、口型与手脚"))
+	_build_clone_box(_menu_group(body, "分身与附身"))
+	_build_gut_seg_box(_menu_group(body, "肠段状态"))
+	_build_interact_action_bar(_menu_group(body, "互动动作"))
 	_refresh_interact_status()
 	return p
 
@@ -2624,22 +2487,9 @@ func _on_foot_pose(id: String) -> void:
 
 
 func _expr_slider(box: VBoxContainer, title: String, callback: Callable, minimum := 0.0) -> HSlider:
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	var label := Label.new()
-	label.text = title
-	label.custom_minimum_size.x = 74
-	label.add_theme_font_size_override("font_size", 13)
-	row.add_child(label)
-	var slider := HSlider.new()
-	slider.min_value = minimum
-	slider.max_value = 1
-	slider.step = 0.01
-	slider.custom_minimum_size.y = 40
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.value_changed.connect(callback)
-	row.add_child(slider)
-	return slider
+	var controls := _slider_row(box, title, minimum, 1.0, 0.01, 0.0, callback, title)
+	controls[1].hide() # 表情预设会静默修改滑块
+	return controls[0]
 
 
 func _on_curve(value: float) -> void:
@@ -2746,7 +2596,6 @@ const GUT_SEG_BUDGET_US := 2000
 
 
 func _build_gut_seg_box(v: VBoxContainer) -> void:
-	_section(v, "肠段状态")
 	_gut_seg_toggle = CheckButton.new()
 	_gut_seg_toggle.name = "GutSegToggle"
 	_gut_seg_toggle.text = "显示肠段状态"
@@ -3051,22 +2900,22 @@ func _build_tool_boxes(v: VBoxContainer) -> void:
 	_tool_depth_sl.append(_slider_row(_fist_box, "深度", 0.0, 1.0, 0.01, 0.0, func(x: float):
 		var o := _target_org()
 		if o:
-			o.call("tool_set_depth01", x))[0])
-	_slider_row(_fist_box, "腹部鼓包", 0.0, 3.0, 0.05, 1.4, func(x: float): _set_tool("fist_bulge", x))
-	_slider_row(_fist_box, "鼓包范围", 0.2, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_spread", x))
-	_slider_row(_fist_box, "抬升", 0.0, 1.5, 0.05, 0.7, func(x: float): _set_tool("fist_rise", x))
-	_slider_row(_fist_box, "倾斜杠杆", 0.0, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_lever", x))
-	_slider_row(_fist_box, "肠道撑开", 0.0, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_gut", x))
+			o.call("tool_set_depth01", x), "tool_depth")[0])
+	_slider_row(_fist_box, "腹部鼓包", 0.0, 3.0, 0.05, 1.4, func(x: float): _set_tool("fist_bulge", x), "fist_bulge")
+	_slider_row(_fist_box, "鼓包范围", 0.2, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_spread", x), "fist_spread")
+	_slider_row(_fist_box, "抬升", 0.0, 1.5, 0.05, 0.7, func(x: float): _set_tool("fist_rise", x), "fist_rise")
+	_slider_row(_fist_box, "倾斜杠杆", 0.0, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_lever", x), "fist_lever")
+	_slider_row(_fist_box, "肠道撑开", 0.0, 2.0, 0.05, 1.0, func(x: float): _set_tool("fist_gut", x), "fist_gut")
 	_slider_row(_fist_box, "最大深度", 0.5, 1.5, 0.05, 1.0, func(x: float):
 		_set_tool("fist_max_depth", x)
 		var t := _tools()
 		if t:
-			t.call("set_fist_max_scale", x))
+			t.call("set_fist_max_scale", x), "fist_max_depth")
 	_check(_fist_box, "自动抽插", false, func(on: bool): _set_tool("fist_thrust", on))
-	_slider_row(_fist_box, "抽插速度", 0.1, 1.0, 0.01, 0.45, func(x: float): _set_tool("fist_thrust_speed", x))
+	_slider_row(_fist_box, "抽插速度", 0.1, 1.0, 0.01, 0.45, func(x: float): _set_tool("fist_thrust_speed", x), "fist_thrust_speed")
 	_check(_fist_box, "搅动", false, func(on: bool): _set_tool("fist_stir", on))
-	_slider_row(_fist_box, "搅动速度", 0.1, 1.0, 0.01, 0.55, func(x: float): _set_tool("fist_stir_speed", x))
-	_slider_row(_fist_box, "搅动幅度", 0.05, 1.0, 0.01, 0.4, func(x: float): _set_tool("fist_stir_radius", x))
+	_slider_row(_fist_box, "搅动速度", 0.1, 1.0, 0.01, 0.55, func(x: float): _set_tool("fist_stir_speed", x), "fist_stir_speed")
+	_slider_row(_fist_box, "搅动幅度", 0.05, 1.0, 0.01, 0.4, func(x: float): _set_tool("fist_stir_radius", x), "fist_stir_radius")
 
 	_blade_box = VBoxContainer.new()
 	_blade_box.add_theme_constant_override("separation", 4)
@@ -3075,7 +2924,7 @@ func _build_tool_boxes(v: VBoxContainer) -> void:
 	_tool_depth_sl.append(_slider_row(_blade_box, "刺入深度", 0.0, 1.0, 0.01, 0.0, func(x: float):
 		var o := _target_org()
 		if o:
-			o.call("tool_set_depth01", x))[0])
+			o.call("tool_set_depth01", x), "tool_depth")[0])
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 6)
@@ -3105,8 +2954,8 @@ func _build_tool_boxes(v: VBoxContainer) -> void:
 	_tool_depth_sl.append(_slider_row(_navel_box, "插入深度", 0.0, 1.0, 0.01, 0.0, func(x: float):
 		var o := _target_org()
 		if o:
-			o.set("navel_insert", x))[0])
-	_slider_row(_navel_box, "深度比率", 0.0, 1.2, 0.01, 0.7, func(x: float): _set_org("navel_depth_ratio", x))
+			o.set("navel_insert", x), "navel_insert")[0])
+	_slider_row(_navel_box, "深度比率", 0.0, 1.2, 0.01, 0.7, func(x: float): _set_org("navel_depth_ratio", x), "navel_depth_ratio")
 	_check(_navel_box, "抽插", false, func(on: bool):
 		var o := _target_org()
 		if on and o and float(o.get("navel_insert")) < 0.55:
@@ -3117,10 +2966,10 @@ func _build_tool_boxes(v: VBoxContainer) -> void:
 		if on and o and float(o.get("navel_insert")) < 0.55:
 			o.set("navel_insert", 0.85)
 		_set_org("navel_stir", on))
-	_slider_row(_navel_box, "抽插速度", 0.0, 1.0, 0.01, 0.45, func(x: float): _set_org("navel_thrust_speed", x))
-	_slider_row(_navel_box, "抽插起始", 0.0, 0.98, 0.01, 0.5, func(x: float): _set_org("navel_thrust_start", x))
-	_slider_row(_navel_box, "搅动速度", 0.0, 1.0, 0.01, 0.55, func(x: float): _set_org("navel_stir_speed", x))
-	_slider_row(_navel_box, "搅动半径", 0.0, 1.0, 0.01, 0.4, func(x: float): _set_org("navel_stir_radius", x))
+	_slider_row(_navel_box, "抽插速度", 0.0, 1.0, 0.01, 0.45, func(x: float): _set_org("navel_thrust_speed", x), "navel_thrust_speed")
+	_slider_row(_navel_box, "抽插起始", 0.0, 0.98, 0.01, 0.5, func(x: float): _set_org("navel_thrust_start", x), "navel_thrust_start")
+	_slider_row(_navel_box, "搅动速度", 0.0, 1.0, 0.01, 0.55, func(x: float): _set_org("navel_stir_speed", x), "navel_stir_speed")
+	_slider_row(_navel_box, "搅动半径", 0.0, 1.0, 0.01, 0.4, func(x: float): _set_org("navel_stir_radius", x), "navel_stir_radius")
 
 
 func _set_org(k: String, v: Variant) -> void:
@@ -3130,7 +2979,6 @@ func _set_org(k: String, v: Variant) -> void:
 
 
 func _build_clone_box(v: VBoxContainer) -> void:
-	_section(v, "分身")
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 6)
@@ -3324,20 +3172,10 @@ func _build_view_options(v: VBoxContainer) -> void:
 			settings.set("default_third_person", i == 1)
 			settings.call("save_cfg"))
 		v.add_child(pref)
-		var label := Label.new()
-		var slider := HSlider.new()
-		slider.name = "OTSDistance"
-		slider.min_value = 1.4
-		slider.max_value = 4.5
-		slider.step = .1
-		slider.value = settings.get("ots_distance")
-		label.text = "第三人称视距 %.1f m" % slider.value
-		slider.value_changed.connect(func(d: float):
-			label.text = "第三人称视距 %.1f m" % d
+		var distance := _slider_row(v, "第三人称视距（米）", 1.4, 4.5, 0.1, settings.ots_distance, func(d: float):
 			settings.set("ots_distance", d)
-			settings.call("save_cfg"))
-		v.add_child(label)
-		v.add_child(slider)
+			settings.call("save_cfg"), "ots_distance")
+		distance[0].name = "OTSDistance"
 
 
 func _build_camera_panel() -> PanelContainer:
@@ -3353,7 +3191,7 @@ func _build_camera_panel() -> PanelContainer:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(v)
+	_menu_content(sc, v)
 
 	var title := Label.new()
 	title.text = "摄像机"
@@ -3361,6 +3199,9 @@ func _build_camera_panel() -> PanelContainer:
 	title.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	v.add_child(title)
 
+	var body := v
+
+	v = _menu_group(body, "视角与模式")
 	var reset_b := Button.new()
 	reset_b.text = "重置视角"
 	reset_b.custom_minimum_size = Vector2(200, 32)
@@ -3393,6 +3234,8 @@ func _build_camera_panel() -> PanelContainer:
 	var options := VBoxContainer.new()
 	v.add_child(options)
 	_build_view_options.call_deferred(options)
+	var cam_sens_row := _slider_row(v, "视角灵敏度", 0.0005, 0.012, 0.0001, 0.0025, _on_sens_changed)
+	_cam_sens_slider = cam_sens_row[0]
 
 	# ---- 观察视角控制（网页 CameraMenu：视角预设 / 视觉中心 / 缩放 / 平移）
 	_tp_box = VBoxContainer.new()
@@ -3416,23 +3259,9 @@ func _build_camera_panel() -> PanelContainer:
 		fb.pressed.connect(_on_focus.bind(f[0]))
 		fg.add_child(fb)
 		_focus_buttons[f[0]] = fb
-	var zr := HBoxContainer.new()
-	var zl := Label.new()
-	zl.text = "缩放（滚轮）"
-	zl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	zl.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	zr.add_child(zl)
-	_zoom_value = Label.new()
-	_zoom_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	zr.add_child(_zoom_value)
-	_tp_box.add_child(zr)
-	_zoom_slider = HSlider.new()
-	_zoom_slider.min_value = 0.2
-	_zoom_slider.max_value = 6.2
-	_zoom_slider.step = 0.01
-	_zoom_slider.custom_minimum_size = Vector2(200, 18)
-	_zoom_slider.value_changed.connect(_on_zoom)
-	_tp_box.add_child(_zoom_slider)
+	var zoom_row := _slider_row(_tp_box, "缩放（滚轮）", 0.2, 6.2, 0.01, 0.2, _on_zoom)
+	_zoom_slider = zoom_row[0]
+	_zoom_value = zoom_row[1]
 	var pan := GridContainer.new()
 	pan.columns = 5
 	pan.add_theme_constant_override("h_separation", 4)
@@ -3464,14 +3293,15 @@ func _build_camera_panel() -> PanelContainer:
 		b.add_theme_font_size_override("font_size", 11)
 		_style_button(b, false)
 		b.gui_input.connect(_on_preset_input.bind(i))
+		b.pressed.connect(_apply_view_preset.bind(i))
 		pg.add_child(b)
 		_preset_buttons.append(b)
 
-	var xray_title := Label.new()
-	xray_title.text = "透视"
-	xray_title.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	v.add_child(xray_title)
-
+	v = _menu_group(body, "透视与脏器")
+	var section_cap_row := _slider_row(v, "断面图厚度", 40.0, 200.0, 5.0, 100.0, _on_section_cap_changed)
+	_section_cap_slider = section_cap_row[0]
+	_section_cap_value = section_cap_row[1]
+	_section_cap_value.text = "100%"
 	_chk_xray = CheckButton.new()
 	_chk_xray.text = "腹部透视（X）"
 	_chk_xray.button_pressed = true
@@ -3486,26 +3316,10 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_gut_route.toggled.connect(_on_gut_route_toggled)
 	v.add_child(_chk_gut_route)
 
-	var xr_row := HBoxContainer.new()
-	var xr_l := Label.new()
-	xr_l.text = "腹部半透明"
-	xr_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	xr_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	xr_row.add_child(xr_l)
-	_xray_value = Label.new()
+	var xray_row := _slider_row(v, "腹部半透明", 0.0, 1.0, 0.01, 0.38, _on_xray_amount)
+	_xray_slider = xray_row[0]
+	_xray_value = xray_row[1]
 	_xray_value.text = "0.38"
-	_xray_value.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	xr_row.add_child(_xray_value)
-	v.add_child(xr_row)
-
-	_xray_slider = HSlider.new()
-	_xray_slider.min_value = 0.0
-	_xray_slider.max_value = 1.0
-	_xray_slider.step = 0.01
-	_xray_slider.value = 0.38
-	_xray_slider.custom_minimum_size = Vector2(200, 18)
-	_xray_slider.value_changed.connect(_on_xray_amount)
-	v.add_child(_xray_slider)
 
 	_chk_organs = CheckButton.new()
 	_chk_organs.text = "显示脏器"
@@ -3513,6 +3327,7 @@ func _build_camera_panel() -> PanelContainer:
 	_chk_organs.toggled.connect(_on_organs_toggled)
 	v.add_child(_chk_organs)
 
+	v = _menu_group(body, "肠道蠕动")
 	_chk_peri = CheckButton.new()
 	_chk_peri.text = "肠蠕动"
 	_chk_peri.button_pressed = true
@@ -3531,7 +3346,7 @@ func _build_camera_panel() -> PanelContainer:
 		_peri_sliders[key] = _slider_row(v, spec[1], spec[2], spec[3], spec[4], spec[5], func(val: float):
 			var o := _org()
 			if o:
-				o.set(key, val))
+				o.set(key, val), key)
 	var peri_reset := Button.new()
 	peri_reset.text = "蠕动参数复位"
 	peri_reset.custom_minimum_size = Vector2(200, 30)
@@ -3542,20 +3357,6 @@ func _build_camera_panel() -> PanelContainer:
 			o.call("reset_peristalsis")
 		_sync_from_systems())
 	v.add_child(peri_reset)
-
-	var sens_l := Label.new()
-	sens_l.text = "视角灵敏度"
-	sens_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	v.add_child(sens_l)
-
-	_cam_sens_slider = HSlider.new()
-	_cam_sens_slider.min_value = 0.0005
-	_cam_sens_slider.max_value = 0.012
-	_cam_sens_slider.step = 0.0001
-	_cam_sens_slider.value = 0.0025
-	_cam_sens_slider.custom_minimum_size = Vector2(200, 18)
-	_cam_sens_slider.value_changed.connect(_on_sens_changed)
-	v.add_child(_cam_sens_slider)
 
 	return p
 
@@ -3578,24 +3379,17 @@ func _toggle_panel(id: PanelId) -> void:
 	if id == PanelId.SETTINGS:
 		if _npc_hint:
 			_npc_hint.text = "使用打开设置前的准星落点"
-		# 0.4.64：打开设置时滚到顶部，保证「小肠模式」在第一屏
 		var sc := _panel_scroll(_panel_settings)
 		if sc:
 			sc.scroll_vertical = 0
-		_touchify(_panel_settings, touch_ui)
 		_sync_si_mode_ui()
 	if id == PanelId.WEAPON:
-		_wui.call("rebuild")
-		_touchify(_panel_weapon, touch_ui)
+		_wui.call("show_list", true)
 	if id == PanelId.MAP:
 		_rebuild_map_list()
-		_touchify(_panel_map, touch_ui)
-	if id == PanelId.VEHICLE:
-		_touchify(_panel_vehicle, touch_ui)
 	if id == PanelId.INTERACT:
 		_refresh_clone_list(true)
-		# Embedded weapon cards skip ammo updates while hidden.
-		_wui.call("refresh")
+		_wui.call("show_list", false)
 	_sync_possess_menu()
 	_set_mouse_for_ui(true)
 	_apply_layout()
@@ -4030,9 +3824,13 @@ func _on_preset_input(ev: InputEvent, i: int) -> void:
 	var mb := ev as InputEventMouseButton
 	if mb.button_index == MOUSE_BUTTON_RIGHT:
 		_player.call("save_tp_preset", i)
-	elif mb.button_index == MOUSE_BUTTON_LEFT:
-		_player.call("apply_tp_preset", i)
-	_sync_from_systems()
+		_sync_from_systems()
+
+
+func _apply_view_preset(index: int) -> void:
+	if _player:
+		_player.call("apply_tp_preset", index)
+		_sync_from_systems()
 
 
 var _last_mode: int = -1
@@ -4456,9 +4254,11 @@ func _compute_safe() -> Vector4:
 	return Vector4(sa.position.x, sa.position.y, scr.x - sa.end.x, scr.y - sa.end.y) / maxf(0.01, k)
 
 
-## 触屏：按钮略小于旧的 44px，方便按住按钮后拖动滚动菜单；滑条保持可点。
+## 菜单由 _style_menu_node 独立控制尺寸，保留其他 HUD 控件的原有触屏布局。
 func _touchify(n: Node, on: bool) -> void:
 	if n == null:
+		return
+	if n.has_meta("menu_height"):
 		return
 	if n is BaseButton or n is HSlider:
 		var c := n as Control
@@ -4483,21 +4283,164 @@ func _wrap_scroll(p: PanelContainer) -> void:
 	style_menu_scroll(sc)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
-	sc.add_child(content)
+	_menu_content(sc, content)
 	(content as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hook_menu_drag_scroll(sc)
+
+
+var _menu_preferences: VBoxContainer
+var _menu_scrolls: Array[ScrollContainer] = []
+
+
+# 只折叠外层，模式切换和动态列表仍独立管理子控件。
+func _menu_group(parent: Control, title: String) -> VBoxContainer:
+	var group := VBoxContainer.new()
+	group.set_meta("menu_group", title)
+	var header := Button.new()
+	header.toggle_mode = true
+	header.focus_mode = Control.FOCUS_NONE
+	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.add_theme_font_size_override("font_size", 18)
+	header.add_theme_color_override("font_disabled_color", Color(0.78, 0.86, 0.98))
+	header.custom_minimum_size.y = 54
+	_style_button(header, false)
+	group.add_child(header)
+	var content := VBoxContainer.new()
+	group.add_child(content)
+	header.toggled.connect(func(_on: bool): _sync_group(group))
+	_sync_group(group)
+	parent.add_child(group)
+	return content
+
+
+func _sync_group(group: VBoxContainer) -> void:
+	var header := group.get_child(0) as Button
+	var settings := _settings()
+	var fold := not settings or bool(settings.menu_collapsible)
+	var arrow := "▼  " if header.button_pressed else "▶  "
+	header.disabled = not fold
+	header.text = (arrow if fold else "") + str(group.get_meta("menu_group"))
+	group.get_child(1).visible = not fold or header.button_pressed
+
+
+func _build_menu_preferences(s: Node) -> void:
+	_check(_menu_preferences, "宽松触屏布局", s.menu_roomy, _set_menu_option.bind("menu_roomy"))
+	_check(_menu_preferences, "允许折叠菜单", s.menu_collapsible, _set_menu_option.bind("menu_collapsible"))
+	_menu_dimension("滚动条宽度（像素）", 26, 48, s.menu_scroll_width, "menu_scroll_width")
+	_menu_dimension("菜单间距（像素）", 6, 18, s.menu_spacing, "menu_spacing")
+	# HUD 先于 GameSettings 入树，存档与默认值不同时才需要重排。
+	if s.menu_scroll_width != 34:
+		_refresh_menu_layout("menu_scroll_width")
+	if not s.menu_collapsible:
+		_refresh_menu_layout("menu_collapsible")
+	if not s.menu_roomy or s.menu_spacing != 10:
+		_refresh_menu_layout("menu_roomy")
+
+
+# 拖动时仅预览读数，松手后再重排，避免滑块在手指下移动。
+func _menu_dimension(label: String, lo: int, hi: int, value: int, key: String) -> void:
+	var row := _slider_row(_menu_preferences, label, lo, hi, 1, value, Callable(), key)
+	var slider: HSlider = row[0]
+	slider.drag_started.connect(func(): slider.set_meta("dragging", true))
+	slider.value_changed.connect(func(v: float):
+		if not slider.get_meta("dragging", false):
+			_set_menu_option(v, key))
+	slider.drag_ended.connect(func(changed: bool):
+		slider.set_meta("dragging", false)
+		if changed:
+			_set_menu_option(slider.value, key))
+
+
+func _set_menu_option(value: Variant, key: String) -> void:
+	var s := _settings()
+	s.set(key, value if value is bool else roundi(value))
+	s.save_cfg()
+	_refresh_menu_layout(key)
+
+
+func _refresh_menu_layout(key: String) -> void:
+	var s := _settings()
+	for sc in _menu_scrolls:
+		if key == "menu_scroll_width":
+			sc.get_v_scroll_bar().custom_minimum_size.x = s.menu_scroll_width
+			sc.get_h_scroll_bar().custom_minimum_size.y = s.menu_scroll_width
+			continue
+		for node in sc.find_children("*", "Control", true, false):
+			if key == "menu_collapsible":
+				if node.has_meta("menu_group"):
+					_sync_group(node)
+			elif node is Container or (key == "menu_roomy" and node.has_meta("menu_height")):
+				_menu_size(node, s.menu_roomy, s.menu_spacing)
 
 
 func style_menu_scroll(sc: ScrollContainer) -> void:
-	var bar := sc.get_v_scroll_bar()
-	bar.custom_minimum_size.x = 22 if touch_ui else 16
-	for key in ["grabber","grabber_highlight","grabber_pressed"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(.45,.62,.77) if key=="grabber" else Color(.69,.86,1.)
-		style.set_corner_radius_all(7)
-		style.content_margin_top = 21 if touch_ui else 14
-		style.content_margin_bottom = style.content_margin_top
-		bar.add_theme_stylebox_override(key,style)
+	if sc not in _menu_scrolls:
+		_menu_scrolls.append(sc)
+	var settings := _settings()
+	var width := int(settings.menu_scroll_width) if settings else 34
+	for bar in [sc.get_v_scroll_bar(), sc.get_h_scroll_bar()]:
+		var vertical := bar is VScrollBar
+		bar.custom_minimum_size = Vector2(width, 0) if vertical else Vector2(0, width)
+		for key in ["grabber", "grabber_highlight", "grabber_pressed"]:
+			var style := StyleBoxFlat.new()
+			style.bg_color = Color(.45,.62,.77) if key == "grabber" else Color(.69,.86,1.)
+			style.set_corner_radius_all(9)
+			if vertical:
+				style.content_margin_top = 24
+				style.content_margin_bottom = 24
+			else:
+				style.content_margin_left = 24
+				style.content_margin_right = 24
+			bar.add_theme_stylebox_override(key, style)
+
+
+func _menu_content(sc: ScrollContainer, content: Control) -> void:
+	var margin := MarginContainer.new()
+	margin.name = "MenuMargin"
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(margin)
+	_style_menu_node(margin, sc)
+	margin.add_child(content)
+
+
+func _menu_size(n: Control, roomy: bool, gap: int) -> void:
+	if n is MarginContainer and n.name == "MenuMargin":
+		n.add_theme_constant_override("margin_right", gap)
+	elif n is VBoxContainer:
+		n.add_theme_constant_override("separation", gap if roomy else 4)
+	elif n is GridContainer:
+		n.add_theme_constant_override("h_separation", gap if roomy else 4)
+		n.add_theme_constant_override("v_separation", gap if roomy else 4)
+	elif n is TabContainer:
+		n.get_tab_bar().custom_minimum_size.y = 50 if roomy else 44
+	elif n.has_meta("menu_height"):
+		n.custom_minimum_size = Vector2(0, maxf(n.get_meta("menu_height"), 50 if roomy else 36))
+
+
+# 入树时逐层挂接，静态行和后续动态添加的行只初始化一次。
+func _style_menu_node(n: Node, sc: ScrollContainer) -> void:
+	if not n is Control or n.has_meta("menu_styled"):
+		return
+	n.set_meta("menu_styled", true)
+	if n is Container:
+		n.child_entered_tree.connect(_style_menu_node.bind(sc))
+		if n is GridContainer:
+			n.columns = mini(n.columns, 2)
+	elif n is Label and not n.has_meta("menu_value"):
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		n.custom_minimum_size.x = 0
+	elif n is Button or n is HSlider or n is SpinBox:
+		n.set_meta("menu_height", n.custom_minimum_size.y)
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if n is Button:
+			n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			if n is OptionButton:
+				n.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+		if not n is SpinBox:
+			_hook_menu_drag_scroll(sc, n)
+	if (n is Label or n is Button) and n.get_theme_font_size("font_size") < 14:
+		n.add_theme_font_size_override("font_size", 14)
+	var s := _settings()
+	_menu_size(n, not s or bool(s.menu_roomy), int(s.menu_spacing) if s else 10)
 
 
 func _panel_scroll(p: PanelContainer) -> ScrollContainer:
@@ -4571,7 +4514,8 @@ func _apply_layout() -> void:
 		_touch.set("safe", _safe)
 	var bw := (60.0 if compact else 72.0) if touch_ui else 80.0
 	var bh := 48.0 if touch_ui else 32.0
-	for b in [_btn_settings, _btn_map, _btn_vehicle, _btn_weapon, _btn_xray, _btn_camera, _btn_interact]:
+	var stacked := v.x - _safe.x - _safe.z < 7 * bw + 80
+	for b in [_btn_settings, _btn_map, _btn_vehicle, _btn_weapon, _btn_xray, _btn_camera, _quick_view, _btn_interact]:
 		if b == null:
 			continue
 		b.custom_minimum_size = Vector2(bw, bh)
@@ -4587,31 +4531,30 @@ func _apply_layout() -> void:
 	var right_bar := _btn_camera.get_parent() as Control
 	right_bar.offset_right = -sr
 	right_bar.offset_left = -sr - (bw * 3.0 + 16.0)
-	right_bar.offset_top = st
-	right_bar.offset_bottom = st + bh
+	_chrome_extra_y = bh + 6.0 if stacked else 0.0
+	var right_top := st + _chrome_extra_y
+	right_bar.offset_top = right_top
+	right_bar.offset_bottom = right_top + bh
 	if has_method("_refresh_vehicle_touch"):
 		_refresh_vehicle_touch()
 	_refresh_surgery_ui()
-	_status.position = Vector2(sl, st + bh + 8.0)
+	_status.position = Vector2(sl, right_top + bh + 8.0)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if compact else TextServer.AUTOWRAP_OFF
 	_status.size = Vector2(v.x - sl - sr, 0) if compact else Vector2.ZERO
-	var top := st + bh + 40.0  # PC 默认 = 88
+	var top := right_top + bh + 40.0  # PC 默认 = 88
 	var open_p: PanelContainer = null
 	for p in [_panel_settings, _panel_map, _panel_vehicle, _panel_interact, _panel_camera, _panel_weapon]:
 		var panel := p as PanelContainer
 		if panel.visible:
 			open_p = panel
 		var sc := _panel_scroll(panel)
-		var content_h := 0.0
-		if sc and sc.get_child_count() > 0:
-			content_h = (sc.get_child(0) as Control).get_combined_minimum_size().y
+		panel.custom_minimum_size.x = 0
 		var right_side := panel == _panel_interact or panel == _panel_camera or panel == _panel_weapon
-		var base_h := 540.0 if panel == _panel_interact else (520.0 if panel == _panel_camera or panel == _panel_weapon else content_h)
 		var panel_top := top
 		if panel == _panel_settings and _btn_surgery_enter and _btn_surgery_enter.visible:
 			panel_top = maxf(top, _btn_surgery_enter.get_global_rect().end.y + 8.0)
 		if compact:
-			var h := clampf(content_h + 24.0, 160.0, v.y * 0.5)
+			var h := maxf(100.0, minf((v.y - _safe.y - _safe.w) * 0.65, v.y - _safe.w - right_top - bh - 64))
 			panel.anchor_left = 0.0
 			panel.anchor_right = 1.0
 			panel.anchor_top = 1.0
@@ -4624,7 +4567,7 @@ func _apply_layout() -> void:
 			if sc:
 				sc.custom_minimum_size = Vector2(0, h - 24.0)
 		else:
-			var h2 := minf(base_h, maxf(160.0, v.y - panel_top - sb))
+			var h2 := minf(540.0, maxf(100.0, v.y - panel_top - sb - 24.0))
 			panel.grow_vertical = Control.GROW_DIRECTION_END
 			if right_side:
 				panel.anchor_left = 1.0
@@ -4645,15 +4588,10 @@ func _apply_layout() -> void:
 				panel.offset_right = sl
 				panel.offset_bottom = panel_top
 			if sc:
-				sc.custom_minimum_size = Vector2(250 if right_side else 0, h2)
+				sc.custom_minimum_size = Vector2(minf(340, v.x - sl - sr - 28), h2)
 	if _wui:
 		_wui.call("layout_ammo", _safe, touch_ui)
 	_layout_health_ui(_safe, touch_ui)
-	# 动态重建的按钮也要能「拖菜单不点按」
-	for panel in [_panel_settings, _panel_map, _panel_interact, _panel_camera, _panel_weapon]:
-		var sc2 := _panel_scroll(panel)
-		if sc2:
-			_hook_menu_drag_scroll(sc2)
 	if _btn_sheet_close:
 		_btn_sheet_close.visible = compact and open_p != null
 		if _btn_sheet_close.visible:
@@ -4732,23 +4670,14 @@ func weapon_wheel_drag(rel_from_press: Vector2) -> void:
 ## 手机菜单：从按钮上按下后拖动应滚动面板，只有几乎没移动的单击才触发按钮。
 var _menu_scroll_from: Vector2 = Vector2.ZERO
 var _menu_scroll_dragging: bool = false
+var _menu_slider_dragging := false
+var _menu_slider_start := 0.0
 const MENU_DRAG_PX := 10.0
 
 
-func _hook_menu_drag_scroll(sc: ScrollContainer) -> void:
-	if sc == null:
-		return
-	_hook_menu_scroll_node(sc, sc)
-
-
-func _hook_menu_scroll_node(sc: ScrollContainer, n: Node) -> void:
-	if n is BaseButton or n is HSlider:
-		var c := n as Control
-		if not c.has_meta("menu_scroll_hooked"):
-			c.set_meta("menu_scroll_hooked", true)
-			c.gui_input.connect(_on_menu_scroll_input.bind(sc, c))
-	for ch in n.get_children():
-		_hook_menu_scroll_node(sc, ch)
+func _hook_menu_drag_scroll(sc: ScrollContainer, control: Control) -> void:
+	control.set_meta("menu_scroll_hooked", true)
+	control.gui_input.connect(_on_menu_scroll_input.bind(sc, control))
 
 
 func _on_menu_scroll_input(event: InputEvent, sc: ScrollContainer, w: Control) -> void:
@@ -4781,30 +4710,50 @@ func _on_menu_scroll_input(event: InputEvent, sc: ScrollContainer, w: Control) -
 		moving = true
 	else:
 		return
+	# 触屏会同时派发模拟鼠标事件。已由触摸处理的滑条不重复接收模拟点击。
+	if event.device == InputEvent.DEVICE_ID_EMULATION and event is InputEventMouse:
+		if w is HSlider:
+			w.accept_event()
+		return
+	# 方向锁定后，滚动造成的局部坐标变化不会切换手势。
+	var slider := w as HSlider
+	if slider and not slider.editable:
+		slider = null
 	if down:
 		_menu_scroll_from = pos
 		_menu_scroll_dragging = false
-		return
-	if moving:
-		if not _menu_scroll_dragging and pos.distance_to(_menu_scroll_from) > MENU_DRAG_PX:
-			# 滑条：水平拖仍调数值；明显的竖向拖才滚菜单。
-			if w is HSlider and absf(rel.x) >= absf(rel.y):
-				return
-			_menu_scroll_dragging = true
-		if _menu_scroll_dragging:
-			if w is HSlider and absf(rel.x) > absf(rel.y) * 1.15:
-				return
-			sc.scroll_vertical = sc.scroll_vertical - int(rel.y)
+		_menu_slider_dragging = false
+		if slider:
+			_menu_slider_start = slider.value
 			w.accept_event()
-			if w is BaseButton:
-				(w as BaseButton).set_pressed_no_signal(false)
 		return
-	if up and _menu_scroll_dragging:
+	if moving and not _menu_scroll_dragging and not _menu_slider_dragging:
+		var delta := pos - _menu_scroll_from
+		if delta.length() > MENU_DRAG_PX:
+			if slider and absf(delta.x) >= absf(delta.y):
+				_menu_slider_dragging = true
+				slider.drag_started.emit()
+			else:
+				_menu_scroll_dragging = true
+				w.notification(Control.NOTIFICATION_SCROLL_BEGIN)
+	if _menu_scroll_dragging:
+		if moving:
+			sc.scroll_vertical -= roundi(rel.y)
+		if up:
+			w.notification(Control.NOTIFICATION_SCROLL_END)
+			_menu_scroll_dragging = false
 		w.accept_event()
-		if w is BaseButton:
-			(w as BaseButton).set_pressed_no_signal(false)
-			(w as BaseButton).release_focus()
-		_menu_scroll_dragging = false
+	elif slider:
+		# 按下时暂不赋值，确认横拖或轻点后才调节。保留时钟和天气的拖动提交信号。
+		w.accept_event()
+		if up and not _menu_slider_dragging:
+			slider.drag_started.emit()
+		if _menu_slider_dragging or up:
+			var radius := slider.get_theme_icon("grabber").get_width() * 0.5
+			slider.ratio = clampf((pos.x - radius) / maxf(1, slider.size.x - 2 * radius), 0, 1)
+		if up:
+			_menu_slider_dragging = false
+			slider.drag_ended.emit(not is_equal_approx(_menu_slider_start, slider.value))
 
 
 func _flight_mode_id() -> String:
@@ -4838,6 +4787,7 @@ func _sync_flight_mode_ui() -> void:
 	var show := touch_ui or is_mobile_os()
 	if _flight_mode_row:
 		_flight_mode_row.visible = show
+		_flight_group.visible = show
 	if _flight_mode_option == null:
 		return
 	var m := _flight_mode_id()
@@ -4963,7 +4913,7 @@ func _tick_debug_status(delta: float) -> void:
 func _layout_status_hint() -> void:
 	if not _status.visible:
 		return
-	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	var top := _safe.y + _chrome_extra_y + (72.0 if touch_ui else 56.0)
 	var entry := _btn_vagina_enter if _btn_vagina_enter.visible else _btn_surgery_enter
 	if entry.visible:
 		top = maxf(top, entry.get_global_rect().end.y + 8.0)
@@ -4974,7 +4924,7 @@ func _layout_status_hint() -> void:
 
 func _place_debug_status() -> void:
 	var right := get_viewport().get_visible_rect().size.x - _safe.z - 16.0
-	var top := _safe.y + (72.0 if touch_ui else 56.0)
+	var top := _safe.y + _chrome_extra_y + (72.0 if touch_ui else 56.0)
 	if _btn_enter_exit.visible:
 		top = maxf(top, _btn_enter_exit.get_global_rect().end.y + 8.0)
 	if _btn_place_clone.visible:
@@ -5217,25 +5167,10 @@ func _build_layout_overlay(root: Control) -> void:
 	_layout_hint.add_theme_color_override("font_color", Color(0.92, 0.94, 0.96))
 	col.add_child(_layout_hint)
 
-	var sc_row := HBoxContainer.new()
-	var sc_l := Label.new()
-	sc_l.text = "按键缩放"
-	sc_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
-	sc_row.add_child(sc_l)
-	_layout_slider_val = Label.new()
-	_layout_slider_val.text = "1.00"
-	_layout_slider_val.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	sc_row.add_child(_layout_slider_val)
-	col.add_child(sc_row)
-	_layout_slider = HSlider.new()
-	_layout_slider.min_value = 0.50
-	_layout_slider.max_value = 2.00
-	_layout_slider.step = 0.05
-	_layout_slider.value = 1.0
+	var scale_row := _slider_row(col, "按键缩放", 0.50, 2.00, 0.05, 1.0, _on_layout_scale_changed, "layout_scale")
+	_layout_slider = scale_row[0]
 	_layout_slider.custom_minimum_size = Vector2(200, 22)
-	_layout_slider.value_changed.connect(_on_layout_scale_changed)
-	col.add_child(_layout_slider)
+	_layout_slider_val = scale_row[1]
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -5457,7 +5392,6 @@ func _host_actions(host: Node):
 
 
 func _build_interact_action_bar(v: VBoxContainer) -> void:
-	_section(v, "动作")
 	var hint := Label.new()
 	hint.text = "对当前互动目标使用。以后可在此栏加入更多动作。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5631,7 +5565,7 @@ func _refresh_bed_actions() -> void:
 	if _btn_surgery_enter and _btn_surgery_enter.visible:
 		enter_w = maxf(enter_w, _btn_surgery_enter.size.x)
 	_btn_bed_action.custom_minimum_size = Vector2(110, 40) if touch_ui else Vector2(88, 32)
-	_btn_bed_action.position = Vector2(sl + enter_w + 8.0, st + 56.0)
+	_btn_bed_action.position = Vector2(sl + enter_w + 8.0, st + 56.0 + _chrome_extra_y)
 	var bs: Object = vs.get("bed_actions")
 	var busy := bs != null and bool(bs.call("busy"))
 	var act := str(bs.get("active_id")) if bs else ""
@@ -5977,7 +5911,7 @@ func _refresh_surgery_ui() -> void:
 		# T-11 / T-15：角色观察视角（站在地上）也显示，按下以当前站姿直接进入（不上检查床）。
 		var obs_s := g != null and g.has_method("can_enter_body_mode_from_observe") and bool(g.call("can_enter_body_mode_from_observe"))
 		_btn_surgery_enter.visible = (on_bed or obs_s) and not special and not is_map_open() and not is_endoscope_active()
-		_btn_surgery_enter.position = Vector2(sl, st + 56.0)
+		_btn_surgery_enter.position = Vector2(sl, st + 56.0 + _chrome_extra_y)
 		_btn_surgery_enter.custom_minimum_size = Vector2(120, 40) if touch_ui else Vector2(100, 32)
 	if _btn_surgery_exit:
 		_btn_surgery_exit.visible = active
@@ -6335,27 +6269,12 @@ func _build_vagina_ui(root: Control) -> void:
 
 
 func _precision_slider_row(label: String, lo: float, hi: float, step: float, value: float) -> Array:
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_STOP
-	var l := Label.new()
-	l.text = label
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	l.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	row.add_child(l)
-	var vl := Label.new()
-	vl.text = "%.1f" % value
-	vl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
-	row.add_child(vl)
-	_precision_box.add_child(row)
-	var sl := HSlider.new()
-	sl.min_value = lo
-	sl.max_value = hi
-	sl.step = step
-	sl.value = value
-	sl.custom_minimum_size = Vector2(240, 22)
-	sl.mouse_filter = Control.MOUSE_FILTER_STOP
-	_precision_box.add_child(sl)
-	return [sl, vl]
+	var controls := _slider_row(_precision_box, label, lo, hi, step, value, Callable(), label)
+	controls[0].custom_minimum_size = Vector2(240, 22)
+	controls[0].mouse_filter = Control.MOUSE_FILTER_STOP
+	controls[1].get_parent().mouse_filter = Control.MOUSE_FILTER_STOP
+	controls[1].text = "%.1f" % value
+	return controls
 
 
 func _ball_rod_ctl() -> Node:
@@ -6570,7 +6489,7 @@ func _refresh_vagina_ui() -> void:
 		var enter_x := sl + (128.0 if touch_ui else 112.0)
 		if _btn_surgery_enter and _btn_surgery_enter.visible:
 			enter_x = _btn_surgery_enter.position.x + maxf(_btn_surgery_enter.size.x, _btn_surgery_enter.custom_minimum_size.x) + 8.0
-		_btn_vagina_enter.position = Vector2(enter_x, st + 56.0)
+		_btn_vagina_enter.position = Vector2(enter_x, st + 56.0 + _chrome_extra_y)
 		_btn_vagina_enter.custom_minimum_size = Vector2(120, 40) if touch_ui else Vector2(100, 32)
 	if _btn_vagina_exit:
 		_btn_vagina_exit.visible = active

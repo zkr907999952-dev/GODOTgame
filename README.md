@@ -1,5 +1,13 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
+## 0.4.216（vc259）手机菜单优化与可折叠分组
+
+- 设置、互动、摄像机子菜单改用手机友好布局，地图、载具、武器及互动侧栏同步调整。横纵滚动条默认宽 34 像素（原触屏 22、桌面 16），与内容留出间隔；分组标题至少 54 像素，常规操作行至少 50 像素。窄屏自动换行，纵向滑动菜单时不会误触按钮或改变滑条。
+- 同类条目归入默认收起的可折叠分组，使用共享 _menu_group()。设置分为玩家与操作、战斗与武器、路人 NPC · 警察与通缉、时间与天气 · 夜景照明、画面与性能、脏器与膨胀、界面与调试。
+- 迁移：飞机控制从设置移至「载具 → 飞行控制」；拉扯力度移至「互动 → 互动模式与工具」；断面图厚度移至「摄像机 → 透视与脏器」。原有设置键和存档值保留，武器卡片按当前打开的入口刷新。
+- 「设置 → 界面与调试」新增并保存：开关「宽松触屏布局」「允许折叠菜单」（默认开）；滑条「滚动条宽度」26–48 默认 34、「菜单间距」6–18 默认 10。主菜单数值滑条统一经 _slider_row 创建并带 numeric_setting 元数据。
+- 串行测试：v0651_settings_menu_check（新增）、v0642_npc_assembly_check、v0646_npc_threat_check、v0647_npc_damage_check、v0648_npc_vehicle_check、v0649_npc_vision_check、v0650_npc_police_wanted_check、mobile_xray_check、surgery_check、v0447_check 均 fails=0。额外旧测试 v0615（2322）和 v0628（2）失败数与基线一致。未改着色器，shaders/organ.gdshader SHA-256 不变。触屏手感待真机确认。Codex 模型：gpt-6.3-astra（medium）。
+
 ## 0.4.215（vc258）警察开火与通缉圈
 
 路人警察与 GTA 式通缉圈（scripts/npc/npc_police.gd）：

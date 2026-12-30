@@ -52,7 +52,7 @@ func check_settings() -> void:
 	hud.pair_menu.setup(hud)
 	hud._build_npc_controls(settings)
 	var sliders := {}
-	for child in hud._npc_box.get_children():
+	for child in hud._npc_box.find_children("*", "HSlider", true, false):
 		if child is HSlider and child.has_meta("numeric_setting"):
 			sliders[str(child.get_meta("numeric_setting").key)] = child
 	for key: String in values:

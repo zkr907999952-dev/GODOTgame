@@ -38,7 +38,7 @@ func run() -> void:
 	menu.toggle()
 	await process_frame
 	check(menu.player_role=="actor" and "攻" in menu.role_button.text,"default")
-	check(menu.role_button.get_parent()==menu.panel.get_child(0) and menu.role_button.get_index()<menu.choices.get_parent().get_index(),"fixed header")
+	check(menu.role_button.get_parent()==menu.panel.get_child(0) and menu.role_button.get_index()<menu.choices.get_parent().get_parent().get_index(),"fixed header")
 	var touch = game._hud._touch
 	var point = menu.role_button.get_global_rect().get_center()
 	touch._on_down(41,point)
