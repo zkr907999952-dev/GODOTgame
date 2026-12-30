@@ -807,11 +807,11 @@ func dodge_vehicle(side: Vector3) -> void:
 	_dodge_cooldown = 2.
 
 
-func vehicle_hit(v: Vector3) -> void:
+func vehicle_hit(v: Vector3, damage_scale := 1.0) -> void:
 	if not damage_enabled or is_dead() or vehicle_cooldown > 0. or recovery != Recovery.NONE:
 		return
 	var speed := (v - velocity).slide(Vector3.UP).length()
-	var amount := vehicle_damage(speed)
+	var amount := vehicle_damage(speed) * damage_scale
 	if amount <= 0.:
 		return
 	vehicle_cooldown = 1.25

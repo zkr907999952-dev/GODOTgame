@@ -149,13 +149,24 @@ func _physics_process(delta: float) -> void:
 var vehicle_system: VehicleSystem
 var vehicle_hits := true
 var vehicle_dodge := true
+var vehicle_damage_scale := 1.0
+var dodge_min_speed := 4.0
+var dodge_prediction_time := 1.5
 var _last_car: CarController
 var _last_position := Vector3.ZERO
 
 
 func _sees_car(a: Agent, car: CarController) -> bool:
-	return vision.can_see(get_world_3d().direct_space_state, a.global_position + Vector3.UP * 1.5,
-		-a.global_basis.z, car.global_position + Vector3.UP * .8, car.get_rid(), INF)
+	var space := get_world_3d().direct_space_state
+	var eye := a.global_position + Vector3.UP * 1.5
+	var target := car.global_position + Vector3.UP * .8
+	if not vision.enabled:
+		# The prediction window already limits the approach distance.
+		var offset := (a.global_position - car.global_position).slide(Vector3.UP)
+		if a.global_basis.z.dot(offset.normalized()) < -.25:
+			return false
+		return vision.clear_sight(space, eye, target, car.get_rid())
+	return vision.can_see(space, eye, -a.global_basis.z, target, car.get_rid())
 
 
 func _vehicle_tick(delta: float, sense: bool) -> void:
@@ -189,15 +200,15 @@ func _vehicle_tick(delta: float, sense: bool) -> void:
 			var end := inverse * (offset + Vector3.UP * .88)
 			var start := end + inverse * travel
 			if bounds.has_point(end) or bounds.intersects_segment(start, end) != null:
-				a.vehicle_hit(v)
+				a.vehicle_hit(v, vehicle_damage_scale)
 				continue
-		if not sense or not vehicle_dodge or speed <= 4. or a.lod != Agent.LOD.NEAR or not a.can_dodge():
+		if not sense or not vehicle_dodge or speed <= dodge_min_speed or a.lod != Agent.LOD.NEAR or not a.can_dodge():
 			continue
 		if absf(offset.y) > 1.8:
 			continue
 		offset.y = 0.
 		var along := offset.dot(heading)
-		if along <= 0. or along > speed * 1.5:
+		if along <= 0. or along > speed * dodge_prediction_time:
 			continue
 		var side := heading.cross(Vector3.UP)
 		var miss := offset.dot(side)

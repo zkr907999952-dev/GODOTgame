@@ -783,6 +783,7 @@ func _slider_row(parent: Control, label: String, lo: float, hi: float, step: flo
 	sl.max_value = hi
 	sl.step = step
 	sl.value = value
+	sl.set_meta("numeric_setting", {"key": cb.get_method(), "min": lo, "max": hi, "step": step})
 	sl.custom_minimum_size = Vector2(200, 18)
 	sl.value_changed.connect(func(v: float):
 		vl.text = "%.2f" % v
@@ -1854,8 +1855,13 @@ func _build_npc_controls(s: Node) -> void:
 	var vision_angle := _slider_row(_npc_box, "视野角度（°）", 30, 120, 1, s.npc_vision_angle, s.set_npc_vision_angle)
 	var vision_distance := _slider_row(_npc_box, "视野距离（米）", 10, 60, 1, s.npc_vision_distance, s.set_npc_vision_distance)
 	var night_vision := _check(_npc_box, "夜间视野缩短", s.npc_night_vision, s.set_npc_night_vision)
+	var night_scale := _slider_row(_npc_box, "夜间视野系数", 0.2, 1.0, 0.05, s.npc_night_vision_scale, s.set_npc_night_vision_scale)
+	var awareness := _slider_row(_npc_box, "近距全向感知（米）", 0.0, 8.0, 0.5, s.npc_awareness_radius, s.set_npc_awareness_radius)
 	var vehicle_hits := _check(_npc_box, "载具撞伤路人", s.npc_vehicle_hits, s.set_npc_vehicle_hits)
+	var hit_scale := _slider_row(_npc_box, "载具撞击伤害倍率", 0.1, 3.0, 0.05, s.npc_vehicle_damage_scale, s.set_npc_vehicle_damage_scale)
 	var vehicle_dodge := _check(_npc_box, "路人躲避车辆", s.npc_vehicle_dodge, s.set_npc_vehicle_dodge)
+	var dodge_speed := _slider_row(_npc_box, "躲避触发车速（米/秒）", 1.0, 15.0, 0.5, s.npc_dodge_min_speed, s.set_npc_dodge_min_speed)
+	var dodge_time := _slider_row(_npc_box, "躲避预判时间（秒）", 0.5, 3.0, 0.1, s.npc_dodge_prediction_time, s.set_npc_dodge_prediction_time)
 	var damage := _check(_npc_box, "路人受伤与布娃娃", s.npc_damage, s.set_npc_damage)
 	var auto := _check(_npc_box, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
 	var row := HBoxContainer.new()
@@ -1891,6 +1897,11 @@ func _build_npc_controls(s: Node) -> void:
 		night_vision.set_pressed_no_signal(s.npc_night_vision)
 		vehicle_hits.set_pressed_no_signal(s.npc_vehicle_hits)
 		vehicle_dodge.set_pressed_no_signal(s.npc_vehicle_dodge)
+		for setting in [[night_scale, s.npc_night_vision_scale], [awareness, s.npc_awareness_radius],
+				[hit_scale, s.npc_vehicle_damage_scale], [dodge_speed, s.npc_dodge_min_speed],
+				[dodge_time, s.npc_dodge_prediction_time]]:
+			setting[0][0].set_value_no_signal(setting[1])
+			setting[0][1].text = "%.2f" % setting[1]
 		damage.set_pressed_no_signal(s.npc_damage)
 		male.set_value_no_signal(s.npc_male_ratio)
 		female.set_value_no_signal(s.npc_female_ratio)

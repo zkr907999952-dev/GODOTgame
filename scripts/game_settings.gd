@@ -31,6 +31,11 @@ var npc_vision_distance := 30
 var npc_night_vision := true
 var npc_vehicle_hits := true
 var npc_vehicle_dodge := true
+var npc_vehicle_damage_scale := 1.0
+var npc_dodge_min_speed := 4.0
+var npc_dodge_prediction_time := 1.5
+var npc_night_vision_scale := 0.55
+var npc_awareness_radius := 3.0
 var npc_damage := true
 var npc_heatmap := false
 var npc_male_ratio := 1
@@ -123,6 +128,11 @@ func load_cfg() -> void:
 	npc_night_vision = bool(c.get_value("npc", "night_vision", true))
 	npc_vehicle_hits = bool(c.get_value("npc", "vehicle_hits", true))
 	npc_vehicle_dodge = bool(c.get_value("npc", "vehicle_dodge", true))
+	npc_vehicle_damage_scale = clampf(float(c.get_value("npc", "vehicle_damage_scale", 1.0)), 0.1, 3.0)
+	npc_dodge_min_speed = clampf(float(c.get_value("npc", "dodge_min_speed", 4.0)), 1.0, 15.0)
+	npc_dodge_prediction_time = clampf(float(c.get_value("npc", "dodge_prediction_time", 1.5)), 0.5, 3.0)
+	npc_night_vision_scale = clampf(float(c.get_value("npc", "night_vision_scale", 0.55)), 0.2, 1.0)
+	npc_awareness_radius = clampf(float(c.get_value("npc", "awareness_radius", 3.0)), 0.0, 8.0)
 	npc_damage = bool(c.get_value("npc", "damage", true))
 	npc_heatmap = bool(c.get_value("npc", "heatmap", false))
 	npc_male_ratio = clampi(int(c.get_value("npc", "male_ratio", 1)), 0, 99)
@@ -194,6 +204,11 @@ func save_cfg() -> void:
 	c.set_value("npc", "night_vision", npc_night_vision)
 	c.set_value("npc", "vehicle_hits", npc_vehicle_hits)
 	c.set_value("npc", "vehicle_dodge", npc_vehicle_dodge)
+	c.set_value("npc", "vehicle_damage_scale", npc_vehicle_damage_scale)
+	c.set_value("npc", "dodge_min_speed", npc_dodge_min_speed)
+	c.set_value("npc", "dodge_prediction_time", npc_dodge_prediction_time)
+	c.set_value("npc", "night_vision_scale", npc_night_vision_scale)
+	c.set_value("npc", "awareness_radius", npc_awareness_radius)
 	c.set_value("npc", "damage", npc_damage)
 	c.set_value("npc", "heatmap", npc_heatmap)
 	c.set_value("npc", "male_ratio", npc_male_ratio)
@@ -573,6 +588,41 @@ func set_npc_vehicle_hits(on: bool) -> void:
 func set_npc_vehicle_dodge(on: bool) -> void:
 	if npc_vehicle_dodge != on:
 		npc_vehicle_dodge = on
+		save_cfg()
+
+
+func set_npc_vehicle_damage_scale(value: float) -> void:
+	var bounded := clampf(value, 0.1, 3.0)
+	if npc_vehicle_damage_scale != bounded:
+		npc_vehicle_damage_scale = bounded
+		save_cfg()
+
+
+func set_npc_dodge_min_speed(value: float) -> void:
+	var bounded := clampf(value, 1.0, 15.0)
+	if npc_dodge_min_speed != bounded:
+		npc_dodge_min_speed = bounded
+		save_cfg()
+
+
+func set_npc_dodge_prediction_time(value: float) -> void:
+	var bounded := clampf(value, 0.5, 3.0)
+	if npc_dodge_prediction_time != bounded:
+		npc_dodge_prediction_time = bounded
+		save_cfg()
+
+
+func set_npc_night_vision_scale(value: float) -> void:
+	var bounded := clampf(value, 0.2, 1.0)
+	if npc_night_vision_scale != bounded:
+		npc_night_vision_scale = bounded
+		save_cfg()
+
+
+func set_npc_awareness_radius(value: float) -> void:
+	var bounded := clampf(value, 0.0, 8.0)
+	if npc_awareness_radius != bounded:
+		npc_awareness_radius = bounded
 		save_cfg()
 
 

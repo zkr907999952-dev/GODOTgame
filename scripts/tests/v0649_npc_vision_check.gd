@@ -21,7 +21,11 @@ func check(ok: bool, label: String) -> void:
 
 func apply_settings() -> void:
 	vision.configure(settings.npc_vision, settings.npc_vision_angle,
-		settings.npc_vision_distance, settings.npc_night_vision, settings.clock)
+		settings.npc_vision_distance, settings.npc_night_vision, settings.clock,
+		settings.npc_night_vision_scale, settings.npc_awareness_radius)
+	sp.vehicle_damage_scale = settings.npc_vehicle_damage_scale
+	sp.dodge_min_speed = settings.npc_dodge_min_speed
+	sp.dodge_prediction_time = settings.npc_dodge_prediction_time
 
 
 func sees(meters: float, degrees := 0.) -> bool:
@@ -32,6 +36,7 @@ func sees(meters: float, degrees := 0.) -> bool:
 func check_settings() -> void:
 	check(settings.npc_vision and settings.npc_night_vision and settings.npc_vision_angle == 60
 		and settings.npc_vision_distance == 30, "defaults")
+	check_parameter_defaults(settings, "new defaults")
 	var existed := FileAccess.file_exists(Settings.PATH)
 	var original := FileAccess.get_file_as_bytes(Settings.PATH) if existed else PackedByteArray()
 	settings.changed.connect(apply_settings)
@@ -45,14 +50,44 @@ func check_settings() -> void:
 	check(not sees(11), "short range")
 	settings.clock.seconds = 0.
 	check(not sees(9), "night range")
+	settings.set_npc_night_vision_scale(.8)
+	check(sees(8) and not sees(8.1), "configured night range")
+	settings.set_npc_awareness_radius(5.)
+	check(sees(5, 180) and not sees(5.1, 180), "expanded rear awareness")
+	settings.set_npc_awareness_radius(0.)
+	check(not sees(.5, 180), "zero awareness")
+	settings.set_npc_awareness_radius(5.)
 	settings.set_npc_night_vision(false)
 	check(sees(9), "night off")
 	settings.set_npc_vision(false)
 	check(sees(30, 180) and not sees(31), "legacy range without cone")
+	settings.set_npc_vehicle_damage_scale(.5)
+	settings.set_npc_dodge_min_speed(6.5)
+	settings.set_npc_dodge_prediction_time(2.4)
 	var saved := Settings.new()
 	saved.load_cfg()
 	check(not saved.npc_vision and not saved.npc_night_vision and saved.npc_vision_angle == 30
 		and saved.npc_vision_distance == 10, "settings round trip")
+	check(saved.npc_vehicle_damage_scale == .5 and saved.npc_dodge_min_speed == 6.5
+		and saved.npc_dodge_prediction_time == 2.4 and saved.npc_night_vision_scale == .8
+		and saved.npc_awareness_radius == 5., "parameter round trip")
+	var config := ConfigFile.new()
+	check(config.load(Settings.PATH) == OK, "read saved config")
+	var keys := ["vehicle_damage_scale", "dodge_min_speed", "dodge_prediction_time",
+		"night_vision_scale", "awareness_radius"]
+	for key in keys:
+		config.erase_section_key("npc", key)
+	check(config.save(Settings.PATH) == OK, "write legacy config")
+	saved.load_cfg()
+	check_parameter_defaults(saved, "legacy config defaults")
+	for test in [[-1., [.1, 1., .5, .2, 0.]], [99., [3., 15., 3., 1., 8.]]]:
+		for key in keys:
+			config.set_value("npc", key, test[0])
+		check(config.save(Settings.PATH) == OK, "write out-of-range config")
+		saved.load_cfg()
+		for i in keys.size():
+			var value: Variant = saved.get("npc_" + keys[i])
+			check(value is float and value == test[1][i], "clamp " + keys[i])
 	saved.clock.free()
 	saved.free()
 	if existed:
@@ -61,6 +96,13 @@ func check_settings() -> void:
 		file.close()
 	else:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.PATH))
+	settings.changed.disconnect(apply_settings)
+
+
+func check_parameter_defaults(s: Node, label: String) -> void:
+	check(s.npc_vehicle_damage_scale == 1. and s.npc_dodge_min_speed == 4.
+		and s.npc_dodge_prediction_time == 1.5 and s.npc_night_vision_scale == .55
+		and s.npc_awareness_radius == 3., label)
 
 
 func spawn(pos: Vector3) -> Agent:
@@ -150,7 +192,40 @@ func run() -> void:
 	check(sp._sees_car(a, car), "rear awareness for car")
 	car.position = Vector3.FORWARD * 8
 	vision.enabled = false
-	check(sp._sees_car(a, car), "disabled car cone")
+	sp._release(a)
+	a = spawn(Vector3.ZERO)
+	a.rotation.y = deg_to_rad(106.)
+	sp._vehicle_tick(.016, true)
+	check(a.dodge_left == 0., "legacy rear cutoff")
+	a.rotation.y = deg_to_rad(104.)
+	sp.dodge_min_speed = 8.
+	sp._vehicle_tick(.016, true)
+	check(a.dodge_left == 0., "speed at threshold")
+	sp.dodge_min_speed = 7.5
+	sp.dodge_prediction_time = .9
+	sp._vehicle_tick(.016, true)
+	check(a.dodge_left == 0., "outside prediction window")
+	wall.position = Vector3.FORWARD * 4 + Vector3.UP
+	await physics_frame
+	await physics_frame
+	car.position = Vector3.FORWARD * 8
+	car.linear_velocity = Vector3.BACK * 8
+	sp.dodge_prediction_time = 1.
+	sp._vehicle_tick(.016, true)
+	check(a.dodge_left == 0., "legacy car occlusion")
+	wall.queue_free()
+	await physics_frame
+	await physics_frame
+	car.position = Vector3.FORWARD * 8
+	car.linear_velocity = Vector3.BACK * 8
+	sp._vehicle_tick(.016, true)
+	check(a.dodge_left > 0., "legacy dodge at prediction boundary and outside vision cone")
+	sp._release(a)
+	a = spawn(Vector3.ZERO)
+	car.position = Vector3.FORWARD
+	car.linear_velocity = Vector3.BACK * 3
+	sp._vehicle_tick(.016, false)
+	check(is_equal_approx(a.hp, 100. - Agent.vehicle_damage(3.) * .5), "scaled collision damage")
 	sp.clear_all()
 	settings.clock.free()
 	settings.free()
