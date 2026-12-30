@@ -129,6 +129,7 @@ func _make_city_env() -> Environment:
 
 func _dir_light(nm: String, from: Vector3, to: Vector3, color: Color, energy: float) -> DirectionalLight3D:
 	var l := DirectionalLight3D.new()
+	l.light_cull_mask = NON_ORGAN_LIGHT_MASK
 	l.name = nm
 	l.light_color = color
 	l.light_energy = energy
@@ -206,7 +207,6 @@ func _build_city_lights() -> Node3D:
 	sun.directional_shadow_blend_splits = true
 	g.add_child(sun)
 	var fill := _dir_light("SkyFill", Vector3(-50, 40, -30), Vector3.ZERO, Color("#8eb4d8"), 0.3)
-	fill.light_cull_mask &= ~(1 << 19)
 	g.add_child(fill)
 	return g
 

@@ -18,9 +18,27 @@ var roof_age := 0.
 var covered := false
 var splash_age := 0.
 var last_eye := Vector3.INF
+var settings
+var enhanced := false
 
 
-func setup(model: Node):
+static func owns(mesh: MeshInstance3D, src: StandardMaterial3D) -> bool:
+	var site := String(mesh.name).get_slice("_MAT_", 0)
+	return not "Fence" in site and (site.contains("_Ground") or site == "AirPort_Track"
+		or (site.begins_with("Grass_Trees_") and src.resource_name == "MAT_Miami_Ground"))
+
+
+func _refresh_ground():
+	var active: bool = damp or (settings != null and (settings.terrain_detail_enabled
+		or settings.surface_pbr_enabled or settings.city_ao_enabled))
+	if active == enhanced:
+		return
+	enhanced = active
+	for surface in surfaces:
+		surface[0].set_surface_override_material(surface[1], surface[3] if active else surface[2])
+
+
+func setup(model: Node, options = null):
 	rain = _batch(1200,false)
 	snow = _batch(600,true)
 	add_child(thunder)
@@ -28,21 +46,25 @@ func setup(model: Node):
 	if not model:
 		return
 	for mesh in model.find_children("*","MeshInstance3D",true,false):
-		var site := String(mesh.name).get_slice("_MAT_",0)
-		if not (site.contains("_Ground") or site=="AirPort_Track") or "Fence" in mesh.name:
-			continue
 		for i in mesh.mesh.get_surface_count():
 			var src := mesh.get_active_material(i) as StandardMaterial3D
-			if not src or not src.albedo_texture:
+			if not src or not src.albedo_texture or not owns(mesh, src):
 				continue
 			if not ground.has(src):
 				var mat := ShaderMaterial.new()
 				mat.shader = preload("res://shaders/coast_ground.gdshader")
 				mat.set_shader_parameter("atlas",src.albedo_texture)
 				mat.set_shader_parameter("tint",src.albedo_color)
-				mat.set_shader_parameter("dry_roughness",src.roughness)
+				for kind in ["grass", "sand", "asphalt", "concrete"]:
+					for channel in ["normal", "roughness"]:
+						var key: String = kind + "_" + channel
+						mat.set_shader_parameter(key, load("res://assets/maps/pbr/%s.png" % key))
 				ground[src] = mat
 			surfaces.append([mesh,i,mesh.get_surface_override_material(i),ground[src]])
+	settings = options
+	if settings:
+		settings.changed.connect(_refresh_ground)
+	_refresh_ground()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(.35,.35)
 	for i in 8:
@@ -132,8 +154,7 @@ func update(cam: Camera3D, dt: float, state, low: bool):
 	var affected: bool = w.wetness>0. or w.precipitation*w.snow_fraction>0.
 	if affected != damp:
 		damp = affected
-		for surface in surfaces:
-			surface[0].set_surface_override_material(surface[1],surface[3] if damp else surface[2])
+		_refresh_ground()
 	var eye := cam.global_position
 	var wind: Vector2 = w.wind*w.gust
 	var power: float = w.precipitation*(.5 if low else 1.)

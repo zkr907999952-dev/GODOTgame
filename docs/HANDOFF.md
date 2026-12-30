@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.204 = vc247，见 §11.138）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.205 = vc248，见 §11.139）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1487,3 +1487,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 135 个部件、56 套预设，女警使用 police_f / police_f2，女工装含 worker_f。服装共用 53 骨骼，遮罩网格按组合缓存，组装失败才显示胶囊。独立的 `anim/npc_loco.res` 按水平速度调速，超过 2.5 m/s 才跑。转弯、变速和不同身材仍可能滑步。
 - 距离向外越过 25 / 55 / 80 m 换档，向内留 1 m 回差。每次物理更新最多切换两名在场路人。全身、中景、远景按 30 / 15 / 5 Hz 推进，复用各自模型并保留相位。更远按性别、类别和姿势共用 MultiMesh，5 Hz 更新变换，静态姿势随人平移。服装和肤色通过实例索引读取线性乘色表。
 - 无头回归见 `v0642_npc_assembly_check`、`v0641_npc_catalog_check`、`v0640_npc_check`、`v0639_city_light_check`、`mobile_xray_check`。PM 补跑 OpenGL `fix_check`，真机确认换档、肤色、脚底接触及帧耗。
+
+### 11.139 城市夜景氛围、自然地表与共享 PBR 质感（0.4.205，vc248）
+
+- 夜间氛围与 Mobile 适配：`project.godot` 新增全局着色器参数 `city_night_glow`、`city_ao_strength`、`city_terrain_detail`、`city_surface_pbr`。`shaders/dynamic_sky.gdshader` 加入暖琥珀地平线光污染与靛蓝都市散射穹顶；`dynamic_sky_system.gd` 与 `lighting_rig.gd` 仅在城市环境提升夜间漫反射环境光、都市补光、高度雾与城市专属 Glow（`room_env` 与手术窗口隔离不受影响）。桌面 Forward+ 额外按开关启用 `ssao_enabled` / `volumetric_fog_enabled`，Android Forward Mobile 走着色器缝隙/接地 AO、高度雾与合批体积光束替代方案。
+- 体积光束：`shaders/city_volumetric.gdshader` 与 `city_light_system.gd` 初始化一次性静态 `MultiMeshInstance3D`（零每帧重建网格、零 SpotLight3D、排除 `ORGAN_LIGHT_LAYER`），按夜景画质分 60 / 110 / 160 档，带视角菲涅尔软边与 2.5–140 m 距离淡入淡出。
+- 自然地表与共享 PBR：`tools/generate_city_pbr.py` 生成 `assets/maps/pbr/` 下 6 组共 12 张 256×256 无缝法线与粗糙度贴图（PNG 合计 665,898 字节 / 650 KiB，磁盘含 `.import` 约 728 KiB）。`shaders/coast_ground.gdshader` 与 `coast_weather_fx.gd` 改为晴雨常驻应用，按颜色分类草地、沙滩、沥青与人行道；干草粗糙度均值 0.9279 消除塑料反光，并对草地与沙滩叠加限幅程序化噪声顶点起伏与多尺度世界空间法线细节。`scripts/city_surface_system.gd` + `shaders/city_surface.gdshader` 复用共享贴图与材质（跳过 `city_light_system` 招牌与 `coast_weather_fx` 地表），关闭对应开关时恢复原始材质跳过额外采样。
+- 画质设置：`game_settings.gd`（`[graphics]`）与 `hud.gd` 新增 6 项独立持久化开关（默认全开）：`city_ao_enabled`、`volumetric_light_enabled`、`night_atmosphere_enabled`、`city_bloom_enabled`、`terrain_detail_enabled`、`surface_pbr_enabled`。
+- 回归见 `v0643_night_surface_quality_check`、`v0639_city_light_check`、`mobile_xray_check`，并在 OpenGL3 下通过 `fix_check` 与 `v0643_night_surface_quality_check` 着色器编译验证。`shaders/organ.gdshader` SHA-256 保持不变。Android 真机帧率与视觉观感待实机确认。

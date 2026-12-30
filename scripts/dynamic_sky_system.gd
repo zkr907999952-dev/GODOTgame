@@ -46,13 +46,17 @@ func _seek():
 	strength = 0.
 
 
+func _set_city_global(key: StringName, value: float) -> void:
+	RenderingServer.global_shader_parameter_set(key, value)
+
+
 func _sync_quality() -> void:
 	_last_night = -1.
 	_dirty = true
 	var ao: bool = settings.city_ao_enabled
-	RenderingServer.global_shader_parameter_set("city_ao_strength", float(ao))
-	RenderingServer.global_shader_parameter_set("city_terrain_detail", float(settings.terrain_detail_enabled))
-	RenderingServer.global_shader_parameter_set("city_surface_pbr", float(settings.surface_pbr_enabled))
+	_set_city_global("city_ao_strength", float(ao))
+	_set_city_global("city_terrain_detail", float(settings.terrain_detail_enabled))
+	_set_city_global("city_surface_pbr", float(settings.surface_pbr_enabled))
 	rig.city_env.ssao_enabled = _forward_plus and ao
 
 
@@ -60,7 +64,7 @@ func _apply_night(env: Environment) -> void:
 	var night := 1. - smoothstep(-.25, .015, sun_dir.y)
 	var brightness: float = settings.night_brightness
 	var glow := night * brightness if settings.city_lights_enabled and settings.night_atmosphere_enabled else 0.
-	RenderingServer.global_shader_parameter_set("city_night_glow", glow)
+	_set_city_global("city_night_glow", glow)
 	var bounce := minf(glow, 1.25)
 	fill.light_energy += .112 * bounce
 	fill.light_color = fill.light_color.lerp(Color(.56, .62, .86), minf(bounce, 1.))
@@ -152,7 +156,7 @@ func setup(lighting, water):
 		clock.sought.connect(_seek)
 		state.weather = clock.weather.current
 	add_child(fx)
-	fx.setup(water.get_node_or_null("../Model"))
+	fx.setup(water.get_node_or_null("../Model"), settings)
 	fill = lighting.find_child("SkyFill",true,false)
 	process_priority = 31
 	rig = lighting
@@ -231,7 +235,7 @@ func _map_changed(id):
 	if id == "city":
 		_apply_light(0.)
 	else:
-		RenderingServer.global_shader_parameter_set("city_night_glow", 0.)
+		_set_city_global("city_night_glow", 0.)
 		_clear()
 
 
