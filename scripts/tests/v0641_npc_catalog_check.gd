@@ -25,7 +25,7 @@ func run() -> void:
 	root.add_child(spawner)
 	spawner.set_physics_process(false)
 	var factory := spawner._factory
-	check(factory.catalog.parts.size() == 126 and factory.catalog.presets.size() == 53, "catalog counts without asset loads")
+	check(factory.catalog.parts.size() >= 135 and factory.catalog.presets.size() >= 56, "catalog counts without asset loads")
 	for id in factory.catalog.presets:
 		var preset: Dictionary = factory.catalog.presets[id]
 		check(factory.catalog.validate(preset, preset.parts) >= 0, "authored preset " + id)

@@ -229,5 +229,6 @@ func _acquire() -> Agent:
 	if not _pool.is_empty():
 		return _pool.pop_back()
 	var agent: Agent = PEDESTRIAN.instantiate()
+	agent.factory = _factory
 	add_child(agent)
 	return agent

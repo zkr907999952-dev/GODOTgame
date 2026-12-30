@@ -42,6 +42,8 @@ def normalize(data, sex, catalog):
     }
     for name, part in parts.items():
         slot = part.get("slot", part["category"])
+        if name == "HiVis" and slot == "top":
+            slot = "outerwear"  # Layered over Tee in worker_f.
         if slot in ("dress", "suit"):
             slot = "full_body"
         tags = [part["category"]]
@@ -52,6 +54,7 @@ def normalize(data, sex, catalog):
         mask = part.get("mask", name if name in mask_names else None)
         record = {
             "sex": sex, "slot": slot, "tags": tags, "tris": part["tris"],
+            "tints": list(part.get("tints", {})) if part.get("tintable", True) else [],
             "bodies": [ns(b) for b in part.get("compatible_bodies", [body])],
             "path": f"res://assets/npc/parts/{sex}/{Path(part['file']).name}",
             "masks": [mask] if mask else [],
@@ -65,7 +68,7 @@ def normalize(data, sex, catalog):
 
     for name, preset in data["presets"].items():
         outfit = [body] + [p for p in preset["parts"] if p != body]
-        category = categories.get(name, "tourist")
+        category = preset.get("category", categories.get(name, "tourist"))
         age = preset.get("age", body_age)
         record = {
             "sex": sex, "category": category, "age": age if age >= 23 else body_age,

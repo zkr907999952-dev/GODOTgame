@@ -5,6 +5,14 @@ enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT
 
 const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
+const Factory = preload("res://scripts/npc/npc_factory.gd")
+const LOCO = preload("res://assets/npc/anim/npc_loco.res")
+static var walk_mps: float = JSON.parse_string(FileAccess.get_file_as_string(
+	"res://assets/npc/anim/npc_loco.json")).clips.walk.speed_mps
+var factory: Factory
+var character: Node3D
+var player: AnimationPlayer
+
 signal animation_tick(delta: float)
 
 enum LOD { NEAR, MID, FAR }
@@ -57,6 +65,7 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 		_apply_appearance(appearance)
 		$Body.material_override = Palettes.outfit_material(palette_id)
 		$Head.material_override = Palettes.skin_material(appearance.skin_id)
+	_build_model()
 	reset_lod()
 	rotation = Vector3.ZERO
 	$Label.text = ("M " if sex == "male" else "F ") + category
@@ -73,6 +82,37 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	state = State.IDLE
 	_timer = rng.randf_range(.1, .8)
 	set_active(true)
+
+
+func _clear_model() -> void:
+	player = null
+	if character:
+		character.free()
+		character = null
+	$Body.show()
+	$Head.show()
+
+
+func _build_model() -> void:
+	_clear_model()
+	if appearance.is_empty():
+		return
+	if not factory:
+		factory = Factory.new()
+	character = factory.build_character(appearance)
+	if not character:
+		return
+	$Body.hide()
+	$Head.hide()
+	# Steering faces -Z, the kit faces +Z.
+	character.rotation.y = PI
+	add_child(character)
+	player = AnimationPlayer.new()
+	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	player.add_animation_library("", LOCO)
+	character.add_child(player)
+	player.play("idle")
+	player.advance(0)
 
 
 func set_active(enabled: bool) -> void:
@@ -105,10 +145,19 @@ func advance_animation(delta: float) -> void:
 	if _animation_elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]:
 		var elapsed := _animation_elapsed
 		_animation_elapsed = 0.0
+		if player:
+			var speed := Vector2(velocity.x, velocity.z).length()
+			var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW]
+			var clip := "walk" if moving else "idle"
+			if player.current_animation != clip:
+				player.play(clip)
+			player.speed_scale = speed / walk_mps if moving else 1.0
+			player.advance(elapsed)
 		animation_tick.emit(elapsed)
 
 
 func deactivate() -> void:
+	_clear_model()
 	set_active(false)
 	appearance = {}
 	palette_id = -1
