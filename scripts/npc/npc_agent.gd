@@ -1,7 +1,7 @@
 extends CharacterBody3D
 
 const Graph = preload("res://scripts/npc/sidewalk_graph.gd")
-enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT }
+enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT, SURRENDER, BUMP, WITHDRAW }
 
 const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
@@ -60,6 +60,12 @@ var _timer := 0.0
 var _best := INF
 var _stuck := 0.0
 var _elapsed := 0.0
+var _reaction_left := 0.
+var _escape := Vector3.ZERO
+var _checked_distance := 0.
+var _hands := 0.
+var panic_cooldown := 0.
+var _bump_cooldown := 0.
 
 
 func sample_appearance(rng: RandomNumberGenerator) -> void:
@@ -186,8 +192,10 @@ func update_lod(distance_squared: float) -> bool:
 
 
 func _switch(target: LOD) -> void:
-	if target != LOD.NEAR and not activity.is_empty():
-		_finish_activity()
+	if target != LOD.NEAR:
+		_hands = 0.
+		if not activity.is_empty():
+			_finish_activity()
 	_leave_batch()
 	if character:
 		character.hide()
@@ -261,7 +269,7 @@ func advance_animation(delta: float) -> void:
 		animation_tick.emit(elapsed)
 		return
 	var speed := Vector2(velocity.x, velocity.z).length()
-	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW]
+	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW, State.BUMP, State.WITHDRAW]
 	var clip := ("run" if speed > 2.5 else "walk") if moving else "idle"
 	_rate = speed / clips[clip].speed_mps if moving else 1.0
 	if clip != _clip:
@@ -273,6 +281,10 @@ func advance_animation(delta: float) -> void:
 		player.speed_scale = _rate
 		player.advance(elapsed)
 		_phase = player.current_animation_position
+		if lod == LOD.NEAR and (state == State.SURRENDER or _hands > 0.):
+			_hands = move_toward(_hands, 1. if state == State.SURRENDER else 0., elapsed * 3.)
+			if _hands > 0.:
+				_raise_hands(character.get_node("Skeleton3D"))
 	elif not _batch_key.is_empty():
 		_phase = fposmod(_phase + elapsed * _rate, LOCO.get_animation(clip).length)
 		_update_batch()
@@ -306,11 +318,21 @@ func deactivate() -> void:
 # Integrate every physics frame. The spawner schedules steering separately.
 func move_tick(delta: float) -> void:
 	_elapsed += delta
+	panic_cooldown = maxf(0., panic_cooldown - delta)
+	_bump_cooldown = maxf(0., _bump_cooldown - delta)
 	if swimmer:
 		_swim(delta)
 		return
-	velocity.x = _direction.x * _speed
-	velocity.z = _direction.z * _speed
+	var speed := _speed
+	if state == State.FLEE:
+		speed = lerpf(_speed, 4.4, clampf(_reaction_left / 1.4, 0., 1.))
+	if state in [State.FLEE, State.BUMP, State.WITHDRAW] and not _direction.is_zero_approx():
+		# Never outrun the last floor probe, even when the AI budget is exhausted.
+		_checked_distance -= speed * delta
+		if _checked_distance < 0. or _graph.is_forbidden(global_position + _direction * speed * delta):
+			_direction = Vector3.ZERO
+	velocity.x = _direction.x * speed
+	velocity.z = _direction.z * speed
 	velocity.y = -0.5 if is_on_floor() else velocity.y - 12.0*delta
 	move_and_slide()
 
@@ -318,10 +340,18 @@ func move_tick(delta: float) -> void:
 func think() -> void:
 	var dt := _elapsed
 	_elapsed = 0.0
+	if swimmer and state == State.FLEE:
+		_react(dt)
+		return
 	if not activity.is_empty():
+		if state == State.SURRENDER:
+			_reaction_left -= dt
 		_remaining -= dt
 		if _remaining <= 0:
 			_next_activity()
+		return
+	if state in [State.FLEE, State.SURRENDER, State.BUMP, State.WITHDRAW]:
+		_react(dt)
 		return
 	_timer -= dt
 	match state:
@@ -403,6 +433,12 @@ func _steer(dt: float) -> void:
 
 
 func _reset_life() -> void:
+	_reaction_left = 0.
+	_checked_distance = 0.
+	_escape = Vector3.ZERO
+	_hands = 0.
+	panic_cooldown = 0.
+	_bump_cooldown = 0.
 	$Label.position.y = 2.
 	$Collision.position.y = .88
 	activity = ""
@@ -455,6 +491,12 @@ func chat_with(other) -> bool:
 
 
 func _next_activity() -> void:
+	if state in [State.FLEE, State.SURRENDER] and not swimmer:
+		var stood := activity in ["sit_floor_exit", "lie_standup"]
+		_finish_activity()
+		if stood and state == State.FLEE and lod == LOD.NEAR:
+			_begin("scared", .45)
+		return
 	match activity:
 		"sit_floor_enter": _begin("sit_floor_idle",_rng.randf_range(12.,32.))
 		"lie_down": _begin("lie_idle",_rng.randf_range(18.,45.))
@@ -502,10 +544,157 @@ func _swim(delta: float) -> void:
 		return
 	var p := global_position
 	if activity == "swim_fwd":
-		var next := p - global_basis.z * (.85*delta)
-		if next.distance_squared_to(_anchor) <= 36 and swim_site(ocean,next):
+		var next := p - global_basis.z * ((1.55 if state == State.FLEE else .85)*delta)
+		if next.distance_squared_to(_anchor) <= 36 and not _graph.is_forbidden(next) and swim_site(ocean,next):
 			p = next
+		elif state == State.FLEE:
+			rotation.y += _rng.randf_range(1.6, 2.7)
 		else:
 			_next_activity()
 	p.y = ocean.get_water_level_at(p.x,p.z)
 	global_position = p
+
+
+func _interrupt() -> void:
+	_direction = Vector3.ZERO
+	velocity = Vector3.ZERO
+	_checked_distance = 0.
+	_timer = 0.
+	if activity in ["sit_floor_exit", "lie_standup"]:
+		return
+	if activity.begins_with("sit_"):
+		_begin("sit_floor_exit")
+	elif activity.begins_with("lie_"):
+		_begin("lie_standup")
+	else:
+		_finish_activity()
+
+
+func flee(origin: Vector3, seen := false) -> void:
+	if state == State.FLEE:
+		return
+	_interrupt()
+	state = State.FLEE
+	_reaction_left = _rng.randf_range(4., 6.)
+	var away := global_position - origin
+	away.y = 0.
+	if away.is_zero_approx():
+		away = Vector3.FORWARD.rotated(Vector3.UP, _rng.randf_range(-PI, PI))
+	_escape = away.normalized().rotated(Vector3.UP, deg_to_rad(_rng.randf_range(-70., 70.)))
+	if swimmer:
+		rotation.y = atan2(-_escape.x, -_escape.z)
+		_begin("swim_fwd", _reaction_left)
+	elif lod == LOD.NEAR and activity.is_empty():
+		_begin("scared", .35 if seen else .55)
+
+
+func surrender(origin: Vector3) -> void:
+	if swimmer or lod != LOD.NEAR or state == State.FLEE:
+		return
+	if state != State.SURRENDER:
+		_interrupt()
+		state = State.SURRENDER
+	_reaction_left = 3.
+	_escape = (global_position - origin).slide(Vector3.UP).normalized()
+	rotation.y = atan2(_escape.x, _escape.z)
+
+
+func bump(origin: Vector3) -> void:
+	if swimmer or lod != LOD.NEAR or _bump_cooldown > 0. or not activity.is_empty():
+		return
+	if state not in [State.WALK, State.AVOID, State.IDLE, State.WAIT, State.PICK_GOAL]:
+		return
+	_interrupt()
+	state = State.BUMP
+	_bump_cooldown = 2.
+	_reaction_left = .75
+	_escape = (global_position - origin).slide(Vector3.UP).normalized()
+	rotation.y = atan2(_escape.x, _escape.z)
+
+
+func end_reaction() -> void:
+	var return_to_graph := state in [State.FLEE, State.WITHDRAW]
+	if state == State.FLEE:
+		panic_cooldown = 8.
+	if not activity.is_empty():
+		_finish_activity()
+	_direction = Vector3.ZERO
+	_best = INF
+	_stuck = 0.
+	state = State.PICK_GOAL
+	if swimmer:
+		state = State.IDLE
+		_begin("swim_idle", 3.)
+		return
+	# Walk back to an actual node before asking for the next graph path.
+	if return_to_graph or _route.is_empty():
+		var nearest := _graph.nearest_node(global_position, 60.)
+		if nearest >= 0:
+			_route.assign([nearest])
+
+
+func _react(dt: float) -> void:
+	_reaction_left -= dt
+	if _reaction_left <= 0.:
+		if state == State.SURRENDER:
+			state = State.WITHDRAW
+			_reaction_left = 1.2
+			return
+		end_reaction()
+		return
+	if swimmer or state == State.SURRENDER:
+		return
+	if state == State.BUMP:
+		if _reaction_left <= .38 and _checked_distance == 0. and not _blocked(_escape):
+			_direction = _escape
+			_checked_distance = .55
+		return
+	_timer -= dt
+	if _timer > 0. or (_checked_distance > .16 and not _direction.is_zero_approx()):
+		return
+	_direction = Vector3.ZERO
+	var turn := PI / 3. if _rng.randf() < .5 else -PI / 3.
+	for step in [0, 1, -1, 2, -2, 3]:
+		var candidate := _escape.rotated(Vector3.UP, turn * step)
+		if not _blocked(candidate):
+			_escape = candidate
+			_direction = candidate
+			_checked_distance = .63
+			rotation.y = atan2(-candidate.x, -candidate.z)
+			return
+	# A fully enclosed pedestrian should not retry all six rays every think.
+	_timer = .25
+
+
+func avoid_peer(offset: Vector3) -> void:
+	if state != State.WALK or not activity.is_empty() or _direction.dot(offset) <= 0.:
+		return
+	var side := _direction.cross(Vector3.UP)
+	if side.dot(offset) > .1:
+		side = -side
+	if not _blocked(side):
+		_direction = side
+		state = State.AVOID
+		_timer = .35
+
+
+# Align each segment in skeleton space after the manual animation evaluation.
+# Use the animated child offset so both mirrored MPFB arms use the same math.
+func _raise_hands(sk: Skeleton3D) -> void:
+	for suffix in ["_l", "_r"]:
+		var upper := sk.find_bone("upperarm" + suffix)
+		var lower := sk.find_bone("lowerarm" + suffix)
+		var hand := sk.find_bone("hand" + suffix)
+		var finger := sk.find_bone("index_01" + suffix)
+		var side := signf(sk.get_bone_global_pose(upper).origin.x)
+		_align(sk, upper, lower, Vector3(side, .22, .15))
+		_align(sk, lower, hand, Vector3(-side * .14, 1., .18))
+		_align(sk, hand, finger, Vector3(side * .1, 1., 0.))
+
+
+func _align(sk: Skeleton3D, bone: int, child: int, target: Vector3) -> void:
+	var pose := sk.get_bone_global_pose(bone)
+	var axis := sk.get_bone_global_pose(child).origin - pose.origin
+	var local := pose.basis.inverse()
+	var turn := Quaternion((local * axis).normalized(), (local * target).normalized())
+	sk.set_bone_pose_rotation(bone, sk.get_bone_pose_rotation(bone) * Quaternion.IDENTITY.slerp(turn, _hands))

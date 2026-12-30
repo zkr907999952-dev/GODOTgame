@@ -1847,6 +1847,8 @@ var _npc_ray: Array = []
 
 func _build_npc_controls(s: Node) -> void:
 	var heatmap := _check(_npc_box, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
+	var threats := _check(_npc_box, "路人威胁反应（枪声逃跑/举手投降）", s.npc_threats, s.set_npc_threats)
+	var crowd := _check(_npc_box, "路人碰撞与人群避让", s.npc_crowd, s.set_npc_crowd)
 	var auto := _check(_npc_box, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
 	var row := HBoxContainer.new()
 	_npc_box.add_child(row)
@@ -1870,6 +1872,8 @@ func _build_npc_controls(s: Node) -> void:
 	var sync_controls := func():
 		heatmap.set_pressed_no_signal(s.npc_heatmap)
 		auto.set_pressed_no_signal(s.npc_auto_spawn)
+		threats.set_pressed_no_signal(s.npc_threats)
+		crowd.set_pressed_no_signal(s.npc_crowd)
 		male.set_value_no_signal(s.npc_male_ratio)
 		female.set_value_no_signal(s.npc_female_ratio)
 		cap[0].set_value_no_signal(s.npc_population_cap)

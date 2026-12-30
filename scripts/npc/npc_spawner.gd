@@ -24,16 +24,30 @@ var _capsule := CapsuleShape3D.new()
 var _cursor := 0
 var _cooldown := 0.0
 var _ocean: Node
+var threats_enabled := true
+var crowd_enabled := true
+var _weapons: Node
+var _shot := Vector3.INF
+var _sense_left := 0.
+var _spread_left := 0.
+var _last_motion := Vector3.ZERO
 
 
 func setup(player: Node3D, map_view: Node = null) -> void:
+	if is_instance_valid(_weapons):
+		_weapons.shot_fired.disconnect(_on_shot)
 	_player = player
+	_weapons = player.get_node_or_null("Weapons") if player else null
+	if _weapons:
+		_weapons.shot_fired.connect(_on_shot)
 	_map_view = map_view
 	_capsule.radius = .35
 	_capsule.height = 1.82
 
 
 func set_city_active(enabled: bool) -> void:
+	_shot = Vector3.INF
+	_last_motion = Vector3.ZERO
 	visible = enabled and graph.load_graph()
 	if enabled and is_inside_tree():
 		_ocean = get_tree().get_first_node_in_group("ocean_water")
@@ -141,6 +155,7 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		if (switches > 0 or not agent.activity.is_empty()) and agent.update_lod(dist_sq):
 			switches -= 1
 		agent.advance_animation(delta)
+	_sense(delta, center)
 	# Scan past agents that are not due. Resume after the last visited agent
 	# when the budget runs out, so every tier gets a turn.
 	var budget := AI_BUDGET
@@ -314,3 +329,96 @@ func _try_swimmer(count: int) -> bool:
 		agents.append(agent)
 		return true
 	return false
+
+
+func set_reactions(threats: bool, crowd: bool) -> void:
+	threats_enabled = threats
+	crowd_enabled = crowd
+	if not threats:
+		_shot = Vector3.INF
+	for a in agents:
+		if not threats and a.state in [Agent.State.FLEE, Agent.State.SURRENDER, Agent.State.WITHDRAW]:
+			a.end_reaction()
+		elif not crowd and a.state == Agent.State.BUMP:
+			a.end_reaction()
+
+
+# Collect all pellets from this physics step before querying the world.
+func _on_shot(origin: Vector3, _dir: Vector3, _weapon_id: String) -> void:
+	if threats_enabled and visible:
+		_shot = origin
+
+
+func _clear_sight(origin: Vector3, target: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func _sense(delta: float, center: Vector3) -> void:
+	if _shot.is_finite():
+		for a in agents:
+			var eye := a.global_position + Vector3.UP * (0. if a.swimmer else 1.5)
+			var d := eye.distance_squared_to(_shot)
+			if d <= 45. * 45. and a.state != Agent.State.FLEE:
+				a.flee(_shot, d <= 900. and _clear_sight(_shot, eye))
+		_shot = Vector3.INF
+	_spread_left -= delta
+	if threats_enabled and _spread_left <= 0.:
+		_spread_left = .4
+		_spread_panic()
+	_sense_left -= delta
+	if _sense_left > 0. or not (crowd_enabled or threats_enabled):
+		return
+	_sense_left = .1
+	var camera: Camera3D
+	if threats_enabled and is_instance_valid(_weapons) and _weapons.ads and _weapons.is_armed():
+		camera = _weapons.camera
+	var motion := Vector3.ZERO
+	if crowd_enabled and _player is CharacterBody3D:
+		motion = _player.velocity.slide(Vector3.UP)
+	# move_and_slide can zero the runner's velocity on contact.
+	var previous := _last_motion
+	_last_motion = motion
+	for a in agents:
+		if a.lod != Agent.LOD.NEAR or a.swimmer or a.state == Agent.State.FLEE:
+			continue
+		var offset := a.global_position - center
+		if camera and offset.length_squared() <= 144.:
+			var forward := -camera.global_basis.z
+			var to_feet := a.global_position - camera.global_position
+			var height := forward.y * forward.dot(to_feet) - to_feet.y
+			var target := a.global_position + Vector3.UP * clampf(height, .35, 1.7)
+			var sight := (target - camera.global_position).normalized()
+			if sight.dot(forward) >= cos(deg_to_rad(12.)) and _clear_sight(camera.global_position, target):
+				a.surrender(center)
+				continue
+		if not crowd_enabled:
+			continue
+		if offset.length_squared() <= 1.:
+			var normal := offset.normalized()
+			if motion.dot(normal) > 2. or previous.dot(normal) > 2.:
+				a.bump(center)
+		if a.state != Agent.State.WALK or not a.activity.is_empty():
+			continue
+		for peer in agents:
+			if peer == a or peer.lod != Agent.LOD.NEAR:
+				continue
+			var gap := peer.global_position - a.global_position
+			if gap.length_squared() < 2.56 and gap.dot(a._direction) > 0.:
+				a.avoid_peer(gap)
+				break
+
+
+func _spread_panic() -> void:
+	# Snapshot sources so each poll propagates at most one hop.
+	var sources: Array[Vector3] = []
+	for a in agents:
+		if a.state == Agent.State.FLEE and (a.swimmer or not a._direction.is_zero_approx()):
+			sources.append(a.global_position)
+	for a in agents:
+		if a.state in [Agent.State.FLEE, Agent.State.SURRENDER] or a.panic_cooldown > 0.:
+			continue
+		for source in sources:
+			if a.global_position.distance_squared_to(source) <= 64.:
+				a.flee(source)
+				break

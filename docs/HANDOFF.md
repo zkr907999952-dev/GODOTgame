@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.209 = vc252，见 §11.143）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.210 = vc253，见 §11.144）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1523,3 +1523,10 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 应玩家要求，撤回 0.4.207 的男女路人面部精修（face6），恢复为 0.4.206 的面部；保留 0.4.208 的路人生活系统。
 - 恢复男女身体模型、60 个 LOD 模型、LOD 清单及身体遮罩。仓库外素材源也已从 backup_pre_face6/ 恢复，重新导入结果与 0.4.206 一致。后续面部修改须从恢复后的版本开始，勿重新导入 face6。
 - 测试：v0642_npc_assembly_check、v0644_npc_ground_label_check、v0645_npc_life_check、v0641_npc_catalog_check 均 fails=0。shaders/organ.gdshader SHA-256 不变。
+
+### 11.144 路人 NPC 生活系统第二批：威胁反应（0.4.210，vc253）
+
+- `npc_spawner.gd` 监听玩家 `Weapons.shot_fired`：听觉约 45 米，30 米内检查视线；路人受惊后以随机偏角逃离，避开 forbidden 区域、陡坡和深水，4–6 秒后减速并返回人行道。恐慌在约 8 米内传播。
+- 开镜瞄准约 12 米、12° 内且无遮挡的近处路人会程序性举手，停止瞄准约 3 秒后离开。近处路人有被撞反应和人群避让；对象池回收时重置反应状态。
+- 设置（默认开）：`npc_threats`、`npc_crowd`，保存在 `npc` 段。
+- 测试：`v0646_npc_threat_check`、`v0645_npc_life_check`、`v0642_npc_assembly_check`、`v0640_npc_check`、`v0644_npc_ground_label_check` 均 0 失败。`v0640` 仍有原有的 `coast_weather_fx.gd:49` 空网格报错。`shaders/organ.gdshader` SHA-256 不变。
