@@ -22,6 +22,7 @@ var infinite_reserve: bool = true
 ## 武器无需换弹：弹匣不会打空，开火不必做换弹动作。与无限备弹独立。
 var no_reload: bool = false
 var npc_auto_spawn := true
+var npc_heatmap := false
 var npc_male_ratio := 1
 var npc_female_ratio := 8
 var npc_population_cap := 24
@@ -97,6 +98,7 @@ func load_cfg() -> void:
 		return
 	clock.read_config(c)
 	npc_auto_spawn = bool(c.get_value("npc", "auto_spawn", true))
+	npc_heatmap = bool(c.get_value("npc", "heatmap", false))
 	npc_male_ratio = clampi(int(c.get_value("npc", "male_ratio", 1)), 0, 99)
 	npc_female_ratio = clampi(int(c.get_value("npc", "female_ratio", 8)), 0, 99)
 	if npc_male_ratio + npc_female_ratio == 0:
@@ -151,6 +153,7 @@ func save_cfg() -> void:
 	c.load(PATH)
 	clock.write_config(c)
 	c.set_value("npc", "auto_spawn", npc_auto_spawn)
+	c.set_value("npc", "heatmap", npc_heatmap)
 	c.set_value("npc", "male_ratio", npc_male_ratio)
 	c.set_value("npc", "female_ratio", npc_female_ratio)
 	c.set_value("npc", "population_cap", npc_population_cap)
@@ -184,6 +187,12 @@ func save_cfg() -> void:
 func set_npc_auto_spawn(on: bool) -> void:
 	if npc_auto_spawn != on:
 		npc_auto_spawn = on
+		save_cfg()
+
+
+func set_npc_heatmap(on: bool) -> void:
+	if npc_heatmap != on:
+		npc_heatmap = on
 		save_cfg()
 
 

@@ -14,35 +14,96 @@ func _initialize():
 
 
 func check_graph(g):
-	check(g.load_graph() and g.positions.size() == 2757, "graph loaded")
+	check(g.load_graph() and g.positions.size() == 4929, "graph loaded")
 	var seen := {}
 	var largest := 0
-	var components := 0
+	var crossings := 0
+	var costs := {}
+	var kinds := {}
+	var zones := {}
 	var links := 0
 	for i in g.positions.size():
 		if seen.has(i):
 			continue
-		components += 1
 		var queue := [i]
 		seen[i] = true
 		var cursor := 0
 		while cursor < queue.size():
 			var id = queue[cursor]
 			cursor += 1
+			check(not g.is_forbidden(g.positions[id]), "node outside forbidden rectangles")
+			kinds[g.node_kind(id)] = true
+			var zone = g.zone_at(g.positions[id])
+			if not zone.is_empty():
+				zones["normal_street" if zone.id.begins_with("normal_street") else zone.id.get_slice("_", 0)] = true
 			for j in g.neighbours(id):
+				costs[g.edge_cost(id, j)] = true
+				check(g.edge_cost(id, j) == g.edge_cost(j, id), "symmetric cost")
+				if g.is_crossing(id, j):
+					crossings += 1
+					check(g.is_crossing(j, id) and g.edge_cost(id, j) == 1.0
+							and g.node_kind(id) == "sidewalk" and g.node_kind(j) == "sidewalk"
+							and g.path(id, j, 1) == [j], "bidirectional crossing")
 				links += 1
 				check(id in g.neighbours(j), "symmetric edge")
 				if not seen.has(j):
 					seen[j] = true
 					queue.append(j)
 		largest = maxi(largest, queue.size())
-	check(links == 5682 and components == 25 and largest == 1375, "connectivity")
+	check(links == 13428 and largest >= .95 * g.positions.size(), "connectivity")
+	check(crossings == 2 * g.crossing_count() and g.crossing_count() >= 50, "crossings")
+	check(kinds.has_all(["sidewalk", "open", "beach", "road"]) and costs.has_all([1.0, 1.2, 1.8, 4.0]), "terrain")
+	check(zones.has_all(["beach", "commercial", "residential", "industrial", "normal_street"])
+			and g.zone_at(Vector3(1100, 0, 1100)).id == "wilderness", "zone coverage")
+	var fixture := preload("res://scripts/npc/sidewalk_graph.gd").new()
+	fixture.positions = PackedVector3Array([Vector3.ZERO, Vector3(1, 10, .2), Vector3(2, 0, 0)])
+	fixture._links.assign([PackedInt32Array([2, 1]), PackedInt32Array([0, 2]), PackedInt32Array([0, 1])])
+	fixture._costs[Vector2i(0, 2)] = 4.0
+	check(fixture.path(0, 2) == [1, 2] and fixture.path(2, 0) == [1, 0]
+			and fixture.path(0, 2, 1) == [2], "prefer horizontal sidewalk detour within budget")
+	fixture._links[1] = PackedInt32Array([0])
+	fixture._links[2] = PackedInt32Array([0])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 184
+	var sidewalk := 0
+	for i in 1000:
+		sidewalk += int(fixture.random_destination(0, -1, rng) == 1)
+	check(abs(sidewalk - 800) < 60, "inverse cost sampling")
+
+
+func check_heatmap(game):
+	var mv = game.map_view
+	var cfg = game.settings
+	cfg.set_npc_heatmap(false)
+	game.open_overhead()
+	check(not mv._heat_root, "disabled by setting")
+	cfg.set_npc_heatmap(true)
+	check(mv._heat_root.visible and mv._legend.visible and mv._heat_root.get_child_count() == 69, "zone meshes")
+	var mesh = mv._heat_root.get_child(0).mesh
+	var mat = mv._heat_materials[0]
+	var before = mat.albedo_color
+	var buttons = mv._legend.find_children("*", "Button", true, false)
+	check(buttons.size() == 7 and mv._legend.get_child(0).mouse_filter == Control.MOUSE_FILTER_IGNORE, "legend")
+	for button in buttons.slice(1):
+		button.pressed.emit()
+		check(Input.mouse_mode != Input.MOUSE_MODE_CAPTURED, "map mouse free")
+		if button.text == "白领":
+			check(mat.albedo_color != before, "filter recolor")
+	check(mv._filter == 6 and mv.find_children("*", "SpotLight3D", true, false).is_empty(), "filters and lighting")
+	cfg.set_npc_heatmap(false)
+	check(not mv._heat_root.visible and not mv._legend.visible, "live hide")
+	cfg.set_npc_heatmap(true)
+	game.close_overhead()
+	check(not mv._heat_root.visible and not mv._legend.visible, "closed")
+	game.open_overhead()
+	check(mv._heat_root.visible and mesh == mv._heat_root.get_child(0).mesh, "static mesh reuse")
+	game.close_overhead()
 
 
 func check_sampling(s):
 	s.rng.seed = 184
 	s.set_ratio(1, 8)
-	var beach = s.graph.zone_at(Vector3(350, 0, -200))
+	var beach = s.graph.zones.filter(func(z): return z.id.begins_with("beach_"))[0]
 	var males := 0
 	var swim := 0
 	for i in 10000:
@@ -60,13 +121,15 @@ func check_settings(cfg, s):
 	cfg.set_npc_population_cap(100)
 	check(s.population_cap == 60 and not s.auto_enabled and s.male_probability == .375, "live settings")
 	cfg.set_npc_population_cap(4)
+	cfg.set_npc_heatmap(true)
 	cfg.save_cfg()
+	cfg.npc_heatmap = false
 	cfg.npc_auto_spawn = true
 	cfg.npc_male_ratio = 0
 	cfg.npc_female_ratio = 0
 	cfg.npc_population_cap = 0
 	cfg.load_cfg()
-	check(not cfg.npc_auto_spawn and cfg.npc_male_ratio == 3 and cfg.npc_female_ratio == 5
+	check(cfg.npc_heatmap and not cfg.npc_auto_spawn and cfg.npc_male_ratio == 3 and cfg.npc_female_ratio == 5
 			and cfg.npc_population_cap == 4, "settings round trip")
 
 
@@ -208,6 +271,7 @@ func run():
 	await game.switch_map("city")
 	await physics_frame
 	await physics_frame
+	check_heatmap(game)
 	await check_placement(s)
 	check_population(s)
 	check_crosshair(game, s)

@@ -6,6 +6,9 @@ var categories: Array
 var zones: Array
 var positions := PackedVector3Array()
 var _links: Array[PackedInt32Array] = []
+var _kinds := PackedStringArray()
+var _costs := {}
+var _crossings := {}
 var _cells := {}
 var _boxes := {}
 var _polygons: Array[PackedVector2Array] = []
@@ -29,6 +32,11 @@ func load_graph() -> bool:
 		_cells.get_or_add(_cell(pos), []).append(positions.size())
 		positions.append(pos)
 		_links.append(PackedInt32Array(node.links))
+		_kinds.append(node.kind)
+	for pair in data.crossings:
+		_crossings[_edge(pair[0], pair[1])] = true
+	for link in data.shortcuts:
+		_costs[_edge(link[0], link[1])] = link[2]
 	for box in data.forbidden:
 		var rect := Rect2(box[0], box[1], box[2]-box[0], box[3]-box[1])
 		for x in range(floori(rect.position.x/CELL), floori(rect.end.x/CELL)+1):
@@ -83,6 +91,30 @@ func neighbours(id: int) -> PackedInt32Array:
 	return _links[id]
 
 
+func _edge(a: int, b: int) -> Vector2i:
+	return Vector2i(mini(a, b), maxi(a, b))
+
+
+func edge_cost(a: int, b: int) -> float:
+	return _costs.get(_edge(a, b), 1.0)
+
+
+func is_crossing(a: int, b: int) -> bool:
+	return _crossings.has(_edge(a, b))
+
+
+func crossing_count() -> int:
+	return _crossings.size()
+
+
+func node_kind(id: int) -> String:
+	return _kinds[id]
+
+
+func zone_polygon(index: int) -> PackedVector2Array:
+	return _polygons[index]
+
+
 func random_destination(start: int, previous: int, rng: RandomNumberGenerator) -> int:
 	var cursor := start
 	var visited := [start]
@@ -95,30 +127,37 @@ func random_destination(start: int, previous: int, rng: RandomNumberGenerator) -
 			break
 		if step == 0 and choices.size() > 1 and choices.has(previous) and rng.randf() < .92:
 			choices.remove_at(choices.find(previous))
-		cursor = choices[rng.randi_range(0, choices.size()-1)]
+		var weights := PackedFloat32Array()
+		for id in choices:
+			weights.append(1.0 / edge_cost(cursor, id))
+		cursor = choices[rng.rand_weighted(weights)]
 		visited.append(cursor)
 	return cursor
 
 
-# Bounded BFS. The returned waypoints exclude start.
-func path(start: int, goal: int, limit := 10) -> Array[int]:
-	var result: Array[int] = []
-	var frontier := [start]
-	var parent := {start: -1}
-	for depth in limit:
-		var next := []
-		for id in frontier:
-			for other in _links[id]:
-				if parent.has(other):
-					continue
-				parent[other] = id
-				if other == goal:
-					while goal != start:
-						result.push_front(goal)
-						goal = parent[goal]
-					return result
-				next.append(other)
-		frontier = next
-		if frontier.is_empty():
-			break
-	return result
+# Dijkstra with a hop budget. A more expensive arrival can still be useful
+# if it leaves more hops. Keep the cheapest pending entry at the back.
+func path(start: int, goal: int, limit := 16) -> Array[int]:
+	var empty: Array[int] = []
+	var frontier := [[0.0, start, empty]]
+	var settled_hops := {}
+	var descending := func(a, b): return a[0] > b[0]
+	while not frontier.is_empty():
+		var entry: Array = frontier.pop_back()
+		var id: int = entry[1]
+		var route: Array[int] = entry[2]
+		if id == goal:
+			return route
+		if route.size() >= settled_hops.get(id, limit):
+			continue
+		settled_hops[id] = route.size()
+		for other in _links[id]:
+			if route.size() + 1 >= settled_hops.get(other, limit + 1):
+				continue
+			var d := positions[other] - positions[id]
+			var cost: float = entry[0] + Vector2(d.x, d.z).length() * edge_cost(id, other)
+			var next_route := route.duplicate()
+			next_route.append(other)
+			var next := [cost, other, next_route]
+			frontier.insert(frontier.bsearch_custom(next, descending), next)
+	return empty

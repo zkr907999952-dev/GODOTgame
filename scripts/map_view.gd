@@ -82,6 +82,7 @@ func open(center: Vector3, current_player: Vector3) -> void:
 	if is_open:
 		return
 	is_open = true
+	_sync_heatmap()
 	pan = Vector2(center.x, center.z)
 	player_pos = current_player
 	if height < 50.0 or height > 400.0:
@@ -100,6 +101,7 @@ func close() -> void:
 	if not is_open:
 		return
 	is_open = false
+	_sync_heatmap()
 	_drag_on = false
 	_touches.clear()
 	_touch_meta.clear()
@@ -404,3 +406,130 @@ func _update_cam() -> void:
 	_marker_mi.visible = marker != null
 	if marker != null:
 		_marker_mi.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(s, 1.0, s)), (marker as Vector3) + Vector3(0, 1.0, 0))
+
+
+const PopulationGraph = preload("res://scripts/npc/sidewalk_graph.gd")
+const FILTERS := ["综合", "白领", "学生", "工人", "警察", "游客", "裸体/比基尼"]
+const HEAT_COLORS := [Color("#38bdf8"), Color("#ffda56"), Color("#fa4956")]
+var _population: PopulationGraph
+var _heat_enabled := false
+var _heat_root: Node3D
+var _legend: CanvasLayer
+var _heat_materials: Array[StandardMaterial3D] = []
+var _filter := -1
+
+
+func set_npc_heatmap(graph: PopulationGraph, on: bool) -> void:
+	_population = graph
+	_heat_enabled = on
+	_sync_heatmap()
+
+
+func _sync_heatmap() -> void:
+	var active := is_open and _heat_enabled
+	if active and not _heat_root and _population.load_graph():
+		_build_heatmap()
+	if _heat_root:
+		_heat_root.visible = active
+		_legend.visible = active
+
+
+func _build_heatmap() -> void:
+	_heat_root = Node3D.new()
+	_heat_root.position.y = 2.0
+	add_child(_heat_root)
+	for i in _population.zones.size():
+		if _population.zones[i].id == "wilderness":
+			continue
+		var polygon := _population.zone_polygon(i)
+		var indices := Geometry2D.triangulate_polygon(polygon)
+		if indices.is_empty():
+			push_error("Cannot triangulate " + _population.zones[i].id)
+			continue
+		var vertices := PackedVector3Array()
+		for point in polygon:
+			vertices.append(Vector3(point.x, 0, point.y))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.render_priority = 5
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_heat_root.add_child(mi)
+		_heat_materials.append(mat)
+	_build_legend()
+	_select_filter(0)
+
+
+func _build_legend() -> void:
+	_legend = CanvasLayer.new()
+	_legend.layer = 21
+	add_child(_legend)
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_right = -12
+	panel.offset_top = 92
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_legend.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(stack)
+	var scale := HBoxContainer.new()
+	scale.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(scale)
+	var low := Label.new()
+	low.text = "生成密度  低"
+	scale.add_child(low)
+	for color in HEAT_COLORS:
+		var swatch := ColorRect.new()
+		swatch.color = color
+		swatch.custom_minimum_size = Vector2(18, 14)
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		scale.add_child(swatch)
+	var high := Label.new()
+	high.text = "高"
+	scale.add_child(high)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(row)
+	var group := ButtonGroup.new()
+	for i in FILTERS.size():
+		var button := Button.new()
+		button.text = FILTERS[i]
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = i == 0
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(_select_filter.bind(i))
+		row.add_child(button)
+
+
+func _select_filter(index: int) -> void:
+	if _filter == index:
+		return
+	_filter = index
+	# Normalize within the selected category so rare categories stay legible.
+	var values := PackedFloat32Array()
+	var peak := 0.0
+	for zone in _population.zones:
+		if zone.id == "wilderness":
+			continue
+		var value: float = zone.density * (1.0 if index == 0 else zone.weights[index - 1] / 100.0)
+		values.append(value)
+		peak = maxf(peak, value)
+	for i in values.size():
+		var t := values[i] / maxf(peak, 0.001)
+		var segment := 0 if t < .5 else 1
+		var color: Color = HEAT_COLORS[segment].lerp(HEAT_COLORS[segment + 1], t * 2 - segment)
+		color.a = .2 + .38 * t if t > 0 else 0.0
+		_heat_materials[i].albedo_color = color

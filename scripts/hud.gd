@@ -1844,6 +1844,7 @@ var _npc_ray: Array = []
 
 
 func _build_npc_controls(s: Node) -> void:
+	var heatmap := _check(_npc_box, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
 	var auto := _check(_npc_box, "自动生成路人", s.npc_auto_spawn, s.set_npc_auto_spawn)
 	var row := HBoxContainer.new()
 	_npc_box.add_child(row)
@@ -1865,6 +1866,7 @@ func _build_npc_controls(s: Node) -> void:
 			spin.set_value_no_signal(s.npc_male_ratio if spin == male else s.npc_female_ratio))
 	var cap := _slider_row(_npc_box, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap)
 	var sync_controls := func():
+		heatmap.set_pressed_no_signal(s.npc_heatmap)
 		auto.set_pressed_no_signal(s.npc_auto_spawn)
 		male.set_value_no_signal(s.npc_male_ratio)
 		female.set_value_no_signal(s.npc_female_ratio)

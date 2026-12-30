@@ -103,6 +103,7 @@ func _apply_npc_settings() -> void:
 	npc_spawner.set_auto_spawn(settings.npc_auto_spawn)
 	npc_spawner.set_ratio(settings.npc_male_ratio, settings.npc_female_ratio)
 	npc_spawner.set_cap(settings.npc_population_cap)
+	map_view.set_npc_heatmap(npc_spawner.graph, settings.npc_heatmap)
 
 
 func _ready() -> void:

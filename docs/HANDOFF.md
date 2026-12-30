@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.201 = vc244，见 §11.135）。
+- **当前版本**：看 `export_presets.cfg` 的 `version/name` 和 `version/code`（0.4.202 = vc245，见 §11.136）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1458,7 +1458,7 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - `game_settings.gd` 读写 `user://settings.cfg` 的 `[npc]`，默认 `auto_spawn=true`、`male_ratio=1`、`female_ratio=8`（各 0–99，不可同为 0）、`population_cap=24`（0–60）。`game_root.gd` 在启动和 settings.changed 时应用设置。HUD 打开设置前保存中心射线，点击时检测地面，失败显示原因。
 - `game_root.npc_spawner` 提供 `set_auto_spawn(on)`、`set_ratio(male, female)`、`set_cap(n)`、`set_tendencies(weights)`（按 JSON 类别顺序传 6 个倍率）、`spawn_manual(sex, hit_pos)`（male/female，返回 `{ok, reason}`）和 `clear_all()`。自动每 0.5 秒最多补 1 人，距离 25–80 m，超过 110 m 回收。手动另限 12 人，切图停用后可恢复，保留至清除或结束游戏。清除不关闭自动生成。
 - 自动、手动和对象池复用都在 activate 时调用 `sample_appearance(rng)`。用 `palette_id` 索引 6 套 PALETTES，`outfit_colors` 按上装、下装、点缀顺序引用整套颜色。`skin_tone` 取均匀随机数的平方并限制在 [0, 1]，偏向浅色，0 为最浅，1 为小麦色上限。当前只存数据。
-- 回归见 `v0640_npc_check`。第二批完善区域、落点和热力图，第三批接入正式零件、材质配色和动画重定向，第四批优化人口调度、LOD 和对象池。密集人群性能待真机确认。
+- 回归见 `v0640_npc_check`。第二批见 §11.136，第三批接入正式零件、材质配色和动画重定向，第四批优化人口调度、LOD 和对象池。密集人群性能待真机确认。
 
 ### 11.135 城市夜灯第二批（GB-183，0.4.201，vc244）
 
@@ -1467,3 +1467,9 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - `city_light_system.gd` 读取 EnvironmentState。路面按 wetness 沿道路拉长光斑，36 m 内最近招牌按图集提供近似色调，随商铺关灯和路面变干消退。雪量取 snow_fraction × precipitation，扩大光斑并降低亮度和反光。灯头、窗户、招牌及光晕按 visibility 和画质距离淡出。反光为模拟光带，不采样屏幕或实时镜像。网格仅在初始化生成。
 - 「时间与天气」写入 `user://settings.cfg` 的 `[graphics]`。沿用 city_lights_enabled、night_brightness，新增 city_light_quality（0 省电、1 标准默认、2 高）、neon_glow_enabled（默认开）。三档近景 Omni 上限 0/4/8，光斑距离 45/90/140 m，远灯距离 400/800/1200 m。预建 8 盏按档复用，关阴影并排除脏器层。
 - 回归见 `v0639_city_light_check`。PM 在沙箱外补跑 OpenGL 的 `fix_check`，光晕贴合、雨雪效果及高档性能待真机确认。
+
+### 11.136 路人 NPC 第二批（GB-184，0.4.202，vc245）
+
+- 步行图含 4,929 个节点、6,714 条双向边。Dijkstra 按水平距离计费，粉色人行道和 130 处斑马线乘 1，沿海及岛屿沙滩乘 1.2，草地、广场和公园乘 1.8，普通道路连接乘 4。
+- 70 个多边形区域含 30 块沙滩。「路人 NPC」下的「人物生成热力图」默认关闭，持久化到 [npc] heatmap。大地图首次开启图层时生成静态网格，略过荒野。图例按综合密度或六类人物各自的最高加权密度标色。
+- 回归见 `v0640_npc_check`。PM 补跑 OpenGL `fix_check`，地图缩放对齐和触屏筛选待真机确认。
