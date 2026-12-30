@@ -56,3 +56,5 @@ Codex 每次运行会自动读取本文件。细节见 `docs/HANDOFF.md`（环�
 - **每个版本化改动都要同时更新** `export_presets.cfg`、`README.md`（顶部版本小节）和 `docs/HANDOFF.md`。
 - 每个版本新增 `scripts/tests/vNNNN_check.gd`（连同它自己的 `.uid`）。
 - 结束时报告：改了哪些文件、跑了哪些测试及 fails 数、需要 PM 补跑的检查。
+
+长期规则见 `docs/PROJECT_RULES.md`，开始工作前请先阅读。
