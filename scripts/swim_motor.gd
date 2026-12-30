@@ -2,6 +2,7 @@ extends RefCounted
 
 # Capsule origin is at the feet. The baked poses put the neck at 1.22 m.
 const DRAFT := 1.18
+var options: Dictionary = {}
 var active := false
 var diving := false
 var surface := 0.0
@@ -36,17 +37,18 @@ func probe(actor, game) -> bool:
 # With 20 m/s² gravity this clears the 1.18 m draft plus a low ledge.
 func launch_velocity(stick: Vector2, yaw: float) -> Vector3:
 	var horizontal := Vector3(stick.x, 0., stick.y).rotated(Vector3.UP, yaw)
-	return Vector3.UP * 9.2 + horizontal * (4.2 if stick.y < 0. else 3.)
+	return Vector3.UP * float(options.get("swim_leap_speed", 9.2)) + horizontal * (4.2 if stick.y < 0. else 3.)
 
 
 func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float) -> void:
 	# Release over several ticks on a falling wave or when diving.
 	camera_lift *= exp(-16. * delta)
+	fast = fast and options.get("swim_freestyle", true)
 	var moving := wish.length_squared() > .0025
 	var clip := "swimTread"
 	if moving:
 		clip = "swimFreestyle" if fast and not diving else "swimBreast"
-	var target := wish * (3.3 if fast and not diving else 2.05)
+	var target := wish * float(options.get("swim_fast_speed", 3.3) if fast and not diving else options.get("swim_speed", 2.05))
 	var p := body.global_position
 	if not diving:
 		target.y = clampf((surface - p.y) * 9., -2., 2.)

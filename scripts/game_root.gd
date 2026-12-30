@@ -99,6 +99,16 @@ const STARTUP_ASSETS: PackedStringArray = [
 	"res://scripts/surgery/surgery_flap_verlet.gd",
 ]
 
+func _apply_surgery_setting(key: String) -> void:
+	if key != "surgery_access" and key != "surgery_standing":
+		return
+	if settings.core_value(key):
+		return
+	var surgery := surgery_system_of()
+	if surgery and surgery.is_active() and (key == "surgery_access" or surgery.standing_session):
+		surgery.exit_surgery()
+
+
 func _apply_npc_settings() -> void:
 	npc_spawner.police.configure(settings)
 	npc_spawner.vision.configure(settings.npc_vision, settings.npc_vision_angle,
@@ -137,8 +147,11 @@ func _ready() -> void:
 	settings.name = "GameSettings"
 	add_child(settings)
 	settings.changed.connect(_apply_npc_settings)
+	settings.core_setting_changed.connect(_apply_surgery_setting)
 	_apply_npc_settings()
+	npc_spawner.bind_core_settings(settings)
 	if _player and _player.has_method("apply_saved_look_settings"):
+		_player.bind_core_settings(settings)
 		_player.call("apply_saved_look_settings")
 		_player.call("apply_screen_orientation")
 	collision_debug = CollisionDebugScript.new()

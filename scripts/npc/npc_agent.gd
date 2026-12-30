@@ -48,6 +48,8 @@ var skin_tone: float  # 0 = lightest, 1 = wheat/light tan.
 var sex: String
 var category: String
 var manual: bool
+var core_options: Dictionary = {}
+var _vehicle_escape := false
 var state := State.IDLE
 var _graph: Graph
 var _rng: RandomNumberGenerator
@@ -382,7 +384,7 @@ func move_tick(delta: float) -> void:
 		return
 	var speed := _speed
 	if state == State.FLEE:
-		speed = lerpf(_speed, 4.4, clampf(_reaction_left / 1.4, 0., 1.))
+		speed = lerpf(_speed, core_options.get("npc_flee_speed", 4.4), clampf(_reaction_left / 1.4, 0., 1.))
 	if not injury.is_empty():
 		speed = minf(speed, {"crawl":.42,"foot":.85,"leg":1.15,"body":1.35,"neck":1.2}.get(injury,2.2))
 		if hit_left > 0. or _fall_left > 0.:
@@ -474,9 +476,9 @@ func _steer(dt: float) -> void:
 		_direction = Vector3.ZERO
 		state = State.WAIT if _route.is_empty() else State.WALK
 		_timer = _rng.randf_range(.4, 2.4)
-		if lod == LOD.NEAR and _graph.node_kind(_last) == "beach" and _rng.randf() < .38:
+		if core_options.get("npc_rest", true) and lod == LOD.NEAR and _graph.node_kind(_last) == "beach" and _rng.randf() < .38:
 			start_rest()
-		elif injury.is_empty() and state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
+		elif core_options.get("npc_idle_actions", true) and injury.is_empty() and state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
 			_begin(STANDING[_rng.randi_range(0,2)],_rng.randf_range(4.,9.))
 		return
 	if distance < _best - .12:
@@ -548,8 +550,41 @@ func _finish_activity() -> void:
 	_timer = 0.
 
 
+func apply_core_toggle(key: String) -> void:
+	if core_options.get(key, true):
+		return
+	match key:
+		"npc_flee", "npc_vehicle_dodge":
+			if recovery == Recovery.NONE and state == State.FLEE and _vehicle_escape == (key == "npc_vehicle_dodge"):
+				dodge_left = 0.
+				end_reaction()
+		"npc_surrender":
+			if recovery == Recovery.NONE and state in [State.SURRENDER, State.WITHDRAW]:
+				end_reaction()
+		"npc_bump":
+			if state == State.BUMP:
+				end_reaction()
+		"npc_chat":
+			if activity == "talk":
+				_finish_activity()
+		"npc_rest":
+			if activity in ["sit_floor_enter", "sit_floor_idle", "lie_down", "lie_idle"]:
+				_interrupt()
+		"npc_idle_actions":
+			if activity in STANDING:
+				_finish_activity()
+		"npc_vehicle_ragdoll":
+			if recovery == Recovery.SIMULATING:
+				_cancel_recovery()
+		"npc_death_ragdoll":
+			if is_dead() and ragdoll.sim and not _animated_death:
+				ragdoll.freeze()
+				_seek_death()
+				_animated_death = corpse_age < LIFE.get_animation("death").length
+
+
 func start_rest() -> bool:
-	if not injury.is_empty() or lod != LOD.NEAR or swimmer or not activity.is_empty():
+	if not core_options.get("npc_rest", true) or not injury.is_empty() or lod != LOD.NEAR or swimmer or not activity.is_empty():
 		return false
 	var zone := _graph.zone_at(global_position)
 	if not str(zone.get("id","")).begins_with("beach_") or too_deep(ocean,global_position):
@@ -559,7 +594,7 @@ func start_rest() -> bool:
 
 
 func chat_with(other) -> bool:
-	if drawn or other.drawn:
+	if not core_options.get("npc_chat", true) or drawn or other.drawn:
 		return false
 	for a in [self,other]:
 		if not a.injury.is_empty() or a.lod != LOD.NEAR or not a.activity.is_empty() or a.state not in [State.WAIT,State.IDLE,State.WALK]:
@@ -658,10 +693,11 @@ func _interrupt() -> void:
 func flee(origin: Vector3, seen := false) -> void:
 	if on_duty and not retreat():
 		return
-	if is_dead() or state == State.FLEE:
+	if not core_options.get("npc_flee", true) or is_dead() or state == State.FLEE:
 		return
 	_interrupt()
 	state = State.FLEE
+	_vehicle_escape = false
 	_reaction_left = _rng.randf_range(4., 6.)
 	var away := global_position - origin
 	away.y = 0.
@@ -676,20 +712,20 @@ func flee(origin: Vector3, seen := false) -> void:
 
 
 func surrender(origin: Vector3) -> void:
-	if on_duty:
+	if on_duty or not core_options.get("npc_surrender", true):
 		return
 	if is_dead() or swimmer or lod != LOD.NEAR or state == State.FLEE:
 		return
 	if state != State.SURRENDER:
 		_interrupt()
 		state = State.SURRENDER
-	_reaction_left = 3.
+	_reaction_left = core_options.get("npc_surrender_time", 3.)
 	_escape = (global_position - origin).slide(Vector3.UP).normalized()
 	rotation.y = atan2(_escape.x, _escape.z)
 
 
 func bump(origin: Vector3) -> void:
-	if drawn:
+	if drawn or not core_options.get("npc_bump", true):
 		return
 	if swimmer or lod != LOD.NEAR or _bump_cooldown > 0. or not activity.is_empty():
 		return
@@ -713,6 +749,7 @@ func end_reaction() -> void:
 	_best = INF
 	_stuck = 0.
 	state = State.PICK_GOAL
+	_vehicle_escape = false
 	if swimmer:
 		state = State.IDLE
 		_begin("swim_idle", 3.)
@@ -826,6 +863,7 @@ func dodge_vehicle(side: Vector3) -> void:
 	holster()
 	_interrupt()
 	state = State.FLEE
+	_vehicle_escape = true
 	_reaction_left = 5.
 	_escape = side
 	_direction = side
@@ -849,7 +887,7 @@ func vehicle_hit(v: Vector3, damage_scale := 1.0, attacker: Node = null) -> void
 		return
 	if hp <= 35. or leg_damage >= CRAWL_DAMAGE:
 		injury = "crawl"
-	if lod != LOD.NEAR or not character:
+	if not core_options.get("npc_vehicle_ragdoll", true) or lod != LOD.NEAR or not character:
 		_knockback = impulse.slide(Vector3.UP) * .18
 		return
 	hit_left = 0.
@@ -1001,7 +1039,7 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 		if lod == LOD.STATIC:
 			_switch(LOD.FAR)
 		if character:
-			if lod == LOD.NEAR:
+			if lod == LOD.NEAR and core_options.get("npc_death_ragdoll", true):
 				ragdoll.start(character.get_node("Skeleton3D"), info.get("impulse", dir.normalized()*7.), impact)
 			else:
 				_animated_death = true
@@ -1132,7 +1170,7 @@ static func police_identity(kind: String, descriptor: Dictionary) -> bool:
 
 
 func retreat() -> bool:
-	return hp <= 30. or magazine + reserve <= 0
+	return core_options.get("police_retreat", true) and (hp <= 30. or magazine + reserve <= 0)
 
 
 func holster() -> void:

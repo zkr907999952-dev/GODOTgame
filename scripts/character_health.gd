@@ -14,6 +14,8 @@ var hp: float = DEFAULT_MAX
 var dead: bool = false
 var last_damage: Dictionary = {}
 var last_amount: float = 0.0
+var damage_enabled := true
+var damage_scale := 1.
 
 
 func _ready() -> void:
@@ -34,7 +36,8 @@ func is_dead() -> bool:
 
 
 func apply_damage(amount: float, info: Dictionary = {}) -> float:
-	if amount <= 0.0 or dead:
+	amount *= damage_scale
+	if not damage_enabled or amount <= 0.0 or dead:
 		last_amount = 0.0
 		last_damage = info
 		return 0.0

@@ -715,6 +715,7 @@ func weapon_armed() -> bool:
 	return is_control_mode() and weapon_drawn()
 
 
+var _core_options: Dictionary = {}
 var swim := preload("res://scripts/swim_motor.gd").new()
 
 
@@ -733,6 +734,55 @@ var touch_descend := false
 var _leap_cooldown := 0.
 
 
+func bind_core_settings(s: Node) -> void:
+	_core_options = s.core_overrides()
+	parkour.options = _core_options
+	swim.options = _core_options
+	if not s.core_setting_changed.is_connected(_apply_core_setting):
+		s.core_setting_changed.connect(_apply_core_setting)
+	for key: String in _core_options:
+		_apply_core_setting(key)
+
+
+func _apply_core_setting(key: String) -> void:
+	match key:
+		"player_swim":
+			if not _core_options.get(key, true):
+				reset_swim()
+		"player_dive":
+			if not _core_options.get(key, true):
+				swim.diving = false
+				swim.descend = false
+				_touch_dive = false
+		"player_move":
+			if not _core_options.get(key, true) and occupancy == "" and not swim.active:
+				velocity.x = 0.
+				velocity.z = 0.
+		"player_jump":
+			if not _core_options.get(key, true):
+				_jump_buf = 0.
+		"player_damage":
+			if _health:
+				_health.damage_enabled = _core_options.get(key, true)
+		"player_damage_scale":
+			if _health:
+				_health.damage_scale = _core_options.get(key, 1.)
+		"player_hit_reaction":
+			if _hit_react and not _core_options.get(key, true):
+				_hit_react.clear()
+		"player_death_ragdoll":
+			if is_dead() and is_ragdoll() and not _core_options.get(key, true):
+				_ragdoll.stop()
+		"melee_punch", "melee_kick":
+			if melee.current != "" and not _melee_enabled(melee.kicking):
+				melee.tick(_loco, 0., false)
+		"weapon_fire":
+			if _weapons:
+				_weapons.firing_enabled = _core_options.get(key, true)
+				if not _weapons.firing_enabled:
+					_weapons.set_trigger(false)
+
+
 func reset_swim() -> void:
 	_touch_dive = false
 	_touch_ascend = false
@@ -746,9 +796,13 @@ func reset_swim() -> void:
 	_swim_weapon = ""
 
 
+func effective_gravity() -> float:
+	return gravity * float(_core_options.get("player_gravity_scale", 1.))
+
+
 func _check_water() -> void:
 	var rising := _leap_cooldown > 0. and velocity.y > 0.
-	if is_dead() or occupancy != "" or _getup or _body_hold_on or rising or not swim.probe(self, get_parent()):
+	if not _core_options.get("player_swim", true) or is_dead() or occupancy != "" or _getup or _body_hold_on or rising or not swim.probe(self, get_parent()):
 		reset_swim()
 	elif not swim.active:
 		finish_pose_transition()
@@ -768,7 +822,7 @@ func _swim_input(stick: Vector2, fast: bool, ascend: bool, delta: float) -> Vect
 	var yaw := _yaw if is_control_mode() else _tp_yaw
 	var sink := not input_locked and (touch_descend or _touch_dive or Input.is_action_pressed("crouch"))
 	var down := stick.y < -.05 and pitch < deg_to_rad(-25.)
-	if not swim.diving and not ascend and (sink or down):
+	if _core_options.get("player_dive", true) and not swim.diving and not ascend and (sink or down):
 		swim.diving = true
 		swim.descend = true
 	_touch_dive = false
@@ -808,8 +862,12 @@ func can_melee() -> bool:
 	return not (surgery and surgery.is_active()) and not (actions and actions.busy())
 
 
+func _melee_enabled(kick: bool) -> bool:
+	return _core_options.get("melee_kick" if kick else "melee_punch", true)
+
+
 func attack(kick: bool) -> bool:
-	return can_melee() and melee.press(_loco, kick, _pitch)
+	return _melee_enabled(kick) and can_melee() and melee.press(_loco, kick, _pitch)
 
 
 ## 任意视角下枪是否在手上（收枪 / 观察点击射击 / 捂腹判断用，不要求第一人称）
@@ -883,13 +941,13 @@ func apply_damage(amount: float, info: Dictionary = {}) -> float:
 	if _health == null:
 		return 0.0
 	var taken := float(_health.call("apply_damage", amount, info))
-	if taken > 0.0 and not is_dead() and _hit_react:
+	if taken > 0.0 and not is_dead() and _hit_react and _core_options.get("player_hit_reaction", true):
 		_hit_react.call("apply_from_info", info, taken)
 	return taken
 
 
 func apply_hit_reaction(info: Dictionary) -> void:
-	if is_dead() or _hit_react == null:
+	if is_dead() or _hit_react == null or not _core_options.get("player_hit_reaction", true):
 		return
 	# ballistics 已先 apply_damage；这里避免同一发再叠一次，只在尚未记录时补。
 	if _hit_react.get("last_amp") > 0.0 and _hit_react.is_active():
@@ -984,7 +1042,7 @@ func _on_character_died(info: Dictionary) -> void:
 		imp = _ragdoll.call("impulse_from_ballistics", par, dir)
 	elif dir.length_squared() > 1e-8:
 		imp = dir.normalized() * 6.0
-	if _ragdoll:
+	if _ragdoll and _core_options.get("player_death_ragdoll", true):
 		_ragdoll.call("start", imp, hit, col)
 	# 切到观察相机并跟随尸体，菜单仍可用；不允许再进第一人称走动。
 	if is_control_mode():
@@ -992,7 +1050,7 @@ func _on_character_died(info: Dictionary) -> void:
 	if has_method("set_tp_view"):
 		var yaw := float(_yaw)
 		call("set_tp_view", yaw + 0.6, 0.28, 2.4, false)
-	print("player: died, ragdoll started")
+	print("player: died")
 
 
 func _on_character_revived() -> void:
@@ -3407,7 +3465,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			# 桌面左键：持枪在上方处理。准星（自由鼠标用点击点）直接/近邻互动优先，
 			# 只尝试一次，未接管才在按下时出拳。松开仍走原拖拽结束路径。
-			if can_melee():
+			if _melee_enabled(false) and can_melee():
 				melee.press(_loco, false, _pitch)
 				get_viewport().set_input_as_handled()
 				return
@@ -3657,6 +3715,10 @@ var _ots_height := 0.0
 
 # Enclose the complete near rectangle for any pitch, including ultrawide screens.
 func _clear_camera(goal: Vector3, spring_delta := 0.0) -> void:
+	if not _core_options.get("camera_collision", true):
+		_arm_fraction = 1.
+		_camera.global_position = goal
+		return
 	var size := _camera.get_viewport().get_visible_rect().size
 	var aspect := size.x / maxf(size.y, 1.)
 	var slope := tan(deg_to_rad(_camera.fov * .5))
@@ -3701,10 +3763,15 @@ func _update_ots(delta: float) -> void:
 	_pivot_off = (Vector3.UP * (_ots_height - _step_smooth)).lerp(pair_focus,_pair_blend())
 	_sync_pivot()
 	_camera.near = .04
-	_camera.fov = lerpf(68., 47., zoom)
+	_camera.fov = lerpf(_core_options.get("camera_ots_fov", 68.),
+		_core_options.get("camera_ots_ads_fov", 47.), zoom)
 	_ots_distance = lerpf(_ots_distance, distance, 1. - exp(-20. * delta))
 	var offset := Vector3(.41*(1.-_pair_blend()), 0., _ots_distance * lerpf(1., .52, zoom))
 	_clear_camera(_pivot.to_global(offset), delta)
+
+
+func _melee_fov_impulse() -> float:
+	return melee.fov_impulse() if _core_options.get("camera_melee_fov", true) else 0.
 
 
 func _apply_camera() -> void:
@@ -3721,7 +3788,7 @@ func _apply_camera() -> void:
 		_camera.position = Vector3(_fp_pan.x, _fp_pan.y, 0.0)
 		# 网页 syncFpProjection：身体视角 near 0.04（城市 0.12，远景精度）；头/发/眼由图层隐藏，
 		# 颈部近处由皮肤 shader 的第一人称近裁球处理（只对主相机生效，镜子里完整）。
-		_camera.fov = fp_fov + melee.fov_impulse()
+		_camera.fov = fp_fov + _melee_fov_impulse()
 		if occupancy == "":
 			_clear_fp_neck_frustum()
 		else:
@@ -4078,7 +4145,7 @@ func _physics_process(delta: float) -> void:
 	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
 	if first_person and was_punching:
-		_camera.fov = fp_fov + melee.fov_impulse()
+		_camera.fov = fp_fov + _melee_fov_impulse()
 	pose_transition.restore()
 	_body_interp_reset()
 	if is_dead():
@@ -4119,7 +4186,7 @@ func _physics_process(delta: float) -> void:
 	if can_act and not swim.active and (Input.is_action_just_pressed("jump") or touch_jump):
 		if _stance == "prone" or _stance == "crouch":
 			_set_stance("stand")  # 网页：匍匐中空格 = 站起
-		else:
+		elif _core_options.get("player_jump", true):
 			_jump_buf = JUMP_BUFFER
 	else:
 		_jump_buf = maxf(0.0, _jump_buf - delta)
@@ -4129,7 +4196,7 @@ func _physics_process(delta: float) -> void:
 		_air_time = 0.0
 
 	var input_dir := Vector2.ZERO
-	if can_act:
+	if can_act and (swim.active or _core_options.get("player_move", true)):
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		if touch_move.length_squared() > 1e-6:
 			input_dir = touch_move.limit_length(1.0)
@@ -4149,36 +4216,35 @@ func _physics_process(delta: float) -> void:
 	var wish := basis_yaw * Vector3(input_dir.x, 0.0, input_dir.y)
 	var wish_len := minf(1.0, wish.length())
 	var direction := wish.normalized() if wish_len > 1e-4 else Vector3.ZERO
-	var sprinting := can_act and (Input.is_action_pressed("sprint") or touch_sprint) and _stance == "stand"
+	var sprinting := can_act and (swim.active or _core_options.get("player_sprint", true)) 		and (Input.is_action_pressed("sprint") or touch_sprint) and _stance == "stand"
 	var aiming := false
 	if _weapons and _weapons.has_method("is_armed") and bool(_weapons.call("is_armed")):
 		aiming = bool(_weapons.get("ads")) or float(_weapons.get("_ads_k")) > 0.35
 	if aiming:
 		sprinting = false
-	var speed := move_speed
+	var speed := move_speed * float(_core_options.get("player_walk_scale", 1.))
 	match _stance:
 		"crouch":
-			speed = crouch_speed
+			speed = crouch_speed * float(_core_options.get("player_crouch_scale", 1.))
 		"prone":
-			speed = prone_speed
+			speed = prone_speed * float(_core_options.get("player_prone_scale", 1.))
 		_:
 			if sprinting:
 				var forward := -input_dir.normalized().y
 				# 0.4.169：前进奔跑 5.80 m/s；横移 4.40、后退 4.00 m/s 保持 0.4.167 不变（按镜头相对输入方向）。
+				var fast_speed := sprint_speed * float(_core_options.get("player_sprint_scale", 1.))
 				if forward >= 0.0:
-					speed = sprint_speed * (.88 + .28 * forward)
+					speed = fast_speed * (.88 + .28 * forward)
 				else:
-					speed = sprint_speed * (.88 + .10 * forward + .02 * forward * forward)
+					speed = fast_speed * (.88 + .10 * forward + .02 * forward * forward)
 			elif aiming:
-				speed = ads_speed
-			else:
-				speed = move_speed
+				speed = ads_speed * float(_core_options.get("player_ads_scale", 1.))
 
 	if swim.active:
 		on_floor = true
 		var sinking := _touch_dive or touch_descend or Input.is_action_pressed("crouch")
 		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not sinking
-		if can_act and not swim.diving and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
+		if can_act and _core_options.get("swim_leap", true) and not swim.diving 			and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
 			var launch := swim.launch_velocity(input_dir, _yaw if is_control_mode() else _tp_yaw)
 			get_tree().get_first_node_in_group("ocean_water").spawn_splash(global_position, 1., "leap")
 			reset_swim()
@@ -4192,7 +4258,7 @@ func _physics_process(delta: float) -> void:
 			direction = _swim_input(input_dir, sprinting, ascend, delta)
 	else:
 		var hv := Vector3(velocity.x, 0.0, velocity.z)
-		if display or input_locked or melee.kicking:
+		if display or input_locked or melee.kicking or not _core_options.get("player_move", true):
 			# Lock locomotion — stand in place for display / tool interaction.
 			hv = Vector3.ZERO
 			direction = Vector3.ZERO
@@ -4223,7 +4289,7 @@ func _physics_process(delta: float) -> void:
 			on_floor = false
 			jumped = true
 		if not on_floor or velocity.y > 0.0:
-			velocity.y = maxf(velocity.y - gravity * delta, -FP_MAX_FALL)
+			velocity.y = maxf(velocity.y - effective_gravity() * delta, -FP_MAX_FALL)
 
 	# Visual facing: mesh +Z vs Godot -Z → BODY_YAW_OFFSET (π).
 	# Camera-relative control resumes exact yaw tracking after the handoff.

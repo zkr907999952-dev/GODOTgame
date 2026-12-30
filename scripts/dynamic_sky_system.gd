@@ -157,6 +157,9 @@ func setup(lighting, water):
 		state.weather = clock.weather.current
 	add_child(fx)
 	fx.setup(water.get_node_or_null("../Model"), settings)
+	if settings:
+		fx.apply_core_settings(settings)
+		settings.core_setting_changed.connect(_apply_core_setting)
 	fill = lighting.find_child("SkyFill",true,false)
 	process_priority = 31
 	rig = lighting
@@ -237,6 +240,11 @@ func _map_changed(id):
 	else:
 		_set_city_global("city_night_glow", 0.)
 		_clear()
+
+
+func _apply_core_setting(key: String) -> void:
+	if key in ["weather_precip_fx", "weather_thunder"]:
+		fx.apply_core_settings(settings)
 
 
 func _clear():

@@ -923,12 +923,22 @@ func body_mode_ok() -> bool:
 	return is_on_exam_bed() or (standing_session and _standing_ok())
 
 
+func _surgery_option(key: String) -> bool:
+	var host := get_parent()
+	while host:
+		var settings := host.get_node_or_null("GameSettings")
+		if settings:
+			return settings.core_value(key)
+		host = host.get_parent()
+	return true
+
+
 func enter_surgery_standing() -> bool:
 	if active:
 		return true
 	if is_on_exam_bed():
 		return enter_surgery()
-	if not _standing_ok():
+	if not _surgery_option("surgery_standing") or not _standing_ok():
 		return false
 	standing_session = true
 	if not enter_surgery():
@@ -1081,6 +1091,8 @@ var _resume_play_mode := -1
 
 
 func enter_surgery() -> bool:
+	if not _surgery_option("surgery_access"):
+		return false
 	if player and player.has_method("finish_pose_transition"):
 		player.finish_pose_transition()
 	if active:

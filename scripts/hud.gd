@@ -285,6 +285,8 @@ func setup(player: Node) -> void:
 		_weather_controls(_weather_box,_settings().clock)
 	if _settings() and not _npc_hint:
 		_build_npc_controls(_settings())
+	if _settings() and _core_controls.is_empty():
+		_build_core_controls(_settings())
 	if _touch:
 		_touch.call("setup", player, self, get_parent())
 		set_touch_ui(is_touch_device())
@@ -1211,6 +1213,7 @@ func _build_vehicle_panel() -> PanelContainer:
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72, 0.85))
 	col.add_child(note)
+	_core_group(body, "载具物理", "vehicle")
 	var flight := _menu_group(body, "飞行控制")
 	_flight_group = flight.get_parent()
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
@@ -1771,6 +1774,42 @@ func _build_time_controls(parent: Control):
 	_clock_control(box,false)
 	_clock_control(box,true)
 	_weather_box = box
+	_core_group(box, "天气效果", "weather")
+
+
+var _core_groups := {}
+var _core_controls := {}
+
+
+func _core_group(parent: Control, title: String, group: String) -> void:
+	_core_groups[group] = _menu_group(parent, title)
+
+
+func _build_core_controls(s: Node) -> void:
+	for key: String in s.CORE_SETTINGS:
+		var definition: Array = s.CORE_SETTINGS[key]
+		var parent: Control = _core_groups[definition[0]]
+		var value: Variant = s.core_value(key)
+		var apply := s.set_core_value.bind(key)
+		var control: Control
+		if definition.size() == 3:
+			control = _check(parent, definition[1], value, apply)
+		else:
+			control = _slider_row(parent, definition[1], definition[3], definition[4],
+				definition[5], value, apply, key)[0]
+		control.set_meta("core_setting", key)
+		_core_controls[key] = control
+	s.core_setting_changed.connect(_sync_core_control)
+
+
+func _sync_core_control(key: String) -> void:
+	var control: Control = _core_controls[key]
+	var value: Variant = _settings().core_value(key)
+	if control is BaseButton:
+		control.set_pressed_no_signal(value)
+	elif not is_equal_approx(control.value, value):
+		# 更新滑条的数字标签。设置写入器会忽略相同值。
+		control.value = value
 
 
 var _weather_box: VBoxContainer
@@ -1869,6 +1908,9 @@ func _build_npc_controls(s: Node) -> void:
 	var senses := _menu_group(_npc_box, "视野与感知")
 	var traffic := _menu_group(_npc_box, "交通与避让")
 	var spawn := _menu_group(_npc_box, "生成与清除")
+	_core_groups["npc_life"] = life
+	_core_groups["npc_police"] = police_box
+	_core_groups["npc_wanted"] = wanted
 	var heatmap := _check(life, "人物生成热力图", s.npc_heatmap, s.set_npc_heatmap)
 	var threats := _check(life, "路人威胁反应（枪声逃跑/举手投降）", s.npc_threats, s.set_npc_threats)
 	var crowd := _check(life, "路人碰撞与人群避让", s.npc_crowd, s.set_npc_crowd)
@@ -2012,6 +2054,10 @@ func _build_settings_panel() -> PanelContainer:
 
 	var body := v
 	v = _menu_group(body, "玩家与操作")
+	_core_group(v, "地面移动与跳跃", "locomotion")
+	_core_group(v, "跑酷", "parkour")
+	_core_group(v, "游泳与潜水", "swimming")
+	_core_group(v, "生命与受击", "health")
 	_chk_touch = CheckButton.new()
 	_chk_touch.text = "触屏操作（摇杆 / 手势）"
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
@@ -2056,6 +2102,7 @@ func _build_settings_panel() -> PanelContainer:
 	v.add_child(_btn_restore_body)
 
 	v = _menu_group(body, "战斗与武器")
+	_core_group(v, "开火与近战", "combat")
 	_chk_ads_toggle = CheckButton.new()
 	_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）"
 	_chk_ads_toggle.button_pressed = true
@@ -2099,6 +2146,7 @@ func _build_settings_panel() -> PanelContainer:
 	_build_time_controls(body)
 
 	v = _menu_group(body, "画面与性能")
+	_core_groups["graphics"] = v
 	var res_l := Label.new()
 	res_l.text = "画面分辨率"
 	res_l.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
@@ -2128,6 +2176,7 @@ func _build_settings_panel() -> PanelContainer:
 		_graphics_buttons[key] = button
 
 	v = _menu_group(body, "脏器与膨胀")
+	_core_group(v, "手术模式", "organs")
 	var belly_row := _slider_row(v, "腹部膨胀（测试）", 0.0, OrganRigScript.BELLY_MAX_ML, 50.0, 0.0, _on_belly_test)
 	_belly_slider = belly_row[0]
 	_belly_value = belly_row[1]
@@ -3202,6 +3251,7 @@ func _build_camera_panel() -> PanelContainer:
 	var body := v
 
 	v = _menu_group(body, "视角与模式")
+	_core_group(v, "镜头行为", "camera")
 	var reset_b := Button.new()
 	reset_b.text = "重置视角"
 	reset_b.custom_minimum_size = Vector2(200, 32)

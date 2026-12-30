@@ -59,6 +59,7 @@ var state: String = "holstered"
 var state_t: float = 0.0
 var state_len: float = 0.0
 var pending: String = ""
+var firing_enabled := true
 var trigger: bool = false
 var _trigger_used: bool = false
 ## 弹道特写打断连射后，必须松开扳机（并等特写冷却）才能再开。
@@ -363,6 +364,8 @@ func _bullet_cam_node() -> Node:
 
 
 func _cam_blocks_fire() -> bool:
+	if not firing_enabled:
+		return true
 	if player and player.has_method("is_swimming") and player.is_swimming():
 		return true
 	if _need_trigger_release:
@@ -605,7 +608,7 @@ func fire_at_point(world_point: Vector3) -> bool:
 
 func fire_along_ray(origin: Vector3, dir: Vector3, hit_owner: bool = false) -> bool:
 	var w: WeaponDef = cur_def()
-	if w == null or not is_armed():
+	if not firing_enabled or w == null or not is_armed():
 		return false
 	if ammo_of(current).x <= 0 and not no_reload():
 		return false
@@ -740,7 +743,7 @@ func _apply_character_shot_recoil(w: WeaponDef) -> void:
 
 func debug_fire_once() -> bool:
 	var w: WeaponDef = cur_def()
-	if w == null:
+	if not firing_enabled or w == null:
 		return false
 	if ammo_of(current).x <= 0:
 		return false

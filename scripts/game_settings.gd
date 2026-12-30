@@ -3,6 +3,104 @@ extends Node
 const PATH := "user://settings.cfg"
 
 signal changed
+signal core_setting_changed(key: String)
+
+# 分组、中文标签、默认值，以及数值设置的最小值、最大值、步长。
+const CORE_SETTINGS := {
+	"player_move": ["locomotion", "地面移动", true],
+	"player_jump": ["locomotion", "地面跳跃", true],
+	"player_sprint": ["locomotion", "冲刺", true],
+	"player_walk_scale": ["locomotion", "步行速度倍率", 1.0, 0.25, 3.0, 0.05],
+	"player_sprint_scale": ["locomotion", "冲刺速度倍率", 1.0, 0.25, 3.0, 0.05],
+	"player_crouch_scale": ["locomotion", "蹲行速度倍率", 1.0, 0.25, 3.0, 0.05],
+	"player_prone_scale": ["locomotion", "匍匐速度倍率", 1.0, 0.25, 3.0, 0.05],
+	"player_ads_scale": ["locomotion", "瞄准步行速度倍率", 1.0, 0.25, 3.0, 0.05],
+	"player_jump_scale": ["locomotion", "跳跃初速度倍率", 1.0, 0.25, 2.0, 0.05],
+	"player_gravity_scale": ["locomotion", "角色重力倍率", 1.0, 0.25, 3.0, 0.05],
+	"parkour": ["parkour", "跑酷系统", true],
+	"parkour_vault": ["parkour", "翻越矮障碍", true],
+	"parkour_mantle": ["parkour", "撑上平台", true],
+	"parkour_hang": ["parkour", "抓挂边缘", true],
+	"parkour_climb": ["parkour", "悬挂攀上", true],
+	"parkour_shimmy": ["parkour", "悬挂横移", true],
+	"parkour_roll": ["parkour", "落地翻滚", true],
+	"parkour_roll_height": ["parkour", "触发翻滚落差（米）", 3.5, 1.0, 8.0, 0.1],
+	"player_swim": ["swimming", "游泳", true],
+	"player_dive": ["swimming", "潜水", true],
+	"swim_leap": ["swimming", "跃出水面", true],
+	"swim_freestyle": ["swimming", "自由泳", true],
+	"swim_speed": ["swimming", "蛙泳与潜泳速度（米/秒）", 2.05, 0.5, 6.0, 0.05],
+	"swim_fast_speed": ["swimming", "自由泳速度（米/秒）", 3.3, 0.5, 8.0, 0.05],
+	"swim_leap_speed": ["swimming", "出水初速度（米/秒）", 9.2, 5.0, 16.0, 0.1],
+	"player_damage": ["health", "玩家承受伤害", true],
+	"player_hit_reaction": ["health", "玩家受击动作", true],
+	"player_death_ragdoll": ["health", "玩家死亡布娃娃", true],
+	"player_damage_scale": ["health", "玩家承伤倍率", 1.0, 0.1, 3.0, 0.05],
+	"camera_collision": ["camera", "镜头防穿墙", true],
+	"camera_melee_fov": ["camera", "近战视野冲击", true],
+	"camera_ots_fov": ["camera", "肩后视角视野（°）", 68.0, 45.0, 100.0, 1.0],
+	"camera_ots_ads_fov": ["camera", "肩后瞄准视野（°）", 47.0, 25.0, 75.0, 1.0],
+	"weapon_fire": ["combat", "玩家枪械开火", true],
+	"melee_punch": ["combat", "出拳", true],
+	"melee_kick": ["combat", "踢击", true],
+	"npc_chat": ["npc_life", "路人聊天", true],
+	"npc_rest": ["npc_life", "路人沙滩休息", true],
+	"npc_idle_actions": ["npc_life", "路人站姿闲置动作", true],
+	"npc_swim": ["npc_life", "路人下水游泳", true],
+	"npc_wanted": ["npc_wanted", "通缉追捕", true],
+	"npc_flee": ["npc_life", "路人逃跑", true],
+	"npc_surrender": ["npc_life", "路人举手投降", true],
+	"npc_panic_spread": ["npc_life", "恐慌在人群中传播", true],
+	"npc_bump": ["npc_life", "路人受碰后退", true],
+	"npc_death_ragdoll": ["npc_life", "路人死亡布娃娃", true],
+	"npc_vehicle_ragdoll": ["npc_life", "路人撞倒布娃娃", true],
+	"npc_flee_speed": ["npc_life", "路人逃跑峰值速度（米/秒）", 4.4, 2.0, 8.0, 0.1],
+	"npc_surrender_time": ["npc_life", "举手持续时间（秒）", 3.0, 0.5, 10.0, 0.1],
+	"police_fire": ["npc_police", "警察开火", true],
+	"police_reload": ["npc_police", "警察换弹", true],
+	"police_reinforce": ["npc_police", "警察自动增援", true],
+	"police_retreat": ["npc_police", "警察伤重或缺弹撤退", true],
+	"police_reload_time": ["npc_police", "警察换弹耗时（秒）", 2.0, 0.5, 8.0, 0.1],
+	"vehicle_peer_collision": ["vehicle", "载具之间碰撞", true],
+	"weather_precip_fx": ["weather", "雨雪粒子与地面雨圈", true],
+	"weather_thunder": ["weather", "雷声", true],
+	"graphics_msaa": ["graphics", "三维抗锯齿（2× MSAA）", true],
+	"surgery_access": ["organs", "允许进入手术模式", true],
+	"surgery_standing": ["organs", "允许站姿手术", true],
+}
+
+var _core_values := {}
+
+
+# 运行时控制器共享覆盖值；写入统一经过 set_core_value。
+func core_overrides() -> Dictionary:
+	return _core_values
+
+
+func core_value(key: String) -> Variant:
+	return _core_values.get(key, CORE_SETTINGS[key][2])
+
+
+func _core_normalize(key: String, value: Variant) -> Variant:
+	var definition: Array = CORE_SETTINGS[key]
+	if definition.size() == 3:
+		return value if value is bool else definition[2]
+	if not (value is float or value is int) or not is_finite(float(value)):
+		return definition[2]
+	var low: float = definition[3]
+	var high: float = definition[4]
+	return clampf(low + snappedf(float(value) - low, definition[5]), low, high)
+
+
+func set_core_value(value: Variant, key: String) -> void:
+	if not CORE_SETTINGS.has(key):
+		return
+	var normalized: Variant = _core_normalize(key, value)
+	if normalized == core_value(key):
+		return
+	_core_values[key] = normalized
+	save_cfg(false)
+	core_setting_changed.emit(key)
 
 var menu_roomy := true
 var menu_collapsible := true
@@ -126,14 +224,23 @@ func _ready() -> void:
 	add_child(clock)
 	clock.checkpoint.connect(_save_time)
 	load_cfg()
+	core_setting_changed.connect(_apply_core_graphics)
+	_apply_core_graphics("graphics_msaa")
 	call_deferred("apply_render_scale")
 	call_deferred("apply_ui_scale")
+
+
+func _apply_core_graphics(key: String) -> void:
+	if key == "graphics_msaa":
+		get_viewport().msaa_3d = Viewport.MSAA_2X if core_value(key) else Viewport.MSAA_DISABLED
 
 
 func load_cfg() -> void:
 	var c := ConfigFile.new()
 	if c.load(PATH) != OK:
 		return
+	for key: String in CORE_SETTINGS:
+		_core_values[key] = _core_normalize(key, c.get_value("core", key, CORE_SETTINGS[key][2]))
 	menu_roomy = bool(c.get_value("menu", "roomy", true))
 	menu_collapsible = bool(c.get_value("menu", "collapsible", true))
 	menu_scroll_width = clampi(int(c.get_value("menu", "scroll_width", 34)), 26, 48)
@@ -223,9 +330,11 @@ func load_cfg() -> void:
 	si_mode = SI_MODE_CLASSIC if sm in ["classic", "经典", "class"] else SI_MODE_REALISTIC
 
 
-func save_cfg() -> void:
+func save_cfg(notify := true) -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
+	for key: String in _core_values:
+		c.set_value("core", key, _core_values[key])
 	c.set_value("menu", "roomy", menu_roomy)
 	c.set_value("menu", "collapsible", menu_collapsible)
 	c.set_value("menu", "scroll_width", menu_scroll_width)
@@ -293,7 +402,8 @@ func save_cfg() -> void:
 	c.set_value("debug", "lift_overlay", debug_lift_overlay)
 	c.set_value("organs", "si_mode", si_mode)
 	c.save(PATH)
-	changed.emit()
+	if notify:
+		changed.emit()
 
 
 func set_npc_auto_spawn(on: bool) -> void:

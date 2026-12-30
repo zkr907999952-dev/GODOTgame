@@ -3,6 +3,7 @@ extends RefCounted
 const Agent = preload("res://scripts/npc/npc_agent.gd")
 const RELOAD := 2.
 var sp
+var core_options: Dictionary = {}
 var enabled := true
 var show_map := true
 var rate := 2.
@@ -67,6 +68,20 @@ func refresh_duty() -> void:
 			a.holster()
 
 
+func apply_core_setting(key: String) -> void:
+	if core_options.get(key, true):
+		return
+	match key:
+		"npc_wanted":
+			reset()
+		"police_reinforce":
+			spawn_time = 0.
+		"police_reload":
+			for a: Agent in sp.agents:
+				if a.officer:
+					a.reload_left = 0.
+
+
 func reset() -> void:
 	remaining = 0.
 	center = Vector3.ZERO
@@ -113,7 +128,7 @@ func _sees_player(a: Agent) -> bool:
 
 
 func witness(victim: Node3D, attacker: Node) -> void:
-	if not enabled or not sp.visible or attacker != sp._player:
+	if not enabled or not core_options.get("npc_wanted", true) or not sp.visible or attacker != sp._player:
 		return
 	var witnessed := false
 	for a: Agent in sp.agents:
@@ -163,7 +178,8 @@ func tick(dt: float, pos: Vector3) -> void:
 		remaining = radius
 	if inside(pos):
 		outside = 0.
-		spawn_time += dt
+		if core_options.get("police_reinforce", true):
+			spawn_time += dt
 		if spawn_time >= interval:
 			spawn_time = 0.
 			reinforce()
@@ -188,10 +204,10 @@ func _engage(a: Agent, pos: Vector3) -> void:
 	a.aim_pitch = atan2(aim.y, aim.slide(Vector3.UP).length())
 	a.draw_pistol()
 	if a.magazine == 0:
-		if a.reload_left <= 0.:
-			a.reload_left = RELOAD
+		if core_options.get("police_reload", true) and a.reload_left <= 0.:
+			a.reload_left = core_options.get("police_reload_time", RELOAD)
 		return
-	if a.draw_time < delay or a.cooldown > .00001 or a.reload_left > 0.:
+	if not core_options.get("police_fire", true) or a.draw_time < delay or a.cooldown > .00001 or a.reload_left > 0.:
 		return
 	if a.burst == 0:
 		a.burst = sp.rng.randi_range(2, 3)
@@ -199,8 +215,8 @@ func _engage(a: Agent, pos: Vector3) -> void:
 	a.cooldown = 1. / rate if a.burst else sp.rng.randf_range(1.5, 2.5)
 	a.magazine -= 1
 	a.recoil = .16
-	if a.magazine == 0 and a.reserve > 0:
-		a.reload_left = RELOAD
+	if a.magazine == 0 and a.reserve > 0 and core_options.get("police_reload", true):
+		a.reload_left = core_options.get("police_reload_time", RELOAD)
 		a.burst = 0
 	var dir := aim.normalized()
 	var angle := deg_to_rad(cone(aim.length())) * sqrt(sp.rng.randf())
@@ -218,7 +234,7 @@ func _engage(a: Agent, pos: Vector3) -> void:
 
 
 func reinforce() -> bool:
-	if not enabled or not sp.auto_enabled or remaining <= 0. or count_officers() >= cap:
+	if not enabled or not core_options.get("police_reinforce", true) or not sp.auto_enabled or remaining <= 0. or count_officers() >= cap:
 		return false
 	var replace: Agent
 	var count := 0

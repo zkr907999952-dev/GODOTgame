@@ -2,6 +2,7 @@ extends RefCounted
 
 const UP := Vector3.UP
 var clips: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/tifa/parkour-clips.json")).clips
+var options: Dictionary = {}
 var state := ""
 var elapsed := 0.
 var cooldown := 0.
@@ -29,7 +30,7 @@ func _init() -> void:
 
 
 func allowed(p) -> bool:
-	return p.is_control_mode() and not (p.swim.active or p.input_locked or p.occupancy != "" or p.is_dead() or p.is_ragdoll() or p._getup or p._body_hold_on or p._stance != "stand")
+	return options.get("parkour", true) and p.is_control_mode() and not (p.swim.active or p.input_locked or p.occupancy != "" or p.is_dead() or p.is_ragdoll() or p._getup or p._body_hold_on or p._stance != "stand")
 
 
 func ray(p, a: Vector3, b: Vector3) -> Dictionary:
@@ -158,9 +159,12 @@ func probe(p, facing: Vector3, ground: bool, moving: bool) -> void:
 		return
 	carry = maxf(p.velocity.dot(forward),1.8)
 	if not high:
-		begin("Vault" if vault else "Mantle",pos)
+		if options.get("parkour_vault" if vault else "parkour_mantle", true):
+			begin("Vault" if vault else "Mantle",pos)
+	elif not options.get("parkour_hang", true):
+		return
 	elif ground:
-		jump_speed = maxf(jump_speed,sqrt(2.*p.gravity*(height-1.66)))
+		jump_speed = maxf(jump_speed,sqrt(2.*p.effective_gravity()*(height-1.66)))
 	elif clear_path(p,pos,edge-forward*STANDOFF-UP*1.51):
 		begin("HangIdle",pos)
 
@@ -181,7 +185,7 @@ func slide(p, offset: Vector3) -> bool:
 
 
 func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
-	jump_speed = p.jump_velocity
+	jump_speed = p.jump_velocity * float(options.get("player_jump_scale", 1.))
 	cooldown = maxf(0.,cooldown-dt)
 	if not allowed(p):
 		state = ""
@@ -189,6 +193,12 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 		launch = INF
 		release = false
 		return false
+	if not _active_state_enabled():
+		state = ""
+		p.velocity = Vector3.DOWN
+		launch = INF
+		approaching = false
+		cooldown = .55
 	var pos: Vector3 = p.global_position
 	var facing := -Basis(Vector3.UP,p._yaw).z
 	if state == "":
@@ -200,7 +210,7 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 		var speed := velocity.dot(facing)
 		var moving := stick.length() > .2 or speed > .65
 		if ground:
-			if peak-pos.y >= 3.5 and speed > .65:
+			if options.get("parkour_roll", true) and peak-pos.y >= float(options.get("parkour_roll_height", 3.5)) and speed > .65:
 				begin("Roll",pos)
 				forward = facing
 				carry = speed
@@ -234,9 +244,9 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 			armed = true
 		next = start.lerp(edge-forward*STANDOFF-UP*1.51,smoothstep(0,.16,elapsed))
 		if elapsed >= .16:
-			if (jump or (armed and stick.y < -.55)) and route(p,pos):
+			if options.get("parkour_climb", true) and (jump or (armed and stick.y < -.55)) and route(p,pos):
 				begin("ClimbUp",pos)
-			elif absf(stick.x) > .2 and slide(p,forward.cross(UP)*stick.x*.86*dt):
+			elif options.get("parkour_shimmy", true) and absf(stick.x) > .2 and slide(p,forward.cross(UP)*stick.x*.86*dt):
 				state = "ShimmyL" if stick.x < 0 else "ShimmyR"
 				next = edge-forward*STANDOFF-UP*1.51
 			else:
@@ -281,6 +291,15 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 		peak = next.y
 		p.velocity = forward*carry
 	return true
+
+
+func _active_state_enabled() -> bool:
+	match state:
+		"Vault": return options.get("parkour_vault", true)
+		"Mantle": return options.get("parkour_mantle", true)
+		"Roll": return options.get("parkour_roll", true)
+		"ClimbUp": return options.get("parkour_climb", true) and options.get("parkour_hang", true)
+	return not hanging() or options.get("parkour_hang", true)
 
 
 func hanging() -> bool:

@@ -129,6 +129,24 @@ func _rumble() -> AudioStreamWAV:
 	return wav
 
 
+var precipitation_enabled := true
+var thunder_enabled := true
+
+
+func apply_core_settings(s: Node) -> void:
+	precipitation_enabled = s.core_value("weather_precip_fx")
+	thunder_enabled = s.core_value("weather_thunder")
+	if not precipitation_enabled:
+		hide()
+		rain.hide()
+		snow.hide()
+		for ring in rings:
+			ring.hide()
+	if not thunder_enabled:
+		delay = -1.
+		thunder.stop()
+
+
 func storm(dt: float, interval: Vector2, enabled: bool):
 	flash = maxf(0.,flash-dt*4.5) if enabled else 0.
 	if delay >= 0.:
@@ -144,7 +162,8 @@ func storm(dt: float, interval: Vector2, enabled: bool):
 	strike -= dt
 	if strike <= 0.:
 		strike = rng.randf_range(interval.x,maxf(interval.x,interval.y))
-		delay = rng.randf_range(380,1500)/343.
+		var travel_time := rng.randf_range(380,1500)/343.
+		delay = travel_time if thunder_enabled else -1.
 		bearing = Vector3(1,.55,0).normalized().rotated(Vector3.UP,rng.randf()*TAU)
 		flash = .62 if enabled else 0.
 
@@ -159,7 +178,7 @@ func update(cam: Camera3D, dt: float, state, low: bool):
 	var wind: Vector2 = w.wind*w.gust
 	var power: float = w.precipitation*(.5 if low else 1.)
 	var light: float = .15+.85*state.daylight+flash
-	if power <= 0. or eye.y >= w.base+w.thickness:
+	if not precipitation_enabled or power <= 0. or eye.y >= w.base+w.thickness:
 		if visible:
 			hide()
 			for ring in rings:

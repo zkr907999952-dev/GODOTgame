@@ -25,6 +25,7 @@ var _capsule := CapsuleShape3D.new()
 var _cursor := 0
 var _cooldown := 0.0
 var _ocean: Node
+var core_options: Dictionary = {}
 var threats_enabled := true
 var crowd_enabled := true
 var _weapons: Node
@@ -146,9 +147,10 @@ func _physics_process(delta: float) -> void:
 			_ocean = get_tree().get_first_node_in_group("ocean_water")
 		var count := _trim()
 		if auto_enabled and population_cap > 0 and tendencies.count(0.0) < tendencies.size():
-			if not _try_swimmer(count) and count < population_cap:
+			if (not core_options.get("npc_swim", true) or not _try_swimmer(count)) and count < population_cap:
 				_try_auto()
-		_try_chat()
+		if core_options.get("npc_chat", true):
+			_try_chat()
 	_tick_agents(delta, _player.global_position)
 
 
@@ -360,8 +362,10 @@ func _acquire() -> Agent:
 	if not _pool.is_empty():
 		var reused: Agent = _pool.pop_back()
 		reused.damage_enabled = damage_enabled
+		reused.core_options = core_options
 		return reused
 	var agent: Agent = PEDESTRIAN.instantiate()
+	agent.core_options = core_options
 	agent.damage_enabled = damage_enabled
 	agent.assault.connect(police.witness)
 	agent.factory = _factory
@@ -428,6 +432,34 @@ func _try_swimmer(count: int) -> bool:
 	return false
 
 
+func bind_core_settings(s: Node) -> void:
+	core_options = s.core_overrides()
+	police.core_options = core_options
+	s.core_setting_changed.connect(_apply_core_setting)
+	s.changed.connect(_sync_dodge_option)
+
+
+func _sync_dodge_option() -> void:
+	if not vehicle_dodge:
+		for a in agents:
+			if a.state == Agent.State.FLEE and a._vehicle_escape:
+				a.dodge_left = 0.
+				a.end_reaction()
+
+
+func _apply_core_setting(key: String) -> void:
+	if not key.begins_with("npc_") and not key.begins_with("police_"):
+		return
+	police.apply_core_setting(key)
+	if key == "npc_swim" and not core_options.get(key, true):
+		for i in range(agents.size() - 1, -1, -1):
+			if agents[i].swimmer:
+				_release(agents[i])
+		return
+	for a in agents:
+		a.apply_core_toggle(key)
+
+
 func set_reactions(threats: bool, crowd: bool) -> void:
 	threats_enabled = threats
 	crowd_enabled = crowd
@@ -484,7 +516,7 @@ func _sense(delta: float, center: Vector3) -> void:
 		if a.is_dead() or a.lod != Agent.LOD.NEAR or a.swimmer or a.state == Agent.State.FLEE:
 			continue
 		var offset := a.global_position - center
-		if camera and offset.length_squared() <= 144.:
+		if camera and core_options.get("npc_surrender", true) and offset.length_squared() <= 144.:
 			var forward := -camera.global_basis.z
 			var to_feet := a.global_position - camera.global_position
 			var height := forward.y * forward.dot(to_feet) - to_feet.y
@@ -512,6 +544,8 @@ func _sense(delta: float, center: Vector3) -> void:
 
 
 func _spread_panic() -> void:
+	if not core_options.get("npc_panic_spread", true) or not core_options.get("npc_flee", true):
+		return
 	# Snapshot sources so each poll propagates at most one hop.
 	var sources: Array[Vector3] = []
 	for a in agents:

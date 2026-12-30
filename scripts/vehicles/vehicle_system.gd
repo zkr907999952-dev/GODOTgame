@@ -100,9 +100,39 @@ const CAM_DIST_MAX := 2.6
 var _cam_dist: float = 1.0
 
 
+var peer_collision := true
+
+
+func _apply_core_setting(key: String) -> void:
+	if key != "vehicle_peer_collision":
+		return
+	peer_collision = game.settings.core_value(key)
+	for i in vehicles.size():
+		var body := vehicles[i] as RigidBody3D
+		if not is_instance_valid(body):
+			continue
+		for j in i:
+			_set_peer_exception(body, vehicles[j] as RigidBody3D)
+
+
+func _set_peer_exception(body: RigidBody3D, peer: RigidBody3D) -> void:
+	if not is_instance_valid(peer):
+		return
+	if peer_collision:
+		body.remove_collision_exception_with(peer)
+		peer.remove_collision_exception_with(body)
+	else:
+		body.add_collision_exception_with(peer)
+		peer.add_collision_exception_with(body)
+
+
 func setup(g: Node, p: CharacterBody3D) -> void:
 	game = g
 	player = p
+	var settings := g.get_node_or_null("GameSettings")
+	if settings:
+		settings.core_setting_changed.connect(_apply_core_setting)
+		_apply_core_setting("vehicle_peer_collision")
 	name = "VehicleSystem"
 	if player and player.has_method("get_actions"):
 		var acts = player.call("get_actions")
@@ -814,6 +844,9 @@ func _register(v: Node, id: String, defaulted: bool, menu: bool, map_id: String)
 	v.set("is_menu_spawned", menu)
 	v.set("spawn_map", map_id)
 	add_child(v)
+	if not peer_collision and v is RigidBody3D:
+		for peer in vehicles:
+			_set_peer_exception(v, peer as RigidBody3D)
 	vehicles.append(v)
 	_sync_visibility()
 
