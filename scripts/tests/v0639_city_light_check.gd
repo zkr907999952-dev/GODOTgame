@@ -52,6 +52,27 @@ func check_settings(settings, system):
 	var box := VBoxContainer.new()
 	root.add_child(box)
 	hud._weather_controls(box, settings.clock)
+	var quality := box.find_child("CityLightQuality", true, false) as OptionButton
+	var neon := box.find_child("NeonGlow", true, false) as CheckButton
+	check(quality != null and neon != null, "quality controls")
+	if quality and neon:
+		check(quality.selected == 1 and neon.button_pressed and system._cards.visible, "default tier and glow")
+		neon.button_pressed = false
+		check(not system._cards.visible and not settings.neon_glow_enabled, "live glow toggle")
+		var original := system._lights.duplicate() as Array
+		for tier in [0, 1, 2]:
+			quality.select(tier)
+			quality.item_selected.emit(tier)
+			system._process(.3)
+			var lights := system.find_children("*", "OmniLight3D", true, false) as Array
+			check(lights.size() == tier*4 and system._lights.size() == tier*4, "tier lights")
+			for light in lights:
+				check(not light.shadow_enabled and not (light.light_cull_mask & (1 << 19)), "tier mask")
+			check(system._pools.get_shader_parameter("range_end") == [45.,90.,140.][tier], "pool tier")
+			for mat in [system._heads, system._windows]:
+				check(mat.get_shader_parameter("range_end") == [400.,800.,1200.][tier], "far tier")
+			if tier == 1:
+				check(original == system._lights, "reuse lights")
 	var toggle := box.find_child("CityLights", true, false) as CheckButton
 	var slider := box.find_child("NightBrightness", true, false) as HSlider
 	check(toggle != null and slider != null, "night controls")
@@ -72,10 +93,17 @@ func check_settings(settings, system):
 	settings.save_cfg()
 	settings.city_lights_enabled = true
 	settings.night_brightness = 1.
+	settings.city_light_quality = 1
+	settings.neon_glow_enabled = true
 	settings.load_cfg()
+	check(settings.city_light_quality == 2 and not settings.neon_glow_enabled, "tier and glow saved")
+	settings.set_city_light_quality(1)
+	settings.set_neon_glow_enabled(true)
+	check(not system._cards.visible, "master switch suppresses glow")
 	check(not settings.city_lights_enabled and settings.night_brightness == 1.25, "settings round trip")
 	settings.set_night_brightness(1.)
 	settings.set_city_lights_enabled(true)
+	check(system._cards.visible, "glow restored")
 	if existed:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		if file:
@@ -140,6 +168,43 @@ func check_windows(system, clock, zones: Dictionary):
 	check(lit_windows(system, zones.residential, true) == homes, "immediate reverse seek")
 
 
+func check_weather(system, state, player):
+	var pools: ShaderMaterial = system._pools
+	check(pools.get_shader_parameter("wetness") == 0. and pools.get_shader_parameter("snow") == 0., "dry")
+	state.weather.wetness = .75
+	system._process(.1)
+	check(pools.get_shader_parameter("wetness") == .75, "rain streaks")
+	state.weather.snow_fraction = .5
+	state.weather.precipitation = .5
+	system._process(.1)
+	check(pools.get_shader_parameter("snow") == .25, "snow diffusion")
+	check(system._billboards.size() == 2, "two ad panels")
+	print("billboards=", system._billboards.size(), " glow cards=", system._cards.get_child_count())
+	var start: Vector3 = player.position
+	for i in system._billboards:
+		player.position = system._sign_positions[i] + Vector3.RIGHT*300.
+		system._process(.1)
+		var mat: BaseMaterial3D = system._signs[i]
+		check(mat.emission_texture == mat.albedo_texture and mat.emission_energy_multiplier == 2., "textured panel")
+		check(system._halos[i].get_shader_parameter("energy") == 2., "panel halo")
+		state.visibility = 500.
+		system._process(.1)
+		check(mat.emission_energy_multiplier > 0. and mat.emission_energy_multiplier < 2., "partial fade")
+		state.visibility = 250.
+		system._process(.1)
+		check(mat.emission_energy_multiplier == 0. and system._halos[i].get_shader_parameter("energy") == 0., "distant panel")
+		for far_mat in [system._heads, system._windows]:
+			check(far_mat.get_shader_parameter("range_end") == 250., "visibility")
+		state.visibility = 3400.
+	player.position = start
+	state.weather.wetness = 0.
+	state.weather.precipitation = 0.
+	state.weather.snow_fraction = 0.
+	system._process(.3)
+	check(pools.get_shader_parameter("wetness") == 0. and pools.get_shader_parameter("snow") == 0., "dry restored")
+	check(system._range_end == 800., "clear restored")
+
+
 func run():
 	var city := Node3D.new()
 	root.add_child(city)
@@ -198,6 +263,7 @@ func run():
 	system._process(.25)
 	check(first in system._assigned, "return to lit street while clock paused")
 	check_pool(city, system)
+	check_weather(system, sky.state, player)
 	check_settings(settings, system)
 	system.set_city_active(false)
 	check(not system.visible and not system._lights[0].visible, "room")

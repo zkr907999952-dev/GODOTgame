@@ -3,7 +3,22 @@ extends Node3D
 const LAMP_SHADER := preload("res://shaders/city_lamps.gdshader")
 const DATA := "res://assets/maps/city_lights.json"
 const GROUPS := 8
-const NEAR_COUNT := 4
+const NEAR_COUNTS := [0, 4, 8]
+const POOL_RANGES := [45., 90., 140.]
+const FAR_RANGES := [400., 800., 1200.]
+
+var _quality := -1
+var _reserve: Array[OmniLight3D] = []
+var _wetness := -1.
+var _snow := -1.
+var _range_end := -1.
+var _sight := -1.
+var _cards := Node3D.new()
+var _halos: Array[ShaderMaterial] = []
+var _sign_positions := PackedVector3Array()
+var _billboards: Array[int] = []
+var _eye := Vector3.INF
+var _sign_dirty := true
 
 var _settings
 var _sky
@@ -87,7 +102,7 @@ func _update_windows(minute: float, power: float) -> void:
 		var stop := 1455. + i*4.
 		var level := power * smoothstep(start, start+6., time)
 		var late := level * (1. - smoothstep(stop, stop+15., time))
-		if _window_levels[i] != level or _window_levels[i+16] != late:
+		if not is_equal_approx(_window_levels[i], level) or not is_equal_approx(_window_levels[i+16], late):
 			_window_levels[i] = level
 			_window_levels[i+16] = late
 			changed = true
@@ -101,12 +116,13 @@ func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 	_sky = sky
 	process_priority = 32 # Immediately after DynamicSkySystem.
 	add_child(_glow)
+	add_child(_cards)
 	_heads.shader = LAMP_SHADER
 	_pools.shader = LAMP_SHADER
 	_pools.set_shader_parameter("pool", true)
 	_levels.resize(GROUPS)
 	_build(model)
-	for i in NEAR_COUNT:
+	for i in NEAR_COUNTS[2]:
 		var light := OmniLight3D.new()
 		light.shadow_enabled = false
 		light.light_cull_mask = 0xFFFFFFFF & ~(1 << 19)
@@ -114,12 +130,66 @@ func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 		light.omni_range = 12.
 		light.light_energy = 0.
 		light.visible = false
-		add_child(light)
-		_lights.append(light)
-		_assigned.append(-1)
+		_reserve.append(light)
 	settings.clock.sought.connect(_refresh)
 	settings.changed.connect(_refresh)
 	set_city_active(model.get_parent().visible)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for light in _reserve:
+			light.free()
+
+
+func _apply_quality() -> void:
+	if _quality == _settings.city_light_quality:
+		return
+	_quality = _settings.city_light_quality
+	var count: int = NEAR_COUNTS[_quality]
+	while _lights.size() > count:
+		var light: OmniLight3D = _lights.pop_back()
+		light.visible = false
+		light.light_energy = 0.
+		remove_child(light)
+		_reserve.append(light)
+		_assigned.pop_back()
+	while _lights.size() < count:
+		var light: OmniLight3D = _reserve.pop_back()
+		add_child(light)
+		_lights.append(light)
+		_assigned.append(-1)
+	_pools.set_shader_parameter("range_end", POOL_RANGES[_quality])
+	for batch in _glow.get_children():
+		var mat = batch.multimesh.mesh.material
+		if mat != _windows:
+			var ranges := POOL_RANGES if mat == _pools else FAR_RANGES
+			batch.visibility_range_end = ranges[_quality] + 50. # Include chunk half-diagonal.
+
+
+func _update_weather() -> void:
+	var state = _sky.state
+	var weather = state.weather
+	var snow: float = weather.snow_fraction * weather.precipitation
+	if _snow != snow:
+		_snow = snow
+		_pools.set_shader_parameter("snow", snow)
+	if _wetness != weather.wetness:
+		_wetness = weather.wetness
+		_pools.set_shader_parameter("wetness", _wetness)
+	var limit := clampf(state.visibility, 1., FAR_RANGES[_quality])
+	# Even light rain can attenuate lamps inside the tier cutoff.
+	var sight := clampf(state.visibility, 1., FAR_RANGES[_quality] * 2.5)
+	if _sight != sight:
+		_sight = sight
+		_heads.set_shader_parameter("sight", sight)
+		_windows.set_shader_parameter("sight", sight)
+		_sign_dirty = true
+	if _range_end != limit:
+		_range_end = limit
+		_heads.set_shader_parameter("range_end", limit)
+		_windows.set_shader_parameter("range_end", limit)
+		_sign_dirty = true
 
 
 func _point(v: Array) -> Vector3:
@@ -150,25 +220,28 @@ func _build(model: Node3D) -> void:
 	post.material = metal
 	var signs := []
 	for chunk in data.chunks.values():
+		for entry in chunk:
+			if entry.type == "sign":
+				signs.append(entry)
+	for chunk in data.chunks.values():
 		var streets := []
 		var poles := []
 		for entry in chunk:
 			if entry.type == "sign":
-				signs.append(entry)
 				continue
 			streets.append(entry)
 			_positions.append(_point(entry.head))
 			_groups.append(int(entry.group))
 			if entry.get("procedural", false):
 				poles.append(entry)
-		_batch(streets, lens, "head", _glow, 800.)
-		_batch(streets, patch, "ground", _glow, 90.)
-		_batch(poles, post, "pos", self, 400.)
+		_batch(streets, lens, "head", _glow)
+		_batch(streets, patch, "ground", _glow, signs)
+		_batch(poles, post, "pos", self)
 	_build_windows(data.windows)
 	_override_signs(model, signs)
 
 
-func _batch(entries: Array, mesh: Mesh, key: String, parent: Node3D, distance: float) -> void:
+func _batch(entries: Array, mesh: Mesh, key: String, parent: Node3D, signs := []) -> void:
 	if entries.is_empty():
 		return
 	var batch := MultiMesh.new()
@@ -191,12 +264,52 @@ func _batch(entries: Array, mesh: Mesh, key: String, parent: Node3D, distance: f
 			pos.y += 2.7
 		batch.set_instance_transform(i, Transform3D(basis, pos))
 		if batch.use_custom_data:
-			batch.set_instance_custom_data(i, Color(float(entry.group)/(GROUPS-1), 0., 0.))
+			var custom := Color(float(entry.group)/(GROUPS-1), 0., 0., 0.)
+			# Bake nearest sign influence once. Alpha marks shops closing at midnight.
+			for sign in signs:
+				var weight := 1. - smoothstep(6., 36., pos.distance_to(_point(sign.pos)))
+				if weight > custom.g:
+					custom.g = weight
+					custom.b = float(sign.material == "MAT_BoulevardSigns")
+					custom.a = float(not _stays_open(sign))
+			batch.set_instance_custom_data(i, custom)
 	var instance := MultiMeshInstance3D.new()
 	instance.multimesh = batch
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	instance.visibility_range_end = distance + 50. # Allow for the half-diagonal of a chunk.
+	if key == "pos":
+		instance.visibility_range_end = 450.
 	parent.add_child(instance)
+
+
+func _is_panel(entry: Dictionary) -> bool:
+	# The only standalone two-triangle ads on the commercial atlas.
+	return entry.name in ["GasStation_1_MAT_Commercial_Signs_0", "Shopping_Mall_Big_MAT_Commercial_Signs_0"]
+
+
+func _stays_open(entry: Dictionary) -> bool:
+	return _is_panel(entry) or int(entry.seed) % 4 == 0
+
+
+func _make_halo(entry: Dictionary) -> ShaderMaterial:
+	var size := _point(entry.bounds[1]) - _point(entry.bounds[0])
+	if minf(size.x, size.z) > .35:
+		return null # Multi-wall storefronts cannot use a single rectangular card.
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/city_neon.gdshader")
+	var blue: bool = entry.material == "MAT_BoulevardSigns"
+	mat.set_shader_parameter("offset", minf(size.x, size.z)*.5 + .015)
+	mat.set_shader_parameter("tint", Vector3(.24,.65,1.) if blue else Vector3(1.,.24,.45))
+	var quad := QuadMesh.new()
+	quad.size = Vector2(maxf(size.x, size.z), size.y) * 1.25
+	quad.material = mat
+	var card := MeshInstance3D.new()
+	card.mesh = quad
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	card.position = _point(entry.pos)
+	if size.x < size.z:
+		card.rotation.y = PI*.5
+	_cards.add_child(card)
+	return mat
 
 
 func _override_signs(model: Node3D, entries: Array) -> void:
@@ -229,8 +342,12 @@ func _override_signs(model: Node3D, entries: Array) -> void:
 			mat.emission = Color.WHITE if source.resource_name == "MAT_BoulevardSigns" else Color("#ffe2bb")
 			mat.emission_energy_multiplier = 0.
 			mi.set_surface_override_material(surface, mat)
+			if _is_panel(entry):
+				_billboards.append(_signs.size())
 			_signs.append(mat)
-			_all_day.append(int(entry.seed) % 4 == 0)
+			_sign_positions.append(_point(entry.pos))
+			_halos.append(_make_halo(entry))
+			_all_day.append(_stays_open(entry))
 
 
 func set_city_active(active: bool) -> void:
@@ -242,10 +359,13 @@ func set_city_active(active: bool) -> void:
 func _refresh() -> void:
 	visible = _active and _settings.city_lights_enabled
 	set_process(visible)
+	_apply_quality()
+	_update_weather()
 	# On seek the sky has only marked itself dirty. Sample without advancing weather.
 	var sample := preload("res://scripts/environment_state.gd").new()
 	sample.evaluate(_settings.clock.day, _settings.clock.seconds)
 	_update_levels(sample)
+	_update_signs()
 	_select_nearest()
 	_fade(1.)
 	_elapsed = 0.
@@ -266,34 +386,57 @@ func _update_levels(state) -> void:
 		power = 0.
 		progress = 0.
 	var shops := power * (1. if morning else smoothstep(1110., 1140., minute))
+	_cards.visible = _settings.neon_glow_enabled and shops > 0.
 	# Close ordinary shops gradually across midnight.
 	var late := smoothstep(1410., 1470., minute + 1440. if morning else minute)
 	if shops != _shop_power or late != _late:
 		_shop_power = shops
-		_late = late
-		for i in _signs.size():
-			var energy := shops * (1. if _all_day[i] else 1.-late)
-			if _signs[i].resource_name == "MAT_BoulevardSigns":
-				energy *= 1.6
-			if _signs[i].emission_energy_multiplier != energy:
-				_signs[i].emission_energy_multiplier = energy
+		if _late != late:
+			_late = late
+			_pools.set_shader_parameter("closing", late)
+		_sign_dirty = true
 	_update_windows(minute, power)
 	if power == _power and progress == _progress:
 		return
+	for mat in [_heads, _pools]:
+		if power != _power:
+			mat.set_shader_parameter("power", power)
+		if progress != _progress:
+			mat.set_shader_parameter("progress", progress)
 	_power = power
 	_progress = progress
 	_glow.visible = power * progress > 0.
-	for mat in [_heads, _pools]:
-		mat.set_shader_parameter("power", power)
-		mat.set_shader_parameter("progress", progress)
 	for i in GROUPS:
 		var delay := .3*i/(GROUPS-1)
 		_levels[i] = power * smoothstep(delay, delay+.7, progress)
 
 
+func _update_signs() -> void:
+	# Signs use imported StandardMaterial3D textures, so fade their emission on CPU.
+	var camera := get_viewport().get_camera_3d()
+	var eye := to_local(camera.global_position if camera else _player.global_position)
+	if not _sign_dirty and (_shop_power == 0. or eye == _eye):
+		return
+	_eye = eye
+	_sign_dirty = false
+	for i in _signs.size():
+		var energy := _shop_power * (1. if _all_day[i] else 1.-_late)
+		var distance := eye.distance_to(_sign_positions[i])
+		energy *= 1. - smoothstep(.78 * _range_end, _range_end, distance)
+		energy *= 1. - smoothstep(.4 * _sight, _sight, distance)
+		if i in _billboards:
+			energy *= 2.
+		elif _signs[i].resource_name == "MAT_BoulevardSigns":
+			energy *= 1.6
+		if not is_equal_approx(_signs[i].emission_energy_multiplier, energy):
+			_signs[i].emission_energy_multiplier = energy
+			if _halos[i]:
+				_halos[i].set_shader_parameter("energy", energy)
+
+
 func _select_nearest() -> void:
 	_wanted.clear()
-	if not _glow.visible or not visible:
+	if _lights.is_empty() or not _glow.visible or not visible:
 		return
 	var eye := to_local(_player.global_position)
 	var scores: Array[float] = []
@@ -306,17 +449,17 @@ func _select_nearest() -> void:
 		if score > 45.*45.:
 			continue
 		var rank := scores.bsearch(score)
-		if rank >= NEAR_COUNT:
+		if rank >= _lights.size():
 			continue
 		scores.insert(rank, score)
 		_wanted.insert(rank, i)
-		if scores.size() > NEAR_COUNT:
+		if scores.size() > _lights.size():
 			scores.pop_back()
 			_wanted.pop_back()
 
 
 func _fade(delta: float) -> void:
-	for i in NEAR_COUNT:
+	for i in _lights.size():
 		var light := _lights[i]
 		var index := _assigned[i]
 		if index not in _wanted:
@@ -336,9 +479,11 @@ func _fade(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_weather()
 	if _last_time != _settings.clock.seconds:
 		_update_levels(_sky.state)
-	if not _glow.visible and _assigned.max() < 0:
+	_update_signs()
+	if _lights.is_empty() or (not _glow.visible and _assigned.max() < 0):
 		return
 	_elapsed += delta
 	if _elapsed >= .25:

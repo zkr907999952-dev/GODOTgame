@@ -27,6 +27,8 @@ var npc_female_ratio := 8
 var npc_population_cap := 24
 var city_lights_enabled := true
 var night_brightness := 1.0
+var city_light_quality := 1
+var neon_glow_enabled := true
 ## 3D 渲染分辨率倍率（0 = 按平台默认：手机 75%，PC 100%）。只缩放 3D，不影响 HUD 点击。
 var render_scale: float = 0.0
 ## UI 缩放（0 = 按平台默认：手机 80%，PC 100%）。50%..150%，步进 5%。
@@ -101,6 +103,8 @@ func load_cfg() -> void:
 		npc_male_ratio = 1
 		npc_female_ratio = 8
 	npc_population_cap = clampi(int(c.get_value("npc", "population_cap", 24)), 0, 60)
+	city_light_quality = clampi(int(c.get_value("graphics", "city_light_quality", 1)), 0, 2)
+	neon_glow_enabled = bool(c.get_value("graphics", "neon_glow_enabled", true))
 	city_lights_enabled = bool(c.get_value("graphics", "city_lights_enabled", true))
 	night_brightness = clampf(float(c.get_value("graphics", "night_brightness", 1.0)), 0., 2.)
 	bullet_cam_enabled = bool(c.get_value("bullet_cam", "enabled", true))
@@ -150,6 +154,8 @@ func save_cfg() -> void:
 	c.set_value("npc", "male_ratio", npc_male_ratio)
 	c.set_value("npc", "female_ratio", npc_female_ratio)
 	c.set_value("npc", "population_cap", npc_population_cap)
+	c.set_value("graphics", "city_light_quality", city_light_quality)
+	c.set_value("graphics", "neon_glow_enabled", neon_glow_enabled)
 	c.set_value("graphics", "city_lights_enabled", city_lights_enabled)
 	c.set_value("graphics", "night_brightness", night_brightness)
 	c.set_value("bullet_cam", "enabled", bullet_cam_enabled)
@@ -200,6 +206,19 @@ func set_npc_population_cap(value: int) -> void:
 func set_city_lights_enabled(on: bool) -> void:
 	if city_lights_enabled != on:
 		city_lights_enabled = on
+		save_cfg()
+
+
+func set_city_light_quality(value: int) -> void:
+	value = clampi(value, 0, 2)
+	if city_light_quality != value:
+		city_light_quality = value
+		save_cfg()
+
+
+func set_neon_glow_enabled(on: bool) -> void:
+	if neon_glow_enabled != on:
+		neon_glow_enabled = on
 		save_cfg()
 
 

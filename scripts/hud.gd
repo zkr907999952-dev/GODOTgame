@@ -1792,6 +1792,19 @@ func _weather_controls(box: Control, clock):
 	_check(box,"城市夜灯",settings.city_lights_enabled,settings.set_city_lights_enabled).name = "CityLights"
 	var brightness := _slider_row(box,"夜景亮度",0,2,.05,settings.night_brightness,settings.set_night_brightness)
 	brightness[0].name = "NightBrightness"
+	var quality_row := HBoxContainer.new()
+	box.add_child(quality_row)
+	var caption := Label.new()
+	caption.text = "夜景画质"
+	quality_row.add_child(caption)
+	var quality := OptionButton.new()
+	quality.name = "CityLightQuality"
+	for title in ["省电", "标准", "高"]:
+		quality.add_item(title)
+	quality.selected = settings.city_light_quality
+	quality.item_selected.connect(settings.set_city_light_quality)
+	quality_row.add_child(quality)
+	_check(box,"霓虹光晕",settings.neon_glow_enabled,settings.set_neon_glow_enabled).name = "NeonGlow"
 	var toggle := Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "高级天气参数"
