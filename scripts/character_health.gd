@@ -31,6 +31,12 @@ func reset(to: float = -1.0) -> void:
 	hp_changed.emit(hp, max_hp)
 
 
+func set_capacity(value: float) -> void:
+	hp = clampf(hp / maxf(1., max_hp) * value, 0., value)
+	max_hp = value
+	hp_changed.emit(hp, max_hp)
+
+
 func is_dead() -> bool:
 	return dead
 

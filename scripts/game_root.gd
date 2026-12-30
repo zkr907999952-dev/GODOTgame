@@ -99,7 +99,17 @@ const STARTUP_ASSETS: PackedStringArray = [
 	"res://scripts/surgery/surgery_flap_verlet.gd",
 ]
 
-func _apply_surgery_setting(key: String) -> void:
+func _apply_core_world_setting(key: String) -> void:
+	if key == "xray_viscera_mode" and not settings.core_value(key):
+		for rig in all_organ_rigs():
+			if rig.viscera_only:
+				rig.set_viscera_only(false)
+		if _hud:
+			_hud.sync_xray_ui()
+	if key == "graphics_key_shadows":
+		_lighting.set_key_shadows(settings.core_value(key))
+	if key == "graphics_mirror" and _room_mirror:
+		_room_mirror.visible = _room.visible and settings.core_value(key)
 	if key != "surgery_access" and key != "surgery_standing":
 		return
 	if settings.core_value(key):
@@ -147,7 +157,9 @@ func _ready() -> void:
 	settings.name = "GameSettings"
 	add_child(settings)
 	settings.changed.connect(_apply_npc_settings)
-	settings.core_setting_changed.connect(_apply_surgery_setting)
+	settings.core_setting_changed.connect(_apply_core_world_setting)
+	_apply_core_world_setting("graphics_key_shadows")
+	_apply_core_world_setting("xray_viscera_mode")
 	_apply_npc_settings()
 	npc_spawner.bind_core_settings(settings)
 	if _player and _player.has_method("apply_saved_look_settings"):
@@ -175,7 +187,9 @@ func _ready() -> void:
 	var atmosphere := preload("res://scripts/dynamic_sky_system.gd").new()
 	atmosphere.name = "DynamicSkySystem"
 	add_child(atmosphere)
-	atmosphere.setup(_lighting, _city.get_node("OceanWaterSystem"))
+	var ocean := _city.get_node("OceanWaterSystem")
+	ocean.bind_core_settings(settings)
+	atmosphere.setup(_lighting, ocean)
 	city_lights.name = "CityLightSystem"
 	_city.add_child(city_lights)
 	city_lights.setup(_city.get_node("Model"), _player, settings, atmosphere)
@@ -435,7 +449,7 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 	var in_room := id == "room"
 	_room.visible = in_room
 	if _room_mirror:
-		_room_mirror.visible = in_room  # 镜子只在房间
+		_room_mirror.visible = in_room and (not settings or settings.core_value("graphics_mirror"))
 	_city.visible = not in_room
 	city_lights.set_city_active(not in_room)
 	npc_spawner.set_city_active(not in_room and not _overhead_preview)
@@ -772,6 +786,8 @@ func xray_mode_of(org: Node) -> int:
 func apply_xray_mode(mode: int) -> void:
 	if mode < 0 or mode > 3:
 		mode = posmod(mode, 4)
+	if mode == 3 and settings and not settings.core_value("xray_viscera_mode"):
+		return
 	var vis := mode == 3
 	var on := mode != 2
 	for o in xray_targets():
@@ -796,7 +812,10 @@ func cycle_xray_mode() -> void:
 	var org: Node = _player.call("get_organs") if _player and _player.has_method("get_organs") else null
 	if org == null:
 		return
-	apply_xray_mode(int(XRAY_MODE_NEXT.get(xray_mode_of(org), 1)))
+	var next: int = XRAY_MODE_NEXT.get(xray_mode_of(org), 1)
+	if next == 3 and settings and not settings.core_value("xray_viscera_mode"):
+		next = 1
+	apply_xray_mode(next)
 	apply_xray_amount(float(org.get("xray_amount")))
 	if org.get("show_organs") != null:
 		apply_show_organs(bool(org.get("show_organs")))

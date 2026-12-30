@@ -101,9 +101,18 @@ var _cam_dist: float = 1.0
 
 
 var peer_collision := true
+var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "vehicle_handbrake" and not core_options.get(key, true) and occupied is CarController:
+		if occupied.handbrake:
+			occupied.handbrake = false
+			occupied.brake_in = 0.
+	if key == "vehicle_afterburner":
+		for v in vehicles:
+			if is_instance_valid(v) and v is PlaneController:
+				v.set_throttle(v.thrust)
 	if key != "vehicle_peer_collision":
 		return
 	peer_collision = game.settings.core_value(key)
@@ -131,8 +140,9 @@ func setup(g: Node, p: CharacterBody3D) -> void:
 	player = p
 	var settings := g.get_node_or_null("GameSettings")
 	if settings:
+		core_options = settings.core_overrides()
 		settings.core_setting_changed.connect(_apply_core_setting)
-		_apply_core_setting("vehicle_peer_collision")
+		peer_collision = settings.core_value("vehicle_peer_collision")
 	name = "VehicleSystem"
 	if player and player.has_method("get_actions"):
 		var acts = player.call("get_actions")
@@ -843,6 +853,8 @@ func _register(v: Node, id: String, defaulted: bool, menu: bool, map_id: String)
 	v.set("is_default", defaulted)
 	v.set("is_menu_spawned", menu)
 	v.set("spawn_map", map_id)
+	if v is CarController or v is PlaneController:
+		v.core_options = core_options
 	add_child(v)
 	if not peer_collision and v is RigidBody3D:
 		for peer in vehicles:
@@ -2078,7 +2090,7 @@ func _drive_input(delta: float) -> void:
 			throttle = maxf(throttle, 1.0)
 		# A = steer left (positive Godot steering), D = right.
 		var steer := -axis_lr
-		var hb := Input.is_key_pressed(KEY_SPACE) or touch_car_brake
+		var hb: bool = core_options.get("vehicle_handbrake", true) and (Input.is_key_pressed(KEY_SPACE) or touch_car_brake)
 		# Nitro is ONLY the on-screen 加速 button and/or Shift. W and the
 		# movement joystick never start it.
 		var nt := Input.is_key_pressed(KEY_SHIFT) or touch_car_accel

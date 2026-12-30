@@ -22,6 +22,7 @@ var _next := 0
 var _remaining := 0.0
 var _hands := {}
 var _entry := {}
+var core_options: Dictionary = {}
 var swing_id := 0
 var _targets := {}
 var _previous := Vector3.INF
@@ -339,4 +340,4 @@ func _sweep_pedestrians(player, a: Vector3, b: Vector3, dir: Vector3) -> void:
 		hit.entry = hit.position
 		hit.origin = player.global_position
 		hit.dir = dir
-		npc.apply_damage(23. if kicking else 12.,hit)
+		npc.apply_damage((23. if kicking else 12.) * float(core_options.get("melee_damage_scale", 1.)), hit)

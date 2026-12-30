@@ -532,7 +532,7 @@ func _sense(delta: float, center: Vector3) -> void:
 			var normal := offset.normalized()
 			if motion.dot(normal) > 2. or previous.dot(normal) > 2.:
 				a.bump(center)
-		if a.state != Agent.State.WALK or not a.activity.is_empty():
+		if not core_options.get("npc_peer_avoid", true) or a.state != Agent.State.WALK or not a.activity.is_empty():
 			continue
 		for peer in agents:
 			if peer.is_dead() or peer == a or peer.lod != Agent.LOD.NEAR:

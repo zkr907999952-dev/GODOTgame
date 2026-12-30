@@ -900,7 +900,7 @@ func is_on_exam_bed() -> bool:
 
 
 func can_enter() -> bool:
-	return is_on_exam_bed() and not active
+	return is_on_exam_bed() and not active and _surgery_option("surgery_access")
 
 
 ## T-15：从观察视角以当前站姿进入（不上检查床）。
@@ -923,11 +923,15 @@ func body_mode_ok() -> bool:
 	return is_on_exam_bed() or (standing_session and _standing_ok())
 
 
+var _surgery_options: Dictionary = {}
+
+
 func _surgery_option(key: String) -> bool:
 	var host := get_parent()
 	while host:
 		var settings := host.get_node_or_null("GameSettings")
 		if settings:
+			_surgery_options = settings.core_overrides()
 			return settings.core_value(key)
 		host = host.get_parent()
 	return true
@@ -4298,7 +4302,7 @@ func _process(dt: float) -> void:
 	gut_update_usec = Time.get_ticks_usec() - _tg0
 	_update_retractors()
 	if _cut_anim:
-		debug_advance_cut_anim(dt)
+		debug_advance_cut_anim(dt * float(_surgery_options.get("surgery_cut_speed", 1.)))
 	if _evert_anim:
 		_step_eversion(dt)
 	if not _grab_active and _pull_off.length_squared() > 1e-8:

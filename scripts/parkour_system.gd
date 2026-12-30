@@ -188,6 +188,8 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 	jump_speed = p.jump_velocity * float(options.get("player_jump_scale", 1.))
 	cooldown = maxf(0.,cooldown-dt)
 	if not allowed(p):
+		if hanging() and not options.get("parkour", true):
+			p.velocity = Vector3.DOWN
 		state = ""
 		peak = -INF
 		launch = INF
@@ -232,6 +234,8 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 	var next := pos
 	var done := false
 	if hanging():
+		if state != "HangIdle" and not options.get("parkour_shimmy", true):
+			state = "HangIdle"
 		if release or Input.is_action_just_pressed("crouch"):
 			release = false
 			approaching = false

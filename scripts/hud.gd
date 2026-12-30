@@ -1213,7 +1213,7 @@ func _build_vehicle_panel() -> PanelContainer:
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72, 0.85))
 	col.add_child(note)
-	_core_group(body, "载具物理", "vehicle")
+	_core_group(body, "载具物理与动力", "vehicle")
 	var flight := _menu_group(body, "飞行控制")
 	_flight_group = flight.get_parent()
 	# 仅手机 / 触屏：飞机控制滑块 / 摇杆 / 按键。默认滑块。
@@ -1790,7 +1790,7 @@ func _build_core_controls(s: Node) -> void:
 		var definition: Array = s.CORE_SETTINGS[key]
 		var parent: Control = _core_groups[definition[0]]
 		var value: Variant = s.core_value(key)
-		var apply := s.set_core_value.bind(key)
+		var apply: Callable = s.set_core_value.bind(key)
 		var control: Control
 		if definition.size() == 3:
 			control = _check(parent, definition[1], value, apply)
@@ -2058,6 +2058,7 @@ func _build_settings_panel() -> PanelContainer:
 	_core_group(v, "跑酷", "parkour")
 	_core_group(v, "游泳与潜水", "swimming")
 	_core_group(v, "生命与受击", "health")
+	_core_group(v, "次级动画参数", "secondary")
 	_chk_touch = CheckButton.new()
 	_chk_touch.text = "触屏操作（摇杆 / 手势）"
 	_chk_touch.toggled.connect(func(on: bool): set_touch_ui(on))
@@ -2102,7 +2103,7 @@ func _build_settings_panel() -> PanelContainer:
 	v.add_child(_btn_restore_body)
 
 	v = _menu_group(body, "战斗与武器")
-	_core_group(v, "开火与近战", "combat")
+	_core_group(v, "开火、近战与特效", "combat")
 	_chk_ads_toggle = CheckButton.new()
 	_chk_ads_toggle.text = "举枪瞄准：切换（关=长按）"
 	_chk_ads_toggle.button_pressed = true
@@ -2310,6 +2311,7 @@ func _build_interact_panel() -> PanelContainer:
 	var body := v
 
 	v = _menu_group(body, "互动模式与工具")
+	_core_groups["interaction"] = v
 	var hint := Label.new()
 	hint.text = "左键点腹部：拖拽=按住拖动软组织，打击=点击释放环状冲击；拳交=按住拖动手臂（往里推=深入，左右=倾斜）；刺刀/长刺刀=先点腹部选入口，再按住刀柄往里推；肚脐=按住往里拖让她的手指插入肚脐。观察视角用光标点，角色控制以屏幕中心为准；本体和分身都能互动。T 循环模式，R 复位。"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2348,7 +2350,9 @@ func _build_interact_panel() -> PanelContainer:
 	_pull_force_value = pull_force_row[1]
 	_pull_force_value.text = "1.00"
 	_build_expression_test_box(_menu_group(body, "表情、口型与手脚"))
-	_build_clone_box(_menu_group(body, "分身与附身"))
+	var clones := _menu_group(body, "分身与附身")
+	_build_clone_box(clones)
+	_core_group(clones, "伙伴与双人互动", "companions")
 	_build_gut_seg_box(_menu_group(body, "肠段状态"))
 	_build_interact_action_bar(_menu_group(body, "互动动作"))
 	_refresh_interact_status()
@@ -3348,6 +3352,7 @@ func _build_camera_panel() -> PanelContainer:
 		_preset_buttons.append(b)
 
 	v = _menu_group(body, "透视与脏器")
+	_core_groups["xray"] = v
 	var section_cap_row := _slider_row(v, "断面图厚度", 40.0, 200.0, 5.0, 100.0, _on_section_cap_changed)
 	_section_cap_slider = section_cap_row[0]
 	_section_cap_value = section_cap_row[1]

@@ -531,8 +531,23 @@ func _build_splashes():
 		pool.append(fx)
 
 
+var core_options: Dictionary = {}
+
+
+func bind_core_settings(settings: Node) -> void:
+	core_options = settings.core_overrides()
+	settings.core_setting_changed.connect(_apply_core_setting)
+
+
+func _apply_core_setting(key: String) -> void:
+	if key == "graphics_water_splashes" and not core_options.get(key, true):
+		for fx in pool:
+			fx.hide()
+		active_splash_count = 0
+
+
 func spawn_splash(world_pos: Vector3, intensity: float = 1., kind: String = "generic", wake := Vector2.ZERO) -> void:
-	if not is_visible_in_tree() or not is_in_water_bounds(world_pos.x, world_pos.z):
+	if not core_options.get("graphics_water_splashes", true) or not is_visible_in_tree() or not is_in_water_bounds(world_pos.x, world_pos.z):
 		return
 	var fx := pool[cursor]
 	cursor = (cursor + 1) % pool.size()
@@ -541,7 +556,7 @@ func spawn_splash(world_pos: Vector3, intensity: float = 1., kind: String = "gen
 	fx.show()
 	fx.position = Vector3(world_pos.x, get_water_level_at(world_pos.x, world_pos.z), world_pos.z)
 	var tune: Vector3 = BURSTS.get(kind, Vector3.ONE)
-	fx.scale = Vector3.ONE * tune.x * clampf(intensity, .15, 2.)
+	fx.scale = Vector3.ONE * tune.x * clampf(intensity, .15, 2.) * float(core_options.get("graphics_water_splash_scale", 1.))
 	fx.set_meta("kind", kind)
 	fx.set_meta("age", 0.)
 	fx.set_meta("duration", tune.z)

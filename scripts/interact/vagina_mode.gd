@@ -108,8 +108,14 @@ func current_preset() -> String:
 	return camera_preset
 
 
+func _access_allowed() -> bool:
+	var host := player.get_parent() if player else null
+	var settings: Node = host.get_node_or_null("GameSettings") if host else null
+	return not settings or settings.core_value("vagina_mode_access")
+
+
 func can_enter() -> bool:
-	return not active and _on_bed()
+	return not active and _access_allowed() and _on_bed()
 
 
 ## T-15：站姿会话（从观察视角进入，不上检查床）。
@@ -173,6 +179,8 @@ func _on_bed() -> bool:
 
 
 func enter() -> bool:
+	if not _access_allowed():
+		return false
 	if player and player.has_method("finish_pose_transition"):
 		player.finish_pose_transition()
 	if active:

@@ -60,6 +60,26 @@ var state_t: float = 0.0
 var state_len: float = 0.0
 var pending: String = ""
 var firing_enabled := true
+var core_options: Dictionary = {}
+
+
+func apply_core_effect(key: String) -> void:
+	match key:
+		"weapon_tracer":
+			ballistics.sync_tracers()
+		"weapon_flash":
+			if flash and not core_options.get(key, true):
+				flash.hide()
+		"weapon_flash_light":
+			if flash_light and not core_options.get(key, true):
+				flash_light.hide()
+		"weapon_shells":
+			if not core_options.get(key, true):
+				_eject_q.clear()
+		"weapon_recoil_scale":
+			if core_options.get(key, 1.) == 0.:
+				recoil = Vector2.ZERO
+
 var trigger: bool = false
 var _trigger_used: bool = false
 ## 弹道特写打断连射后，必须松开扳机（并等特写冷却）才能再开。
@@ -668,13 +688,14 @@ func _fire_once(w: WeaponDef) -> void:
 		_play(w.sfx_fire)
 	spread_extra = minf(w.spread_max_deg, spread_extra + w.bloom_deg)
 	var k := 0.6 if ads else 1.0
-	recoil.x += deg_to_rad(w.recoil_pitch) * k
-	recoil.y += deg_to_rad(randf_range(-w.recoil_yaw, w.recoil_yaw)) * k
+	var recoil_scale: float = core_options.get("weapon_recoil_scale", 1.)
+	recoil.x += deg_to_rad(w.recoil_pitch) * k * recoil_scale
+	recoil.y += deg_to_rad(randf_range(-w.recoil_yaw, w.recoil_yaw)) * k * recoil_scale
 	_kick = 1.0
 	_flash_t = 0.08
 	_flash_frame = Engine.get_process_frames()
-	flash.visible = true
-	flash_light.visible = true
+	flash.visible = core_options.get("weapon_flash", true)
+	flash_light.visible = core_options.get("weapon_flash_light", true)
 	flash.rotation = Vector3(0.0, 0.0, randf() * TAU)
 	var fs: float = w.flash_scale * randf_range(1.05, 1.45)
 	flash.scale = Vector3(fs, fs, fs)
@@ -805,6 +826,8 @@ func _build_flash() -> void:
 
 
 func _eject_shell(w: WeaponDef) -> void:
+	if not core_options.get("weapon_shells", true):
+		return
 	var delay := w.eject_delay if w.eject_delay > 0.0 else (0.32 if w.fire_mode == "pump" else 0.0)
 	if w.fire_mode == "pump" and _pump_t >= 0.0:
 		var back_u := _pump_back_u()
@@ -817,7 +840,7 @@ func _eject_shell(w: WeaponDef) -> void:
 
 
 func _do_eject(w: WeaponDef) -> void:
-	if casings == null or w == null or gun == null:
+	if casings == null or w == null or gun == null or not core_options.get("weapon_shells", true):
 		return
 	var xf := Transform3D(gun.global_transform.basis.orthonormalized(), gun.global_transform * w.eject)
 	var vel: Vector3 = player.velocity if player else Vector3.ZERO

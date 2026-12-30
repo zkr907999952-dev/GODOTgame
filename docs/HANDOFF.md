@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.216 = vc259，见 §11.150）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.217 = vc260，见 §11.151）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1589,3 +1589,13 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 迁移：飞机控制从设置移至「载具 → 飞行控制」；拉扯力度移至「互动 → 互动模式与工具」；断面图厚度移至「摄像机 → 透视与脏器」。原有设置键和存档值保留，武器卡片按当前打开的入口刷新。
 - 「设置 → 界面与调试」新增并保存：开关「宽松触屏布局」「允许折叠菜单」（默认开）；滑条「滚动条宽度」26–48 默认 34、「菜单间距」6–18 默认 10。主菜单数值滑条统一经 _slider_row 创建并带 numeric_setting 元数据。
 - 串行测试：v0651_settings_menu_check（新增）、v0642_npc_assembly_check、v0646_npc_threat_check、v0647_npc_damage_check、v0648_npc_vehicle_check、v0649_npc_vision_check、v0650_npc_police_wanted_check、mobile_xray_check、surgery_check、v0447_check 均 fails=0。额外旧测试 v0615（2322）和 v0628（2）失败数与基线一致。未改着色器，shaders/organ.gdshader SHA-256 不变。触屏手感待真机确认。Codex 模型：gpt-6.3-astra（medium）。
+
+### 11.151 核心系统独立开关与参数调节（0.4.217（vc260））
+
+- 新增 109 项实时生效并保存的设置（72 个独立开关、37 个数值参数），默认值保持原有行为，旧存档缺少这些项时使用默认值。数值项统一使用 _slider_row，已归入相应菜单的默认折叠分组。
+- 玩家与镜头：移动各状态速度、跳跃、蹲伏、匍匐、重力、跑酷各动作、游泳与潜水、生命与受击、次级动画、镜头防穿墙与视野。
+- 战斗与载具：枪械开火、出拳、踢击、后坐力、枪口与弹道特效；载具碰撞、动力、加力及飞行相关参数。
+- NPC 与警察：聊天、休息、闲置动作、游泳、逃跑、投降、恐慌传播、布娃娃，以及警察开火、换弹、增援、撤退和通缉追捕。
+- 环境、画面与互动：时间流逝、雨雪、雷声、云层、水面、阴影、抗锯齿、镜子、器官透视、手术、内窥镜互动和伙伴互动。
+- 其余细分项（如载具悬挂、NPC 听觉与伤势、部分命中特效、器官工具参数及部分旧控件的持久化）留待后续补齐。
+- 串行测试：v0652_core_settings_check（新增）、v0651_settings_menu_check、v0650_npc_police_wanted_check、mobile_xray_check、surgery_check、v0447_check 均 fails=0。未改着色器，shaders/organ.gdshader SHA-256 不变。画面效果待 Android 真机确认。Codex 模型：gpt-6.2-sol（medium）。

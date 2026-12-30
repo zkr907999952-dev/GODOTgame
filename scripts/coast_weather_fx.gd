@@ -46,6 +46,8 @@ func setup(model: Node, options = null):
 	if not model:
 		return
 	for mesh in model.find_children("*","MeshInstance3D",true,false):
+		if not mesh.mesh:
+			continue
 		for i in mesh.mesh.get_surface_count():
 			var src := mesh.get_active_material(i) as StandardMaterial3D
 			if not src or not src.albedo_texture or not owns(mesh, src):
@@ -131,17 +133,29 @@ func _rumble() -> AudioStreamWAV:
 
 var precipitation_enabled := true
 var thunder_enabled := true
+var rain_enabled := true
+var snow_enabled := true
+var rings_enabled := true
 
 
 func apply_core_settings(s: Node) -> void:
 	precipitation_enabled = s.core_value("weather_precip_fx")
 	thunder_enabled = s.core_value("weather_thunder")
+	thunder.volume_db = s.core_value("weather_thunder_db")
+	rain_enabled = s.core_value("weather_rain")
+	snow_enabled = s.core_value("weather_snow")
+	rings_enabled = s.core_value("weather_rings")
+	if not rain_enabled:
+		rain.hide()
+	if not snow_enabled:
+		snow.hide()
+	if not rings_enabled or not precipitation_enabled:
+		for ring in rings:
+			ring.hide()
 	if not precipitation_enabled:
 		hide()
 		rain.hide()
 		snow.hide()
-		for ring in rings:
-			ring.hide()
 	if not thunder_enabled:
 		delay = -1.
 		thunder.stop()
@@ -157,7 +171,7 @@ func storm(dt: float, interval: Vector2, enabled: bool):
 	if interval.x <= 0.:
 		strike = 5.
 		return
-	if not thunder.stream:
+	if thunder_enabled and not thunder.stream:
 		thunder.stream = _rumble()
 	strike -= dt
 	if strike <= 0.:
@@ -203,7 +217,7 @@ func update(cam: Camera3D, dt: float, state, low: bool):
 		var share: float = w.snow_fraction if node == snow else 1.-w.snow_fraction
 		var batch: MultiMesh = node.multimesh
 		batch.visible_instance_count = int(batch.instance_count*power*share)
-		node.visible = not covered and batch.visible_instance_count>0
+		node.visible = (snow_enabled if node == snow else rain_enabled) and not covered and batch.visible_instance_count>0
 		node.global_position = eye
 		if node.visible:
 			var mat: ShaderMaterial = node.material_override
@@ -212,14 +226,17 @@ func update(cam: Camera3D, dt: float, state, low: bool):
 			mat.set_shader_parameter("elapsed",elapsed)
 			mat.set_shader_parameter("light_level",light)
 			mat.set_shader_parameter("ceiling",w.base+w.thickness)
+	if not rings_enabled:
+		return
+	var raining := not covered and int(rain.multimesh.instance_count * power * (1. - w.snow_fraction)) > 0
 	splash_age -= dt
 	for ring in rings:
 		var mat: ShaderMaterial = ring.material_override
 		if ring.visible:
 			var age := float(mat.get_shader_parameter("age"))+dt*3.
 			mat.set_shader_parameter("age",age)
-			ring.visible = age<1. and rain.visible
-		elif rain.visible and splash_age<=0. and not low:
+			ring.visible = age<1. and raining
+		elif raining and splash_age<=0. and not low:
 			splash_age = .06/maxf(.15,power)
 			var point := eye+Vector3(rng.randf_range(-3,3),0,rng.randf_range(-3,3))
 			var ray := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*8.)

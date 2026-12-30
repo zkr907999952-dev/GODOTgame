@@ -46,6 +46,22 @@ var travelling := false
 
 
 var pair_core: Node
+var core_options: Dictionary = {}
+
+
+func _apply_core_setting(key: String) -> void:
+	match key:
+		"pair_access":
+			if not core_options.get(key, true) and _partner:
+				end_interaction(_partner, "settings")
+		"companion_wander":
+			if not core_options.get(key, true):
+				for c in members:
+					var m: Member = members[c]
+					if m.state == State.WANDER:
+						_refresh(c)
+						m.delay = 0.
+
 
 
 func pair_interactions() -> Node:
@@ -59,6 +75,9 @@ func pair_interactions() -> Node:
 func setup(g: Node, p: Node) -> void:
 	game = g
 	player = p
+	if game.settings:
+		core_options = game.settings.core_overrides()
+		game.settings.core_setting_changed.connect(_apply_core_setting)
 	game.possession.possessed.connect(_possessed)
 	player.get_health().died.connect(func(_info): end_interaction(_partner, "death"))
 
@@ -198,7 +217,7 @@ func interacting_with(c: Node) -> bool:
 
 
 func can_interact(c: Node, kind := "") -> bool:
-	if _partner:
+	if _partner or not core_options.get("pair_access", true):
 		return false
 	if is_companion(c):
 		return companion_can_follow(c)
@@ -469,12 +488,13 @@ func _decide(c, m: Member, d: float) -> void:
 		speed = 4.9 if m.sprinting else 1.06
 		if not stand:
 			speed = 0.24 if c.get_stance() == "prone" else 0.85
+		speed *= float(core_options.get("companion_speed_scale", 1.))
 		c.watch_player = d < 4
 	else:
 		if not stand or members.size() >= 6 or c.loco.dance_override != "":
 			m.idle_time = 0
 			m.state = State.IDLE
-		if m.state == State.IDLE and m.idle_time > 6 + m.slot_index:
+		if core_options.get("companion_wander", true) and m.state == State.IDLE and m.idle_time > 6 + m.slot_index:
 			m.idle_time = 0
 			var radius := randf_range(1.9, 2.75) if room else randf_range(2.65, 3.85)
 			var candidate := _safe(c, feet + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * radius)

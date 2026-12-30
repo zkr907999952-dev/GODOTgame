@@ -50,6 +50,7 @@ var category: String
 var manual: bool
 var core_options: Dictionary = {}
 var _vehicle_escape := false
+var _avoiding_peer := false
 var state := State.IDLE
 var _graph: Graph
 var _rng: RandomNumberGenerator
@@ -493,6 +494,7 @@ func _steer(dt: float) -> void:
 	if state == State.AVOID and _timer > 0:
 		return
 	_direction = offset.normalized()
+	_avoiding_peer = false
 	state = State.WALK
 	if _blocked(_direction):
 		state = State.AVOID
@@ -554,13 +556,18 @@ func apply_core_toggle(key: String) -> void:
 	if core_options.get(key, true):
 		return
 	match key:
-		"npc_flee", "npc_vehicle_dodge":
-			if recovery == Recovery.NONE and state == State.FLEE and _vehicle_escape == (key == "npc_vehicle_dodge"):
+		"npc_flee", "police_retreat":
+			if recovery == Recovery.NONE and state == State.FLEE and not _vehicle_escape and on_duty == (key == "police_retreat"):
 				dodge_left = 0.
 				end_reaction()
 		"npc_surrender":
 			if recovery == Recovery.NONE and state in [State.SURRENDER, State.WITHDRAW]:
 				end_reaction()
+		"npc_peer_avoid":
+			if state == State.AVOID and _avoiding_peer:
+				_timer = 0.
+				_direction = Vector3.ZERO
+				state = State.WALK
 		"npc_bump":
 			if state == State.BUMP:
 				end_reaction()
@@ -693,7 +700,7 @@ func _interrupt() -> void:
 func flee(origin: Vector3, seen := false) -> void:
 	if on_duty and not retreat():
 		return
-	if not core_options.get("npc_flee", true) or is_dead() or state == State.FLEE:
+	if (not on_duty and not core_options.get("npc_flee", true)) or is_dead() or state == State.FLEE:
 		return
 	_interrupt()
 	state = State.FLEE
@@ -802,6 +809,8 @@ func _react(dt: float) -> void:
 
 
 func avoid_peer(offset: Vector3) -> void:
+	if not core_options.get("npc_peer_avoid", true):
+		return
 	if state != State.WALK or not activity.is_empty() or _direction.dot(offset) <= 0.:
 		return
 	var side := _direction.cross(Vector3.UP)
@@ -810,6 +819,7 @@ func avoid_peer(offset: Vector3) -> void:
 	if not _blocked(side):
 		_direction = side
 		state = State.AVOID
+		_avoiding_peer = true
 		_timer = .35
 
 

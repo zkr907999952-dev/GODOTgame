@@ -210,6 +210,9 @@ func setup(lighting, water):
 	screen.material = optics
 	rig.map_changed.connect(_map_changed)
 	_map_changed(rig.current)
+	if settings:
+		_apply_core_setting("graphics_clouds")
+		_apply_core_setting("graphics_lens")
 
 
 func _wrapped(v: Vector2) -> Vector2:
@@ -242,9 +245,26 @@ func _map_changed(id):
 		_clear()
 
 
+var clouds_enabled := true
+var lens_enabled := true
+
+
 func _apply_core_setting(key: String) -> void:
-	if key in ["weather_precip_fx", "weather_thunder"]:
+	if key.begins_with("weather_"):
 		fx.apply_core_settings(settings)
+	elif key == "graphics_clouds":
+		clouds_enabled = settings.core_value(key)
+		if not clouds_enabled:
+			clouds.hide()
+			cloud_immersion = 0.
+			optics.set_shader_parameter("cloud_immersion", 0.)
+			screen.visible = strength > 0.
+	elif key == "graphics_lens":
+		lens_enabled = settings.core_value(key)
+		if not lens_enabled:
+			strength = 0.
+			optics.set_shader_parameter("strength", 0.)
+			screen.visible = cloud_immersion > 0.
 
 
 func _clear():
@@ -287,16 +307,16 @@ func _process(delta):
 		_clear()
 		return
 	fx.update(cam,delta,state,low)
-	clouds.visible = w.coverage > 0.
+	clouds.visible = clouds_enabled and w.coverage > 0.
 
 	var xz := Vector2(eye.x,eye.z)
 	cloud_immersion = 0.
-	for k in ISLANDS:
+	for k in (ISLANDS if clouds_enabled else 0):
 		var a := anchors[k]
 		var cell := Vector2i(((xz-drift-Vector2(a.x,a.z))/PERIOD).round())
 		if cell != sectors[k]:
 			_place(k,cell)
-	for i in COUNT:
+	for i in (COUNT if clouds_enabled else 0):
 		var pos := rest[i]+Vector3(drift.x,0,drift.y)
 		pos.y = w.base+(pos.y-140.)*w.thickness/340.
 		var offset := Vector2(pos.x,pos.z)-xz
@@ -313,7 +333,7 @@ func _process(delta):
 		mat.set_shader_parameter("cloud_immersion",cloud_immersion)
 	var basis := cam.global_basis
 	var facing := -basis.z.dot(sun_dir)
-	var target := w.direct*(0. if low else 1.)*smoothstep(.48,.96,facing)*smoothstep(0.,.23,sun_dir.y)
+	var target := w.direct*(0. if low or not lens_enabled else 1.)*smoothstep(.48,.96,facing)*smoothstep(0.,.23,sun_dir.y)
 	if target>0.:
 		var query := PhysicsRayQueryParameters3D.create(eye,eye+sun_dir*3000.)
 		query.hit_from_inside = true

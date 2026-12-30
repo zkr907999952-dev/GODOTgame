@@ -87,6 +87,7 @@ var _wheel_drive: Array[bool] = []
 var _wheel_prev_len: PackedFloat32Array = PackedFloat32Array()
 var _wheel_in_contact: Array[bool] = []
 var _wheel_omega: PackedFloat32Array = PackedFloat32Array()
+var core_options: Dictionary = {}
 var _wheel_long_slip: PackedFloat32Array = PackedFloat32Array()
 var _vis_spin: float = 0.0
 var _launch_slip: float = 0.0  # brief, slight burnout window on a hard start
@@ -299,7 +300,7 @@ func set_driver_input(throttle: float, steer: float, brake: float, hb: bool, nt:
 	throttle_in = clampf(throttle, -1.0, 1.0)
 	steer_in = clampf(steer, -1.0, 1.0)
 	brake_in = clampf(brake, 0.0, 1.0)
-	handbrake = hb
+	handbrake = hb and core_options.get("vehicle_handbrake", true)
 	nitro = nt
 
 
@@ -326,7 +327,7 @@ func _drive(delta: float) -> void:
 	# Nitro only when the dedicated 加速 button or Shift set the nitro flag.
 	# W / movement-joystick throttle does not start it. Flames follow this.
 	nitro_auto = false
-	nitro_active = occupied and nitro
+	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true)
 	# Brief slight slip on a hard standing start, then grip returns quickly.
 	# Not a prolonged spin that throws the car out of control.
 	if occupied and throttle_in > 0.72 and absf(long_speed) < 2.4:
@@ -360,6 +361,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var origin := xf.origin
 	var up := xf.basis.y.normalized()
 	var fwd := -xf.basis.z
+	var engine_scale: float = core_options.get("vehicle_engine_scale", 1.)
 	var power := ENGINE_POWER_NITRO if nitro_active else ENGINE_POWER
 	if throttle_in < -0.02:
 		power = ENGINE_POWER_REV
@@ -434,7 +436,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 				power_use = ENGINE_POWER_NITRO
 			if throttle_in < -0.02:
 				power_use = ENGINE_POWER_REV
-			var mult := power_use / float(drive_count)
+			var mult := power_use * engine_scale / float(drive_count)
 			var ratio: float = GEAR_RATIOS[gear] * FINAL_DRIVE * 0.22
 			mult *= maxf(ratio, 0.4)
 			if rpm > REDLINE_RPM:

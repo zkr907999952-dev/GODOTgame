@@ -390,8 +390,14 @@ func _game() -> Node:
 
 
 ## 能否进入：活着、在检查床上或观察视角站立，阴道互动 / 手术都没开。
+func _access_allowed() -> bool:
+	var host := _game()
+	var settings := host.get_node_or_null("GameSettings") if host else null
+	return not settings or settings.core_value("endoscope_access")
+
+
 func can_enter() -> bool:
-	if active or player == null:
+	if active or player == null or not _access_allowed():
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
 		return false
@@ -423,6 +429,8 @@ func can_enter_classic() -> bool:
 
 
 func enter(p_site: String = "anus") -> bool:
+	if not _access_allowed():
+		return false
 	if player and player.has_method("finish_pose_transition"):
 		player.finish_pose_transition()
 	if active:
@@ -3055,7 +3063,7 @@ func _detach() -> void:
 
 ## 保持中的镜子重新进入内窥镜模式（位置 / 阶段 / 关口状态原样续上）。
 func resume() -> bool:
-	if not held or extracting or player == null:
+	if not held or extracting or player == null or not _access_allowed():
 		return false
 	if player.has_method("is_dead") and bool(player.call("is_dead")):
 		return false

@@ -63,6 +63,11 @@ func _ready() -> void:
 	set_map("room")
 
 
+func set_key_shadows(on: bool) -> void:
+	_room.get_node("Key").shadow_enabled = on
+	_city.get_node("Sun").shadow_enabled = on
+
+
 func set_map(id: String) -> void:
 	current = "room" if id == "room" else "city"
 	var in_room := current == "room"

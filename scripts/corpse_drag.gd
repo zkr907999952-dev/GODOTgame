@@ -136,7 +136,12 @@ func is_holstered() -> bool:
 	return true
 
 
+var core_options: Dictionary = {}
+
+
 func can_start() -> bool:
+	if not core_options.get("corpse_drag", true):
+		return false
 	if dragging or not is_holstered():
 		return false
 	return is_instance_valid(aimed_body) and aimed_bone != "" and _in_pick_range(aimed_point)

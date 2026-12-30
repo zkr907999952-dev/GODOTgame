@@ -9,7 +9,14 @@ signal core_setting_changed(key: String)
 const CORE_SETTINGS := {
 	"player_move": ["locomotion", "地面移动", true],
 	"player_jump": ["locomotion", "地面跳跃", true],
+	"player_crouch": ["locomotion", "允许主动蹲下", true],
+	"player_prone": ["locomotion", "允许主动匍匐", true],
 	"player_sprint": ["locomotion", "冲刺", true],
+	"player_accel": ["locomotion", "地面加速度系数", 12.0, 4.0, 24.0, 0.1],
+	"player_air_accel": ["locomotion", "空中加速度系数", 3.4, 0.0, 12.0, 0.1],
+	"player_friction": ["locomotion", "地面制动系数", 6.4, 1.0, 15.0, 0.1],
+	"player_jump_buffer": ["locomotion", "跳跃输入缓冲（秒）", 0.14, 0.02, 0.4, 0.01],
+	"player_coyote_time": ["locomotion", "离地跳跃宽限（秒）", 0.14, 0.0, 0.4, 0.01],
 	"player_walk_scale": ["locomotion", "步行速度倍率", 1.0, 0.25, 3.0, 0.05],
 	"player_sprint_scale": ["locomotion", "冲刺速度倍率", 1.0, 0.25, 3.0, 0.05],
 	"player_crouch_scale": ["locomotion", "蹲行速度倍率", 1.0, 0.25, 3.0, 0.05],
@@ -17,6 +24,10 @@ const CORE_SETTINGS := {
 	"player_ads_scale": ["locomotion", "瞄准步行速度倍率", 1.0, 0.25, 3.0, 0.05],
 	"player_jump_scale": ["locomotion", "跳跃初速度倍率", 1.0, 0.25, 2.0, 0.05],
 	"player_gravity_scale": ["locomotion", "角色重力倍率", 1.0, 0.25, 3.0, 0.05],
+	"breath_amp": ["secondary", "呼吸幅度", 0.28, 0.0, 0.6, 0.01],
+	"breath_speed": ["secondary", "呼吸速度", 0.3, 0.0, 1.0, 0.01],
+	"blink_rate": ["secondary", "眨眼频率（次/分）", 21.0, 4.0, 45.0, 1.0],
+	"hair_damp": ["secondary", "头发阻尼", 0.01, 0.0, 0.3, 0.01],
 	"parkour": ["parkour", "跑酷系统", true],
 	"parkour_vault": ["parkour", "翻越矮障碍", true],
 	"parkour_mantle": ["parkour", "撑上平台", true],
@@ -35,11 +46,41 @@ const CORE_SETTINGS := {
 	"player_damage": ["health", "玩家承受伤害", true],
 	"player_hit_reaction": ["health", "玩家受击动作", true],
 	"player_death_ragdoll": ["health", "玩家死亡布娃娃", true],
+	"player_max_hp": ["health", "玩家生命值上限", 1000.0, 25.0, 2000.0, 1.0],
 	"player_damage_scale": ["health", "玩家承伤倍率", 1.0, 0.1, 3.0, 0.05],
-	"camera_collision": ["camera", "镜头防穿墙", true],
+	"camera_fp_fov": ["camera", "第一人称视野（°）", 62.0, 45.0, 95.0, 1.0],
+	"camera_tp_fov": ["camera", "观察镜头视野（°）", 34.0, 20.0, 75.0, 1.0],
+	"camera_observe_collision": ["camera", "观察镜头防穿墙", true],
+	"camera_collision": ["camera", "第一人称与肩后镜头防穿墙", true],
 	"camera_melee_fov": ["camera", "近战视野冲击", true],
 	"camera_ots_fov": ["camera", "肩后视角视野（°）", 68.0, 45.0, 100.0, 1.0],
 	"camera_ots_ads_fov": ["camera", "肩后瞄准视野（°）", 47.0, 25.0, 75.0, 1.0],
+	"organ_pointer_tools": ["interaction", "腹部指针工具", true],
+	"pair_access": ["companions", "允许双人互动", true],
+	"companion_wander": ["companions", "伙伴闲逛", true],
+	"companion_speed_scale": ["companions", "伙伴地面跟随速度倍率", 1.0, 0.5, 1.5, 0.05],
+	"endoscope_access": ["interaction", "允许开启内窥镜", true],
+	"vagina_mode_access": ["interaction", "允许进入阴道互动", true],
+	"corpse_drag": ["interaction", "拖动尸体", true],
+	"weapon_tracer": ["combat", "弹道拖尾", true],
+	"melee_damage_scale": ["combat", "近战伤害倍率", 1.0, 0.1, 3.0, 0.05],
+	"weapon_flash": ["combat", "枪口闪焰", true],
+	"weapon_flash_light": ["combat", "枪口照明", true],
+	"weapon_shells": ["combat", "抛出弹壳", true],
+	"weapon_recoil_scale": ["combat", "枪械镜头后坐倍率", 1.0, 0.0, 2.0, 0.05],
+	"vehicle_handbrake": ["vehicle", "跑车手刹", true],
+	"vehicle_auto_gear": ["vehicle", "战机自动起落架", true],
+	"vehicle_nitro": ["vehicle", "跑车氮气加速", true],
+	"vehicle_afterburner": ["vehicle", "战机加力", true],
+	"vehicle_gear": ["vehicle", "允许切换起落架", true],
+	"vehicle_engine_scale": ["vehicle", "跑车引擎功率倍率", 1.0, 0.5, 1.5, 0.05],
+	"vehicle_thrust_scale": ["vehicle", "战机推力倍率", 1.0, 0.5, 1.5, 0.05],
+	"weather_thunder_db": ["weather", "雷声音量（分贝）", -8.0, -40.0, 0.0, 1.0],
+	"graphics_water_splashes": ["graphics", "水花特效", true],
+	"graphics_water_splash_scale": ["graphics", "水花尺寸倍率", 1.0, 0.25, 2.0, 0.05],
+	"graphics_clouds": ["graphics", "近景立体云", true],
+	"graphics_lens": ["graphics", "阳光镜头光效", true],
+	"graphics_mirror": ["graphics", "房间实时镜面", true],
 	"weapon_fire": ["combat", "玩家枪械开火", true],
 	"melee_punch": ["combat", "出拳", true],
 	"melee_kick": ["combat", "踢击", true],
@@ -51,6 +92,7 @@ const CORE_SETTINGS := {
 	"npc_flee": ["npc_life", "路人逃跑", true],
 	"npc_surrender": ["npc_life", "路人举手投降", true],
 	"npc_panic_spread": ["npc_life", "恐慌在人群中传播", true],
+	"npc_peer_avoid": ["npc_life", "路人相互避让", true],
 	"npc_bump": ["npc_life", "路人受碰后退", true],
 	"npc_death_ragdoll": ["npc_life", "路人死亡布娃娃", true],
 	"npc_vehicle_ragdoll": ["npc_life", "路人撞倒布娃娃", true],
@@ -62,10 +104,17 @@ const CORE_SETTINGS := {
 	"police_retreat": ["npc_police", "警察伤重或缺弹撤退", true],
 	"police_reload_time": ["npc_police", "警察换弹耗时（秒）", 2.0, 0.5, 8.0, 0.1],
 	"vehicle_peer_collision": ["vehicle", "载具之间碰撞", true],
+	"clock_progress": ["weather", "昼夜时间流逝", true],
+	"weather_rain": ["weather", "雨滴粒子", true],
+	"weather_snow": ["weather", "雪花粒子", true],
+	"weather_rings": ["weather", "地面雨圈", true],
+	"graphics_key_shadows": ["graphics", "主光源阴影", true],
 	"weather_precip_fx": ["weather", "雨雪粒子与地面雨圈", true],
 	"weather_thunder": ["weather", "雷声", true],
 	"graphics_msaa": ["graphics", "三维抗锯齿（2× MSAA）", true],
+	"xray_viscera_mode": ["xray", "允许切换到内脏专视", true],
 	"surgery_access": ["organs", "允许进入手术模式", true],
+	"surgery_cut_speed": ["organs", "切割动画速度倍率", 1.0, 0.25, 3.0, 0.05],
 	"surgery_standing": ["organs", "允许站姿手术", true],
 }
 
@@ -89,7 +138,8 @@ func _core_normalize(key: String, value: Variant) -> Variant:
 		return definition[2]
 	var low: float = definition[3]
 	var high: float = definition[4]
-	return clampf(low + snappedf(float(value) - low, definition[5]), low, high)
+	var normalized := clampf(low + snappedf(float(value) - low, definition[5]), low, high)
+	return definition[2] if is_equal_approx(normalized, definition[2]) else normalized
 
 
 func set_core_value(value: Variant, key: String) -> void:
@@ -220,6 +270,7 @@ func _exit_tree():
 
 
 func _ready() -> void:
+	clock.core_options = _core_values
 	clock.name = "GameClock"
 	add_child(clock)
 	clock.checkpoint.connect(_save_time)
@@ -237,10 +288,12 @@ func _apply_core_graphics(key: String) -> void:
 
 func load_cfg() -> void:
 	var c := ConfigFile.new()
+	_core_values.clear()
 	if c.load(PATH) != OK:
 		return
 	for key: String in CORE_SETTINGS:
-		_core_values[key] = _core_normalize(key, c.get_value("core", key, CORE_SETTINGS[key][2]))
+		if c.has_section_key("core", key):
+			_core_values[key] = _core_normalize(key, c.get_value("core", key, CORE_SETTINGS[key][2]))
 	menu_roomy = bool(c.get_value("menu", "roomy", true))
 	menu_collapsible = bool(c.get_value("menu", "collapsible", true))
 	menu_scroll_width = clampi(int(c.get_value("menu", "scroll_width", 34)), 26, 48)

@@ -199,13 +199,20 @@ func set_pilot_input(pitch: float, roll: float, yaw: float, throttle_delta: floa
 	ctrl_roll = clampf(roll, -1.0, 1.0)
 	ctrl_yaw = clampf(yaw, -1.0, 1.0)
 	if throttle_delta != 0.0:
-		thrust = clampf(thrust + throttle_delta, 0.0, 1.0)
+		thrust = clampf(thrust + throttle_delta, 0.0, throttle_limit())
 	speed_brake = clampf(brake, 0.0, 1.0)
 	steer_angle = clampf(steer, -1.0, 1.0) * 0.55
 
 
+var core_options: Dictionary = {}
+
+
+func throttle_limit() -> float:
+	return 1.0 if core_options.get("vehicle_afterburner", true) else 0.8
+
+
 func set_throttle(t: float) -> void:
-	thrust = clampf(t, 0.0, 1.0)
+	thrust = clampf(t, 0.0, throttle_limit())
 
 
 func spawn_lift() -> float:
@@ -235,6 +242,8 @@ func weight_on_gear() -> bool:
 
 
 func toggle_gear() -> void:
+	if not core_options.get("vehicle_gear", true):
+		return
 	## G / mobile button / Ctrl. Refuse to retract while settled on the runway
 	## so the jet is not left unsupported on the hull.
 	gear_manual = true
@@ -253,7 +262,7 @@ func _physics_process(delta: float) -> void:
 	# Auto gear, unless the pilot toggled it (G / Ctrl / mobile).
 	# Retract only when the weight is off the wheels and AGL is past the
 	# Ace Combat / old-project threshold. Auto-extend again on approach.
-	if not gear_manual:
+	if not gear_manual and core_options.get("vehicle_auto_gear", true):
 		# Retract once clearly off the pavement (AGL + no weight on the legs).
 		# Do not wait on the airborne flag alone — a late flag used to leave
 		# the gear hanging after a normal takeoff.
@@ -581,13 +590,14 @@ func thrust_newtons(t: float = -1.0) -> float:
 	## input layer.
 	if t < 0.0:
 		t = thrust
+	t = minf(t, throttle_limit())
 	var mil := clampf(t / 0.8, 0.0, 1.0)
 	var ab := clampf((t - 0.8) / 0.2, 0.0, 1.0)
 	var ab_shaped := 0.0
 	if ab > 0.0:
 		var rest := ab * ab * (3.0 - 2.0 * ab)
 		ab_shaped = 0.62 + 0.38 * rest
-	return mil * THRUST_DRY + ab_shaped * (THRUST_AB - THRUST_DRY)
+	return (mil * THRUST_DRY + ab_shaped * (THRUST_AB - THRUST_DRY)) * float(core_options.get("vehicle_thrust_scale", 1.))
 
 
 func cockpit_offset() -> Vector3:

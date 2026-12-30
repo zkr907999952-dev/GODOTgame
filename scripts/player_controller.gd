@@ -737,7 +737,13 @@ var _leap_cooldown := 0.
 func bind_core_settings(s: Node) -> void:
 	_core_options = s.core_overrides()
 	parkour.options = _core_options
+	melee.core_options = _core_options
 	swim.options = _core_options
+	if _weapons:
+		_weapons.core_options = _core_options
+		_weapons.ballistics.core_options = _core_options
+	if _corpse_drag:
+		_corpse_drag.core_options = _core_options
 	if not s.core_setting_changed.is_connected(_apply_core_setting):
 		s.core_setting_changed.connect(_apply_core_setting)
 	for key: String in _core_options:
@@ -746,6 +752,41 @@ func bind_core_settings(s: Node) -> void:
 
 func _apply_core_setting(key: String) -> void:
 	match key:
+		"breath_amp", "breath_speed", "blink_rate", "hair_damp":
+			var secondary := get_secondary()
+			if secondary:
+				secondary.set(key, _core_options[key])
+		"endoscope_access":
+			if _endoscope and not _core_options.get(key, true):
+				if _scope_drag:
+					touch_tool_end()
+				_endoscope._shutdown()
+		"vagina_mode_access":
+			var vm := get_vagina_mode()
+			if vm and not _core_options.get(key, true):
+				if _vagina_drag:
+					touch_tool_end()
+				vm.exit()
+		"organ_pointer_tools":
+			if not _core_options.get(key, true) and _interact_held and _organ_pointer_free():
+				touch_tool_end()
+		"corpse_drag":
+			if _corpse_drag and not _core_options.get(key, true):
+				_corpse_drag.drop("settings")
+				_rmb_drag_owned = false
+		"camera_fp_fov", "camera_tp_fov":
+			if key == "camera_fp_fov":
+				fp_fov = _core_options.get(key, _default_fp_fov)
+			else:
+				tp_fov = _core_options.get(key, _default_tp_fov)
+			if _camera and occupancy == "":
+				_apply_camera()
+		"camera_collision", "camera_observe_collision", "camera_melee_fov", "camera_ots_fov", "camera_ots_ads_fov":
+			if occupancy == "":
+				_apply_camera()
+		"weapon_flash", "weapon_flash_light", "weapon_shells", "weapon_recoil_scale", "weapon_tracer":
+			if _weapons:
+				_weapons.apply_core_effect(key)
 		"player_swim":
 			if not _core_options.get(key, true):
 				reset_swim()
@@ -764,6 +805,9 @@ func _apply_core_setting(key: String) -> void:
 		"player_damage":
 			if _health:
 				_health.damage_enabled = _core_options.get(key, true)
+		"player_max_hp":
+			if _health:
+				_health.set_capacity(_core_options.get(key, 1000.))
 		"player_damage_scale":
 			if _health:
 				_health.damage_scale = _core_options.get(key, 1.)
@@ -1161,7 +1205,7 @@ func restore_body() -> void:
 
 
 func _update_corpse_drag_aim() -> void:
-	if _corpse_drag == null:
+	if _corpse_drag == null or not _core_options.get("corpse_drag", true):
 		return
 	if is_dead():
 		if _corpse_drag.call("is_dragging"):
@@ -1402,6 +1446,9 @@ func adopt_rig(r: Dictionary) -> void:
 	var sec := get_secondary()
 	if sec:
 		sec.set("corpse_mode", false)
+		for key in ["breath_amp", "breath_speed", "blink_rate", "hair_damp"]:
+			if _core_options.has(key):
+				sec.set(key, _core_options[key])
 	if _organs:
 		_organs.set("frozen", false)
 	_getup = null
@@ -1685,7 +1732,15 @@ func pick_interact_rig(origin: Vector3, dir: Vector3) -> Node:
 
 ## 左键按下：拖拽=抓住腹壁 / 击腹=释放冲击 / 拳交=抓住拳头 / 刺刀=选入口或推拉刀柄。
 ## 目标可以是本体或任意分身（第一人称下用准星射线）。
+func _organ_pointer_free() -> bool:
+	var vm := get_vagina_mode()
+	var surgery := active_surgery()
+	return not endoscope_active() and not (vm and vm.is_active()) and not (surgery and surgery.is_active())
+
+
 func _try_begin_interact(screen: Vector2) -> bool:
+	if not _core_options.get("organ_pointer_tools", true) and _organ_pointer_free():
+		return false
 	finish_pose_transition()
 	_refresh_pointer_space()
 	_last_interact_via_navel = false
@@ -1806,7 +1861,7 @@ func _try_begin_surgery_touch(screen: Vector2, surg: Node) -> bool:
 
 
 func _try_begin_interact_near(screen: Vector2, variants: Array[Vector2]) -> bool:
-	if _camera == null or not _organs_live():
+	if not _core_options.get("organ_pointer_tools", true) or _camera == null or not _organs_live():
 		return false
 	var lim := _tap_near_limit()
 	var best_rig: Node = null
@@ -1961,8 +2016,8 @@ func get_face_expression() -> RefCounted:
 
 
 func reset_camera() -> void:
-	fp_fov = _default_fp_fov
-	tp_fov = _default_tp_fov
+	fp_fov = _core_options.get("camera_fp_fov", _default_fp_fov)
+	tp_fov = _core_options.get("camera_tp_fov", _default_tp_fov)
 	if is_control_mode():
 		_pitch = 0.0
 		_yaw = _body_logic_yaw
@@ -2030,7 +2085,7 @@ func tp_home(snap: bool = false) -> void:
 	_tp_dist_goal = TP_HOME_DIST
 	_tp_target_goal = focus_point("belly") - global_position
 	_tp_focus = ""
-	tp_fov = _default_tp_fov
+	tp_fov = _core_options.get("camera_tp_fov", _default_tp_fov)
 	if snap:
 		_tp_snap_to_goal()
 	if not is_control_mode():
@@ -2202,6 +2257,10 @@ func debug_camera_ignores(co: CollisionObject3D) -> bool:
 
 
 func _tp_collide(origin: Vector3, dir: Vector3, dist: float) -> float:
+	if not _core_options.get("camera_observe_collision", true) and occupancy == "":
+		var surgery := active_surgery()
+		if not surgery or not surgery.is_active():
+			return dist
 	var d := dist
 	if camera_bounds.size != Vector3.ZERO:
 		var b := camera_bounds.grow(-(TP_COLLIDE_RADIUS + 0.04))
@@ -3242,7 +3301,8 @@ func touch_crouch_tap() -> void:
 		return
 	if play_mode != GameMode.CONTROL:
 		return
-	_set_stance("stand" if (_stance == "crouch" or _stance == "prone") else "crouch")
+	if _stance != "stand" or _core_options.get("player_crouch", true):
+		_set_stance("stand" if (_stance == "crouch" or _stance == "prone") else "crouch")
 
 
 func _is_touch_ui_mode() -> bool:
@@ -3599,7 +3659,7 @@ func _update_crouch_toggle() -> void:
 	if _stance == "crouch" or _stance == "prone":
 		# 蹲 / 匍匐中按一下 → 站起（网页：轻按退出匍匐）
 		_set_stance("stand")
-	else:
+	elif _core_options.get("player_crouch", true):
 		_set_stance("crouch")
 
 
@@ -3609,7 +3669,8 @@ func toggle_prone() -> void:
 		return
 	if play_mode != GameMode.CONTROL:
 		return
-	_set_stance("stand" if _stance == "prone" else "prone")
+	if _stance == "prone" or _core_options.get("player_prone", true):
+		_set_stance("stand" if _stance == "prone" else "prone")
 
 
 ## 姿态胶囊（网页 FP 胶囊：站 1.64/0.3、蹲 0.94/0.26、匍匐 0.42/0.22）
@@ -4180,14 +4241,14 @@ func _physics_process(delta: float) -> void:
 	var on_floor := is_on_floor() or _ledge_support
 	var jumped := false
 	# 土狼时间 + 跳跃缓冲（网页 coyote 0.14 / jumpBuf 0.14）
-	_coyote = COYOTE_TIME if on_floor else maxf(0.0, _coyote - delta)
+	_coyote = float(_core_options.get("player_coyote_time", COYOTE_TIME)) if on_floor else maxf(0.0, _coyote - delta)
 	var touch_jump := touch_jump_req
 	touch_jump_req = false
 	if can_act and not swim.active and (Input.is_action_just_pressed("jump") or touch_jump):
 		if _stance == "prone" or _stance == "crouch":
 			_set_stance("stand")  # 网页：匍匐中空格 = 站起
 		elif _core_options.get("player_jump", true):
-			_jump_buf = JUMP_BUFFER
+			_jump_buf = _core_options.get("player_jump_buffer", JUMP_BUFFER)
 	else:
 		_jump_buf = maxf(0.0, _jump_buf - delta)
 	if not on_floor:
@@ -4216,7 +4277,8 @@ func _physics_process(delta: float) -> void:
 	var wish := basis_yaw * Vector3(input_dir.x, 0.0, input_dir.y)
 	var wish_len := minf(1.0, wish.length())
 	var direction := wish.normalized() if wish_len > 1e-4 else Vector3.ZERO
-	var sprinting := can_act and (swim.active or _core_options.get("player_sprint", true)) 		and (Input.is_action_pressed("sprint") or touch_sprint) and _stance == "stand"
+	var sprinting: bool = can_act and (swim.active or _core_options.get("player_sprint", true)) \
+		and (Input.is_action_pressed("sprint") or touch_sprint) and _stance == "stand"
 	var aiming := false
 	if _weapons and _weapons.has_method("is_armed") and bool(_weapons.call("is_armed")):
 		aiming = bool(_weapons.get("ads")) or float(_weapons.get("_ads_k")) > 0.35
@@ -4244,7 +4306,8 @@ func _physics_process(delta: float) -> void:
 		on_floor = true
 		var sinking := _touch_dive or touch_descend or Input.is_action_pressed("crouch")
 		_touch_ascend = swim.diving and (_touch_ascend or touch_jump) and not sinking
-		if can_act and _core_options.get("swim_leap", true) and not swim.diving 			and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
+		if can_act and _core_options.get("swim_leap", true) and not swim.diving \
+			and _leap_cooldown <= 0. and (touch_jump or Input.is_action_just_pressed("jump")):
 			var launch := swim.launch_velocity(input_dir, _yaw if is_control_mode() else _tp_yaw)
 			get_tree().get_first_node_in_group("ocean_water").spawn_splash(global_position, 1., "leap")
 			reset_swim()
@@ -4257,8 +4320,8 @@ func _physics_process(delta: float) -> void:
 			var ascend := can_act and (_touch_ascend or Input.is_action_pressed("jump"))
 			direction = _swim_input(input_dir, sprinting, ascend, delta)
 	else:
-		var hv := Vector3(velocity.x, 0.0, velocity.z)
-		if display or input_locked or melee.kicking or not _core_options.get("player_move", true):
+		var hv := Vector3(velocity.x, 0.0, velocity.z) if _core_options.get("player_move", true) else Vector3.ZERO
+		if display or input_locked or melee.kicking:
 			# Lock locomotion — stand in place for display / tool interaction.
 			hv = Vector3.ZERO
 			direction = Vector3.ZERO
@@ -4270,19 +4333,20 @@ func _physics_process(delta: float) -> void:
 			if on_floor:
 				var sp := hv.length()
 				if sp > 0.05:
-					hv *= maxf(0.0, sp - sp * FP_FRICTION * delta) / sp
+					hv *= maxf(0.0, sp - sp * float(_core_options.get("player_friction", FP_FRICTION)) * delta) / sp
 				elif wish_len < 1e-4:
 					hv = Vector3.ZERO
 			var wish_speed := speed * wish_len
 			if wish_speed > 1e-4:
-				var acc := (FP_ACCEL if on_floor else FP_AIR_ACCEL) * wish_speed * delta
+				var accel: float = _core_options.get("player_accel", FP_ACCEL) if on_floor else _core_options.get("player_air_accel", FP_AIR_ACCEL)
+				var acc := accel * wish_speed * delta
 				var add := wish_speed - hv.dot(direction)
 				if add > 0.0:
 					hv += direction * minf(acc, add)
 		velocity.x = hv.x
 		velocity.z = hv.z
 
-		if _jump_buf > 0.0 and _coyote > 0.0 and can_act:
+		if _jump_buf > 0.0 and (on_floor or _coyote > 0.0) and can_act:
 			velocity.y = parkour.jump_speed
 			_jump_buf = 0.0
 			_coyote = 0.0
@@ -4343,7 +4407,7 @@ func _physics_process(delta: float) -> void:
 	_stomp_ragdolls(delta)
 	_fti_tick()
 	if _was_grounded:
-		_coyote = COYOTE_TIME
+		_coyote = _core_options.get("player_coyote_time", COYOTE_TIME)
 
 	# CONTROL/FP: body look BEFORE apply_pose. DISPLAY: gaze at active camera.
 	_observe_face(delta)

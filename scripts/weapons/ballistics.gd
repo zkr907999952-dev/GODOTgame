@@ -12,6 +12,17 @@ const PROJ_SCENE := preload("res://assets/weapons/shared/projectiles.scn")
 const MESH_CAM_DIST := 0.85
 const MAX_LIVE := 64
 const MAX_DECALS := 64
+var core_options: Dictionary = {}
+
+
+func sync_tracers() -> void:
+	var enabled: bool = core_options.get("weapon_tracer", true)
+	for p in _live:
+		var trail := p.get("tracer") as MeshInstance3D
+		if is_instance_valid(trail):
+			trail.visible = enabled
+
+
 var decals_enabled := true:
 	set(value):
 		decals_enabled = value
@@ -746,7 +757,7 @@ func _place(p: Dictionary) -> void:
 	var tr: MeshInstance3D = p.get("tracer")
 	if tr and is_instance_valid(tr):
 		var len := clampf(vel.length() * 0.0025, 0.04, 0.55)
-		tr.visible = true
+		tr.visible = core_options.get("weapon_tracer", true)
 		tr.global_position = p["pos"] - d * len * 0.5
 		look_along(tr, d)
 		tr.scale = Vector3(len, 1, 1)

@@ -5,6 +5,7 @@ signal hour_changed(hour: int)
 signal sought
 signal checkpoint
 
+var core_options: Dictionary = {}
 var weather := preload("res://scripts/weather_controller.gd").new()
 var day := 1
 var seconds := 43200.0
@@ -52,7 +53,7 @@ func set_speed(value: float):
 func advance(real_seconds: float):
 	if real_seconds > 0.:
 		weather.advance(real_seconds,speed)
-	if speed == 0. or real_seconds <= 0.:
+	if speed == 0. or real_seconds <= 0. or not core_options.get("clock_progress", true):
 		return
 	var before := int(seconds/60.)
 	seconds += real_seconds*60.*speed
