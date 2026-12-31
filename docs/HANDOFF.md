@@ -6,7 +6,7 @@
 
 ---
 
-## GB-198 车队资源导入（第 1 批）
+## 车队资源导入第 1 批（0.4.228）
 
 - `assets/vehicles/fleet/catalog.json` 收录 24 台车和 7 个菜单分类。尺寸单位为米，车头朝 −Z，轮轴和转向节点使用导入名称。物理配置记录评估建议值，供后续驾驶接入。挖掘机使用履带节点及原地转向，转向角为空。
 - `fleet_catalog.gd` 提供目录读取和视觉实例化。导入时开启顶点色，统一车漆、饰件和玻璃参数，车灯发光默认关闭。随机车色通过实例材质覆盖 Paint 槽。碰撞源 `collision.glb` 与 `collision.json` 随车保留，供下一批烘焙和接入。
@@ -25,7 +25,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.227 = vc270，见 §11.161）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.228 = vc271）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
