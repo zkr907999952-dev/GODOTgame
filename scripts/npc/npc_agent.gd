@@ -44,6 +44,8 @@ var _batch_key := ""
 var _clip := "idle"
 var _phase := 0.0
 var _rate := 1.0
+var _motion_grace := 0.0
+var _last_move_speed := 0.0
 var factory: Factory
 var character: Node3D
 var player: AnimationPlayer
@@ -169,6 +171,11 @@ func _attach(model: Node3D, tier: LOD) -> void:
 	# Steering faces -Z, the kit faces +Z.
 	model.rotation.y = PI
 	add_child(model)
+	var sk := model.get_node("Skeleton3D") as Skeleton3D
+	# Reconfirm the rig path after entering the tree, including stand-ins.
+	for mesh in sk.find_children("*", "MeshInstance3D", true, false):
+		if mesh.skin and mesh.get_node_or_null(mesh.skeleton) != sk:
+			mesh.skeleton = mesh.get_path_to(sk)
 	var mixer := AnimationPlayer.new()
 	mixer.name = "Locomotion"
 	mixer.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
@@ -198,6 +205,8 @@ func reset_lod() -> void:
 	_clip = "idle"
 	_phase = 0.0
 	_rate = 1.0
+	_motion_grace = 0.0
+	_last_move_speed = 0.0
 	_switch(LOD.NEAR)
 
 
@@ -288,6 +297,13 @@ func _switch(target: LOD) -> void:
 	player.speed_scale = _rate
 	player.play(_clip)
 	player.seek(_phase, true)
+	_flush_animation_pose()
+
+
+func _flush_animation_pose() -> void:
+	# Inherit the root interpolation so rendering and attachments share a transform.
+	if core_options.get("npc_skin_pose_sync", true):
+		(character.get_node("Skeleton3D") as Skeleton3D).force_update_all_bone_transforms()
 
 
 func _leave_batch() -> void:
@@ -322,16 +338,37 @@ func advance_animation(delta: float) -> void:
 		if player.current_animation != "life/hit_knockback":
 			player.play("life/hit_knockback")
 		player.seek(.46 - dodge_left, true)
+		_flush_animation_pose()
 		return
 	if undressing():
 		_undress_tick(delta)
 		return
+	var explicit_phase: bool = core_options.get("npc_walk_phase_sync", true)
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var can_move := state in [State.WALK, State.AVOID, State.FLEE, State.WATCH, State.FOLLOW, State.BUMP, State.WITHDRAW]
+	var running := _running_away()
+	var moving := can_move and speed > 0.01
+	if running and (moving or not explicit_phase):
+		speed = float(core_options.get("npc_flee_speed", 3.2))
+		moving = true
+	# Track the stop timer at physics cadence, even when pose updates are throttled.
+	if moving and activity.is_empty():
+		_last_move_speed = speed
+		_motion_grace = float(core_options.get("npc_walk_stop_grace", .2))
+	elif not can_move or not activity.is_empty():
+		_motion_grace = 0.0
+	else:
+		_motion_grace = maxf(0.0, _motion_grace - delta)
+		if explicit_phase and _motion_grace > 0.0:
+			speed = _last_move_speed
+			moving = true
 	_animation_elapsed += delta
 	if not recruited and _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
 		return
 	var elapsed := _animation_elapsed
 	_animation_elapsed = 0.0
 	if not drawn and _injured_animation(elapsed):
+		_flush_animation_pose()
 		animation_tick.emit(elapsed)
 		return
 	if lod == LOD.NEAR and not activity.is_empty():
@@ -345,33 +382,35 @@ func advance_animation(delta: float) -> void:
 			if anim.loop_mode == Animation.LOOP_LINEAR:
 				_phase = fposmod(_phase, anim.length)
 			player.seek(minf(_phase,anim.length),true)
+			_flush_animation_pose()
 			if $Label.visible:
 				var sk := character.get_node("Skeleton3D") as Skeleton3D
 				$Label.position.y = sk.get_bone_global_pose(sk.find_bone("head")).origin.y + character.position.y + .5
 		animation_tick.emit(elapsed)
 		return
-	var speed := Vector2(velocity.x, velocity.z).length()
-	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.WATCH, State.FOLLOW, State.BUMP, State.WITHDRAW]
-	if _running_away():
-		speed = float(core_options.get("npc_flee_speed", 3.2))
-		moving = true
-	var clip := ("run" if _running_away() or speed > 2.5 else "walk") if moving else "idle"
+	var clip := ("run" if running or speed > 2.5 else "walk") if moving else "idle"
 	_rate = speed / clips[clip].speed_mps if moving else 1.0
 	if clip != _clip:
 		_phase = 0.0
 		_clip = clip
 	if player:
-		if player.current_animation != clip:
+		if player.current_animation != clip or not player.is_playing():
 			player.play(clip)
-		player.speed_scale = _rate
-		player.advance(elapsed)
-		_phase = player.current_animation_position
+		if explicit_phase:
+			player.speed_scale = 1.0
+			_phase = fposmod(_phase + elapsed * _rate, LOCO.get_animation(clip).length)
+			player.seek(_phase, true)
+		else:
+			player.speed_scale = _rate
+			player.advance(elapsed)
+			_phase = player.current_animation_position
 		if drawn:
 			_pose_pistol(elapsed)
 		if lod == LOD.NEAR and (state == State.SURRENDER or _hands > 0.):
 			_hands = move_toward(_hands, 1. if state == State.SURRENDER else 0., elapsed * 3.)
 			if _hands > 0.:
 				_raise_hands(character.get_node("Skeleton3D"))
+		_flush_animation_pose()
 	elif not _batch_key.is_empty():
 		_phase = fposmod(_phase + elapsed * _rate, LOCO.get_animation(clip).length)
 		_update_batch()
@@ -1070,6 +1109,7 @@ func _recover_vehicle(delta: float) -> void:
 		var weight := minf(1., _recovery_time / float(core_options.get("npc_vehicle_down_time", DOWN_SECONDS)))
 		for i in _down_pose.size():
 			sk.set_bone_pose(i, _down_pose[i].interpolate_with(sk.get_bone_pose(i), weight))
+		_flush_animation_pose()
 		if weight < 1.:
 			return
 		if injury != "crawl" and not core_options.get("npc_vehicle_getup", true):
@@ -1083,6 +1123,7 @@ func _recover_vehicle(delta: float) -> void:
 		player.play("life/getup")
 	var duration := LIFE.get_animation("getup").length
 	player.seek(minf(_recovery_time, duration - .001), true)
+	_flush_animation_pose()
 	if _recovery_time >= duration:
 		recovery = Recovery.NONE
 
@@ -1273,6 +1314,7 @@ func _seek_death() -> void:
 	if player.current_animation != "life/death":
 		player.play("life/death")
 	player.seek(minf(corpse_age,LIFE.get_animation("death").length),true)
+	_flush_animation_pose()
 
 func corpse_tick(delta: float) -> bool:
 	corpse_age += delta
@@ -1521,6 +1563,7 @@ func _undress_tick(delta: float) -> void:
 	if core_options.get("npc_undress_anim", true):
 		var high: bool = factory.catalog.parts[id].slot in ["top", "outerwear", "full_body", "insert"]
 		_reach_clothing(character.get_node("Skeleton3D"), high, progress)
+	_flush_animation_pose()
 	if progress >= .99999:
 		_removing.pop_front()
 		_piece_time = 0.

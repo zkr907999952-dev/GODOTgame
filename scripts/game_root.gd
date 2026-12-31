@@ -129,6 +129,9 @@ func _apply_core_world_setting(key: String) -> void:
 					surgery.apply_tool_setting(key)
 	if key.begins_with("room_"):
 		_lighting.set_room_lamps(settings)
+	if key in ["city_seam_repairs", "city_seam_sink_mm"]:
+		_city.set_seam_repairs(settings.core_value("city_seam_repairs"),
+			settings.core_value("city_seam_sink_mm"), _city.visible)
 	if key == "map_overhead" and not settings.core_value(key):
 		close_overhead()
 	if key == "map_room_preview" and not settings.core_value(key) and _overhead_preview:
@@ -196,6 +199,7 @@ func _ready() -> void:
 	settings.changed.connect(_apply_npc_settings)
 	settings.core_setting_changed.connect(_apply_core_world_setting)
 	_apply_core_world_setting("graphics_key_shadows")
+	_apply_core_world_setting("city_seam_repairs")
 	_lighting.set_room_lamps(settings)
 	map_view.core_options = settings.core_overrides()
 	_apply_core_world_setting("xray_viscera_mode")
@@ -505,6 +509,8 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 	if not in_room and _city.has_method("ensure_collisions"):
 		_city.call("ensure_collisions")
 	_set_colliders_enabled(_city, not in_room)
+	if settings:
+		_apply_core_world_setting("city_seam_repairs")
 	_set_colliders_enabled(_room_col, in_room)
 	_player.set("camera_bounds", ROOM_CAMERA_BOUNDS if in_room else AABB())
 	_set_city_env(not in_room)

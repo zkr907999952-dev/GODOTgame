@@ -1929,6 +1929,7 @@ func _build_npc_controls(s: Node) -> void:
 	var traffic := _menu_group(_npc_box, "交通与避让")
 	var spawn := _menu_group(_npc_box, "生成与清除")
 	_core_groups["npc_life"] = life
+	_core_group(_npc_box, "步态与骨骼", "npc_locomotion")
 	_core_group(_npc_box, "围观", "npc_watch")
 	_core_group(_npc_box, "招募与路人同伴", "npc_recruitment")
 	_core_group(_npc_box, "换装与脱衣", "npc_wardrobe")
@@ -2176,13 +2177,15 @@ func _build_settings_panel() -> PanelContainer:
 		["volumetric_light_enabled", "夜景体积光与高度雾", "OptVolumetricLight"],
 		["night_atmosphere_enabled", "城市夜景漫反射", "OptNightAtmosphere"],
 		["city_bloom_enabled", "夜景辉光泛光", "OptCityBloom"],
-		["terrain_detail_enabled", "草地沙滩起伏与质感", "OptTerrainDetail"],
+		["terrain_detail_enabled", "草地沙滩质感", "OptTerrainDetail"],
 		["surface_pbr_enabled", "地图法线与粗糙度质感", "OptSurfacePBR"],
 	]:
 		var key: String = option[0]
 		var button := _check(v, option[1], true, _set_graphics_option.bind(key))
 		button.name = option[2]
 		_graphics_buttons[key] = button
+
+	_core_group(body, "城市地图 · 地面接缝", "city_seams")
 
 	v = _menu_group(body, "脏器与膨胀")
 	_core_group(v, "手术模式", "organs")

@@ -1,10 +1,13 @@
-[gd_scene load_steps=6 format=3 uid="uid://ccitymap0001"]
+[gd_scene load_steps=8 format=3 uid="uid://ccitymap0001"]
 
 [ext_resource type="PackedScene" path="res://assets/maps/city.glb" id="1_city"]
 [ext_resource type="Script" path="res://scripts/map_collision.gd" id="2_col"]
 [ext_resource type="Script" path="res://scripts/ocean_water_system.gd" id="3_ocean"]
 [ext_resource type="Script" path="res://scripts/city_foliage_system.gd" id="4_foliage"]
 [ext_resource type="ArrayMesh" path="res://assets/maps/city_paving.res" id="5_paving"]
+
+[ext_resource type="ArrayMesh" path="res://assets/maps/city_seams.res" id="6_seams"]
+[ext_resource type="ConcavePolygonShape3D" path="res://assets/maps/city_seams_collision.res" id="7_seam_collision"]
 
 [node name="City" type="Node3D"]
 script = ExtResource("2_col")
@@ -22,3 +25,12 @@ script = ExtResource("4_foliage")
 [node name="PavingRepairs" type="MeshInstance3D" parent="."]
 mesh = ExtResource("5_paving")
 cast_shadow = 0
+
+[node name="SeamRepairs" type="MeshInstance3D" parent="."]
+mesh = ExtResource("6_seams")
+cast_shadow = 0
+
+[node name="GroundCollision" type="StaticBody3D" parent="SeamRepairs"]
+
+[node name="Shape" type="CollisionShape3D" parent="SeamRepairs/GroundCollision"]
+shape = ExtResource("7_seam_collision")

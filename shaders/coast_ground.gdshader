@@ -54,11 +54,8 @@ vec4 weights(vec3 base, float height) {
 
 void vertex() {
 	up = smoothstep(.75,.95,NORMAL.y);
-	if (city_terrain_detail > .0) {
-		vec4 m = weights(textureLod(atlas,UV,1.).rgb*tint.rgb,VERTEX.y);
-		float fade = smoothstep(.02,.48,VERTEX.y) * smoothstep(.4,.95,m.x+m.y);
-		VERTEX.y += .06 * city_terrain_detail * up * fade * fbm(VERTEX.xz*.105).x;
-	}
+	// Keep the imported boundaries fixed. Separate atlas UVs and triangulations
+	// can give adjacent ground tiles different vertex heights.
 	world_pos = VERTEX;
 }
 

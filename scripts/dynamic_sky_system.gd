@@ -188,7 +188,7 @@ func setup(lighting, water):
 		clock.sought.connect(_seek)
 		state.weather = clock.weather.current
 	add_child(fx)
-	fx.setup(water.get_node_or_null("../Model"), settings)
+	fx.setup(water.get_node_or_null("../Model"), settings, water.get_node_or_null("../SeamRepairs"))
 	if settings:
 		fx.apply_core_settings(settings)
 		settings.core_setting_changed.connect(_apply_core_setting)

@@ -13,6 +13,15 @@ func _ready() -> void:
 		ensure_collisions()
 
 
+func set_seam_repairs(enabled: bool, sink_mm: float, city_active := true) -> void:
+	var repairs := get_node_or_null("SeamRepairs") as MeshInstance3D
+	if repairs:
+		repairs.visible = enabled
+		repairs.position.y = -sink_mm * .001
+		# A setting can be applied from a physics callback.
+		repairs.get_node("GroundCollision/Shape").set_deferred("disabled", not (enabled and city_active))
+
+
 func ensure_collisions() -> void:
 	if _built:
 		return

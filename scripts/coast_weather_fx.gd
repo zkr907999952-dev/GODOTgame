@@ -24,6 +24,8 @@ var enhanced := false
 
 static func owns(mesh: MeshInstance3D, src: StandardMaterial3D) -> bool:
 	var site := String(mesh.name).get_slice("_MAT_", 0)
+	if mesh.name == &"SeamRepairs":
+		return src.albedo_texture == preload("res://assets/maps/city_5.png")
 	return not "Fence" in site and (site.contains("_Ground") or site == "AirPort_Track"
 		or (site.begins_with("Grass_Trees_") and src.resource_name == "MAT_Miami_Ground"))
 
@@ -38,14 +40,17 @@ func _refresh_ground():
 		surface[0].set_surface_override_material(surface[1], surface[3] if active else surface[2])
 
 
-func setup(model: Node, options = null):
+func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 	rain = _batch(1200,false)
 	snow = _batch(600,true)
 	add_child(thunder)
 	thunder.volume_db = -8.
 	if not model:
 		return
-	for mesh in model.find_children("*","MeshInstance3D",true,false):
+	var meshes := model.find_children("*","MeshInstance3D",true,false)
+	if repairs:
+		meshes.append(repairs)
+	for mesh in meshes:
 		if not mesh.mesh:
 			continue
 		for i in mesh.mesh.get_surface_count():
