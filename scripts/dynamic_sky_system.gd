@@ -38,6 +38,7 @@ var refreshes := 0
 var _age := 0.
 var _dirty := true
 var _last_night := -1.
+var _compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 var _forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
 var _previous_camera: Camera3D
 
@@ -79,7 +80,7 @@ func _apply_night(env: Environment) -> void:
 	fill.light_color = fill.light_color.lerp(Color(.56, .62, .86), minf(bounce, 1.))
 	# Mix in a constant diffuse floor when the radiance cube is nearly black.
 	env.ambient_light_color = Color(.42,.5,.68)
-	env.ambient_light_sky_contribution = 1. - .46 * night if settings.core_value("graphics_night_ambient_enabled") else 1.
+	env.ambient_light_sky_contribution = 1. - .04 * night if settings.core_value("graphics_night_ambient_enabled") else 1.
 	env.ambient_light_energy = lerpf(env.ambient_light_energy, settings.night_value("night_ambient", env.ambient_light_energy + .41 * bounce), night)
 	env.tonemap_exposure = lerpf(1.05, settings.night_value("night_exposure", 1.05), night)
 	camera_fill.light_energy = night * settings.night_value("camera_fill")
@@ -89,6 +90,11 @@ func _apply_night(env: Environment) -> void:
 		sun.light_color = Color(.67,.79,1.)
 		sun.light_energy = night * settings.night_value("moon_light") + state.energy
 		sun.shadow_opacity = .48 * night
+		# evaluate() rebuilds both colors each tick. Share the sky tint with
+		# distant clouds and nearby puffs, in the renderer's working space.
+		var tint := Vector3(.065,.095,.155) if _compatibility else Vector3(.009,.017,.042)
+		state.cloud_base += tint * night
+		state.cloud_top += tint * night * (1. + .25 * sun.light_energy)
 	var haze := Color(.14, .15, .22).lightened(.03 * maxf(0., brightness - 1.))
 	env.fog_light_color = env.fog_light_color.lerp(haze, minf(bounce, 1.))
 	env.fog_depth_begin *= 1. - .28 * bounce
@@ -203,6 +209,7 @@ func setup(lighting, water):
 	foliage = ocean.get_node_or_null("../CityFoliageSystem")
 	sun = rig.find_child("Sun", true, false)
 	sky = rig.city_env.sky.sky_material
+	sky.set_shader_parameter("compatibility_sky", _compatibility)
 	puff.shader = preload("res://shaders/volumetric_cloud_3d.gdshader")
 	optics.shader = preload("res://shaders/sun_god_rays.gdshader")
 	var batch := MultiMesh.new()

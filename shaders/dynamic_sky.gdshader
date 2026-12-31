@@ -11,6 +11,7 @@ global uniform vec3 coast_solar;
 global uniform vec3 coast_key_dir;
 global uniform vec3 coast_cloud_top;
 global uniform vec3 coast_cloud_base;
+uniform bool compatibility_sky = false;
 uniform float sun_halo = 1.;
 uniform float moon_size = 2.5;
 uniform float moon_gain = 1.25;
@@ -79,6 +80,8 @@ void sky(){
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){
+		// Lift the visible sRGB sky without increasing diffuse radiance.
+		if(compatibility_sky) air += night * vec3(.018,.035,.065);
 		vec3 ambient_air = air;
 		float pixel = max(.00006,length(fwidth(d))*.7);
 		float r = length(d-sun_dir);
@@ -119,7 +122,7 @@ void sky(){
 				float t = start+(float(i)+.5)*span/steps;
 				float h = altitude+t*d.y;
 				float n = density(eye+t*d.xz,h);
-				float extinction = n*cloud_layer.w;
+				float extinction = n*cloud_layer.w*mix(1.,.24,night);
 				float opacity = 1.-exp(-extinction*span*.024/steps);
 				float z = (h-cloud_layer.x)/cloud_layer.y;
 				float shade = exp(-extinction*(1.-z)*cloud_layer.y*.006);

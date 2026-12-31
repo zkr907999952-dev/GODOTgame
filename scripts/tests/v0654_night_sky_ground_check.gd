@@ -2,9 +2,9 @@ extends SceneTree
 
 const Settings = preload("res://scripts/game_settings.gd")
 const DEFAULTS := {
-	"night_exposure": 1.65, "night_ambient": 1.45, "moon_light": .38, "camera_fill": .65,
+	"night_exposure": 1.10, "night_ambient": 1.20, "moon_light": .06, "camera_fill": .15,
 	"star_pulse": 1., "star_gain": 1.35, "moon_size": 2.5, "moon_gain": 1.25,
-	"sun_halo": 1., "lamp_gain": 1.4, "window_gain": 1.2
+	"sun_halo": 1., "lamp_gain": 1., "window_gain": 1.2
 }
 var fails := 0
 
@@ -73,6 +73,8 @@ func run():
 	var settings := Settings.new()
 	settings.name = "GameSettings"
 	for key in DEFAULTS:
+		var spec: Array = Settings.CORE_SETTINGS["graphics_"+key]
+		check(is_equal_approx(snappedf(spec[2]-spec[3],spec[5]),spec[2]-spec[3]), "step " + key)
 		check(settings.core_value("graphics_"+key) == DEFAULTS[key], key)
 	for old in [.75,1.]:
 		cfg.set_value("graphics","night_brightness",old)
@@ -96,15 +98,27 @@ func run():
 	settings.clock.weather.select(0, true)
 	settings.clock.seek(1320)
 	sky._apply_light(0.)
-	check(sky.sun.light_energy >= .379 and sky.camera_fill.light_energy > .6,"night floor")
+	check(is_equal_approx(sky.sun.light_energy, sky.state.energy + DEFAULTS.moon_light), "full moon key")
+	check(is_equal_approx(sky.camera_fill.light_energy, DEFAULTS.camera_fill), "camera fill")
 	check(not (sky.camera_fill.light_cull_mask & (1 << 19)), "organ mask")
-	check(is_equal_approx(rig.city_env.tonemap_exposure,1.65),"night exposure")
+	var env: Environment = rig.city_env
+	check(is_equal_approx(env.tonemap_exposure, DEFAULTS.night_exposure),"night exposure")
+	check(env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY and is_equal_approx(env.ambient_light_sky_contribution,.96), "sky dominates night ambient")
+	check(is_equal_approx(env.ambient_light_energy, DEFAULTS.night_ambient), "night ambient energy")
+	var base: Vector3 = sky.puff.get_shader_parameter("cloud_base")
+	check(base.z > base.y and base.y > base.x and base.z > .05, "blue night clouds")
 	check(sky.state.moon_dir.y > .5 and sky.state.phase > .95, "first night moon")
 	settings.clock.day = 16
 	settings.clock.seek(0)
 	sky._apply_light(0.)
 	check(sky.state.phase < .01 and sky.state.moon_dir.y < 0. and sky._visible_moon().y > .25, "new moon above horizon")
-	check(sky.sun.global_basis.z.dot(sky._visible_moon()) > .999 and sky.sun.light_energy >= .379, "new moon key")
+	check(sky.sun.global_basis.z.dot(sky._visible_moon()) > .999 , "new moon direction")
+	check(is_equal_approx(sky.sun.light_energy, DEFAULTS.moon_light), "new moon key")
+	settings.clock.seek(720)
+	sky._apply_light(0.)
+	check(is_equal_approx(env.ambient_light_sky_contribution,1.) and is_equal_approx(env.ambient_light_energy,.34), "day ambient")
+	check(is_equal_approx(env.tonemap_exposure,1.05) and sky.camera_fill.light_energy == 0., "day defaults")
+	settings.clock.seek(0)
 	for key in DEFAULTS:
 		if key != "moon_size":
 			var toggle: String = "graphics_" + key + "_enabled"
