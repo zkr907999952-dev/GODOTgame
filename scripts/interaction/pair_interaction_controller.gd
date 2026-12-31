@@ -560,7 +560,7 @@ func notify_stimulus(character_or_idx, world_pos: Vector3, intensity: float, kin
 func _impact(point: Vector3, pulse: float, kind: String) -> void:
 	notify_stimulus(1,point,1.,kind)
 	var intensity := clampf(pulse,0.,1.)
-	surfaces[1].rig.strike_at(point,.32+.58*intensity,.14+.12*intensity)
+	surfaces[1].rig.strike_at(point,.56+.34*intensity,.22+.10*intensity)
 
 
 # Contact edges are independent of the persistent wound and of clip time.
@@ -568,11 +568,11 @@ func _detect_stimuli(hits: Array, pulse: float, belly: Vector3) -> void:
 	if strike:
 		if feedback[1].director.crossing(strike.depth,strike.CONTACT,not hits[1].is_empty()):
 			strike.hit_side *= -1.
-			_impact(strike.site,pulse,"strike")
+			_impact(strike.tip,pulse,"strike")
 	elif stomp:
 		if feedback[1].director.crossing(stomp.depth,stomp.CONTACT,stomp.press>0. and not hits[1].is_empty()):
 			stomp.cover_age = 0.
-			_impact(stomp.navel,pulse,"stomp")
+			_impact(stomp.ball,pulse,"stomp")
 	elif navel:
 		var threshold: float = navel.STAB_THRESHOLD if navel.dagger else .95
 		var valid: bool = navel.depth>0. and navel.tip.distance_to(navel.goal)<=.012

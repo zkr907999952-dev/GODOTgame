@@ -3839,6 +3839,8 @@ func flush_uniforms() -> void:
 	if pair_pose or _pair_dirty:
 		_pair_dirty = false
 		if not clone_sleeping:
+			if _ring and pair_pose:
+				_update_fx()
 			_push_uniforms()
 	if _sphere_dirty:
 		_sync_xray_windows()
@@ -7129,8 +7131,26 @@ func copy_xray_from(o: Node) -> void:
 		_notify_xray_changed()
 
 
-## 网页 fireStrike：在世界坐标点释放一次击腹冲击
+var _strike_settings: Node
+
+
+func _strike_setting(key: String, fallback: Variant) -> Variant:
+	if not is_instance_valid(_strike_settings) and is_inside_tree():
+		_strike_settings = get_tree().root.find_child("GameSettings", true, false)
+	return _strike_settings.core_value(key) if _strike_settings else fallback
+
+
+## Project onto the receiver's posed anterior skin once, then follow its triangle.
 func strike_at(world_p: Vector3, force: float = -1.0, rng: float = -1.0) -> void:
+	if not _strike_setting("belly_shockwave_enabled", true):
+		return
+	_update_frame()
+	var anterior := _frame.basis.z
+	var anchor := skin_locate(world_p + anterior * .08, -anterior, world_p, .065, true, true)
+	_add_strike(anchor.get("p", world_p), force, rng, true, anchor)
+
+
+func _add_strike(world_p: Vector3, force: float, rng: float, belly := false, anchor := {}) -> void:
 	_update_frame()
 	var f := strike_force if force < 0.0 else force
 	var r := strike_range if rng < 0.0 else rng
@@ -7140,6 +7160,8 @@ func strike_at(world_p: Vector3, force: float = -1.0, rng: float = -1.0) -> void
 		"force": clampf(f, 0.08, 1.0),
 		"range": clampf(r, 0.05, 1.0),
 		"rebound": strike_rebound,
+		"belly": belly,
+		"anchor": anchor,
 	})
 	if _waves.size() > 4:
 		_waves.pop_front()
@@ -7293,7 +7315,7 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 	if not bool(info.get("hit", false)):
 		# 打在身上但不在腹部：仍给一次弱冲击（若有世界命中点）
 		if origin != Vector3.ZERO:
-			strike_at(origin, clampf(float(par.get("impulse", 0.3)) * 0.45, 0.12, 0.4), 0.16)
+			_add_strike(origin, clampf(float(par.get("impulse", 0.3)) * 0.45, 0.12, 0.4), 0.16)
 			# t204u：胸 / 背 / 四肢等非腹部皮肤命中没有网格弹孔，补皮肤弹孔贴图（origin = 命中点沿弹道后退 5 cm）
 			if origin.is_finite() and dir.length_squared() > 1e-8 and BellyLeakScript.ammo_leaves_wall_hole(par):
 				var dd := dir.normalized()
@@ -7333,12 +7355,12 @@ func apply_ballistic_hit(origin: Vector3, dir: Vector3, par: Dictionary = {}, pr
 	_ball_ch.append({"a": entry_ab, "d": d_ab, "len": thick, "rad": rad})
 	while _ball_ch.size() > BALL_MAX:
 		_ball_ch.pop_front()
-	strike_at(info["entry"], clampf(impulse, 0.16, 1.0), clampf(0.14 + impulse * 0.16, 0.14, 0.36))
+	_add_strike(info["entry"], clampf(impulse, 0.16, 1.0), clampf(0.14 + impulse * 0.16, 0.14, 0.36))
 	# 沿通道再推一下脏器（步枪更明显）
 	var leak_segs := {}
 	if bool(info.get("gut", false)) or bool(info.get("uterus", false)):
 		var mid: Vector3 = info["entry"].lerp(info["exit"], 0.5)
-		strike_at(mid, clampf(impulse * 0.7, 0.14, 0.85), clampf(0.1 + impulse * 0.1, 0.1, 0.28))
+		_add_strike(mid, clampf(impulse * 0.7, 0.14, 0.85), clampf(0.1 + impulse * 0.1, 0.1, 0.28))
 		var dmg := clampf(0.28 + energy * 0.55, 0.3, 1.0)
 		var steps := maxi(2, int(thick / 0.03))
 		var hit_seg_ids := {}
@@ -7732,8 +7754,8 @@ func step(delta: float) -> void:
 	if frozen:
 		_apply_organ_visibility()
 		_update_frame()
-		_push_uniforms()
 		_update_fx()
+		_push_uniforms()
 		_update_props()
 		_update_skin_bullet_marks()
 		_update_frame()
@@ -7751,8 +7773,13 @@ func step(delta: float) -> void:
 	_time += dt
 	if not _waves.is_empty():
 		var alive: Array = []
+		var speed := float(_strike_setting("belly_shockwave_speed", 1.8))
+		var enabled := bool(_strike_setting("belly_shockwave_enabled", true))
 		for w in _waves:
-			w["t"] = float(w["t"]) + dt
+			var belly: bool = w.get("belly", false)
+			if belly and not enabled:
+				continue
+			w["t"] = float(w["t"]) + dt * (speed if belly else 1.0)
 			if float(w["t"]) < STRIKE_LIFE:
 				alive.append(w)
 		_waves = alive
@@ -7774,9 +7801,10 @@ func step(delta: float) -> void:
 	sensation.step(delta, self)
 	_apply_organ_visibility()
 	_update_frame()
-	if not _paired_fist and not _pair_pose_active:
-		_push_uniforms()
-	_update_fx()
+	if not _pair_pose_active:
+		_update_fx()
+		if not _paired_fist:
+			_push_uniforms()
 	_update_props()
 	_update_skin_bullet_marks()
 	if not _pair_pose_active:
@@ -8211,12 +8239,15 @@ func _push_uniforms() -> void:
 	var b := _frame.basis
 	var sp: Array = []
 	var spar: Array = []
+	var strength := float(_strike_setting("belly_shockwave_strength", 1.35)) if not _waves.is_empty() else 1.0
+	var enabled := _waves.is_empty() or bool(_strike_setting("belly_shockwave_enabled", true))
 	for i in 4:
-		if i < _waves.size():
+		if i < _waves.size() and (enabled or not _waves[i].get("belly", false)):
 			var w: Dictionary = _waves[i]
 			var p: Vector3 = w["p"]
 			sp.append(Vector4(p.x, p.y, p.z, float(w["t"])))
-			spar.append(Vector4(float(w["force"]), float(w["range"]), float(w["rebound"]), 0.0))
+			var gain := strength if w.get("belly", false) else 1.0
+			spar.append(Vector4(float(w["force"]) * gain, _strike_span(w, gain), float(w["rebound"]), 0.0))
 		else:
 			sp.append(Vector4(0, 0, 0, -1))
 			spar.append(Vector4(0, 0, 0, 0))
@@ -11135,25 +11166,49 @@ func _make_quad(mat: ShaderMaterial, nm: String) -> MeshInstance3D:
 	return mi
 
 
-## 冲击环 / 拖拽点标记：缩放必须在腹部局部轴上（b * from_scale）。
-## 之前用 Basis.scaled() —— 那是「父空间（世界轴）缩放」，角色朝向与世界轴对齐时（房间出生朝向）看不出来，
-## 一旦身体转了任意角度（城市里走动后），圆环就被沿世界 X/Z 拉长、斜切成椭圆。
+func _strike_span(wave: Dictionary, strength: float) -> float:
+	return clampf(float(wave["range"]) * sqrt(strength), .05, 1.0)
+
+
+## 冲击环和拖拽点都沿身体局部轴缩放。
 func _update_fx() -> void:
 	var b := _frame.basis
-	if _waves.is_empty():
-		_ring.visible = false
-	else:
-		var w: Dictionary = _waves[_waves.size() - 1]
-		var t: float = w["t"] if w.get("ring", true) else 99.0
-		var rr := maxf(0.02, t * (0.2 + float(w["range"]) * 0.16))
-		var op := maxf(0.0, 1.0 - t / 1.2) * 0.85 * float(w["force"])
-		var p: Vector3 = w["p"]
-		var wp := _frame * (p + Vector3(0, 0, 0.012))
-		_ring.global_transform = Transform3D(b * Basis.from_scale(Vector3(rr, rr, 1.0)), wp)
-		var c := Color("#f2efe9")
-		c.a = op
-		_ring_mat.set_shader_parameter("color", c)
-		_ring.visible = op > 0.02
+	var ring_visible := false
+	for w: Dictionary in _waves:
+		var anchor: Dictionary = w.get("anchor", {})
+		if not anchor.is_empty():
+			var surface := _skin_mark_surface(anchor, -b.z, false)
+			if not surface.is_empty():
+				w["p"] = _frame.affine_inverse() * surface.p
+				anchor["n"] = surface.n
+	if not _waves.is_empty():
+		var w: Dictionary = _waves.back()
+		var belly: bool = w.get("belly", false)
+		var t: float = w["t"]
+		if w.get("ring", true) and t < 1.2 and (not belly or _strike_setting("belly_shockwave_enabled", true)):
+			var strength := float(_strike_setting("belly_shockwave_strength", 1.35)) if belly else 1.0
+			var expansion := .18 + _strike_span(w, strength) * .15 if belly else .20 + float(w["range"]) * .16
+			var rr := maxf(.02, t * expansion)
+			var op := clampf(.85 * float(w["force"]) * strength * (1.0 - t / 1.2), 0.0, 1.0)
+			var p: Vector3 = w["p"]
+			var normal: Vector3 = w.get("anchor", {}).get("n", b.z)
+			var tangent := b.x.slide(normal).normalized()
+			var ring_basis := Basis(tangent, normal.cross(tangent), normal)
+			var wp := _frame * p
+			if belly:
+				if not _stomp_dent.is_empty():
+					var dent: Vector3 = _stomp_dent[0]
+					var displacement: Vector3 = _stomp_dent[1] - dent
+					wp += b * displacement * exp(-p.distance_squared_to(dent) / pow(float(_stomp_dent[2]), 2))
+				wp += normal * float(_strike_setting("belly_shockwave_offset", 0.0))
+			else:
+				wp += normal * .012
+			_ring.global_transform = Transform3D(ring_basis * Basis.from_scale(Vector3(rr, rr, 1.0)), wp)
+			var c := Color("#f2efe9")
+			c.a = op
+			_ring_mat.set_shader_parameter("color", c)
+			ring_visible = op > .02
+	_ring.visible = ring_visible
 	if _navel_target != null and interact_mode == "navel":
 		_poke.global_transform = Transform3D(b * Basis.from_scale(Vector3(0.012, 0.012, 1.0)), _frame * (_navel_target as Vector3))
 		_poke.visible = true
@@ -11577,7 +11632,7 @@ static func _t204_closest_bary(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -
 
 ## 在可见皮肤上定位：先沿射线找最近交点，找不到再取离 ref 最近的皮肤点（≤ max_d）。
 ## 返回 {"mi", "i0", "i1", "i2", "bary", "p", "n"}（p / n 为当前可见世界位置与外法线）。
-func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.12, use_ray: bool = true) -> Dictionary:
+func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.12, use_ray: bool = true, limit_to_ref := false) -> Dictionary:
 	var best: Dictionary = {}
 	var best_t := INF
 	var posed_cache: Dictionary = {}
@@ -11615,6 +11670,8 @@ func skin_locate(ray_o: Vector3, ray_d: Vector3, ref: Vector3, max_d: float = 0.
 				continue
 			var ht := e2.dot(qv) * inv
 			if ht < best_t and ht > 0.0:
+				if limit_to_ref and (ray_o + ray_d * ht).distance_squared_to(ref) > max_d * max_d:
+					continue
 				best_t = ht
 				best = {"mi": mi, "i0": i0, "i1": i1, "i2": i2, "bary": Vector3(1.0 - hu - hv, hu, hv)}
 	if best.is_empty():
@@ -11698,7 +11755,7 @@ func _skin_tri_visible(mi: MeshInstance3D, i0: int, i1: int, i2: int) -> PackedV
 	return belly_skin_displace_world(out) if belly_active() else out
 
 
-func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
+func _skin_mark_surface(m: Dictionary, dir: Vector3, contacts := true) -> Dictionary:
 	var mi: MeshInstance3D = m["mi"]
 	if mi == null or not is_instance_valid(mi) or mi.mesh == null:
 		return {}
@@ -11708,7 +11765,7 @@ func _skin_mark_surface(m: Dictionary, dir: Vector3) -> Dictionary:
 	var T := _skin_tri_visible(mi, i0, i1, i2)
 	if T.size() != 3:
 		return {}
-	if _flush_node and not _flush_node.centers.is_empty() and _flush_node.centers[0].w > 0:
+	if contacts and _flush_node and not _flush_node.centers.is_empty() and _flush_node.centers[0].w > 0:
 		for k in 3:
 			T[k] = _flush_node.displace_mark(T[k])
 	var by: Vector3 = m["bary"]

@@ -403,7 +403,7 @@ func _build_ui() -> void:
 	_wardrobe = Wardrobe.new()
 	root.add_child(_wardrobe)
 	_wardrobe.closed.connect(close_panels)
-	style_menu_scroll(_wardrobe.scroll)
+	style_menu_scroll(_wardrobe.scroll, _wardrobe)
 	_build_vehicle_touch(root)
 	_build_layout_overlay(root)
 
@@ -799,7 +799,7 @@ func _slider_row(parent: Control, label: String, lo: float, hi: float, step: flo
 	row.add_child(l)
 	var vl := Label.new()
 	vl.set_meta("menu_value", true)
-	var fmt := "%.4f" if step < 0.001 else ("%.0f" if step >= 1 else "%.2f")
+	var fmt := "%.4f" if step < 0.001 else ("%.3f" if step < 0.01 else ("%.0f" if step >= 1 else "%.2f"))
 	vl.text = fmt % value
 	vl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98))
 	row.add_child(vl)
@@ -1018,7 +1018,7 @@ func _build_map_sidebar(ui: Control) -> void:
 	_map_sidebar_panel.offset_bottom = -80
 	_map_sidebar.add_child(_map_sidebar_panel)
 	var sc := ScrollContainer.new()
-	style_menu_scroll(sc)
+	style_menu_scroll(sc, _map_sidebar_panel)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1827,9 +1827,9 @@ func _sync_core_control(key: String) -> void:
 	var value: Variant = _settings().core_value(key)
 	if control is BaseButton:
 		control.set_pressed_no_signal(value)
-	elif not is_equal_approx(control.value, value):
+	elif not is_equal_approx(control.value, float(value)):
 		# 更新滑条的数字标签。设置写入器会忽略相同值。
-		control.value = value
+		control.value = float(value)
 
 
 var _weather_box: VBoxContainer
@@ -2186,6 +2186,7 @@ func _build_settings_panel() -> PanelContainer:
 
 	v = _menu_group(body, "脏器与膨胀")
 	_core_group(v, "手术模式", "organs")
+	_core_group(v, "腹部冲击波", "belly_shockwave")
 	_core_group(v, "手术工具与切口", "surgery_tools")
 	var belly_row := _slider_row(v, "腹部膨胀（测试）", 0.0, OrganRigScript.BELLY_MAX_ML, 50.0, 0.0, _on_belly_test)
 	_belly_slider = belly_row[0]
@@ -2301,7 +2302,7 @@ func _build_interact_panel() -> PanelContainer:
 	p.custom_minimum_size = Vector2(240, 0)
 	_style_panel(p)
 	var sc := ScrollContainer.new()
-	style_menu_scroll(sc)
+	style_menu_scroll(sc, p)
 	sc.custom_minimum_size = Vector2(250, 540)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
@@ -3300,7 +3301,7 @@ func _build_camera_panel() -> PanelContainer:
 	_style_panel(p)
 	# 内容较多：放进滚动容器，矮窗口也能完整操作。
 	var sc := ScrollContainer.new()
-	style_menu_scroll(sc)
+	style_menu_scroll(sc, p)
 	sc.custom_minimum_size = Vector2(250, 520)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
@@ -4263,7 +4264,7 @@ func _wrap_scroll(p: PanelContainer) -> void:
 	var content := p.get_child(0)
 	p.remove_child(content)
 	var sc := ScrollContainer.new()
-	style_menu_scroll(sc)
+	style_menu_scroll(sc, p)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(sc)
 	_menu_content(sc, content)
@@ -4349,8 +4350,7 @@ func _refresh_menu_layout(key: String) -> void:
 	var s := _settings()
 	for sc in _menu_scrolls:
 		if key == "menu_scroll_width":
-			sc.get_v_scroll_bar().custom_minimum_size.x = s.menu_scroll_width
-			sc.get_h_scroll_bar().custom_minimum_size.y = s.menu_scroll_width
+			_set_scroll_width(sc, s.menu_scroll_width)
 			continue
 		for node in sc.find_children("*", "Control", true, false):
 			if key == "menu_collapsible":
@@ -4360,14 +4360,22 @@ func _refresh_menu_layout(key: String) -> void:
 				_menu_size(node, s.menu_roomy, s.menu_spacing)
 
 
-func style_menu_scroll(sc: ScrollContainer) -> void:
+func style_menu_scroll(sc: ScrollContainer, panel: PanelContainer = null) -> void:
+	if panel != null:
+		var panel_style := panel.get_theme_stylebox("panel").duplicate() as StyleBox
+		# The scroll track touches the outside edge. Keep the opposite inset.
+		panel_style.content_margin_right = 0
+		panel.add_theme_stylebox_override("panel", panel_style)
+	sc.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	sc.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	if sc not in _menu_scrolls:
 		_menu_scrolls.append(sc)
 	var settings := _settings()
 	var width := int(settings.menu_scroll_width) if settings else 34
+	_set_scroll_width(sc, width)
 	for bar in [sc.get_v_scroll_bar(), sc.get_h_scroll_bar()]:
 		var vertical := bar is VScrollBar
-		bar.custom_minimum_size = Vector2(width, 0) if vertical else Vector2(0, width)
 		for key in ["grabber", "grabber_highlight", "grabber_pressed"]:
 			var style := StyleBoxFlat.new()
 			style.bg_color = Color(.45,.62,.77) if key == "grabber" else Color(.69,.86,1.)
@@ -4379,6 +4387,21 @@ func style_menu_scroll(sc: ScrollContainer) -> void:
 				style.content_margin_left = 24
 				style.content_margin_right = 24
 			bar.add_theme_stylebox_override(key, style)
+
+
+func _set_scroll_width(sc: ScrollContainer, width: int) -> void:
+	for bar in [sc.get_v_scroll_bar(), sc.get_h_scroll_bar()]:
+		var vertical := bar is VScrollBar
+		bar.custom_minimum_size = Vector2(width, 0) if vertical else Vector2(0, width)
+		# ScrollContainer reserves the scrollbar's theme minimum, even when
+		# the actual control is wider due to custom_minimum_size.
+		for key in ["scroll", "scroll_focus"]:
+			var track := StyleBoxFlat.new()
+			track.bg_color = Color(.13, .18, .24, .8)
+			track.set_corner_radius_all(9)
+			track.set_content_margin(SIDE_LEFT if vertical else SIDE_TOP, width)
+			bar.add_theme_stylebox_override(key, track)
+	sc.queue_sort()
 
 
 func _menu_content(sc: ScrollContainer, content: Control) -> void:

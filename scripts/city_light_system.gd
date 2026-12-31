@@ -59,25 +59,31 @@ func _window_group(seed_value: int, residential: bool) -> int:
 	return group
 
 
+class WindowTriangle extends PrimitiveMesh:
+	func _create_mesh_array() -> Array:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+			Vector3(-1./3., -1./3., 0.), Vector3(-1./3., 2./3., 0.),
+			Vector3(2./3., -1./3., 0.),
+		])
+		return arrays
+
+
 func _build_windows(zones: Dictionary) -> void:
 	_windows.shader = preload("res://shaders/city_windows.gdshader")
 	_window_levels.resize(32)
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	quad.material = _windows
+	var triangle_mesh := WindowTriangle.new()
+	triangle_mesh.material = _windows
 	for zone in zones:
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.use_custom_data = true
-		batch.mesh = quad
-		var count := 0
+		var quads := []
+		var triangles := []
 		for row in zones[zone]:
-			if _window_group(int(row[0]), zone == "residential") >= 0:
-				count += row[3].size()
-		batch.instance_count = count
-		var index := 0
-		for row in zones[zone]:
-			# Each window stores seed, normal X/Z and glass panes [x,y,z,w,h].
+			# Each row stores seed, normal X/Z and panes. Inclined and clipped
+			# glass also carries its two transformed UV axes.
 			var key := int(row[0])
 			var group := _window_group(key, zone == "residential")
 			if group < 0:
@@ -86,14 +92,41 @@ func _build_windows(zones: Dictionary) -> void:
 			var tint := float((key >> 20) % 256) / 255.
 			for pane in row[3]:
 				var basis := Basis(Vector3.UP.cross(normal)*pane[3], Vector3.UP*pane[4], normal)
-				var pos := _point(pane) + normal*.025
-				batch.set_instance_transform(index, Transform3D(basis, pos))
-				batch.set_instance_custom_data(index, Color(group/31., tint, 0.))
-				index += 1
-		var instance := MultiMeshInstance3D.new()
-		instance.multimesh = batch
-		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_glow.add_child(instance)
+				var clipped: bool = pane.size() == 12
+				if pane.size() >= 11:
+					var u := Vector3(pane[5], pane[6], pane[7])
+					var v := Vector3(pane[8], pane[9], pane[10])
+					var outward := u.cross(v).normalized()
+					if outward.dot(normal) < 0.:
+						outward = -outward
+						var swap := u
+						u = v
+						v = swap
+					basis = Basis(u, v, outward)
+				var entry := [Transform3D(basis, _point(pane) + basis.z*.025), Color(group/31., tint, 0.)]
+				if clipped:
+					triangles.append(entry)
+				else:
+					quads.append(entry)
+		_window_batch(quad, quads)
+		_window_batch(triangle_mesh, triangles)
+
+
+func _window_batch(mesh: Mesh, entries: Array) -> void:
+	if entries.is_empty():
+		return
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = mesh
+	batch.instance_count = entries.size()
+	for index in entries.size():
+		batch.set_instance_transform(index, entries[index][0])
+		batch.set_instance_custom_data(index, entries[index][1])
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = batch
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glow.add_child(instance)
 
 
 func _update_windows(minute: float, power: float) -> void:

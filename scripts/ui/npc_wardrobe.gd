@@ -35,6 +35,7 @@ func _init() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	scroll.resized.connect(_columns)
+	scroll.get_v_scroll_bar().minimum_size_changed.connect(_columns)
 	body.add_child(actions)
 	visibility_changed.connect(func():
 		if not visible:

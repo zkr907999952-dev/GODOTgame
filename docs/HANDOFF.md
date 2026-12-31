@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.224 = vc267，见 §11.158）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.225 = vc268，见 §11.159）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1656,3 +1656,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 对举手投降的路人可逐件命令脱衣，无需招募。脱衣有简单手臂动作，保留发型和配饰；脱下的衣物变成扁平薄片落在地上，10 秒后消失。
 - 换装缩略图为 131 张 128×128、128 色 PNG，导入使用有损压缩且不生成 mipmap。已从目录移除缺少模型文件的 female:Vest。
 - 测试：v0659 及 v0642、v0644、v0652、v0655、v0656、v0658、mobile_xray_check 全部通过。
+
+### 11.159 菜单滚动条外移、城市高楼窗灯补全与腹部冲击波修复（0.4.225（vc268））
+
+- 菜单滚动条：各折叠与滚动面板右内边距归零，轨道主题与控件宽度统一，衣柜网格随宽度重排；保留触控宽度（默认 34 px，26–48 px），不再遮挡条目。
+- 城市高楼窗灯：`tools/extract_city_windows.py` 补齐第四块高楼窗格图集、重复 UV、倾斜与斜切立面及机场材质，`scripts/city_light_system.gd` 分别批量绘制四边形与裁剪三角片。商业窗组 19,056 → 40,864（窗片 30,363 → 63,129，夜间亮窗组 11,010 → 23,612）。
+- 腹部冲击波：`pair_interaction_controller.gd` 改用脚掌（`stomp.ball`）/拳端（`strike.tip`）接触点并提高基础力度（0.56）与范围（0.22 m）；`organ_rig.gd` 投影到接收者当前腹部表面并逐帧更新锚点与法线、贴合踩腹凹陷、加快扩散，`shaders/organ.gdshader` SHA-256 保持不变。
+- 新增设置：`belly_shockwave_enabled`（默认开）、`belly_shockwave_speed`（1.8）、`belly_shockwave_strength`（1.35）、`belly_shockwave_offset`（0.0 m），三项数值均支持赋值模式。
+- 串行测试：v0660_menu_windows_shockwave_check（新增）、v0636_check、v0639_city_light_check、v0651_settings_menu_check、v0656_numeric_input_mode_check、mobile_xray_check 均 fails=0；Codex 模型 gpt-6.2-sol（medium）。

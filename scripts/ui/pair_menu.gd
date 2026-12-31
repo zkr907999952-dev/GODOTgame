@@ -99,7 +99,7 @@ func setup(owner_hud: Node) -> void:
 	column.add_child(title)
 	role_button = button("模式：攻（主控实施）",column,toggle_role)
 	var scroll := ScrollContainer.new()
-	hud.style_menu_scroll(scroll)
+	hud.style_menu_scroll(scroll, panel)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.custom_minimum_size = Vector2(246,232)
 	column.add_child(scroll)
