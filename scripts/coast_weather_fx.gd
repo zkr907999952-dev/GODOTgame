@@ -40,6 +40,62 @@ func _refresh_ground():
 		surface[0].set_surface_override_material(surface[1], surface[3] if active else surface[2])
 
 
+# Pin open edges of each indexed surface, including split UV and normal
+# vertices. Even a T-junction stays put when the two sides are tessellated
+# differently. This is done once on a render copy of the imported mesh.
+static func _relief_mask(arrays: Array) -> PackedFloat32Array:
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var mask := PackedFloat32Array()
+	mask.resize(vertices.size())
+	if indices.is_empty():
+		return mask
+	var edge_counts := {}
+	for i in range(0, indices.size(), 3):
+		for side in 3:
+			var a := indices[i + side]
+			var b := indices[i + (side + 1) % 3]
+			var edge := Vector2i(mini(a, b), maxi(a, b))
+			edge_counts[edge] = edge_counts.get(edge, 0) + 1
+	var pinned := {}
+	for edge: Vector2i in edge_counts:
+		if edge_counts[edge] != 2:
+			pinned[vertices[edge.x]] = true
+			pinned[vertices[edge.y]] = true
+	for i in vertices.size():
+		mask[i] = 0. if pinned.has(vertices[i]) else 1.
+	return mask
+
+
+static func _add_relief_mask(node: MeshInstance3D) -> void:
+	var source := node.mesh as ArrayMesh
+	if not source:
+		return
+	var render_mesh: ArrayMesh
+	for i in source.get_surface_count():
+		var material := node.get_active_material(i) as StandardMaterial3D
+		if material and material.albedo_texture and owns(node, material):
+			render_mesh = ArrayMesh.new()
+			break
+	if not render_mesh:
+		return
+	var overrides: Array[Material] = []
+	for i in source.get_surface_count():
+		overrides.append(node.get_surface_override_material(i))
+		var arrays := source.surface_get_arrays(i)
+		var flags := source.surface_get_format(i)
+		var material := node.get_active_material(i) as StandardMaterial3D
+		if material and material.albedo_texture and owns(node, material):
+			arrays[Mesh.ARRAY_CUSTOM0] = _relief_mask(arrays)
+			flags |= Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+		render_mesh.add_surface_from_arrays(source.surface_get_primitive_type(i), arrays, [], {}, flags)
+		render_mesh.surface_set_material(i, source.surface_get_material(i))
+		render_mesh.surface_set_name(i, source.surface_get_name(i))
+	node.mesh = render_mesh
+	for i in overrides.size():
+		node.set_surface_override_material(i, overrides[i])
+
+
 func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 	rain = _batch(1200,false)
 	snow = _batch(600,true)
@@ -53,6 +109,8 @@ func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 	for mesh in meshes:
 		if not mesh.mesh:
 			continue
+		if mesh != repairs:
+			_add_relief_mask(mesh)
 		for i in mesh.mesh.get_surface_count():
 			var src := mesh.get_active_material(i) as StandardMaterial3D
 			if not src or not src.albedo_texture or not owns(mesh, src):

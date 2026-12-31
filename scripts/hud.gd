@@ -2177,7 +2177,7 @@ func _build_settings_panel() -> PanelContainer:
 		["volumetric_light_enabled", "夜景体积光与高度雾", "OptVolumetricLight"],
 		["night_atmosphere_enabled", "城市夜景漫反射", "OptNightAtmosphere"],
 		["city_bloom_enabled", "夜景辉光泛光", "OptCityBloom"],
-		["terrain_detail_enabled", "草地沙滩质感", "OptTerrainDetail"],
+		["terrain_detail_enabled", "草地沙滩起伏与质感", "OptTerrainDetail"],
 		["surface_pbr_enabled", "地图法线与粗糙度质感", "OptSurfacePBR"],
 	]:
 		var key: String = option[0]

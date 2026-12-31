@@ -54,8 +54,13 @@ vec4 weights(vec3 base, float height) {
 
 void vertex() {
 	up = smoothstep(.75,.95,NORMAL.y);
-	// Keep the imported boundaries fixed. Separate atlas UVs and triangulations
-	// can give adjacent ground tiles different vertex heights.
+	// Only indexed terrain interiors carry a relief weight. Repair rims and
+	// the independently authored edges they meet stay at matching heights.
+	if (city_terrain_detail > .0 && CUSTOM0.x > .0) {
+		vec4 m = weights(textureLod(atlas,UV,1.).rgb*tint.rgb,VERTEX.y);
+		float fade = smoothstep(.02,.48,VERTEX.y) * smoothstep(.4,.95,m.x+m.y);
+		VERTEX.y += .06 * city_terrain_detail * CUSTOM0.x * up * fade * fbm(VERTEX.xz*.105).x;
+	}
 	world_pos = VERTEX;
 }
 

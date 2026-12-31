@@ -3,14 +3,23 @@ extends SceneTree
 const Agent = preload("res://scripts/npc/npc_agent.gd")
 const Settings = preload("res://scripts/game_settings.gd")
 const HUD = preload("res://scripts/hud.gd")
-const CSV := "/workspace/notes/wip/gb200/SEAMS.csv"
-const BAKE := "/workspace/notes/wip/gb199_200/bake.json"
+const FX = preload("res://scripts/coast_weather_fx.gd")
+const FIXTURE := "res://scripts/tests/v0661_city_seams_fixture.json"
 const CLOSED := ["H11", "H12", "H40", "H42", "H44", "H45", "H46", "H49", "H50", "H53", "H57", "H58"]
 const PAVED := ["G11", "G98", "G122"]
 const CELL := 4.
+# Opposite rims of the narrow RichAreaB_Ground / Villa_Big_2_Garden join.
+const VILLA_HEIGHT_BREAK_RIMS := [
+	[-296.9249536, -134.2866, .0343111, 0., -1.],
+	[-296.9702038, -134.2833, .0822071, 0., 1.],
+]
+const VILLA_RIM_REACHES := [.0017, .0035, .006]
 var fails := 0
 var floor_grid := {}
 var skirt_grid := {}
+var floor_heights := {}
+var floor_vertices := 0
+var shared_vertices := 0
 
 
 func _initialize() -> void:
@@ -86,6 +95,13 @@ func npc_check() -> void:
 	a.velocity = Vector3.ZERO
 	a.advance_animation(.06)
 	check(a._clip == "idle" and a.player.is_playing(), "phase and bone options can be disabled")
+	for sync in [true, false]:
+		a.core_options["npc_walk_phase_sync"] = sync
+		a.state = Agent.State.FLEE
+		for frame in 24:
+			a.advance_animation(1. / 60.)
+		check(a._clip == "run" and a.player.current_animation == "run",
+			"stationary flee keeps run, phase sync=%s" % sync)
 	a.free()
 
 
@@ -153,14 +169,46 @@ func index_mesh(mesh: ArrayMesh) -> void:
 			var a := vertices[i]
 			var b := vertices[i + 1]
 			var c := vertices[i + 2]
-			var low := cell(a.min(b).min(c))
-			var high := cell(a.max(b).max(c))
-			for x in range(low.x, high.x + 1):
-				for z in range(low.y, high.y + 1):
-					var key := Vector2i(x, z)
-					if not grid.has(key):
-						grid[key] = []
-					grid[key].append([a, b, c])
+			check((b - a).cross(c - a).length() > 1e-10, "nondegenerate repair triangle")
+			if not skirt:
+				floor_vertices += 3
+				for v in [a, b, c]:
+					var xz := Vector2(v.x, v.z)
+					if floor_heights.has(xz):
+						shared_vertices += 1
+						check(absf(floor_heights[xz] - v.y) < .0001, "continuous floor at %s" % xz)
+					floor_heights[xz] = v.y
+			add_to_grid(grid, a, b, c)
+
+
+func add_to_grid(grid: Dictionary, a: Vector3, b: Vector3, c: Vector3, selected := false) -> void:
+	var low := cell(a.min(b).min(c))
+	var high := cell(a.max(b).max(c))
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			var key := Vector2i(x, z)
+			if not grid.has(key):
+				if selected:
+					continue
+				grid[key] = []
+			grid[key].append([a, b, c])
+
+
+func add_original(grid: Dictionary, node: MeshInstance3D) -> void:
+	var transform := node.global_transform
+	var bounds := transform * node.get_aabb()
+	var low := cell(bounds.position)
+	var high := cell(bounds.end)
+	var relevant := false
+	for key: Vector2i in grid:
+		if key.x >= low.x and key.x <= high.x and key.y >= low.y and key.y <= high.y:
+			relevant = true
+			break
+	if not relevant or not node.mesh:
+		return
+	var faces := node.mesh.get_faces()
+	for i in range(0, faces.size(), 3):
+		add_to_grid(grid, transform * faces[i], transform * faces[i + 1], transform * faces[i + 2], true)
 
 
 func patch_hits(grid: Dictionary, a: Vector3, b: Vector3) -> bool:
@@ -169,38 +217,118 @@ func patch_hits(grid: Dictionary, a: Vector3, b: Vector3) -> bool:
 	for x in range(low.x, high.x + 1):
 		for z in range(low.y, high.y + 1):
 			for t: Array in grid.get(Vector2i(x, z), []):
-				if Geometry3D.segment_intersects_triangle(a, b, t[0], t[1], t[2]) != null:
+				var normal := ((t[1] - t[0]) as Vector3).cross(t[2] - t[0]).normalized()
+				var slope := normal.dot(b - a)
+				if absf(slope) < 1e-9:
+					continue
+				var fraction := normal.dot(t[0] - a) / slope
+				if fraction >= 0. and fraction <= 1. and inside_triangle(a.lerp(b, fraction), t, normal):
 					return true
 	return false
 
 
+func inside_triangle(p: Vector3, t: Array, normal: Vector3) -> bool:
+	for i in 3:
+		var edge: Vector3 = t[(i + 1) % 3] - t[i]
+		if edge.cross(p - t[i]).dot(normal) < -.00008 * edge.length():
+			return false
+	return true
+
+
 func floor_covers(p: Vector3) -> bool:
-	var xz := Vector2(p.x, p.z)
 	for t: Array in floor_grid.get(cell(p), []):
-		var a := Vector2(t[0].x, t[0].z)
-		var b := Vector2(t[1].x, t[1].z) - a
-		var c := Vector2(t[2].x, t[2].z) - a
-		var delta := xz - a
-		var winding := b.cross(c)
-		if absf(winding) < 1e-10:
-			continue
-		var u := delta.cross(c) / winding
-		var v := b.cross(delta) / winding
-		var height: float = t[0].y * (1. - u - v) + t[1].y * u + t[2].y * v
-		# World coordinates are 32-bit vectors in the replay. At 900 m the
-		# rounding grid is 0.061 mm, similar to the polygon union grid.
-		var tolerance := .00013
-		if u * absf(winding) >= -tolerance * c.length() and v * absf(winding) >= -tolerance * b.length() \
-				and (1. - u - v) * absf(winding) >= -tolerance * (b - c).length() and absf(height - p.y) < .02:
+		var normal := ((t[1] - t[0]) as Vector3).cross(t[2] - t[0]).normalized()
+		var distance := normal.dot(p - t[0])
+		if absf(distance) <= .00013 and inside_triangle(p - normal * distance, t, normal):
 			return true
 	return false
 
 
+func rim_check(rims: Array, original: Dictionary) -> Vector2i:
+	var tested := 0
+	var missed := 0
+	for rim: Array in rims:
+		var p := point(rim)
+		var outward := Vector3(rim[3], 0., -rim[4])
+		var source := p + outward * .0017 + Vector3.UP * .004
+		# Qualify the existing ground on the outer side of the lip. Some
+		# polygon edges close tiny ends of strips or join preexisting walls.
+		if not patch_hits(original, source + Vector3.UP * .0015, source - Vector3.UP * .0015):
+			continue
+		var start := p - outward * .004 + Vector3.UP * .003
+		var end := source + outward * .003 - Vector3.UP * .002
+		if patch_hits(original, start, end):
+			continue
+		tested += 1
+		for depth in [0., 10.]:
+			var offset := Vector3.UP * float(depth) * .001
+			if not patch_hits(skirt_grid, start + offset, end + offset):
+				missed += 1
+	return Vector2i(tested, missed)
+
+
+func nearby_surface_height(grid: Dictionary, p: Vector3, reach: float) -> float:
+	var closest := INF
+	for t: Array in grid.get(cell(p), []):
+		var normal := ((t[1] - t[0]) as Vector3).cross(t[2] - t[0]).normalized()
+		if absf(normal.y) < .1:
+			continue
+		var delta := normal.dot(t[0] - p) / normal.y
+		if absf(delta) <= reach and absf(delta) < absf(closest):
+			if inside_triangle(p + Vector3.UP * delta, t, normal):
+				closest = delta
+	return p.y + closest
+
+
+func villa_rim_check(rims: Array, ground: Dictionary, original: Dictionary) -> int:
+	var needs_repair := Vector2i.ZERO
+	var tested := 0
+	var missed := 0
+	for rim: Array in rims:
+		var p := point(rim)
+		var outward := Vector3(rim[3], 0., -rim[4])
+		var start := p - outward * .001
+		var reach: float = VILLA_RIM_REACHES.back()
+		var end := p + outward * reach
+		var ground_height := INF
+		# Imported edge positions can differ from the baked rim by millimeters.
+		for distance: float in VILLA_RIM_REACHES:
+			var neighbour := p + outward * distance + Vector3.UP * .004
+			ground_height = nearby_surface_height(ground, neighbour, .20)
+			if not is_inf(ground_height):
+				break
+		if rim in VILLA_HEIGHT_BREAK_RIMS:
+			check(not is_inf(ground_height), "VillaStrip diagnostic rim has neighbouring ground at %s" % p)
+		if is_inf(ground_height):
+			continue
+		tested += 1
+		for depth in 2:
+			var offset := Vector3.UP * depth * .010
+			var edge_height := p.y - offset.y
+			var gap := ground_height - edge_height
+			var midpoint := edge_height + gap * .5
+			# Cross between the measured heights and extend the segment past
+			# the skirt overlap even when the first ground probe finds a hit.
+			var slope := clampf(gap * .25 / reach, -.5, .5)
+			start.y = midpoint - slope * .001
+			end.y = midpoint + slope * reach
+			if patch_hits(original, start, end):
+				continue
+			needs_repair[depth] += 1
+			if not patch_hits(skirt_grid, start + offset, end + offset) and not patch_hits(floor_grid, start + offset, end + offset):
+				missed += 1
+				print("VillaStrip uncovered at %s, sink %d mm, neighbouring height %.6f" % [p, depth * 10, ground_height])
+	check(missed == 0, "VillaStrip oblique rays missed=%d/%d" % [missed, tested * 2])
+	check(needs_repair.x >= 4 and needs_repair.y >= 4,
+		"VillaStrip original ground joins tested obliquely (repair needed at 0/10 mm: %s)" % needs_repair)
+	print("VillaStrip oblique joins=%d repair-dependent at 0/10 mm=%s" % [tested, needs_repair])
+	return tested
+
+
 func city_check() -> void:
-	var csv := FileAccess.open(CSV, FileAccess.READ)
-	var bake = JSON.parse_string(FileAccess.get_file_as_string(BAKE))
-	check(csv != null and bake is Dictionary, "GB-200 CSV and generated bake fixture")
-	if not csv or not bake is Dictionary:
+	var fixture = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE))
+	check(fixture is Dictionary and fixture.size() == 193, "192 diagnosed seams and villa fixture")
+	if not fixture is Dictionary:
 		return
 	var city := preload("res://scenes/maps/city.tscn").instantiate()
 	root.add_child(city)
@@ -210,47 +338,76 @@ func city_check() -> void:
 	var shape := repairs.get_node("GroundCollision/Shape") as CollisionShape3D
 	var body := shape.get_parent() as StaticBody3D
 	index_mesh(repairs.mesh)
-	check(city.get_node("PavingRepairs").mesh == preload("res://assets/maps/city_paving.res"), "original paving resource")
-	var inventory := {"skirt": 0, "already_closed": 0, "floor": 0, "existing_paving": 0}
-	csv.get_csv_line()
-	while csv.get_position() < csv.get_length():
-		var columns := csv.get_csv_line()
-		if columns.size() < 9:
-			continue
-		var id := columns[0]
-		var row: Dictionary = bake.coverage.get(id, {})
-		var expected := "already_closed" if id in CLOSED else "skirt"
-		if columns[1] == "gap":
-			expected = "existing_paving" if id in PAVED else "floor"
-		check(row.get("status", "") == expected, id + " classification")
-		inventory[expected] += 1
-		var probes: Array = row.get("closed_probes" if expected == "already_closed" else "probes", [])
-		if expected == "existing_paving":
-			check(probes.is_empty() and row.get("existing_paving_area", 0.0) > 0.0,
-				id + " entirely covered by existing paving")
-			continue
+	check(shared_vertices > 10000, "continuity exercised across floor triangles and material surfaces")
+	check(shape.shape.get_faces().size() == floor_vertices, "all floor vertices have collision")
+	var paving := city.get_node("PavingRepairs") as MeshInstance3D
+	check(paving.mesh == preload("res://assets/maps/city_paving.res"), "original paving resource")
+	var original_grid := {}
+	var paving_grid := {}
+	var villa_ground_grid := {}
+	for id: String in fixture:
+		var row: Dictionary = fixture[id]
+		if id in CLOSED:
+			for probe in row.probes:
+				original_grid[cell(point(probe[0]))] = []
+				original_grid[cell(point(probe[1]))] = []
+		elif id in PAVED:
+			for probe in row.probes:
+				paving_grid[cell(Vector3(probe[0], 0., -probe[1]))] = []
+		var rims: Array = row.get("rims", [])
+		if id == "VillaStrip":
+			rims = rims + VILLA_HEIGHT_BREAK_RIMS
+		for rim in rims:
+			var p := point(rim)
+			var outward := Vector3(rim[3], 0., -rim[4])
+			if id == "VillaStrip":
+				var inner := p - outward * .001
+				var outer := p + outward * float(VILLA_RIM_REACHES.back())
+				var low := cell(inner.min(outer))
+				var high := cell(inner.max(outer))
+				for x in range(low.x, high.x + 1):
+					for z in range(low.y, high.y + 1):
+						var key := Vector2i(x, z)
+						villa_ground_grid[key] = []
+						original_grid[key] = []
+				continue
+			original_grid[cell(p - outward * .004)] = []
+			original_grid[cell(p + outward * .0017)] = []
+	add_original(paving_grid, paving)
+	add_original(original_grid, paving)
+	for node in city.get_node("Model").find_children("*", "MeshInstance3D", true, false):
+		if not String(node.name).begins_with("Sea"):
+			add_original(original_grid, node)
+		if String(node.name).begins_with("RichAreaB_Ground") or String(node.name).begins_with("Villa_Big_2_Garden"):
+			add_original(villa_ground_grid, node)
+
+	var rim_samples := 0
+	for id: String in fixture:
+		var row: Dictionary = fixture[id]
+		var probes: Array = row.probes
 		check(not probes.is_empty(), id + " sampled")
 		var misses := 0
 		for probe in probes:
-			if expected == "floor":
-				var p := point(probe)
-				misses += int(not floor_covers(p))
-			elif expected == "skirt":
+			if id in PAVED:
+				var p := Vector3(probe[0], 0., -probe[1])
+				misses += int(not patch_hits(paving_grid, p + Vector3.UP * 3., p - Vector3.UP * 2.))
+			elif id in CLOSED:
+				misses += int(not patch_hits(original_grid, point(probe[0]), point(probe[1])))
+			elif id.begins_with("H"):
 				misses += int(not patch_hits(skirt_grid, point(probe[0]), point(probe[1])))
 			else:
-				misses += int(patch_hits(skirt_grid, point(probe[0]), point(probe[1])))
-		check(misses == 0, "%s %s missed=%d/%d" % [id, expected, misses, probes.size()])
-		if expected == "floor":
-			check(row.get("overlap_area", INF) < 1e-8, id + " projected overlap with original ground")
-
-	check(inventory == {"skirt": 47, "already_closed": 12, "floor": 130, "existing_paving": 3}, "all 192 CSV entries")
-	var villa: Dictionary = bake.coverage.VillaStrip
-	check(villa.repair_area > 0. and villa.excluded_area > 0., "villa strip and protected perimeter")
-	var villa_misses := 0
-	for probe in villa.probes:
-		var p := point(probe)
-		villa_misses += int(not floor_covers(p))
-	check(villa_misses == 0, "villa strip misses=%d" % villa_misses)
+				misses += int(not floor_covers(point(probe)))
+		check(misses == 0, "%s missed=%d/%d" % [id, misses, probes.size()])
+		if id == "VillaStrip":
+			rim_samples += villa_rim_check(row.rims + VILLA_HEIGHT_BREAK_RIMS, villa_ground_grid, original_grid)
+			continue
+		if row.has("rims"):
+			var result := rim_check(row.rims, original_grid)
+			rim_samples += result.x
+			check(result.y == 0, "%s oblique rays missed=%d/%d" % [id, result.y, result.x * 2])
+			if id in ["G1", "G13"]:
+				check(result.x >= 4, id + " original ground joins tested obliquely")
+	check(rim_samples > 150, "oblique joins sampled across the city (%d)" % rim_samples)
 	var ocean = city.get_node("OceanWaterSystem")
 	check(ocean.city_pools.basins.size() == 17, "existing pools")
 	for basin in ocean.city_pools.basins:
@@ -258,7 +415,7 @@ func city_check() -> void:
 		check(not patch_hits(floor_grid, p + Vector3.UP * 4., p + Vector3.DOWN * 4.), "pool opening " + str(basin.body.name))
 	for p in [Vector3(-1000, 0, 0), Vector3(-500, 0, 500), Vector3(370, 0, 60)]:
 		check(not patch_hits(floor_grid, p + Vector3.UP * 4., p + Vector3.DOWN * 5.), "open coast " + str(p))
-	var sample := point(bake.coverage.G1.probes[bake.coverage.G1.probes.size() / 2])
+	var sample := point(fixture.G1.probes[fixture.G1.probes.size() / 2])
 	var sample_ray := PhysicsRayQueryParameters3D.create(sample + Vector3.UP * .01, sample + Vector3.DOWN * .04)
 	check(space.intersect_ray(sample_ray).get("collider") == body, "enabled seam collision")
 	city.set_seam_repairs(false, 4.)
@@ -275,6 +432,19 @@ func city_check() -> void:
 	await physics_frame
 	await physics_frame
 	check(shape.disabled, "room keeps city seam collision inactive")
+	var fx := FX.new()
+	city.add_child(fx)
+	fx.setup(city.get_node("Model"), null, repairs)
+	var relief_vertices := 0
+	var pinned_vertices := 0
+	for surface in fx.surfaces:
+		if surface[0] == repairs:
+			continue
+		var arrays: Array = surface[0].mesh.surface_get_arrays(surface[1])
+		var mask: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+		relief_vertices += mask.count(1.)
+		pinned_vertices += mask.count(0.)
+	check(relief_vertices > 100 and pinned_vertices > 100, "terrain relief and pinned boundaries")
 	city.free()
 
 

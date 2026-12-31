@@ -348,7 +348,7 @@ func advance_animation(delta: float) -> void:
 	var can_move := state in [State.WALK, State.AVOID, State.FLEE, State.WATCH, State.FOLLOW, State.BUMP, State.WITHDRAW]
 	var running := _running_away()
 	var moving := can_move and speed > 0.01
-	if running and (moving or not explicit_phase):
+	if running:
 		speed = float(core_options.get("npc_flee_speed", 3.2))
 		moving = true
 	# Track the stop timer at physics cadence, even when pose updates are throttled.
