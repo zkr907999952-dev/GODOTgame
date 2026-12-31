@@ -101,6 +101,14 @@ const CORE_SETTINGS := {
 	"weapon_impact_blood": ["combat_feedback", "角色命中血迹", true],
 	"weapon_water_impact": ["combat_feedback", "弹头命中水花", true],
 	"melee_punch_damage": ["combat", "拳击对路人基础伤害", 12.0, 0.0, 60.0, 1.0],
+	"npc_kick_ragdoll": ["combat", "踢击击倒路人", true],
+	"npc_kick_impulse": ["combat", "踢击击飞力度", 1.0, 0.0, 3.0, 0.1],
+	"npc_punch_ragdoll": ["combat", "连续拳击击倒路人", true],
+	"npc_punch_ragdoll_count": ["combat", "击倒所需拳数", 3.0, 1.0, 10.0, 1.0],
+	"npc_punch_combo_window": ["combat", "连拳计时窗口（秒）", 4.0, 0.5, 6.0, 0.1],
+	"npc_melee_push": ["combat", "近战推动路人布娃娃", true],
+	"npc_punch_push": ["combat", "拳击推动力度", 0.6, 0.0, 3.0, 0.1],
+	"npc_kick_push": ["combat", "踢击推动力度", 1.2, 0.0, 3.0, 0.1],
 	"melee_kick_damage": ["combat", "踢击对路人基础伤害", 23.0, 0.0, 80.0, 1.0],
 	"melee_combo": ["combat", "拳脚连击衔接", true],
 	"melee_combo_reset": ["combat", "招式完成后连击保留（秒）", 0.9, 0.0, 2.0, 0.05],
@@ -241,6 +249,14 @@ const CORE_SETTINGS := {
 	"weapon_fire": ["combat", "玩家枪械开火", true],
 	"melee_punch": ["combat", "出拳", true],
 	"melee_kick": ["combat", "踢击", true],
+	"npc_show_model_name": ["npc_life", "显示模型名", false],
+	"npc_labels": ["npc_life", "显示路人头顶标签", true],
+	"npc_label_distance": ["npc_life", "标签淡出距离（米）", 10.0, 3.0, 60.0, 1.0],
+	"npc_lod_extended": ["npc_life", "扩展路人精细距离", true],
+	"npc_lod_near": ["npc_life", "精细模型距离（米）", 40.0, 15.0, 80.0, 1.0],
+	"npc_lod_mid": ["npc_life", "中景距离（米）", 75.0, 30.0, 120.0, 1.0],
+	"npc_lod_far": ["npc_life", "远景距离（米）", 110.0, 50.0, 160.0, 1.0],
+	"npc_flee_run_anim": ["npc_life", "逃跑使用奔跑动作", true],
 	"npc_chat": ["npc_life", "路人聊天", true],
 	"npc_rest": ["npc_life", "路人沙滩休息", true],
 	"npc_idle_actions": ["npc_life", "路人站姿闲置动作", true],
@@ -257,7 +273,7 @@ const CORE_SETTINGS := {
 	"npc_bullet_force": ["npc_life", "子弹冲击力", 1.0, 0.0, 3.0, 0.1],
 	"npc_player_push": ["npc_life", "玩家推动路人布娃娃", true],
 	"npc_player_force": ["npc_life", "玩家推动力", 1.0, 0.0, 3.0, 0.1],
-	"npc_flee_speed": ["npc_life", "路人逃跑峰值速度（米/秒）", 4.4, 2.0, 8.0, 0.1],
+	"npc_flee_speed": ["npc_life", "路人逃跑峰值速度（米/秒）", 3.2, 2.0, 8.0, 0.1],
 	"npc_surrender_time": ["npc_life", "举手持续时间（秒）", 3.0, 0.5, 10.0, 0.1],
 	"police_fire": ["npc_police", "警察开火", true],
 	"police_reload": ["npc_police", "警察换弹", true],
@@ -312,7 +328,17 @@ func set_core_value(value: Variant, key: String) -> void:
 	if not CORE_SETTINGS.has(key):
 		return
 	var normalized: Variant = _core_normalize(key, value)
+	var requested: Variant = normalized
+	match key:
+		"npc_lod_near":
+			normalized = minf(normalized, core_value("npc_lod_mid") - 1.)
+		"npc_lod_mid":
+			normalized = clampf(normalized, core_value("npc_lod_near") + 1., core_value("npc_lod_far") - 1.)
+		"npc_lod_far":
+			normalized = maxf(normalized, core_value("npc_lod_mid") + 1.)
 	if normalized == core_value(key):
+		if requested != normalized:
+			core_setting_changed.emit(key)
 		return
 	_core_values[key] = normalized
 	save_cfg(false)
@@ -455,14 +481,25 @@ func _apply_core_graphics(key: String) -> void:
 		get_viewport().msaa_3d = levels[int(core_value("graphics_msaa_samples"))] if core_value("graphics_msaa") else Viewport.MSAA_DISABLED
 
 
+func _load_core(c: ConfigFile) -> void:
+	for key: String in CORE_SETTINGS:
+		if c.has_section_key("core", key):
+			var saved: Variant = c.get_value("core", key)
+			if key == "npc_flee_speed" and not c.has_section_key("core", "npc_flee_run_anim") and (saved is float or saved is int) and saved == 4.4:
+				saved = CORE_SETTINGS[key][2]
+			_core_values[key] = _core_normalize(key, saved)
+	if core_value("npc_lod_mid") <= core_value("npc_lod_near"):
+		_core_values["npc_lod_mid"] = core_value("npc_lod_near") + 1.
+	if core_value("npc_lod_far") <= core_value("npc_lod_mid"):
+		_core_values["npc_lod_far"] = core_value("npc_lod_mid") + 1.
+
+
 func load_cfg() -> void:
 	var c := ConfigFile.new()
 	_core_values.clear()
 	if c.load(PATH) != OK:
 		return
-	for key: String in CORE_SETTINGS:
-		if c.has_section_key("core", key):
-			_core_values[key] = _core_normalize(key, c.get_value("core", key, CORE_SETTINGS[key][2]))
+	_load_core(c)
 	menu_roomy = bool(c.get_value("menu", "roomy", true))
 	menu_collapsible = bool(c.get_value("menu", "collapsible", true))
 	menu_scroll_width = clampi(int(c.get_value("menu", "scroll_width", 34)), 26, 48)
@@ -562,6 +599,8 @@ func load_cfg() -> void:
 func save_cfg(notify := true) -> void:
 	var c := ConfigFile.new()
 	c.load(PATH)
+	# Mark new saves even when the run toggle is still at its default.
+	c.set_value("core", "npc_flee_run_anim", core_value("npc_flee_run_anim"))
 	for key: String in _core_values:
 		c.set_value("core", key, _core_values[key])
 	c.set_value("menu", "roomy", menu_roomy)

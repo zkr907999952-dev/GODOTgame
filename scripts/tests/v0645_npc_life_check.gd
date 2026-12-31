@@ -101,7 +101,7 @@ func run() -> void:
 	a._next_activity()
 	b.free()
 	check(a.start_rest(),"second rest")
-	a.update_lod(30*30)
+	a.update_lod(45*45)
 	check(a.activity.is_empty() and not a.start_rest() and a.player.current_animation == "idle","LOD fallback")
 	a.deactivate()
 	spawner._pool.append(a)

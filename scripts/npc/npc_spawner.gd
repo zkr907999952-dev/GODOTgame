@@ -125,12 +125,13 @@ func _release(agent: Agent) -> void:
 
 
 func _trim() -> int:
+	var radius := maxf(110., Agent.lod_limits(core_options).z)
 	var count := 0
 	for i in range(agents.size()-1, -1, -1):
 		var agent := agents[i]
 		if agent.manual:
 			continue
-		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > 110*110):
+		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > radius * radius):
 			_release(agent)
 		else:
 			count += 1

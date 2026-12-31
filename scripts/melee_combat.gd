@@ -329,9 +329,13 @@ func sweep(player, loco) -> void:
 func _sweep_pedestrians(player, a: Vector3, b: Vector3, dir: Vector3) -> void:
 	for npc in player.get_tree().get_nodes_in_group("pedestrian_targets"):
 		var id: int = npc.get_instance_id()
-		if _targets.has(id) or npc.lod != 0 or not npc.visible or npc.is_dead() or not npc.damage_enabled:
+		if _targets.has(id) or npc.lod != 0 or not npc.visible or not npc.damage_enabled:
 			continue
-		if npc.global_position.distance_squared_to(b) > 6.25:
+		if npc.ragdoll.sim:
+			if npc.melee_push(a, b, _volume.radius, dir, kicking):
+				_targets[id] = true
+			continue
+		if npc.is_dead() or npc.global_position.distance_squared_to(b) > 6.25:
 			continue
 		var hit: Dictionary = npc.pedestrian_trace(a,b,_volume.radius)
 		if hit.is_empty():

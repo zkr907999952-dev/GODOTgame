@@ -125,7 +125,7 @@ func run() -> void:
 		next.apply_damage(100.,{"dir":Vector3.RIGHT})
 	check(Agent.Damage.active.size() == 4 and not a.ragdoll.sim,"oldest frozen")
 	var distant := sp.agents.back() as Agent
-	distant.update_lod(3600.)
+	distant.update_lod(80*80)
 	check(distant.lod == Agent.LOD.FAR and not distant.ragdoll.sim and Agent.Damage.active.size() == 3,"LOD freezes physics")
 	distant.update_lod(0.)
 	check(not distant.ragdoll.sim and distant.is_dead(),"no resurrection")
@@ -135,7 +135,7 @@ func run() -> void:
 	check(sp.agents.is_empty() and Agent.Damage.active.is_empty(),"recycled")
 	var reused := spawn(Vector3.ZERO)
 	check(reused == a and a.visible and a.hp == 100. and a.collision_layer == 2 and not a.ragdoll.sim and a.injury == "","pool reset")
-	a.update_lod(1600.)
+	a.update_lod(45*45)
 	a.apply_damage(100.,{})
 	check(not a.ragdoll.sim and a.player.current_animation == "life/death","cheap death")
 	sp.set_damage(false,false)

@@ -147,7 +147,7 @@ func check_pool(sex: String) -> void:
 	agent.state = Agent.State.WAIT
 	agent.advance_animation(.04)
 	check(agent.player.current_animation == "idle", "wait idle")
-	agent.update_lod(90*90)
+	agent.update_lod(120*120)
 	var group: Dictionary = spawner._batches.groups[agent._batch_key]
 	spawner._release(agent)
 	check(group.mesh.visible_instance_count == 0 and agent._models.is_empty(), "static release")
@@ -184,7 +184,7 @@ func check_lod(spawner: Spawner, agent: Agent) -> void:
 		check(ticks[0] == (15 if tier == Agent.LOD.MID else 5), "rate")
 	agent.animation_tick.disconnect(count)
 	var pos := agent.player.current_animation_position
-	agent.update_lod(81*81)
+	agent.update_lod(111*111)
 	check(agent.lod == Agent.LOD.STATIC and not agent.player and not agent.character, "static")
 	var key := agent.sex + "_office_walk"
 	var group: Dictionary = spawner._batches.groups[key]
@@ -194,7 +194,7 @@ func check_lod(spawner: Spawner, agent: Agent) -> void:
 	spawner.agents.append(other)
 	other.activate(spawner.graph, spawner.rng, Vector3.RIGHT, 0, agent.sex, "office",
 		factory.build_appearance(97, agent.sex, "office", {}), true)
-	other.update_lod(90*90)
+	other.update_lod(120*120)
 	var resting: Dictionary = spawner._batches.groups[other._batch_key]
 	other.state = Agent.State.WALK
 	other.velocity.x = 1.4

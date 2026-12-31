@@ -129,7 +129,7 @@ func run() -> void:
 		shoot()
 	tick(1)
 	check(a.activity == "lie_standup", "stand before fleeing")
-	check(group[0].activity == "scared" and peer.state == Agent.State.FLEE, "near startle and mid hearing")
+	check(group[0].state == Agent.State.FLEE and group[0].activity.is_empty() and peer.state == Agent.State.FLEE, "near startle and mid hearing")
 	check(far.state != Agent.State.FLEE, "out of earshot")
 	tick(50)
 	check(far.state == Agent.State.FLEE, "panic spreads beyond hearing")

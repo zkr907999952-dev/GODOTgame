@@ -94,8 +94,8 @@ func check_pool_and_lod(spawner: Spawner) -> void:
 	var outfit := spawner._factory.build_appearance(1, "female", "office", {})
 	a.activate(spawner.graph, spawner.rng, Vector3.ZERO, 0, "female", "office", outfit, true)
 	spawner.agents.append(a)
-	for example in [[0, Agent.LOD.NEAR], [25, Agent.LOD.NEAR], [26, Agent.LOD.MID],
-			[55, Agent.LOD.MID], [56, Agent.LOD.FAR]]:
+	for example in [[0, Agent.LOD.NEAR], [40, Agent.LOD.NEAR], [41, Agent.LOD.MID],
+			[75, Agent.LOD.MID], [76, Agent.LOD.FAR]]:
 		a.update_lod(example[0] * example[0])
 		check(a.lod == example[1], "LOD boundary")
 		var ticks: Array[int] = [0]
@@ -121,7 +121,7 @@ func check_pool_and_lod(spawner: Spawner) -> void:
 	spawner.clear_all()
 	for i in Spawner.POOL_CAP + 1:
 		var agent := spawner._acquire()
-		var distance := 70.0 if i == 0 else 0.0
+		var distance := 90.0 if i == 0 else 0.0
 		agent.global_position = Vector3(distance, 0, i * 0.001)
 		agent._timer = 100.0
 		spawner.agents.append(agent)

@@ -34,7 +34,9 @@ signal animation_tick(delta: float)
 enum LOD { NEAR, MID, FAR, STATIC }
 const LABEL_FADE_START := 7.0
 const LABEL_FADE_END := 10.0
-const LIMITS := [25.0, 55.0, 80.0]
+const LIMITS := Vector3(40., 75., 110.)
+static var names: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/npc_names.json"))
+var pedestrian_name := ""
 const LOD_HZ := [30.0, 15.0, 5.0, 5.0]
 static var PALETTES := Palettes.outfits
 
@@ -100,7 +102,8 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	_build_model()
 	reset_lod()
 	rotation = Vector3.ZERO
-	$Label.text = ("M " if sex == "male" else "F ") + category
+	pedestrian_name = names[sex].pick_random()
+	_refresh_label_text()
 	global_position = pos
 	velocity = Vector3.ZERO
 	_direction = Vector3.ZERO
@@ -177,12 +180,17 @@ func reset_lod() -> void:
 	_switch(LOD.NEAR)
 
 
+func _refresh_label_text() -> void:
+	$Label.text = (("M " if sex == "male" else "F ") + category) if core_options.get("npc_show_model_name", false) else pedestrian_name
+
+
 func update_label(distance_squared: float) -> void:
 	var label := $Label as Label3D
-	var in_range := distance_squared < LABEL_FADE_END * LABEL_FADE_END
+	var end: float = core_options.get("npc_label_distance", LABEL_FADE_END)
+	var in_range: bool = core_options.get("npc_labels", true) and distance_squared < end * end
 	if not in_range and not label.visible:
 		return
-	var alpha := 1.0 - smoothstep(LABEL_FADE_START, LABEL_FADE_END, sqrt(distance_squared))
+	var alpha := 1.0 - smoothstep(end * LABEL_FADE_START / LABEL_FADE_END, end, sqrt(distance_squared))
 	if not is_equal_approx(label.modulate.a, alpha):
 		label.modulate.a = alpha
 	if not is_equal_approx(label.outline_modulate.a, alpha):
@@ -191,13 +199,22 @@ func update_label(distance_squared: float) -> void:
 		label.visible = in_range
 
 
+static func lod_limits(options: Dictionary) -> Vector3:
+	if not options.get("npc_lod_extended", true):
+		return Vector3(25., 55., 80.)
+	var near_range: float = options.get("npc_lod_near", LIMITS.x)
+	var mid_range := maxf(near_range + 1., options.get("npc_lod_mid", LIMITS.y))
+	return Vector3(near_range, mid_range, maxf(mid_range + 1., options.get("npc_lod_far", LIMITS.z)))
+
+
 func update_lod(distance_squared: float) -> bool:
 	if recovery != Recovery.NONE or dodge_left > 0.:
 		return false
+	var limits := lod_limits(core_options)
 	var target: int = lod
-	while target < LOD.STATIC and distance_squared > LIMITS[target] * LIMITS[target]:
+	while target < LOD.STATIC and distance_squared > limits[target] * limits[target]:
 		target += 1
-	while target > LOD.NEAR and distance_squared < pow(LIMITS[target-1] - 1.0, 2):
+	while target > LOD.NEAR and distance_squared < pow(limits[target-1] - 1.0, 2):
 		target -= 1
 	# A standing MultiMesh cannot represent a fallen pose.
 	if is_dead():
@@ -309,7 +326,10 @@ func advance_animation(delta: float) -> void:
 		return
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW, State.BUMP, State.WITHDRAW]
-	var clip := ("run" if speed > 2.5 else "walk") if moving else "idle"
+	if _running_away():
+		speed = float(core_options.get("npc_flee_speed", 3.2))
+		moving = true
+	var clip := ("run" if _running_away() or speed > 2.5 else "walk") if moving else "idle"
 	_rate = speed / clips[clip].speed_mps if moving else 1.0
 	if clip != _clip:
 		_phase = 0.0
@@ -341,6 +361,7 @@ func deactivate() -> void:
 	palette_id = -1
 	outfit_colors = []
 	skin_tone = 0.0
+	pedestrian_name = ""
 	sex = ""
 	category = ""
 	manual = false
@@ -360,6 +381,10 @@ func deactivate() -> void:
 func move_tick(delta: float) -> void:
 	if is_dead():
 		return
+	for i in range(_punch_ages.size() - 1, -1, -1):
+		_punch_ages[i] += delta
+		if _punch_ages[i] > float(core_options.get("npc_punch_combo_window", 4.)) + .00001:
+			_punch_ages.remove_at(i)
 	vehicle_cooldown = maxf(0., vehicle_cooldown - delta)
 	_dodge_cooldown = maxf(0., _dodge_cooldown - delta)
 	if recovery != Recovery.NONE:
@@ -385,7 +410,9 @@ func move_tick(delta: float) -> void:
 		return
 	var speed := _speed
 	if state == State.FLEE:
-		speed = lerpf(_speed, core_options.get("npc_flee_speed", 4.4), clampf(_reaction_left / 1.4, 0., 1.))
+		speed = core_options.get("npc_flee_speed", 3.2)
+		if not core_options.get("npc_flee_run_anim", true):
+			speed = lerpf(_speed, speed, clampf(_reaction_left / 1.4, 0., 1.))
 	if not injury.is_empty():
 		speed = minf(speed, {"crawl":.42,"foot":.85,"leg":1.15,"body":1.35,"neck":1.2}.get(injury,2.2))
 		if hit_left > 0. or _fall_left > 0.:
@@ -553,6 +580,9 @@ func _finish_activity() -> void:
 
 
 func apply_core_toggle(key: String) -> void:
+	if key == "npc_show_model_name":
+		_refresh_label_text()
+		return
 	if core_options.get(key, true):
 		return
 	match key:
@@ -596,8 +626,10 @@ func apply_core_toggle(key: String) -> void:
 		"npc_idle_actions":
 			if activity in STANDING:
 				_finish_activity()
-		"npc_vehicle_ragdoll":
-			if recovery == Recovery.SIMULATING:
+		"npc_vehicle_ragdoll", "npc_kick_ragdoll", "npc_punch_ragdoll":
+			if key == "npc_punch_ragdoll":
+				_punch_ages.clear()
+			if recovery == Recovery.SIMULATING and key == "npc_" + _recovery_kind + "_ragdoll":
 				_cancel_recovery()
 		"npc_death_ragdoll":
 			if is_dead() and ragdoll.sim and not _animated_death:
@@ -641,7 +673,7 @@ func _next_activity() -> void:
 	if state in [State.FLEE, State.SURRENDER] and not swimmer:
 		var stood := activity in ["sit_floor_exit", "lie_standup"]
 		_finish_activity()
-		if stood and state == State.FLEE and lod == LOD.NEAR:
+		if stood and state == State.FLEE and lod == LOD.NEAR and not _running_away():
 			_begin("scared", .45)
 		return
 	match activity:
@@ -717,6 +749,10 @@ func _interrupt() -> void:
 		_finish_activity()
 
 
+func _running_away() -> bool:
+	return state == State.FLEE and not swimmer and injury.is_empty() and core_options.get("npc_flee_run_anim", true)
+
+
 func flee(origin: Vector3, seen := false) -> void:
 	if on_duty and not retreat():
 		return
@@ -734,6 +770,9 @@ func flee(origin: Vector3, seen := false) -> void:
 	if swimmer:
 		rotation.y = atan2(-_escape.x, -_escape.z)
 		_begin("swim_fwd", _reaction_left)
+	elif _running_away() and activity.is_empty():
+		_elapsed = 1. / LOD_HZ[lod]
+		_animation_elapsed = _elapsed
 	elif lod == LOD.NEAR and activity.is_empty():
 		_begin("scared", .35 if seen else .55)
 
@@ -872,6 +911,8 @@ enum Recovery { NONE, SIMULATING, DOWN, GETUP }
 const DOWN_SECONDS := .32
 var recovery := Recovery.NONE
 var _recovery_time := 0.
+var _recovery_kind := ""
+var _punch_ages: Array[float] = []
 var _down_pose: Array[Transform3D] = []
 var vehicle_cooldown := 0.
 var dodge_left := 0.
@@ -920,6 +961,12 @@ func vehicle_hit(v: Vector3, damage_scale := 1.0, attacker: Node = null) -> void
 	if not core_options.get("npc_vehicle_ragdoll", true) or lod != LOD.NEAR or not character:
 		_knockback = impulse.slide(Vector3.UP) * .18
 		return
+	_start_recovery(impulse, "vehicle")
+
+
+func _start_recovery(impulse: Vector3, kind: String) -> void:
+	_punch_ages.clear()
+	_recovery_kind = kind
 	hit_left = 0.
 	_fall_left = 0.
 	_elapsed = 0.
@@ -1017,6 +1064,8 @@ func _cancel_recovery() -> void:
 
 
 func reset_damage() -> void:
+	_punch_ages.clear()
+	_recovery_kind = ""
 	_cancel_recovery()
 	vehicle_cooldown = 0.
 	_dodge_cooldown = 0.
@@ -1052,18 +1101,62 @@ func _bullet_impulse(info: Dictionary) -> Vector3:
 	return impulse * float(core_options.get("npc_bullet_force", 1.))
 
 func push_corpse(bone: PhysicalBone3D, info: Dictionary) -> void:
+	_push_bone(bone, _bullet_impulse(info))
+
+
+func _push_bone(bone: PhysicalBone3D, impulse: Vector3) -> void:
 	if not ragdoll.sim or not is_instance_valid(bone) or bone.get_parent() != ragdoll.sim:
 		return
-	var impulse := _bullet_impulse(info)
 	if not impulse.is_zero_approx():
 		bone.apply_central_impulse(impulse)
+
+# Simulated bones can travel well beyond the standing agent capsule.
+func melee_push(a: Vector3, b: Vector3, radius: float, direction: Vector3, kick: bool) -> bool:
+	if not ragdoll.sim or not core_options.get("npc_melee_push", true):
+		return false
+	var closest: PhysicalBone3D
+	var best := INF
+	for bone: PhysicalBone3D in ragdoll.sim.get_children():
+		var shape := bone.get_child(0) as CollisionShape3D
+		var capsule := shape.shape as CapsuleShape3D
+		var center := shape.global_position
+		var axis := shape.global_basis.y * (capsule.height * .5 - capsule.radius)
+		var points := Geometry3D.get_closest_points_between_segments(a, b, center - axis, center + axis)
+		var distance := points[0].distance_squared_to(points[1])
+		if distance < best and distance <= (radius + capsule.radius) ** 2:
+			closest = bone
+			best = distance
+	if not closest:
+		return false
+	var force: float = core_options.get("npc_kick_push", 1.2) if kick else core_options.get("npc_punch_push", .6)
+	_push_bone(closest, direction.normalized() * 7. * force)
+	return true
+
+
+func _melee_recovery(kind: String, origin: Vector3, dir: Vector3) -> void:
+	if swimmer or lod != LOD.NEAR or not character or not core_options.get("npc_" + kind + "_ragdoll", true):
+		return
+	if kind == "punch":
+		_punch_ages.append(0.)
+		if _punch_ages.size() < int(core_options.get("npc_punch_ragdoll_count", 3)):
+			return
+	if core_options.get("npc_injury_crawl", true) and (hp <= 35. or leg_damage >= CRAWL_DAMAGE):
+		injury = "crawl"
+	var away := (global_position - origin).slide(Vector3.UP).normalized()
+	if away.is_zero_approx():
+		away = dir.normalized()
+	var strength := 12. * float(core_options.get("npc_kick_impulse", 1.)) if kind == "kick" else 7.
+	_start_recovery((away + Vector3.UP * .25).normalized() * strength, kind)
+
 
 func apply_damage(amount: float, info: Dictionary) -> void:
 	if not damage_enabled or is_dead() or amount <= 0.:
 		return
+	var kind: String = info.get("kind","gun")
+	if kind in ["kick", "punch"] and recovery == Recovery.SIMULATING:
+		return
 	_cancel_recovery()
 	var part: String = info.get("part", info.get("zone","body"))
-	var kind: String = info.get("kind","gun")
 	var impact: Vector3 = info.get("entry",global_position + Vector3.UP)
 	var dir: Vector3 = info.get("dir",Vector3.FORWARD)
 	if part == "head" and kind == "gun":
@@ -1115,6 +1208,8 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 	reaction = {"gun":"hit_chest","punch":"hit_head","kick":"hit_knockback"}.get(kind,"hit_chest")
 	hit_left = (.55 if kind == "kick" else .34) if core_options.get("npc_hit_reaction", true) else 0.
 	_injury_phase = 0.
+	if kind in ["kick", "punch"]:
+		_melee_recovery(kind, info.get("origin", global_position - dir), dir)
 
 func _seek_death() -> void:
 	if not player.has_animation_library("life"):
