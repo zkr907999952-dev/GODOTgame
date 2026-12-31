@@ -4,6 +4,12 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 新载具驾驶手感与加速键优化（0.4.234）
+
+车队的动力、阻力、侧向抓地和转向曲线见 `fleet_physics.gd`。`car_controller.gd` 按同轴双轮接地情况施加防倾力，双轮车沿用平衡与压弯。触屏加速在 `vehicle_system.gd` 已附带满油门。车队单按 Shift 由控制器补足油门，倒车与制动优先。关闭 `vehicle_nitro` 或 `fleet_boost` 会禁用增强，触屏仍给普通油门。
+
+新增 `vehicle_fleet` 项均走 CORE_SETTINGS。默认动力 1.45 倍、极速 1.18 倍，扭矩曲线开启，防倾和转向辅助各 1 倍。专项 `fleet_handling_check` 覆盖平地起步、接近限速、急转、制动换向、特殊控制器加速与设置重载。验收时补测真机触屏连续转向、坡道和载人车顶。
+
 ---
 
 ## 路人步态、越障与踢击（0.4.233）
@@ -60,7 +66,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.233 = vc276）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.234 = vc277）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

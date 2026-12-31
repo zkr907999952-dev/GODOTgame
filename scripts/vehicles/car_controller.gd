@@ -382,7 +382,7 @@ func _drive(delta: float) -> void:
 	# Nitro only when the dedicated 加速 button or Shift set the nitro flag.
 	# W / movement-joystick throttle does not start it. Flames follow this.
 	nitro_auto = false
-	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true) and not fleet
+	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true) and (not fleet or core_options.get("fleet_boost", true))
 	# Brief slight slip on a hard standing start, then grip returns quickly.
 	# Not a prolonged spin that throws the car out of control.
 	if occupied and throttle_in > 0.72 and absf(long_speed) < 2.4:
@@ -391,9 +391,10 @@ func _drive(delta: float) -> void:
 		_launch_slip = maxf(_launch_slip - delta * 4.0, 0.0)
 	var steer_limit := MAX_STEER * float(core_options.get("car_steer_scale", 1.)) / (1.0 + speed * 0.022)
 	if fleet:
-		steer_limit = fleet.steering_limit() / (1.0 + speed * 0.035)
-	var steer_target := steer_in * steer_limit
-	steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
+		steer_angle = fleet.steer_toward(steer_angle, steer_in, long_speed, linear_velocity.dot(global_basis.x), delta, nitro_active)
+	else:
+		var steer_target := steer_in * steer_limit
+		steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
 	if fleet and fleet.mode == "loader":
 		_articulate()
 	if fleet and fleet.mode == "lift":
@@ -409,7 +410,7 @@ func _drive(delta: float) -> void:
 	if absf(throttle_in) > 0.05 and absf(long_speed) < 1.0:
 		want_rpm = lerpf(want_rpm, lerpf(IDLE_RPM, REDLINE_RPM, absf(throttle_in)), 0.55)
 	rpm = move_toward(rpm, clampf(want_rpm, IDLE_RPM, REDLINE_RPM), 6000.0 * delta)
-	if absf(throttle_in) > 0.02 or absf(steer_in) > 0.02 or speed > 0.4:
+	if (fleet and nitro_active) or absf(throttle_in) > 0.02 or absf(steer_in) > 0.02 or speed > 0.4:
 		sleeping = false
 
 
@@ -428,6 +429,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var power := ENGINE_POWER_NITRO if nitro_active else ENGINE_POWER
 	if throttle_in < -0.02:
 		power = ENGINE_POWER_REV
+	# Shift alone mirrors touch acceleration for fleet vehicles. Keep reverse
+	# and explicit braking in control, including lift operation.
+	var pedal := 1. if fleet and nitro_active and throttle_in >= -.02 else throttle_in
 	var tracks := fleet != null and fleet.mode == "tracks"
 	if fleet and fleet.mode == "bike":
 		# Stabilize roll about the current heading, leaving slope pitch and yaw free.
@@ -473,6 +477,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			damper = fleet.damper * spring_vel
 		_wheel_prev_len[i] = spring_length
 		var susp_n := spring_force + damper
+		if fleet:
+			susp_n = maxf(0., susp_n)
 		var wheel_up := (xf.basis * ray.basis).y.normalized()
 		if wheel_up.dot(up) < 0.0:
 			wheel_up = up
@@ -498,11 +504,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			# Keep enough rear grip for a controllable slide, not a spin-out.
 			grip_factor *= 0.32
 		var max_lat := MAX_LATERAL_FORCE * grip_factor
-		if fleet:
-			var traction: float = fleet.grip * core_options.get("fleet_grip", 1.0)
-			desired_lat = -lat_v * mass * 5.0 * traction
-			max_lat = mass * 2.45 * traction * grip_factor
 		var lat := clampf(desired_lat, -max_lat, max_lat)
+		if fleet:
+			lat = fleet.lateral(lat_v, _wheel_steer[i], handbrake, mass)
 		state.apply_force(wheel_side * lat, point - origin)
 		# Rolling resistance and brakes.
 		var long_v := vel.dot(wheel_fwd)
@@ -511,9 +515,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			if fleet.bicycle and fleet.pedestrian_surface(ray.get_collider()):
 				braking = 1.
 			var speed := state.linear_velocity.dot(fwd) if tracks else long_v
-			var force := fleet.longitudinal(speed, throttle_in, braking, drive_count if _wheel_drive[i] else 0, mass, dt)
+			var force := fleet.longitudinal(speed, pedal, braking, drive_count if _wheel_drive[i] else 0, mass, dt, nitro_active)
 			if tracks:
 				var target := steer_in * deg_to_rad(float(core_options.get("fleet_turn_rate", 45.))) * (1. - braking)
+				target *= fleet.response(nitro_active)
 				var error := target - state.angular_velocity.dot(up)
 				force += signf(ray.position.x) * mass * clampf(error * visuals.half_track * 4., -2.45, 2.45)
 			state.apply_force(wheel_fwd * force, point - origin)
@@ -580,6 +585,18 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.apply_force(wheel_fwd * long_force, point - origin)
 	if not fleet:
 		_apply_turn_and_air(state, xf, up, fwd)
+	elif _wheels.size() == 4:
+		# Couple only grounded wheels on the same axle. Opposing forces add
+		# roll stiffness without changing net lift or suppressing pitch.
+		var bar := fleet.spring * .32 * float(core_options.get("fleet_anti_roll", 1.))
+		for i in 3:
+			if not _wheel_in_contact[i]:
+				continue
+			for j in range(i + 1, 4):
+				if _wheel_steer[i] == _wheel_steer[j] and _wheel_in_contact[j]:
+					var load := clampf((_wheel_prev_len[j] - _wheel_prev_len[i]) * bar, -mass, mass)
+					state.apply_force(up * load, xf.basis * _wheels[i].position)
+					state.apply_force(-up * load, xf.basis * _wheels[j].position)
 
 
 func grounded_wheel_count() -> int:
