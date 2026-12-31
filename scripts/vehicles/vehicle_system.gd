@@ -110,6 +110,11 @@ var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key.begins_with("fleet_detail"):
+		for v in vehicles:
+			if is_instance_valid(v) and v is CarController and v.visuals is CarController.FleetVisuals:
+				v.visuals.detail.apply(core_options)
+		return
 	if key == "ship_enabled":
 		if occupied is Ship and not core_options.get(key, true):
 			_finish_exit(player.global_position, true)

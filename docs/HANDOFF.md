@@ -4,6 +4,14 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## GB-205 第 1 批（未发布）
+
+保留 fleet_model_import.gd 设置的顶点色和 PBR 基值。FleetVisuals 在目录改色后调用 fleet_detail.gd，仅覆盖 fleet/ 下实例的有效材质。Paint、Glass、Rim 分别为车漆、玻璃、金属。Trim 默认塑料，车轮和履带带面按橡胶，履带内部滚轮及链轮按金属。混合在同一表面的部件无法再细分。灯和屏幕沿用原材质。
+
+模型无 UV，使用 StandardMaterial3D 局部三平面投影。固定种子生成原创 CC0 等效 32×32 带 mipmap 贴图，RG 存法线，B 存粗糙度乘数。首次使用和变化幅度改变时生成，两个材质通道分别采样。vehicle_fleet 组的 fleet_detail、fleet_detail_normal、fleet_detail_roughness 走 CORE_SETTINGS，VehicleSystem 通知存量车辆。
+
+专项 fleet_detail_check，设置往返见 fleet_handling_check。PM 在沙箱外补跑 OpenGL fix_check，Android Mobile 的采样成本、玻璃反射和远景闪烁待真机确认。
+
 ## 新载具驾驶手感与加速键优化（0.4.234）
 
 车队的动力、阻力、侧向抓地和转向曲线见 `fleet_physics.gd`。`car_controller.gd` 按同轴双轮接地情况施加防倾力，双轮车沿用平衡与压弯。触屏加速在 `vehicle_system.gd` 已附带满油门。车队单按 Shift 由控制器补足油门，倒车与制动优先。关闭 `vehicle_nitro` 或 `fleet_boost` 会禁用增强，触屏仍给普通油门。
@@ -19,6 +27,12 @@
 - GB-203 仅在贴地且前向受阻时检查静态落脚面、原避障规则及胶囊上方和前方净空，探测间隔至少 0.35 秒。按高度给竖直初速，沿用原重力和碰撞，失败保留原 3 秒卡住恢复。路人步态组 `npc_step_up` 默认开，`npc_step_height` 默认 0.30 米。
 - 战斗组 `melee_kick_extend` 默认开，`melee_kick_reach` 默认 0.25 米。额外前伸一半用于前移，一半加到半径。路人、布娃娃和分身共享结果，拳击半径仍为 0.08 米。两个新数值走通用赋值控件。
 - 串行跑 `npc_step_kick_check`、`v0661_npc_walk_city_seams_check`（含赋值与重载）、`v0659_npc_wardrobe_check`、`v0657_npc_names_lod_melee_check` 和 `mobile_xray_check`。Android 真机复核近处普通走跑、受伤对照、路沿越障和踢击手感。
+
+## 车队材质细节第 1 批（0.4.238）
+
+- fleet_detail.gd 只处理 assets/vehicles/fleet/。按车漆、玻璃、橡胶、金属、塑料复制材质，同车同类共享。共享 32×32 程序生成贴图：RG 为法线，B 为粗糙度。模型无 UV，使用局部三平面投影。原版跑车、角色和器官贴图不变。
+- 车辆设置 → 车队生成与驾驶：fleet_detail 默认开，fleet_detail_normal 默认 0.25（0–1），fleet_detail_roughness 默认 0.20（0–0.5）。数值支持赋值模式并保存。
+- 专项 fleet_detail_check。部分轮胎和轮毂共用 Trim，整块按橡胶近似。
 
 ## 码头空船、分区停放与船头水花尾流第 4 批（0.4.237）
 
@@ -87,7 +101,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.237 = vc280）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.238 = vc281）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

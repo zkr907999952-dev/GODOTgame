@@ -1,6 +1,8 @@
 extends CarVisuals
 
+var detail := preload("fleet_detail.gd").new()
 var entry: Dictionary
+var _options: Dictionary
 var mode := ""
 var pivots: Array[Node3D] = []
 var rollers: Array[Node3D] = []
@@ -16,8 +18,9 @@ var hubs: Array[Node3D] = []
 var rest: Array[Transform3D] = []
 
 
-func _init(vehicle: Dictionary) -> void:
+func _init(vehicle: Dictionary, options: Dictionary = {}) -> void:
 	entry = vehicle
+	_options = options
 
 
 func setup() -> bool:
@@ -26,6 +29,8 @@ func setup() -> bool:
 	if not baked or not wrap:
 		return false
 	add_child(wrap)
+	detail.bind(wrap)
+	detail.apply(_options)
 	half_l = entry.dimensions_m.length * 0.5
 	half_w = entry.dimensions_m.width * 0.5
 	height = entry.dimensions_m.height

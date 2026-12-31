@@ -120,7 +120,7 @@ func _ready() -> void:
 		mat.bounce = 0.0
 		physics_material_override = mat
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
-	visuals = CarVisuals.new() if fleet_entry.is_empty() else FleetVisuals.new(fleet_entry)
+	visuals = CarVisuals.new() if fleet_entry.is_empty() else FleetVisuals.new(fleet_entry, core_options)
 	visuals.name = "Visuals"
 	add_child(visuals)
 	if not visuals.setup():

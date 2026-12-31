@@ -28,19 +28,20 @@ func settings_roundtrip():
 		return
 	var cfg := Settings.new()
 	cfg.set_numeric_input_mode(true)
-	var values := {"fleet_anti_roll": 1.35, "fleet_steer_assist": .85,
+	var values := {"fleet_detail_normal": .41, "fleet_detail_roughness": .32,
+		"fleet_anti_roll": 1.35, "fleet_steer_assist": .85,
 		"fleet_boost_mult": 1.75, "fleet_boost_top_mult": 1.32}
 	for key in values:
 		check(Settings.CORE_SETTINGS[key][0] == "vehicle_fleet", key)
 		cfg.set_core_value(values[key], key)
-	for key in ["fleet_boost", "fleet_torque_curve"]:
+	for key in ["fleet_detail", "fleet_boost", "fleet_torque_curve"]:
 		check(cfg.core_value(key), key)
 		cfg.set_core_value(false, key)
 	cfg.clock.free()
 	cfg.free()
 	cfg = Settings.new()
 	cfg.load_cfg()
-	check(cfg.numeric_input_mode and not cfg.core_value("fleet_boost") and not cfg.core_value("fleet_torque_curve"), "reload toggles")
+	check(cfg.numeric_input_mode and not cfg.core_value("fleet_detail") and not cfg.core_value("fleet_boost") and not cfg.core_value("fleet_torque_curve"), "reload toggles")
 	for key in values:
 		check(is_equal_approx(cfg.core_value(key), values[key]), key + " reload")
 	cfg.clock.free()
