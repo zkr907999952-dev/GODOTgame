@@ -10,7 +10,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.220 = vc263，见 §11.154）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.221 = vc264，见 §11.155）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1626,3 +1626,11 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - 路人 NPC 设置新增「子弹推动路人布娃娃」「玩家推动路人布娃娃」开关，以及「子弹冲击力」「玩家推动力」滑条，默认 1.0 倍，持久化保存。
 - 串行测试 v0655_npc_ragdoll_push_check（新增）、v0647_npc_damage_check、v0648_npc_vehicle_check、v0640_npc_check 均 fails=0。Android 真机手感待确认。
 - Codex 模型：gpt-6.3-astra（medium）。
+
+### 11.155 设置菜单新增赋值模式（0.4.221（vc264））
+
+- GB-190：设置菜单的菜单偏好中新增全局「赋值模式」开关，默认关闭并持久化保存。
+- 开启后，点击任意数值设置可直接输入精确数值，自动限制在允许范围内并对齐步长；覆盖已创建、动态创建及后续通过 _slider_row 新增的全部数值行，以及其他界面中的数值设置。关闭后恢复原有滑条操作。
+- 输入弹窗适配手机键盘，滑动仍可滚动菜单，无效输入会被拒绝。
+- 串行测试 v0656_numeric_input_mode_check（新增）、v0651_settings_menu_check、v0652_core_settings_check、v0655_npc_ragdoll_push_check 均 fails=0。Android 真机键盘效果待确认。
+- Codex 模型：gpt-6.2-sol（medium）。
