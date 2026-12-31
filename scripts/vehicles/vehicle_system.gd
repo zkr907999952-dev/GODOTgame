@@ -103,6 +103,8 @@ var _cam_dist: float = 1.0
 var _crossing: Dictionary = {}
 const Ship := preload("ship_controller.gd")
 const ShipCatalog := preload("ship_catalog.gd")
+var ship_population := preload("ship_population.gd").new()
+var ship_effects := preload("ship_effects.gd").new()
 var peer_collision := true
 var core_options: Dictionary = {}
 
@@ -178,6 +180,8 @@ func _ensure_room_defaults() -> void:
 
 
 func notify_map(map_id: String) -> void:
+	if current_map != map_id:
+		ship_population.reset(self)
 	current_map = map_id
 	if map_id == "city":
 		call_deferred("_ensure_city_defaults")
@@ -223,7 +227,7 @@ func _sync_visibility() -> void:
 		var on := _vehicle_visible(v)
 		if v is Ship:
 			on = on and core_options.get("ship_enabled", true)
-			v.freeze = not on
+			v.freeze = not on or not v.berth.is_empty()
 			v.deck.collision_layer = 1 if on else 0
 		v.visible = on
 		if v is CollisionObject3D:
@@ -1009,6 +1013,9 @@ func can_toggle() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if current_map == "city" and core_options.get("ship_enabled", true):
+		ship_population.tick(self)
+	ship_effects.tick(self, delta)
 	_update_nearest()
 	if occupied:
 		_process_occupied(delta)
@@ -1250,7 +1257,8 @@ func try_enter(climb := false) -> bool:
 		if v.get_method_argument_count("on_enter") >= 1:
 			v.call("on_enter", player)
 		else:
-			v.call("on_enter")
+			if not (climb and v is Ship):
+				v.call("on_enter")
 	elif "patient" in v:
 		v.set("patient", player)
 	var k := kind_of(v)
@@ -2592,6 +2600,7 @@ func clear_spawned() -> int:
 
 
 func reset_defaults() -> void:
+	ship_population.reset(self)
 	_free_matching(func(v: Node) -> bool:
 		return bool(v.get("is_default")) and v != occupied
 	)
@@ -2606,6 +2615,8 @@ func reset_defaults() -> void:
 
 
 func clear_all() -> int:
+	ship_population.pending.clear()
+	ship_population.started = true
 	return _free_matching(func(v: Node) -> bool:
 		return v != occupied
 	)

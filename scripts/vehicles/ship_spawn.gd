@@ -31,7 +31,7 @@ static func zone_at(p: Vector3) -> int:
 	return cells[int(grid.y)*600 + int(grid.x)]
 
 
-static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: float) -> Variant:
+static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: float, exact := false, dock := false) -> Variant:
 	load_grid()
 	var zone := ZONES.find(profile.spawn_zone)
 	var box := BoxShape3D.new()
@@ -50,9 +50,11 @@ static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: fl
 	# Test extremities first so most unsuitable cells fail quickly.
 	samples.sort_custom(func(a, b): return a.length_squared() > b.length_squared())
 	query.transform = Transform3D(basis, Vector3.ZERO)
-	if _fits(ocean, profile, aim, samples, query, zone):
+	if _fits(ocean, profile, aim, samples, query, -1 if dock else zone):
 		aim.y = ocean.get_water_height_at(aim)
 		return aim
+	if exact:
+		return null
 	# Visit each row span from its closest cell outwards, pruning by best distance.
 	var target := (Vector2(aim.x, aim.z) - ORIGIN) / STEP - Vector2(.5, .5)
 	var spans := []
@@ -87,7 +89,8 @@ static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: fl
 
 static func _fits(ocean: Node3D, ph: Dictionary, p: Vector3, samples: Array[Vector3], query: PhysicsShapeQueryParameters3D, zone: int) -> bool:
 	for offset in samples:
-		if zone_at(p + offset) != zone:
+		var cell := zone_at(p + offset)
+		if cell == 0 or (zone != -1 and cell != zone):
 			return false
 	for offset in samples:
 		var q := p + offset

@@ -6,6 +6,9 @@ var vehicle_id := ""
 var spawn_map := "city"
 var is_default := false
 var is_menu_spawned := true
+var berth := ""
+var bows: Array[Vector3] = []
+var stern := Vector3.ZERO
 var occupied := false
 var core_options: Dictionary
 var entry: Dictionary
@@ -37,6 +40,10 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 	core_options = options
 	Spawn.load_grid()
 	var ship: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(entry.ship_data))
+	for marker in ship.bow_splash_emitters:
+		bows.append(_vec(marker.position))
+	for marker in ship.stern_wake_emitters:
+		stern += _vec(marker.position) / ship.stern_wake_emitters.size()
 	profile = ship.physics
 	helm = _vec(ship.helm.driver_floor)
 	exits.append(_vec(ship.helm.exit))
@@ -104,6 +111,10 @@ func cockpit_offset() -> Vector3:
 
 func on_enter() -> void:
 	occupied = true
+	if not berth.is_empty():
+		berth = ""
+		is_default = false
+		freeze = false
 
 
 func on_exit() -> void:
@@ -284,3 +295,8 @@ func remove_captain() -> void:
 	if npc is CharacterBody3D:
 		npc.velocity = Vector3.ZERO
 	npc.reset_physics_interpolation()
+
+
+func _physics_process(_delta: float) -> void:
+	if berth != "" and visible:
+		global_position.y = ocean.get_water_height_at(global_position)

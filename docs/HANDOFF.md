@@ -20,6 +20,13 @@
 - 战斗组 `melee_kick_extend` 默认开，`melee_kick_reach` 默认 0.25 米。额外前伸一半用于前移，一半加到半径。路人、布娃娃和分身共享结果，拳击半径仍为 0.08 米。两个新数值走通用赋值控件。
 - 串行跑 `npc_step_kick_check`、`v0661_npc_walk_city_seams_check`（含赋值与重载）、`v0659_npc_wardrobe_check`、`v0657_npc_names_lod_melee_check` 和 `mobile_xray_check`。Android 真机复核近处普通走跑、受伤对照、路沿越障和踢击手感。
 
+## 码头空船、分区停放与船头水花尾流第 4 批（0.4.237）
+
+- `ship_population.gd` 读取导航目录的 placements.json（评估数据 22 个泊位、每种船 4 个分区点）。进入城市时按概率抽泊位，每码头默认上限 3。分区默认 8 艘，每型至多 1 艘，先覆盖各区。每物理帧最多成功放 1 艘，整船复核水域、水深、泳池和碰撞，泊位允许跨水域类型。受阻会跳过，数量可能不足。
+- 空船用运动学冻结并按船体中心水位更新高度。接管驾驶清空 berth、恢复浮力并取消默认船标记。切图只清理仍停泊且未占用的自动船。无 NPC 航线。船舶设置沿用 CORE_SETTINGS。
+- `ship_effects.gd` 对 180 米内最近 3 艘前进船使用独立 MultiMesh 池。共 36 个水花粒子，尾流默认 96 个贴片、最多 192 个，按船长每 2～8 米从船尾发射点中心向两侧放置，按水位更新高度并淡出。无共享水花池占用。
+- 专项 `ship_population_check`。PM 补跑 OpenGL 的 fix_check，真机复核水花、尾流透明排序、波峰穿插及大量船只的加载与碰撞开销。
+
 ## 水中登船与甲板随船移动第 3 批（0.4.236）
 
 - 游泳时按船体局部 XZ 轮廓和登船点判距。导航目录的 hull_outlines.json 为逐船 collision.json 中每段 hull 的 XZ 投影外轮廓，扁平 x,z 数对，末点重复首点。船壳变化时离线重烘。默认 F 接管驾驶，HUD 另有「爬上甲板」。过渡期间占用载具、关闭游泳和胶囊碰撞，按局部坐标插值。
@@ -80,7 +87,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.236 = vc279）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.237 = vc280）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
