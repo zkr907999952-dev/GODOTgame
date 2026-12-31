@@ -257,6 +257,7 @@ func warmup_city() -> void:
 	_collect_landmarks()
 	_spawn_default_planes()
 	_spawn_default_cars()
+	_spawn_parked_fleet()
 	_city_ready = true
 	_city_warming = false
 	# If this was only a preview and the city was hidden again, drop colliders.
@@ -621,6 +622,30 @@ func _measure_runway() -> Dictionary:
 		"standoff": stand,
 	}
 	return _runway_cache
+
+
+# Surveyed flat pads on Airport_Front and Harbor_Factory, clear of runway traffic.
+func _spawn_parked_fleet() -> void:
+	if not core_options.get("fleet_parked", true):
+		return
+	var catalog := {}
+	for entry in preload("fleet_catalog.gd").load_entries():
+		catalog[entry.id] = entry
+	var airport := [
+		["aviation_fuel_tanker_truck", -814, 288],
+		["cargo_forklift", -790, 312],
+	]
+	var harbor := [
+		["wheeled_loader", -669, -325],
+		["tracked_excavator", -669, -289],
+		["scissor_lift_platform", -742, -314],
+	]
+	var pads := airport.slice(0, int(core_options.get("fleet_airport_count", 2)))
+	pads.append_array(harbor.slice(0, int(core_options.get("fleet_harbor_count", 2))))
+	for pad in pads:
+		var y = _airport_pad_y(pad[1], pad[2])
+		if y != null:
+			_spawn_car(Vector3(pad[1], y, pad[2]), 0., true, "city", false, catalog[pad[0]])
 
 
 func _spawn_default_cars() -> void:
@@ -2113,6 +2138,11 @@ func _drive_input(delta: float) -> void:
 		var fwd_speed := car.linear_velocity.dot(-car.global_transform.basis.z)
 		if throttle < -0.05 and fwd_speed > 1.0:
 			brake = maxf(brake, -throttle)
+		if car.fleet and car.fleet.mode == "lift":
+			car.lift_input = float(Input.is_key_pressed(KEY_PAGEUP)) - float(Input.is_key_pressed(KEY_PAGEDOWN))
+			if touch_car_brake:
+				car.lift_input = axis_fb
+				throttle = 0.
 		car.set_driver_input(throttle, steer, brake, hb, nt)
 	elif k == "plane" and occupied is PlaneController:
 		var pl := occupied as PlaneController

@@ -83,6 +83,9 @@ const FleetVisuals := preload("fleet_visuals.gd")
 const FleetPhysics := preload("fleet_physics.gd")
 var fleet_entry: Dictionary = {}
 var fleet: FleetPhysics
+var lift_input := 0.
+var deck_height := 3.14
+var hitch_pose := Transform3D.IDENTITY
 var visuals: CarVisuals
 var _wheels: Array[RayCast3D] = []
 var _wheel_rest: Array[Vector3] = []
@@ -129,6 +132,10 @@ func _ready() -> void:
 		# The baked rail proxy fills the entire standing volume above the deck.
 		if fleet_entry.id == "scissor_lift_platform":
 			$Collision_Rails.disabled = true
+			if fleet.mode == "lift":
+				$Collision_Scissor.shape = $Collision_Scissor.shape.duplicate()
+				visuals.baked = visuals.baked.duplicate(true)
+				_set_deck(core_options.get("fleet_lift_height", 3.14))
 	else:
 		_apply_ride_lift()
 	_build_wheels()
@@ -238,6 +245,8 @@ func _freeze_parked(on: bool) -> void:
 func _restore_wheel_positions() -> void:
 	for i in _wheels.size():
 		if i < _wheel_rest.size() and _wheel_rest[i].length_squared() > 0.01:
+			if fleet and fleet.mode == "loader" and _wheel_steer[i]:
+				continue
 			if _wheels[i].position.distance_squared_to(_wheel_rest[i]) > 0.0001:
 				_wheels[i].position = _wheel_rest[i]
 				_wheels[i].rotation = Vector3(0.0, steer_angle if (i < _wheel_steer.size() and _wheel_steer[i]) else 0.0, 0.0)
@@ -339,6 +348,33 @@ func _physics_process(delta: float) -> void:
 	_apply_visuals(delta)
 
 
+func _set_deck(height: float) -> void:
+	if is_equal_approx(height, deck_height):
+		return
+	deck_height = height
+	var offset := height - 3.14
+	var rig := visuals as FleetVisuals
+	# Compress the arm hierarchy between its base and platform, keeping the deck rigid.
+	var ratio := 1. + offset / rig.scissors.to_local(rig.platform.global_position).y
+	rig.scissors.scale.y = ratio
+	rig.platform.scale.y = 1. / ratio
+	rig.cockpit.y = 4.32 + offset
+	rig.baked.walkable[0].height = height
+	rig.baked.roof.height = height
+	$Collision_Platform.position.y = 3.045 + offset
+	$Collision_Rails.position.y = 3.66 + offset
+	$Collision_Scissor.position.y = 2.075 + offset * .5
+	$Collision_Scissor.shape.size.y = 1.75 + offset
+
+
+func _articulate() -> void:
+	var rig := visuals as FleetVisuals
+	var yaw := Basis(Vector3.UP, steer_angle)
+	hitch_pose = Transform3D(yaw, rig.hitch - yaw * rig.hitch)
+	for part in [$Collision_FrontUnit, $Collision_Bucket]:
+		part.transform = hitch_pose * rig.baked.hull_transforms[rig.baked.hull_names.find(part.name)]
+
+
 func _drive(delta: float) -> void:
 	var speed := linear_velocity.length()
 	var fwd := -global_transform.basis.z
@@ -355,9 +391,15 @@ func _drive(delta: float) -> void:
 		_launch_slip = maxf(_launch_slip - delta * 4.0, 0.0)
 	var steer_limit := MAX_STEER * float(core_options.get("car_steer_scale", 1.)) / (1.0 + speed * 0.022)
 	if fleet:
-		steer_limit = fleet.steer / (1.0 + speed * 0.035)
+		steer_limit = fleet.steering_limit() / (1.0 + speed * 0.035)
 	var steer_target := steer_in * steer_limit
 	steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
+	if fleet and fleet.mode == "loader":
+		_articulate()
+	if fleet and fleet.mode == "lift":
+		var ceiling := float(core_options.get("fleet_lift_height", 3.14))
+		var step := float(core_options.get("fleet_lift_speed", .6)) * delta
+		_set_deck(move_toward(deck_height, clampf(deck_height + lift_input * step, 1.6, ceiling), step))
 	var wheel_r := visuals.wheel_r if visuals else 0.34
 	_update_gear(long_speed, wheel_r)
 	var ratio: float = GEAR_RATIOS[gear] * FINAL_DRIVE
@@ -386,6 +428,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var power := ENGINE_POWER_NITRO if nitro_active else ENGINE_POWER
 	if throttle_in < -0.02:
 		power = ENGINE_POWER_REV
+	var tracks := fleet != null and fleet.mode == "tracks"
+	if fleet and fleet.mode == "bike":
+		# Stabilize roll about the current heading, leaving slope pitch and yaw free.
+		state.angular_velocity = state.angular_velocity.slide(fwd) + fwd * xf.basis.x.y * 10.
+	if tracks:
+		var travel := state.linear_velocity.dot(fwd)
+		var differential: float = state.angular_velocity.dot(up) * visuals.half_track
+		fleet.track_speed = Vector2(travel - differential, travel + differential)
 	var drive_count := 0
 	for d in _wheel_drive:
 		if d:
@@ -395,6 +445,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	for i in _wheels.size():
 		var ray := _wheels[i]
 		var steer := steer_angle if (i < _wheel_steer.size() and _wheel_steer[i]) else 0.0
+		if fleet and fleet.mode == "fork":
+			steer = 0. if _wheel_steer[i] else -steer_angle
+		if fleet and fleet.mode == "loader" and _wheel_steer[i]:
+			ray.position = hitch_pose * _wheel_rest[i]
 		ray.rotation = Vector3(0.0, steer, 0.0)
 		ray.force_raycast_update()
 		var attach: Vector3 = xf * ray.position
@@ -429,6 +483,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var vel := state.linear_velocity + state.angular_velocity.cross(point - origin)
 		# Lateral grip (custom-3d-car _apply_lateral_force) — this is the turn force.
 		var lat_v := vel.dot(wheel_side)
+		if tracks:
+			# Allow lateral skid around the track midpoint.
+			lat_v = state.linear_velocity.dot(wheel_side)
 		if i < _wheel_slip.size():
 			_wheel_slip[i] = absf(lat_v)
 			_wheel_hit_pos[i] = point
@@ -451,7 +508,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var long_v := vel.dot(wheel_fwd)
 		if fleet:
 			var braking := 1.0 if handbrake else brake_in
-			var force := fleet.longitudinal(long_v, throttle_in, braking, drive_count if _wheel_drive[i] else 0, mass, dt)
+			if fleet.bicycle and fleet.pedestrian_surface(ray.get_collider()):
+				braking = 1.
+			var speed := state.linear_velocity.dot(fwd) if tracks else long_v
+			var force := fleet.longitudinal(speed, throttle_in, braking, drive_count if _wheel_drive[i] else 0, mass, dt)
+			if tracks:
+				var target := steer_in * deg_to_rad(float(core_options.get("fleet_turn_rate", 45.))) * (1. - braking)
+				var error := target - state.angular_velocity.dot(up)
+				force += signf(ray.position.x) * mass * clampf(error * visuals.half_track * 4., -2.45, 2.45)
 			state.apply_force(wheel_fwd * force, point - origin)
 			_wheel_omega[i] = long_v / r
 			continue
@@ -626,7 +690,12 @@ func _apply_visuals(delta: float) -> void:
 			travel = 0.0
 		susp.append(k)
 		travels.append(travel)
+	var lean := 0.
+	if fleet and fleet.mode == "bike" and occupied:
+		lean = steer_in * deg_to_rad(float(core_options.get("fleet_lean", 24.))) * minf(absf(long_speed) / 4., 1.)
 	visuals.apply_pose({
+		"lean": lean,
+		"track_speed": fleet.track_speed if fleet else Vector2.ZERO,
 		"steer_angle": steer_angle,
 		"wheel_spin": _vis_spin,
 		"susp": susp,

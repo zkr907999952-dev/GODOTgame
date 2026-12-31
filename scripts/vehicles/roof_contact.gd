@@ -7,6 +7,7 @@ var previous := Vector3.ZERO
 var frame := Transform3D.IDENTITY
 var point_speed := Vector3.ZERO
 var animating := false
+var deck_at_contact := 0.
 
 
 static func eligible(body) -> bool:
@@ -23,6 +24,7 @@ func attach(body: CarController, pos: Vector3, action: bool) -> void:
 	car = body
 	frame = car.global_transform
 	local = car.to_local(pos)
+	deck_at_contact = car.deck_height
 	if changed:
 		previous = local
 		car.get_global_transform_interpolated()
@@ -47,6 +49,8 @@ func restore(p, options: Dictionary, dt: float) -> void:
 		return
 	previous = local
 	if options.get("roof_carry",true):
+		local.y += car.deck_height - deck_at_contact
+		deck_at_contact = car.deck_height
 		p.global_position = car.to_global(local)
 		var threshold := float(options.get("roof_slide",0.))
 		if threshold > 0.:

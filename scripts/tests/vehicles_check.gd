@@ -403,7 +403,7 @@ func _check_city_defaults() -> void:
 	var planes := int(vs.call("default_plane_count"))
 	_ok(planes == 2, "exactly two default fighters (got %d)" % planes)
 	var cars := int(vs.call("default_car_count"))
-	_ok(cars == 1, "exactly one default sports car at the airport (got %d)" % cars)
+	_ok(cars == 5, "sports car and four parked fleet vehicles (got %d)" % cars)
 	var paved := 0
 	for v in vs.vehicles:
 		if str(vs.call("kind_of", v)) == "car" and bool(v.get("is_default")):

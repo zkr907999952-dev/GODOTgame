@@ -1,6 +1,13 @@
 extends CarVisuals
 
 var entry: Dictionary
+var mode := ""
+var pivots: Array[Node3D] = []
+var rollers: Array[Node3D] = []
+var scissors: Node3D
+var platform: Node3D
+var hitch := Vector3.ZERO
+
 var baked: BakedHulls
 var front_z := INF
 var rear_z := -INF
@@ -72,17 +79,47 @@ func _driver_eye() -> Vector3:
 	return Vector3(0, height * 0.8, 0)
 
 
+func configure(controller: String) -> void:
+	mode = controller
+	var keys := []
+	match mode:
+		"bike": keys = ["Steer_F"]
+		"fork": keys = ["Steer_BL", "Steer_BR"]
+		"loader": keys = ["Steer_Hitch"]
+		"tracks":
+			for key in ["Track_L", "Track_R"]:
+				var track := wrap.find_child(key, true, false)
+				for child in track.get_children():
+					if not child.name.ends_with("_belt"):
+						rollers.append(child)
+		"lift":
+			scissors = wrap.find_child("Scissor_Lower", true, false)
+			platform = wrap.find_child("Platform", true, false)
+	for key in keys:
+		pivots.append(wrap.find_child(key, true, false))
+	if mode == "loader":
+		hitch = to_local(pivots[0].global_position)
+
+
 func wheel_layout() -> Array:
 	var result := []
 	for z in [front_z, rear_z]:
-		for x in [-half_track, half_track]:
+		for x in ([0.] if mode == "bike" else [-half_track, half_track]):
 			result.append({"x": x, "y": wheel_r, "z": z, "steer": z == front_z})
 	return result
 
 
 func apply_pose(st: Dictionary, _delta: float, _time: float) -> void:
+	for pivot in pivots:
+		pivot.rotation.y = -st.steer_angle if mode == "fork" else st.steer_angle
+	if mode == "bike":
+		rotation.z = lerpf(rotation.z, st.lean, 1. - exp(-8. * _delta))
+	if mode == "tracks":
+		for i in rollers.size():
+			var speed: float = st.track_speed[0 if i < rollers.size() / 2 else 1]
+			rollers[i].rotate_x(-speed * _delta / 0.24)
 	for i in hubs.size():
 		var xf := rest[i]
-		var turn: float = st.steer_angle if entry.wheel_nodes[i].begins_with("Wheel_F") else 0.0
+		var turn: float = st.steer_angle if pivots.is_empty() and entry.wheel_nodes[i].begins_with("Wheel_F") else 0.0
 		xf.basis = Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, st.wheel_spin) * xf.basis
 		hubs[i].transform = xf

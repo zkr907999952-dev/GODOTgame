@@ -6,9 +6,17 @@
 
 ---
 
+## 特殊车辆操控与工程车停放第 4 批（0.4.231）
+
+- 车辆注册时读取共享的 vehicle_fleet 设置。FleetPhysics 选择控制器，关闭对应开关后新车沿用第 2 批逻辑。自行车用前后各一条射线和滚转稳定，压弯作用在模型。原驾驶无行人区限制，默认畅行。关闭行人区骑行后只对 pedestrian 组和可识别的 Sidewalk、Plaza、Park 节点制动，混合地面无法细分。
+- 叉车后轮反打。装载机以单刚体模拟铰接，前部射线、车体和铲斗碰撞随 Steer_Hitch 转。挖掘机左右接地点施加差速力，Track_L/R 保留原履带网格，滚轮随各侧速度转动。
+- 剪叉车用 Page Up / Page Down 或按住触屏刹车前推 / 后拉摇杆。甲板从 1.60 米到可设置的上限（默认 3.14 米），初始在上限。剪叉臂纵向缩放，平台保持原尺寸。碰撞、驾驶眼位、实例独立的 walkable 高度和 roof_contact 脚点同步，实心护栏代理仍禁用。
+- 城市预载时按数量从下列实测平地依次放置，坐标为世界 (x,z)，高度用 _airport_pad_y 复核。Airport_Front 默认 2 辆，航空加油车 (-814,288)、叉车 (-790,312)。Harbor_Factory 默认 2 辆，装载机 (-669,-325)、挖掘机 (-669,-289)，调到 3 辆再加剪叉车 (-742,-314)。保留原机场跑车。只放置静止空车，未增加交通 AI。菜单召唤仍可使用全部车型。
+- 专项 fleet_special_check 使用实地图停车点和模拟广场。回归 roof_carry_check、fleet_drive_check、vehicles_check、mobile_xray_check。真机复核触屏组合操作、压弯和各活动件的视觉对齐。
+
 ## 车顶攀爬与随车移动第 3 批（0.4.230）
 
-- 车顶单独从起跳点上方 3.5 米向下找顶，普通障碍保留分段射线。原跑车可攀，车队以 baked.walkable 非空判断资格。剪叉平台的 Collision_Rails 是填满站立区的实心盒，运行时停用，护栏无阻挡。第 4 批若实现升降需同步平台碰撞。
+- 车顶单独从起跳点上方 3.5 米向下找顶，普通障碍保留分段射线。原跑车可攀，车队以 baked.walkable 非空判断资格。剪叉平台的 Collision_Rails 是填满站立区的实心盒，运行时停用，护栏无阻挡。平台升降同步见第 4 批。
 - parkour_system.gd 随车更新动作参考系，vehicles/roof_contact.gd 保存脚点，player_controller.gd 在物理移动前恢复、移动后确认支撑，显示时使用车辆插值变换。离开时按质心计算接触点速度。跑酷设置 roof_* 走 CORE_SETTINGS。
 - 专项 roof_carry_check 覆盖油罐车和剪叉平台。真机复查转弯、急刹、侧倾时的视角平滑及滑动阈值。
 
@@ -37,7 +45,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.230 = vc273）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.231 = vc274）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
