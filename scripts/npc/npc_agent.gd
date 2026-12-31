@@ -185,6 +185,7 @@ func set_active(enabled: bool) -> void:
 	elif not enabled and is_in_group("pedestrian_targets"):
 		remove_from_group("pedestrian_targets")
 	if not enabled:
+		cancel_undress()
 		ragdoll.freeze()
 	enabled = enabled and not is_dead()
 	collision_layer = 2 if enabled else 0
@@ -230,7 +231,7 @@ static func lod_limits(options: Dictionary) -> Vector3:
 func update_lod(distance_squared: float) -> bool:
 	if recovery != Recovery.NONE or dodge_left > 0.:
 		return false
-	if recruited:
+	if recruited or appearance.get("custom", false) or undressing():
 		distance_squared = 0.
 	var limits := lod_limits(core_options)
 	var target: int = lod
@@ -321,6 +322,9 @@ func advance_animation(delta: float) -> void:
 		if player.current_animation != "life/hit_knockback":
 			player.play("life/hit_knockback")
 		player.seek(.46 - dodge_left, true)
+		return
+	if undressing():
+		_undress_tick(delta)
 		return
 	_animation_elapsed += delta
 	if not recruited and _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
@@ -580,6 +584,7 @@ func _steer(dt: float) -> void:
 
 
 func _reset_life() -> void:
+	cancel_undress()
 	room_return = false
 	recruited = false
 	recruitable = false
@@ -874,6 +879,8 @@ func end_reaction() -> void:
 
 
 func _react(dt: float) -> void:
+	if state == State.SURRENDER and undressing():
+		return
 	_reaction_left -= dt
 	if _reaction_left <= 0.:
 		if state == State.SURRENDER:
@@ -1011,6 +1018,7 @@ func vehicle_hit(v: Vector3, damage_scale := 1.0, attacker: Node = null) -> void
 
 
 func _start_recovery(impulse: Vector3, kind: String) -> void:
+	cancel_undress()
 	_punch_ages.clear()
 	_recovery_kind = kind
 	hit_left = 0.
@@ -1198,6 +1206,7 @@ func _melee_recovery(kind: String, origin: Vector3, dir: Vector3) -> void:
 func apply_damage(amount: float, info: Dictionary) -> void:
 	if not damage_enabled or is_dead() or amount <= 0.:
 		return
+	cancel_undress()
 	var kind: String = info.get("kind","gun")
 	if kind in ["kick", "punch"] and recovery == Recovery.SIMULATING:
 		return
@@ -1414,3 +1423,124 @@ func _pose_pistol(dt: float) -> void:
 	var hand := sk.get_bone_global_pose(sk.find_bone("hand_r"))
 	pistol.transform = Transform3D(hand.basis.inverse() * aim * Basis(Vector3.UP, -PI*.5),
 		hand.basis.inverse() * aim * Vector3(0.,-.06,.07))
+
+
+const ClothingDrop = preload("res://scripts/npc/npc_clothing_drop.gd")
+var _removing: Array[String] = []
+var _piece_time := 0.
+var _forced := false
+
+
+func edit_outfit(id: String, wear: bool) -> bool:
+	if not character or is_dead() or recovery != Recovery.NONE or lod != LOD.NEAR:
+		return false
+	var next := factory.catalog.edited(appearance, id, wear, core_options.get("npc_accessory_limit", 16))
+	if next.is_empty():
+		return false
+	var model := factory._assemble(next, next.preset, next.parts)
+	if not model:
+		return false
+	if not wear and factory.catalog.parts[id].slot in factory.catalog.GARMENTS:
+		ClothingDrop.new().place(self, character.get_node("Skeleton3D"), id, core_options)
+	# Retain the live rig, pose, animation clock and any non-clothing attachments.
+	var rig := character.get_node("Skeleton3D")
+	for child in rig.get_children():
+		if child.has_meta("part"):
+			child.free()
+	for child in model.get_node("Skeleton3D").get_children():
+		if child.has_meta("part"):
+			child.reparent(rig, false)
+	character.position.y = model.position.y
+	model.free()
+	appearance = next
+	return true
+
+
+func color_item(id: String, color: Variant) -> void:
+	if not character or is_dead() or recovery != Recovery.NONE or id not in appearance.parts or factory.catalog.parts[id].slot in ["body", "genitals"]:
+		return
+	var colors: Dictionary = appearance.get("colors", {}).duplicate()
+	if color == null:
+		colors.erase(id)
+	else:
+		colors[id] = color
+	appearance = appearance.duplicate()
+	appearance.colors = colors
+	appearance.custom = true
+	for mesh in character.get_node("Skeleton3D").get_children():
+		if mesh.get_meta("part", "") == id:
+			for i in mesh.mesh.get_surface_count():
+				mesh.set_surface_override_material(i, null)
+			factory._tint(mesh, factory.catalog.parts[id], appearance, false)
+
+
+func undressing() -> bool:
+	return not _removing.is_empty()
+
+
+func cancel_undress() -> void:
+	_removing.clear()
+	_piece_time = 0.
+	_forced = false
+
+
+func start_undress(single: bool) -> void:
+	if undressing() or not character or is_dead() or recovery != Recovery.NONE:
+		return
+	if single:
+		if recruited or state != State.SURRENDER or not core_options.get("npc_force_undress", true):
+			return
+	elif not recruited or not core_options.get("npc_undress", true):
+		return
+	for slot in factory.catalog.GARMENTS:
+		for id in appearance.parts:
+			if factory.catalog.parts[id].slot == slot:
+				_removing.append(id)
+				break
+		if single and undressing():
+			break
+	if undressing():
+		_forced = single
+		_interrupt()
+		update_lod(0.)
+
+
+func _undress_tick(delta: float) -> void:
+	if (_forced and (state != State.SURRENDER or not core_options.get("npc_force_undress", true))) or (
+			not _forced and (not recruited or not core_options.get("npc_undress", true))):
+		cancel_undress()
+		return
+	var id := _removing[0]
+	_piece_time += delta
+	var progress := minf(1., _piece_time / float(core_options.get("npc_undress_step_time", 1.2)))
+	if player.current_animation != "idle":
+		player.play("idle")
+	player.speed_scale = 1.
+	player.advance(delta)
+	_hands = 0.
+	if core_options.get("npc_undress_anim", true):
+		var high: bool = factory.catalog.parts[id].slot in ["top", "outerwear", "full_body", "insert"]
+		_reach_clothing(character.get_node("Skeleton3D"), high, progress)
+	if progress >= .99999:
+		_removing.pop_front()
+		_piece_time = 0.
+		if not edit_outfit(id, false):
+			cancel_undress()
+		if state == State.SURRENDER:
+			_reaction_left = maxf(_reaction_left, 1.)
+
+
+func _reach_clothing(sk: Skeleton3D, high: bool, t: float) -> void:
+	_hands = smoothstep(0., .36, t) * (1. - smoothstep(.78, 1., t))
+	var pull := smoothstep(.38, .8, t)
+	for suffix in ["_l", "_r"]:
+		var upper := sk.find_bone("upperarm" + suffix)
+		var lower := sk.find_bone("lowerarm" + suffix)
+		var hand := sk.find_bone("hand" + suffix)
+		var side := signf(sk.get_bone_global_pose(upper).origin.x)
+		_align(sk, upper, lower, Vector3(side * .17, -1., .35 if high else .12))
+		var reach := Vector3(side * (-.68 + pull * .8), .35 + pull, .55)
+		if not high:
+			reach = Vector3(-side * .2, -.6 - pull, .42)
+		_align(sk, lower, hand, reach)
+	_hands = 0.

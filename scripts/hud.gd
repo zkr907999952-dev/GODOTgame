@@ -3,7 +3,7 @@ extends CanvasLayer
 const TouchLayout := preload("res://scripts/ui/touch_layout.gd")
 ## 中文 HUD：设置 / 互动 / 摄像机 面板（对齐网页 overlay 结构，精简版）。
 
-enum PanelId { NONE, SETTINGS, INTERACT, CAMERA, MAP, WEAPON, VEHICLE }
+enum PanelId { NONE, SETTINGS, INTERACT, CAMERA, MAP, WEAPON, VEHICLE, WARDROBE }
 
 const INTERACT_MODES := [
 	{"id": "drag", "label": "拖拽"},
@@ -136,6 +136,8 @@ var _clone_list: VBoxContainer
 var _clone_rows: Dictionary = {}  # clone instance_id -> Button
 var pair_menu := preload("res://scripts/ui/pair_menu.gd").new()
 var _near_companion: Button
+const Wardrobe = preload("res://scripts/ui/npc_wardrobe.gd")
+var _wardrobe: Wardrobe
 var _npc_context: HBoxContainer
 var _npc_target: Node
 var _npc_actions := false
@@ -398,6 +400,10 @@ func _build_ui() -> void:
 	_panel_vehicle.position = Vector2(16, 88)
 	_wrap_scroll(_panel_vehicle)
 	root.add_child(_panel_vehicle)
+	_wardrobe = Wardrobe.new()
+	root.add_child(_wardrobe)
+	_wardrobe.closed.connect(close_panels)
+	style_menu_scroll(_wardrobe.scroll)
 	_build_vehicle_touch(root)
 	_build_layout_overlay(root)
 
@@ -579,7 +585,7 @@ func _build_health_ui(root: Control) -> void:
 	root.add_child(_npc_context)
 	_npc_context.hide()
 	_npc_context.add_theme_constant_override("separation", 8)
-	for action_title in ["招募伙伴", "强制招募", "互动", "解除伙伴", "交谈", "环顾", "抱臂", "返回"]:
+	for action_title in ["招募伙伴", "强制招募", "脱下衣物", "换装", "全部脱衣", "互动", "解除伙伴", "交谈", "环顾", "抱臂", "返回"]:
 		var button := Button.new()
 		button.text = action_title
 		button.focus_mode = Control.FOCUS_NONE
@@ -1925,6 +1931,7 @@ func _build_npc_controls(s: Node) -> void:
 	_core_groups["npc_life"] = life
 	_core_group(_npc_box, "围观", "npc_watch")
 	_core_group(_npc_box, "招募与路人同伴", "npc_recruitment")
+	_core_group(_npc_box, "换装与脱衣", "npc_wardrobe")
 	_core_group(life, "听觉、伤势与休息", "npc_reactions")
 	_core_groups["npc_police"] = police_box
 	_core_groups["npc_wanted"] = wanted
@@ -3188,7 +3195,13 @@ func _on_possess_aim_pressed() -> void:
 
 
 func _npc_pressed(title: String) -> void:
-	if title in ["互动", "返回"]:
+	if title == "换装":
+		var social = _game().npc_spawner.social
+		if is_instance_valid(_npc_target) and _npc_target.recruited and _npc_target.character and (
+				social.options.get("npc_wardrobe", true) and social._target() == _npc_target and not _npc_target.undressing()):
+			_wardrobe.present(_npc_target)
+			_toggle_panel(PanelId.WARDROBE)
+	elif title in ["互动", "返回"]:
 		_npc_actions = title == "互动"
 	else:
 		_game().npc_spawner.social.command(_npc_target, title)
@@ -3196,7 +3209,12 @@ func _npc_pressed(title: String) -> void:
 
 
 func _refresh_npc_context(available: bool) -> void:
-	var social = _game().npc_spawner.social
+	var game := _game()
+	if not game or not game.get("npc_spawner"):
+		_npc_target = null
+		_npc_context.hide()
+		return
+	var social = game.npc_spawner.social
 	var target: Node = social.candidate if available and not is_panel_open() and not is_wheel_open() else null
 	if target != _npc_target:
 		_npc_actions = false
@@ -3209,6 +3227,19 @@ func _refresh_npc_context(available: bool) -> void:
 		titles = ["解除伙伴"]
 		if social.options.get("npc_companion_actions", true):
 			titles = ["交谈", "环顾", "抱臂", "返回"] if _npc_actions else ["互动", "解除伙伴"]
+		if not _npc_actions and target.character:
+			if social.options.get("npc_wardrobe", true):
+				titles.append("换装")
+			if social.options.get("npc_undress", true):
+				titles.append("全部脱衣")
+	elif target.state == target.State.SURRENDER:
+		if not social.can_recruit(target):
+			titles.clear()
+		if social.options.get("npc_force_undress", true):
+			titles.append("脱下衣物")
+	if target.undressing():
+		titles.clear()
+	_npc_context.visible = not titles.is_empty()
 	for button in _npc_context.get_children():
 		button.visible = button.text in titles
 
@@ -3426,6 +3457,7 @@ func _toggle_panel(id: PanelId) -> void:
 	if id == PanelId.SETTINGS:
 		_npc_ray = _npc_center_ray()
 	_open = id
+	_wardrobe.visible = id == PanelId.WARDROBE
 	_panel_settings.visible = id == PanelId.SETTINGS
 	_panel_interact.visible = id == PanelId.INTERACT
 	_panel_camera.visible = id == PanelId.CAMERA
@@ -3456,6 +3488,8 @@ func _toggle_panel(id: PanelId) -> void:
 
 
 func _close_all_panels() -> void:
+	if _wardrobe:
+		_wardrobe.hide()
 	var was_map := _open == PanelId.MAP
 	_open = PanelId.NONE
 	if _panel_settings:
@@ -4036,7 +4070,7 @@ func gui_consumes_scroll(pos: Vector2) -> bool:
 		return true
 	if _open == PanelId.NONE or _open == PanelId.CAMERA:
 		return false
-	for panel in [_panel_settings, _panel_map, _panel_vehicle, _panel_interact, _panel_weapon]:
+	for panel in [_wardrobe, _panel_settings, _panel_map, _panel_vehicle, _panel_interact, _panel_weapon]:
 		if panel and panel.visible and panel.get_global_rect().has_point(pos):
 			return true
 	return false
@@ -4496,6 +4530,9 @@ func _apply_layout() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if compact else TextServer.AUTOWRAP_OFF
 	_status.size = Vector2(v.x - sl - sr, 0) if compact else Vector2.ZERO
 	var top := right_top + bh + 40.0  # PC 默认 = 88
+	if _wardrobe:
+		_wardrobe.position = Vector2(sl, right_top + bh + 8.)
+		_wardrobe.size = Vector2(minf(560., v.x - sl - sr), v.y - _safe.w - _wardrobe.position.y - 12.)
 	var open_p: PanelContainer = null
 	for p in [_panel_settings, _panel_map, _panel_vehicle, _panel_interact, _panel_camera, _panel_weapon]:
 		var panel := p as PanelContainer

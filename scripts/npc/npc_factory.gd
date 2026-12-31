@@ -142,7 +142,9 @@ func _scene_instance(path: String) -> Node3D:
 
 func _assemble(a: Dictionary, id: String, outfit: Array) -> Node3D:
 	var preset: Dictionary = catalog.presets[id]
-	if catalog.validate(preset, outfit) < 0:
+	var custom: bool = a.get("custom", false)
+	var triangles := catalog.validate_manual(preset, outfit) if custom else catalog.validate(preset, outfit)
+	if triangles < 0:
 		return null
 	var root := _instance(preset.body)
 	if not root:
@@ -158,11 +160,11 @@ func _assemble(a: Dictionary, id: String, outfit: Array) -> Node3D:
 	model.set_meta("preset", id)
 	model.add_child(sk)
 	var body := sk.get_node_or_null(NodePath(preset.body.get_slice(":", 1))) as MeshInstance3D
-	var masks := catalog.merged_masks(preset, outfit)
+	var masks: PackedStringArray = a.masks if custom else catalog.merged_masks(preset, outfit)
 	if not body or not _mask_body(body, preset.sex, masks):
 		model.free()
 		return null
-	var weights: Dictionary = preset.shape_weights.duplicate()
+	var weights: Dictionary = a.shape_weights.duplicate() if custom else preset.shape_weights.duplicate()
 	if id not in NUDE:
 		weights.erase("NudeCurvy")
 		weights.erase("NudeAthletic")
@@ -229,9 +231,9 @@ func _tint(mesh: MeshInstance3D, part: Dictionary, a: Dictionary, body: bool) ->
 			# Textures already include the lightest complexion.
 			var tint := Palettes.skin_material(shade).albedo_color / Palettes.skin_material(0).albedo_color
 			mesh.set_instance_shader_parameter("skin_tint", tint)
-		elif part.slot != "hair" and mat.resource_name in part.tints:
+		elif a.get("colors", {}).has(mesh.get_meta("part")) or (part.slot != "hair" and mat.resource_name in part.tints):
 			var channel := 1 if part.slot == "bottom" else (2 if part.slot == "footwear" else i % 3)
-			var color: Color = palette[channel]
+			var color: Color = a.get("colors", {}).get(mesh.get_meta("part"), palette[channel])
 			var key := [mat, color]
 			if not _materials.has(key):
 				var cloth := mat.duplicate() as StandardMaterial3D
@@ -313,6 +315,8 @@ func _mask_body(body: MeshInstance3D, sex: String, masks: PackedStringArray) -> 
 			result.add_blend_shape(original.get_blend_shape_name(i))
 		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, data.shapes)
 		result.surface_set_material(0, original.surface_get_material(0))
+		if _masked.size() >= 96:
+			_masked.erase(_masked.keys()[0])
 		_masked[signature] = result
 		mask_builds += 1
 	body.mesh = _masked[signature]

@@ -113,15 +113,20 @@ func _sees(a: Agent) -> bool:
 	return sp.vision.can_see(sp.get_world_3d().direct_space_state, a.global_position + Vector3.UP * 1.5, -a.global_basis.z, center + Vector3.UP * 1.2)
 
 
-func _eligible(a: Agent) -> bool:
+func can_recruit(a: Agent) -> bool:
+	return options.get("npc_recruit", true) and count() < int(options.get("npc_companion_max", 4)) and (
+			a.state != State.SURRENDER or options.get("npc_force_recruit", true))
+
+
+func _eligible(a: Agent, full := false) -> bool:
 	if not _free(a):
 		return false
 	if a.recruited:
 		return true
-	if not options.get("npc_recruit", true):
-		return false
 	if a.state == State.SURRENDER:
-		return options.get("npc_force_recruit", true)
+		return options.get("npc_force_undress", true) or (not full and can_recruit(a))
+	if full or not options.get("npc_recruit", true):
+		return false
 	return a.recruitable and a.injury.is_empty() and _sees(a)
 
 
@@ -137,13 +142,13 @@ func _target() -> Agent:
 	var score := INF
 	var forward := -cam.global_basis.z
 	for a: Agent in sp.agents:
-		if (full and not a.recruited) or not a.visible or a.global_position.distance_squared_to(center) > reach * reach:
+		if not a.visible or a.global_position.distance_squared_to(center) > reach * reach:
 			continue
 		var offset := a.global_position - cam.global_position
 		offset.y += clampf(forward.y * forward.dot(offset) - offset.y, .35, 1.7)
 		var dot := forward.dot(offset.normalized())
 		var cost := (1. - dot) * 100. + a.global_position.distance_to(center) * .1
-		if dot <= .98 or cost >= score or not _eligible(a):
+		if dot <= .98 or cost >= score or not _eligible(a, full):
 			continue
 		if sp.vision.clear_sight(sp.get_world_3d().direct_space_state, cam.global_position, cam.global_position + offset):
 			best = a
@@ -154,8 +159,12 @@ func _target() -> Agent:
 func command(a: Agent, action: String) -> void:
 	if not is_instance_valid(a) or a != candidate or a != _target():
 		return
-	if action == "招募伙伴" or action == "强制招募":
-		if a.recruited or (action == "强制招募") != (a.state == State.SURRENDER):
+	if a.undressing():
+		return
+	if action in ["脱下衣物", "全部脱衣"]:
+		a.start_undress(action == "脱下衣物")
+	elif action == "招募伙伴" or action == "强制招募":
+		if not can_recruit(a) or a.recruited or (action == "强制招募") != (a.state == State.SURRENDER):
 			return
 		forget(a)
 		a._interrupt()
@@ -208,6 +217,8 @@ func _watch(a: Agent, event: bool, dt: float) -> void:
 
 
 func _follow(a: Agent, index: int, dt: float) -> void:
+	if a.undressing():
+		return
 	retry[a] = float(retry.get(a, 0.)) - dt
 	var distance := a.global_position.distance_to(center)
 	if not a.visible or distance > 18.:
