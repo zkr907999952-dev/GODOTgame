@@ -61,8 +61,16 @@ func _sync_quality() -> void:
 	rig.city_env.ssao_enabled = _forward_plus and ao
 
 
+# Keep the night sky and shadow caster aligned when the astronomical moon sets.
+func _visible_moon() -> Vector3:
+	var moon := state.moon_dir
+	var night := 1. - smoothstep(-.25, 0., sun_dir.y)
+	moon.y = lerpf(moon.y, maxf(.32, moon.y), night)
+	return moon.normalized()
+
+
 func _apply_night(env: Environment) -> void:
-	var night := 1. - smoothstep(-.25, .0, sun_dir.y)
+	var night := 1. - smoothstep(-.25, 0., sun_dir.y)
 	var brightness: float = settings.night_brightness
 	var glow := night * brightness if settings.city_lights_enabled and settings.night_atmosphere_enabled else 0.
 	_set_city_global("city_night_glow", glow)
@@ -71,17 +79,15 @@ func _apply_night(env: Environment) -> void:
 	fill.light_color = fill.light_color.lerp(Color(.56, .62, .86), minf(bounce, 1.))
 	# Mix in a constant diffuse floor when the radiance cube is nearly black.
 	env.ambient_light_color = Color(.42,.5,.68)
-	env.ambient_light_sky_contribution = 1. - .46 * night
-	env.ambient_light_energy = lerpf(env.ambient_light_energy, settings.core_value("graphics_night_ambient"), night)
-	env.tonemap_exposure = lerpf(1.05, settings.core_value("graphics_night_exposure"), night)
-	camera_fill.light_energy = night * settings.core_value("graphics_camera_fill")
+	env.ambient_light_sky_contribution = 1. - .46 * night if settings.core_value("graphics_night_ambient_enabled") else 1.
+	env.ambient_light_energy = lerpf(env.ambient_light_energy, settings.night_value("night_ambient", env.ambient_light_energy + .41 * bounce), night)
+	env.tonemap_exposure = lerpf(1.05, settings.night_value("night_exposure", 1.05), night)
+	camera_fill.light_energy = night * settings.night_value("camera_fill")
 	if night > 0.:
-		var moon := state.moon_dir
-		# Keep the key above the horizon even during a new moon.
-		moon.y = maxf(.32, moon.y)
-		sun.global_basis = Basis.looking_at(-moon.normalized(), Vector3.UP)
+		state.key_dir = _visible_moon()
+		sun.global_basis = Basis.looking_at(-state.key_dir, Vector3.UP)
 		sun.light_color = Color(.67,.79,1.)
-		sun.light_energy = night * settings.core_value("graphics_moon_light") + state.energy
+		sun.light_energy = night * settings.night_value("moon_light") + state.energy
 		sun.shadow_opacity = .48 * night
 	var haze := Color(.14, .15, .22).lightened(.03 * maxf(0., brightness - 1.))
 	env.fog_light_color = env.fog_light_color.lerp(haze, minf(bounce, 1.))
@@ -139,7 +145,7 @@ func _apply_light(delta: float):
 		mat.set_shader_parameter("solar",state.solar)
 		mat.set_shader_parameter("sun_dir",state.key_dir if mat == puff else sun_dir)
 	RenderingServer.global_shader_parameter_set("coast_sun",Vector4(sun_dir.x,sun_dir.y,sun_dir.z,state.sidereal))
-	var m := state.moon_dir
+	var m := _visible_moon() if settings else state.moon_dir
 	RenderingServer.global_shader_parameter_set("coast_moon",Vector4(m.x,m.y,m.z,state.stars))
 	RenderingServer.global_shader_parameter_set("coast_drift",drift)
 	RenderingServer.global_shader_parameter_set("coast_zenith",state.zenith)
@@ -157,8 +163,9 @@ func _apply_light(delta: float):
 		_dirty = false
 		refreshes += 1
 		if settings:
-			for key in ["star_pulse", "star_gain", "moon_size", "moon_gain", "sun_halo"]:
-				sky.set_shader_parameter(key, settings.core_value("graphics_" + key))
+			sky.set_shader_parameter("moon_size", settings.core_value("graphics_moon_size"))
+			for key in ["star_pulse", "star_gain", "moon_gain", "sun_halo"]:
+				sky.set_shader_parameter(key, settings.night_value(key))
 		sky.set_shader_parameter("cloud_base",state.cloud_base)
 		sky.set_shader_parameter("cloud_top",state.cloud_top)
 		sky.set_shader_parameter("zenith",state.zenith)
@@ -234,6 +241,7 @@ func setup(lighting, water):
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	screen.material = optics
+	screen.hide()
 	rig.map_changed.connect(_map_changed)
 	_map_changed(rig.current)
 	if settings:
@@ -362,15 +370,26 @@ func _process(delta):
 		mat.set_shader_parameter("camera_altitude",eye.y)
 		mat.set_shader_parameter("eye_xz",xz)
 		mat.set_shader_parameter("cloud_immersion",cloud_immersion)
+	_update_optics(cam, delta)
+
+
+func _update_optics(cam: Camera3D, delta: float) -> void:
+	var eye := cam.global_position
+	var w := state.weather
 	var basis := cam.global_basis
 	var facing := -basis.z.dot(sun_dir)
 	var target := w.direct*(0. if low or not lens_enabled else 1.)*smoothstep(.48,.96,facing)*smoothstep(0.,.23,sun_dir.y)
-	if target>0.:
+	# A fading lens can still be visible when direct light drops to zero.
+	if target > 0. or strength > 0.:
 		var query := PhysicsRayQueryParameters3D.create(eye,eye+sun_dir*3000.)
 		query.hit_from_inside = true
+		query.hit_back_faces = true
 		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-			target = 0.
 			strength = 0.
+			optics.set_shader_parameter("strength", 0.)
+			screen.visible = cloud_immersion > 0.
+			return
+	if target > 0.:
 		var viewport_size := cam.get_viewport().get_visible_rect().size
 		optics.set_shader_parameter("sun_uv",cam.unproject_position(eye+sun_dir*100.)/viewport_size)
 		var projection := cam.get_camera_projection()

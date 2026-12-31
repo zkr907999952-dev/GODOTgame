@@ -13,7 +13,7 @@ const GROUP_TITLES := {
 	"vehicle_car": "跑车制动、转向与乘坐", "vehicle_plane": "战机操纵与悬挂",
 	"vehicle_camera": "载具镜头", "combat_feedback": "枪械与命中反馈",
 	"npc_reactions": "听觉、伤势与休息", "companion_detail": "伙伴细分行为",
-	"pair_actions": "双人动作", "graphics_room": "室内灯光", "graphics_coast": "海岸与天气材质",
+	"pair_actions": "双人动作", "graphics_room": "室内灯光", "graphics_night": "夜景与天体", "graphics_coast": "海岸与天气材质",
 	"map_detail": "俯视地图选项", "props": "道具生成与使用", "endoscope_detail": "内窥镜功能",
 	"surgery_tools": "手术工具与切口", "peristalsis": "肠道蠕动",
 }

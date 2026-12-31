@@ -48,17 +48,27 @@ const CORE_SETTINGS := {
 	"room_ceiling_energy": ["graphics_room", "房间吸顶灯亮度", 0.45, 0.05, 1.5, 0.05],
 	"room_desk_energy": ["graphics_room", "房间台灯亮度", 0.5, 0.05, 1.5, 0.05],
 	"graphics_msaa_samples": ["graphics", "三维 MSAA 采样指数（1/2/3 对应 2×/4×/8×）", 1.0, 1.0, 3.0, 1.0],
-	"graphics_night_exposure": ["graphics_coast", "夜间曝光", 1.65, 0.5, 3.0, 0.05],
-	"graphics_moon_light": ["graphics_coast", "月光强度", 0.38, 0.0, 1.5, 0.05],
-	"graphics_night_ambient": ["graphics_coast", "夜间环境光", 1.45, 0.0, 3.0, 0.05],
-	"graphics_camera_fill": ["graphics_coast", "角色补光", 0.65, 0.0, 3.0, 0.05],
-	"graphics_star_pulse": ["graphics_coast", "星星闪烁", 1.0, 0.0, 2.0, 0.05],
-	"graphics_star_gain": ["graphics_coast", "星空亮度", 1.35, 0.0, 3.0, 0.05],
-	"graphics_moon_size": ["graphics_coast", "月亮大小", 2.5, 0.5, 5.0, 0.05],
-	"graphics_moon_gain": ["graphics_coast", "月亮亮度", 1.25, 0.0, 3.0, 0.05],
-	"graphics_sun_halo": ["graphics_coast", "太阳光晕", 1.0, 0.0, 3.0, 0.05],
-	"graphics_lamp_gain": ["graphics_coast", "路灯光池倍率", 1.4, 0.0, 3.0, 0.05],
-	"graphics_window_gain": ["graphics_coast", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
+	"graphics_night_exposure_enabled": ["graphics_night", "夜间曝光增强", true],
+	"graphics_night_exposure": ["graphics_night", "夜间曝光", 1.65, 0.5, 3.0, 0.05],
+	"graphics_moon_light_enabled": ["graphics_night", "月光补强", true],
+	"graphics_moon_light": ["graphics_night", "月光强度", 0.38, 0.0, 1.5, 0.01],
+	"graphics_night_ambient_enabled": ["graphics_night", "夜间环境光增强", true],
+	"graphics_night_ambient": ["graphics_night", "夜间环境光", 1.45, 0.0, 3.0, 0.05],
+	"graphics_camera_fill_enabled": ["graphics_night", "角色补光", true],
+	"graphics_camera_fill": ["graphics_night", "角色补光", 0.65, 0.0, 3.0, 0.05],
+	"graphics_star_pulse_enabled": ["graphics_night", "星星闪烁", true],
+	"graphics_star_pulse": ["graphics_night", "星星闪烁", 1.0, 0.0, 2.0, 0.05],
+	"graphics_star_gain_enabled": ["graphics_night", "星空", true],
+	"graphics_star_gain": ["graphics_night", "星空亮度", 1.35, 0.0, 3.0, 0.05],
+	"graphics_moon_size": ["graphics_night", "月亮大小", 2.5, 0.5, 5.0, 0.05],
+	"graphics_moon_gain_enabled": ["graphics_night", "月亮与月晕", true],
+	"graphics_moon_gain": ["graphics_night", "月亮亮度", 1.25, 0.0, 3.0, 0.05],
+	"graphics_sun_halo_enabled": ["graphics_night", "太阳光晕", true],
+	"graphics_sun_halo": ["graphics_night", "太阳光晕", 1.0, 0.0, 3.0, 0.05],
+	"graphics_lamp_gain_enabled": ["graphics_night", "路灯光池", true],
+	"graphics_lamp_gain": ["graphics_night", "路灯光池倍率", 1.4, 0.0, 3.0, 0.05],
+	"graphics_window_gain_enabled": ["graphics_night", "窗光", true],
+	"graphics_window_gain": ["graphics_night", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
 	"graphics_far_clouds": ["graphics_coast", "远景天空云层", true],
 	"graphics_water_glint": ["graphics_coast", "水面太阳反光", true],
 	"graphics_ocean_swell": ["graphics_coast", "海面涌浪幅度倍率", 1.0, 0.0, 2.0, 0.05],
@@ -274,6 +284,11 @@ func core_overrides() -> Dictionary:
 
 func core_value(key: String) -> Variant:
 	return _core_values.get(key, CORE_SETTINGS[key][2])
+
+
+func night_value(effect: String, disabled := 0.) -> float:
+	var key := "graphics_" + effect
+	return core_value(key) if core_value(key + "_enabled") else disabled
 
 
 func _core_normalize(key: String, value: Variant) -> Variant:

@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, fog_disabled;
 
+uniform float pool_gain = 1.;
 uniform bool pool = false;
 uniform float power = 0.0;
 uniform float progress = 0.0;
@@ -29,7 +30,7 @@ void vertex() {
 	if (!pool) {
 		fade *= 1.0 - smoothstep(sight * 0.4, sight, d);
 	}
-	intensity = power * smoothstep(delay, delay + 0.7, progress) * fade;
+	intensity = power * (pool ? pool_gain : 1.) * smoothstep(delay, delay + 0.7, progress) * fade;
 }
 
 void fragment() {

@@ -2117,6 +2117,7 @@ func _build_settings_panel() -> PanelContainer:
 	v = _menu_group(body, "画面与性能")
 	_core_groups["graphics"] = v
 	_core_group(v, "室内灯光", "graphics_room")
+	_core_group(v, "夜景与天体", "graphics_night")
 	_core_group(v, "海岸与天气材质", "graphics_coast")
 	var res_l := Label.new()
 	res_l.text = "画面分辨率"

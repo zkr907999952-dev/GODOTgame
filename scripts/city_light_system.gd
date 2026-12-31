@@ -125,10 +125,9 @@ func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 	_pools.set_shader_parameter("pool", true)
 	_levels.resize(GROUPS)
 	_build(model)
-	_windows.set_shader_parameter("window_gain", settings.core_value("graphics_window_gain"))
-	settings.core_setting_changed.connect(func(key: String):
-		if key == "graphics_window_gain":
-			_windows.set_shader_parameter("window_gain", settings.core_value(key)))
+	_sync_gain("graphics_window_gain")
+	_sync_gain("graphics_lamp_gain")
+	settings.core_setting_changed.connect(_sync_gain)
 	for i in NEAR_COUNTS[2]:
 		var light := OmniLight3D.new()
 		light.shadow_enabled = false
@@ -434,6 +433,13 @@ func _refresh() -> void:
 	_elapsed = 0.
 
 
+func _sync_gain(key: String) -> void:
+	if key.begins_with("graphics_window_gain"):
+		_windows.set_shader_parameter("window_gain", _settings.night_value("window_gain"))
+	elif key.begins_with("graphics_lamp_gain"):
+		_pools.set_shader_parameter("pool_gain", _settings.night_value("lamp_gain"))
+
+
 func _update_levels(state) -> void:
 	_last_time = _settings.clock.seconds
 	var minute := _last_time / 60.
@@ -540,7 +546,7 @@ func _fade(delta: float) -> void:
 			_assigned[i] = index
 		light.visible = index >= 0
 		if index >= 0:
-			light.light_energy = move_toward(light.light_energy, energy*_levels[_groups[index]]*_settings.core_value("graphics_lamp_gain"), delta*12.)
+			light.light_energy = move_toward(light.light_energy, energy*_levels[_groups[index]]*_settings.night_value("lamp_gain"), delta*12.)
 
 
 func _process(delta: float) -> void:

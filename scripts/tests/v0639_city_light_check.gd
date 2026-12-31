@@ -168,7 +168,8 @@ func check_windows(system, clock, zones: Dictionary):
 	check(lit_windows(system, zones.residential, true) == homes, "immediate reverse seek")
 
 
-func check_weather(system, state, player):
+func check_weather(system, state, player, brightness: float):
+	var full_panel := 2. * brightness
 	var pools: ShaderMaterial = system._pools
 	check(pools.get_shader_parameter("wetness") == 0. and pools.get_shader_parameter("snow") == 0., "dry")
 	state.weather.wetness = .75
@@ -185,11 +186,11 @@ func check_weather(system, state, player):
 		player.position = system._sign_positions[i] + Vector3.RIGHT*300.
 		system._process(.1)
 		var mat: BaseMaterial3D = system._signs[i]
-		check(mat.emission_texture == mat.albedo_texture and mat.emission_energy_multiplier == 2., "textured panel")
-		check(system._halos[i].get_shader_parameter("energy") == 2., "panel halo")
+		check(mat.emission_texture == mat.albedo_texture and is_equal_approx(mat.emission_energy_multiplier, full_panel), "textured panel")
+		check(is_equal_approx(system._halos[i].get_shader_parameter("energy"), full_panel), "panel halo")
 		state.visibility = 500.
 		system._process(.1)
-		check(mat.emission_energy_multiplier > 0. and mat.emission_energy_multiplier < 2., "partial fade")
+		check(mat.emission_energy_multiplier > 0. and mat.emission_energy_multiplier < full_panel, "partial fade")
 		state.visibility = 250.
 		system._process(.1)
 		check(mat.emission_energy_multiplier == 0. and system._halos[i].get_shader_parameter("energy") == 0., "distant panel")
@@ -234,13 +235,13 @@ func run():
 	settings.clock.seek(18*60+40)
 	check(not system._glow.visible and system._signs[0].emission_energy_multiplier > 0., "shops first")
 	settings.clock.seek(19*60)
-	check(system._levels[0] < 1. and system._levels[0] > system._levels[7] and system._levels[7] > 0., "stagger")
+	check(system._levels[0] < settings.night_brightness and system._levels[0] > system._levels[7] and system._levels[7] > 0., "stagger")
 	settings.clock.advance(15.)
 	sky.state.evaluate(settings.clock.day, settings.clock.seconds)
 	system._process(.25)
 	check(system._levels[7] > .99, "clock progression")
 	settings.clock.seek(0)
-	check(Array(system._levels).min() == 1. and Array(system._levels).max() == 1., "midnight full")
+	check(is_equal_approx(Array(system._levels).min(), settings.night_brightness) and is_equal_approx(Array(system._levels).max(), settings.night_brightness), "midnight full")
 	check_pool(city, system)
 	check(system._lights[0].visible and system._lights[0].light_energy > 0., "near lamp")
 	settings.clock.seek(120)
@@ -263,7 +264,7 @@ func run():
 	system._process(.25)
 	check(first in system._assigned, "return to lit street while clock paused")
 	check_pool(city, system)
-	check_weather(system, sky.state, player)
+	check_weather(system, sky.state, player, settings.night_brightness)
 	check_settings(settings, system)
 	system.set_city_active(false)
 	check(not system.visible and not system._lights[0].visible, "room")

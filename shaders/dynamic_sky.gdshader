@@ -89,16 +89,18 @@ void sky(){
 		float mr = length(d-moon);
 		float radius = .006*moon_size;
 		float above = smoothstep(-.005,.02,d.y);
-		if(coast_moon.w>.001 && y>.0){
+		if(star_gain>0. && coast_moon.w>.001 && y>.0){
 			air += galaxy(d,coast_eye.w,pixel)*star_gain/(1.+city_night_glow*(1.4-y))*coast_moon.w*smoothstep(.01,.26,y);
 		}
-		vec3 tangent = (d-moon*dot(d,moon))/radius;
-		vec3 normal = tangent-moon*sqrt(max(0.,1.-dot(tangent,tangent)));
-		float lit = smoothstep(-.045,.045,dot(normal,sun_dir));
-		float face = .74+.26*noise2d(tangent.xy*5.);
-		float mask = (1.-smoothstep(radius-pixel,radius+pixel,mr))*above;
-		air = mix(air,haze*.3+moon_gain*face*(vec3(.095,.13,.21)+vec3(1.65,1.7,1.76)*lit),mask);
-		air += moon_gain*vec3(.18,.25,.42)*exp(-23.*mr)*above*(.65-.35*dot(moon,sun_dir));
+		if(moon_gain>0. && above>0. && mr<.55){
+			vec3 tangent = (d-moon*dot(d,moon))/radius;
+			vec3 normal = tangent-moon*sqrt(max(0.,1.-dot(tangent,tangent)));
+			float lit = smoothstep(-.045,.045,dot(normal,sun_dir));
+			float face = .74+.26*noise2d(tangent.xy*5.);
+			float mask = (1.-smoothstep(radius-pixel,radius+pixel,mr))*above;
+			air = mix(air,haze*.3+moon_gain*face*(vec3(.27,.34,.49)+vec3(1.65,1.7,1.76)*lit),mask);
+			air += moon_gain*vec3(.18,.25,.42)*exp(-23.*mr)*above*(.65-.35*dot(moon,sun_dir));
+		}
 		float veil = smoothstep(.68,1.,cloud_layer.z)*(1.-smoothstep(cloud_layer.x,cloud_layer.x+cloud_layer.y,altitude));
 		air = mix(air,ambient_air,veil);
 		vec2 eye = coast_eye.xz;

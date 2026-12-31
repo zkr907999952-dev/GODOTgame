@@ -20,6 +20,47 @@ func check(ok: bool, label: String):
 func _initialize():
 	run.call_deferred()
 
+func check_occlusion(city: Node3D, sky):
+	var cam := Camera3D.new()
+	city.add_child(cam)
+	cam.look_at(sky.sun_dir)
+	sky.low = false
+	sky._update_optics(cam, .2)
+	check(sky.screen.visible and sky.strength > .5, "unobstructed flare")
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	wall.add_child(shape)
+	var blocker := MeshInstance3D.new()
+	blocker.mesh = BoxMesh.new()
+	var matte := StandardMaterial3D.new()
+	matte.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	matte.albedo_color = Color(.65, .65, .65)
+	blocker.material_override = matte
+	wall.add_child(blocker)
+	wall.position = sky.sun_dir * 5.
+	city.add_child(wall)
+	await physics_frame
+	await physics_frame
+	for direct in [1., 0.]:
+		sky.strength = 1.
+		sky.state.weather.direct = direct
+		sky._update_optics(cam, .001)
+		check(not sky.screen.visible and sky.strength == 0. and sky.optics.get_shader_parameter("strength") == 0., "occluded flare including fade")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		var center := frame.get_size() / 2
+		var reference := frame.get_pixelv(center + Vector2i(18, 0)).get_luminance()
+		var darkest := 1.
+		for y in range(-8, 9):
+			for x in range(-8, 9):
+				darkest = minf(darkest, frame.get_pixelv(center + Vector2i(x,y)).get_luminance())
+		check(reference > .1 and darkest > reference * .85, "no black square on sun blocker")
+	wall.free()
+	cam.free()
+
+
 func run():
 	var path := ProjectSettings.globalize_path(Settings.PATH)
 	var backup := path + ".gb191"
@@ -49,14 +90,34 @@ func run():
 	city.add_child(sky)
 	sky.setup(rig,water)
 	rig.set_map("city")
+	settings.clock.set_process(false)
+	sky.set_process(false)
+	settings.clock.day = 1
+	settings.clock.weather.select(0, true)
 	settings.clock.seek(1320)
 	sky._apply_light(0.)
 	check(sky.sun.light_energy >= .379 and sky.camera_fill.light_energy > .6,"night floor")
 	check(not (sky.camera_fill.light_cull_mask & (1 << 19)), "organ mask")
 	check(is_equal_approx(rig.city_env.tonemap_exposure,1.65),"night exposure")
+	check(sky.state.moon_dir.y > .5 and sky.state.phase > .95, "first night moon")
+	settings.clock.day = 16
+	settings.clock.seek(0)
+	sky._apply_light(0.)
+	check(sky.state.phase < .01 and sky.state.moon_dir.y < 0. and sky._visible_moon().y > .25, "new moon above horizon")
+	check(sky.sun.global_basis.z.dot(sky._visible_moon()) > .999 and sky.sun.light_energy >= .379, "new moon key")
+	for key in DEFAULTS:
+		if key != "moon_size":
+			var toggle: String = "graphics_" + key + "_enabled"
+			check(settings.core_value(toggle), "default " + toggle)
+			settings.set_core_value(false, toggle)
+	sky._apply_light(0.)
+	for key in ["star_pulse", "star_gain", "moon_gain", "sun_halo"]:
+		check(sky.sky.get_shader_parameter(key) == 0., "off " + key)
+	check(sky.camera_fill.light_energy == 0. and sky.sun.light_energy < .001 and is_equal_approx(rig.city_env.tonemap_exposure,1.05), "lighting off")
 	settings.clock.seek(720)
 	sky._apply_light(0.)
 	check(is_equal_approx(rig.city_env.tonemap_exposure,1.05) and sky.camera_fill.light_energy == 0.,"day")
+	await check_occlusion(city, sky)
 	settings.set_night_brightness(1.)
 	for key in DEFAULTS:
 		settings.set_core_value(.85,"graphics_"+key)
@@ -64,7 +125,9 @@ func run():
 	check(settings.night_brightness == 1., "one-time migration")
 	for key in DEFAULTS:
 		check(is_equal_approx(settings.core_value("graphics_"+key),.85),"persist "+key)
-	for kind in ["wet","frost"]:
+		if key != "moon_size":
+			check(not settings.core_value("graphics_"+key+"_enabled"),"persist toggle "+key)
+	for kind in ["grass","sand","asphalt","concrete","facade","metal","wet","frost"]:
 		for channel in ["normal","roughness"]:
 			var tile := load("res://assets/maps/pbr/%s_%s.png" % [kind,channel]) as Texture2D
 			check(tile and tile.get_size() == Vector2(256,256),kind+channel)

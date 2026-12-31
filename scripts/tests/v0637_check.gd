@@ -98,7 +98,8 @@ func run():
 	clock.seek(0)
 	await frames(3)
 	var moon := sun.light_energy
-	check(moon>.025 and moon<.06 and sun.global_basis.z.dot(sky.state.moon_dir)>.999,"moon")
+	var floor_energy: float = main.settings.night_value("moon_light")
+	check(moon>floor_energy+.025 and moon<floor_energy+.06 and sun.global_basis.z.dot(sky.state.moon_dir)>.999,"moon")
 	check(sky.strength==0 and sky.state.stars>0 and sky.sun_dir.y<0,"night")
 	check(sea.get_shader_parameter("water_light").x<.1 and sea.get_shader_parameter("sun_dir").dot(sun.global_basis.z)>.999,"sea")
 	check(sky.clouds.is_visible_in_tree() and sky.clouds.multimesh.instance_count==60,"clouds")
@@ -111,7 +112,7 @@ func run():
 	await frames(2)
 	check(sky.rig.get_node("WorldEnvironment").environment==room and not sky.clouds.visible,"room")
 	await main.switch_map("city")
-	check(clock.day==16 and clock.seconds==0 and sun.light_energy<.001,"moonless return")
+	check(clock.day==16 and clock.seconds==0 and absf(sun.light_energy-floor_energy)<.001,"new moon floor on return")
 	print("noon=",noon," moon=",moon," new_moon=",sun.light_energy," dawn_updates=",dawn_count)
 	clock.read_config(backup)
 	main.queue_free()
