@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_7tgjs"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_d4mbm"]
+size = Vector3(1.514, 0.883, 3.433)
+
+[resource]
+script = ExtResource("1_7tgjs")
+hull_names = PackedStringArray("Collision_Body")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.609, 0)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-0.757, -0.4415, -1.7165, -0.757, -0.4415, 1.7165, -0.757, 0.4415, -1.7165, -0.757, 0.4415, 1.7165, 0.757, -0.4415, -1.7165, 0.757, -0.4415, 1.7165, 0.757, 0.4415, -1.7165, 0.757, 0.4415, 1.7165)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_d4mbm")])
+roof = {
+"height": 1.05,
+"note": "敞篷吉普，可行走面为引擎盖和车身后部顶面",
+"protrusion_above_roof_m": 0.476,
+"x_range": [-0.757, 0.757],
+"z_range": [-1.716, 1.716]
+}
+walkable = [{
+"height": 1.05,
+"name": "Roof",
+"x_range": [-0.757, 0.757],
+"z_range": [-1.716, 1.716]
+}]

@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_k8bf3"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pn11e"]
+size = Vector3(1.906, 0.753, 4.459)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_uehrh"]
+points = PackedVector3Array(-0.884, 0.92, -0.0265, -0.884, 0.92, 1.3355, -0.7525, 1.0645, 1.3355, -0.705, 1.155, 0.0055, -0.705, 1.155, 0.8055, -0.695, 1.078, 1.2955, -0.655, 1.18, 0.8455, -0.645, 1.16, -0.0265, -0.645, 1.178, -0.0165, 0, 1.187, -0.0165, 0, 1.19, 0.8455, 0.645, 1.16, -0.0265, 0.645, 1.178, -0.0165, 0.655, 1.18, 0.8455, 0.695, 1.078, 1.2955, 0.705, 1.155, 0.0055, 0.705, 1.155, 0.8055, 0.7525, 1.0645, 1.3355, 0.884, 0.92, -0.0265, 0.884, 0.92, 1.3355)
+
+[resource]
+script = ExtResource("1_k8bf3")
+hull_names = PackedStringArray("Collision_LowerBody", "Collision_Cabin")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.543, 0), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-0.953, -0.3765, -2.2295, -0.953, -0.3765, 2.2295, -0.953, 0.3765, -2.2295, -0.953, 0.3765, 2.2295, 0.953, -0.3765, -2.2295, 0.953, -0.3765, 2.2295, 0.953, 0.3765, -2.2295, 0.953, 0.3765, 2.2295), PackedVector3Array(-0.884, 0.92, -0.0265, -0.884, 0.92, 1.3355, -0.7525, 1.0645, 1.3355, -0.705, 1.155, 0.0055, -0.705, 1.155, 0.8055, -0.695, 1.078, 1.2955, -0.655, 1.18, 0.8455, -0.645, 1.16, -0.0265, -0.645, 1.178, -0.0165, 0, 1.187, -0.0165, 0, 1.19, 0.8455, 0.645, 1.16, -0.0265, 0.645, 1.178, -0.0165, 0.655, 1.18, 0.8455, 0.695, 1.078, 1.2955, 0.705, 1.155, 0.0055, 0.705, 1.155, 0.8055, 0.7525, 1.0645, 1.3355, 0.884, 0.92, -0.0265, 0.884, 0.92, 1.3355)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_pn11e"), SubResource("ConvexPolygonShape3D_uehrh")])
+roof = {
+"area_m2": 1.87,
+"height": 1.154,
+"protrusion_above_roof_m": 0.0,
+"x_range": [-0.753, 0.752],
+"z_range": [-0.027, 1.336]
+}
+walkable = [{
+"height": 1.154,
+"name": "Roof",
+"x_range": [-0.753, 0.752],
+"z_range": [-0.027, 1.336]
+}]

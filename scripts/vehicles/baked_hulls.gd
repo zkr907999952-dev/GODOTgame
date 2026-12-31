@@ -8,6 +8,10 @@ class_name BakedHulls
 @export var hull_names: PackedStringArray = PackedStringArray()
 @export var hull_transforms: Array[Transform3D] = []
 @export var hull_points: Array[PackedVector3Array] = []
+# Fleet proxies also store ready-to-attach shapes and roof surfaces.
+@export var shapes: Array[Shape3D] = []
+@export_storage var roof: Variant
+@export var walkable: Array = []
 
 
 func hull_count() -> int:

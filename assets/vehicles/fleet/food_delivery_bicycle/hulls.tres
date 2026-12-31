@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_3fulk"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_2cq8b"]
+size = Vector3(0.24, 0.7, 1.1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_8xdh7"]
+size = Vector3(0.12, 0.68, 0.68)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_x02cf"]
+size = Vector3(0.12, 0.68, 0.68)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_fwfgt"]
+size = Vector3(0.6, 0.153, 0.27)
+
+[resource]
+script = ExtResource("1_3fulk")
+hull_names = PackedStringArray("Collision_Frame", "Collision_Wheel_F", "Collision_Wheel_B", "Collision_Handlebar")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, -0.564), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0.564), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.977, -0.485)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-0.12, -0.35, -0.55, -0.12, -0.35, 0.55, -0.12, 0.35, -0.55, -0.12, 0.35, 0.55, 0.12, -0.35, -0.55, 0.12, -0.35, 0.55, 0.12, 0.35, -0.55, 0.12, 0.35, 0.55), PackedVector3Array(-0.06, -0.34, -0.34, -0.06, -0.34, 0.34, -0.06, 0.34, -0.34, -0.06, 0.34, 0.34, 0.06, -0.34, -0.34, 0.06, -0.34, 0.34, 0.06, 0.34, -0.34, 0.06, 0.34, 0.34), PackedVector3Array(-0.06, -0.34, -0.34, -0.06, -0.34, 0.34, -0.06, 0.34, -0.34, -0.06, 0.34, 0.34, 0.06, -0.34, -0.34, 0.06, -0.34, 0.34, 0.06, 0.34, -0.34, 0.06, 0.34, 0.34), PackedVector3Array(-0.3, -0.0765, -0.135, -0.3, -0.0765, 0.135, -0.3, 0.0765, -0.135, -0.3, 0.0765, 0.135, 0.3, -0.0765, -0.135, 0.3, -0.0765, 0.135, 0.3, 0.0765, -0.135, 0.3, 0.0765, 0.135)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_2cq8b"), SubResource("BoxShape3D_8xdh7"), SubResource("BoxShape3D_x02cf"), SubResource("BoxShape3D_fwfgt")])
+roof = null

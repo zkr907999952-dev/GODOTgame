@@ -869,9 +869,10 @@ func _register(v: Node, id: String, defaulted: bool, menu: bool, map_id: String)
 	_sync_visibility()
 
 
-func _spawn_car(pos: Vector3, yaw: float, defaulted: bool, map_id: String, menu: bool = false) -> Node:
+func _spawn_car(pos: Vector3, yaw: float, defaulted: bool, map_id: String, menu: bool = false, entry: Dictionary = {}) -> Node:
 	preload_vehicle_resources()
 	var v: Node = (_packed_car if _packed_car else load(CAR_SCENE)).instantiate()
+	v.fleet_entry = entry
 	_register(v, _next_id("car", defaulted), defaulted, menu, map_id)
 	var lift := float(v.call("spawn_lift")) if v.has_method("spawn_lift") else 0.5
 	v.global_position = pos + Vector3(0, lift, 0)
@@ -998,6 +999,10 @@ func _update_nearest() -> void:
 		var d := p.distance_squared_to(v.global_position)
 		# Flatten y a little, like the web sim.
 		var dp: Vector3 = p - v.global_position
+		if v is CarController and v.fleet:
+			var local: Vector3 = v.to_local(p)
+			local.z -= clampf(local.z, -v.visuals.half_l, v.visuals.half_l)
+			dp = local
 		d = dp.x * dp.x + dp.z * dp.z + dp.y * dp.y * 0.25
 		if d < r * r and d < best_d:
 			best_d = d
@@ -2233,6 +2238,10 @@ func _vehicle_camera(delta: float) -> void:
 	var dist := (8.5 if k == "car" else 16.0) * clampf(_cam_dist, CAM_DIST_MIN, CAM_DIST_MAX) * float(core_options.get("vehicle_cam_distance", 1.))
 	var height := 2.4 if k == "car" else 4.6
 	var look_y_off := 1.2 if k == "car" else 1.8
+	if occupied is CarController and occupied.fleet:
+		dist *= maxf(1, occupied.visuals.half_l / 3.5)
+		height = maxf(height, occupied.visuals.height + 0.8)
+		look_y_off = maxf(look_y_off, occupied.visuals.height * 0.58)
 	var fwd := _vehicle_forward(xf)
 	var origin := xf.origin
 	# Shared pivot for follow and orbit so the visual center never jumps.
@@ -2346,6 +2355,10 @@ func spawn_at_aim(kind: String) -> Node:
 		"endo_monitor":
 			return _spawn_endo_monitor(pos, yaw, false, map_id, true)
 		_:
+			if core_options.get("fleet_spawn", true):
+				for entry in preload("fleet_catalog.gd").load_entries():
+					if entry.id == kind:
+						return _spawn_car(pos, yaw, false, map_id, true, entry)
 			return null
 
 

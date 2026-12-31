@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_qfxkg"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_iierw"]
+size = Vector3(2.68, 1.75, 2.96)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_3r8ak"]
+size = Vector3(1.9, 0.799, 1.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_silca"]
+size = Vector3(2.72, 1.71, 1.95)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ub5rj"]
+size = Vector3(2.8, 1.2, 1.69)
+
+[resource]
+script = ExtResource("1_qfxkg")
+hull_names = PackedStringArray("Collision_RearUnit", "Collision_Cab", "Collision_FrontUnit", "Collision_Bucket")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.325, 2.08), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.599, 1.25), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.305, -0.375), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, -2.715)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-1.34, -0.875, -1.48, -1.34, -0.875, 1.48, -1.34, 0.875, -1.48, -1.34, 0.875, 1.48, 1.34, -0.875, -1.48, 1.34, -0.875, 1.48, 1.34, 0.875, -1.48, 1.34, 0.875, 1.48), PackedVector3Array(-0.95, -0.3995, -0.7, -0.95, -0.3995, 0.7, -0.95, 0.3995, -0.7, -0.95, 0.3995, 0.7, 0.95, -0.3995, -0.7, 0.95, -0.3995, 0.7, 0.95, 0.3995, -0.7, 0.95, 0.3995, 0.7), PackedVector3Array(-1.36, -0.855, -0.975, -1.36, -0.855, 0.975, -1.36, 0.855, -0.975, -1.36, 0.855, 0.975, 1.36, -0.855, -0.975, 1.36, -0.855, 0.975, 1.36, 0.855, -0.975, 1.36, 0.855, 0.975), PackedVector3Array(-1.4, -0.6, -0.845, -1.4, -0.6, 0.845, -1.4, 0.6, -0.845, -1.4, 0.6, 0.845, 1.4, -0.6, -0.845, 1.4, -0.6, 0.845, 1.4, 0.6, -0.845, 1.4, 0.6, 0.845)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_iierw"), SubResource("BoxShape3D_3r8ak"), SubResource("BoxShape3D_silca"), SubResource("BoxShape3D_ub5rj")])
+roof = {
+"area_m2": 1.99,
+"height": 2.999,
+"protrusion_above_roof_m": 0.231,
+"x_range": [-0.72, 0.72],
+"z_range": [0.434, 2.035]
+}
+walkable = [{
+"height": 2.999,
+"name": "Roof",
+"x_range": [-0.72, 0.72],
+"z_range": [0.434, 2.035]
+}]

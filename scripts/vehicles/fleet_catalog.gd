@@ -3,6 +3,33 @@ extends RefCounted
 const Common := preload("res://scripts/vehicles/vehicle_common.gd")
 const CATALOG_PATH := "res://assets/vehicles/fleet/catalog.json"
 
+const MENU_LABELS := {
+	"small_hatchback_car": "小型掀背车",
+	"saloon_car": "三厢轿车",
+	"crew_station_wagon": "旅行车",
+	"landside_car": "机场勤务轿车",
+	"stretch_limousine": "加长礼宾车",
+	"istanbul_yellow_taxi": "伊斯坦布尔黄色出租车",
+	"istanbul_yellow_city_bus": "伊斯坦布尔城市公交",
+	"small_delivery_van": "小型送货厢车",
+	"box_delivery_truck": "厢式货车",
+	"los_angeles_taco_truck": "洛杉矶餐车",
+	"ranger_pickup_truck": "皮卡",
+	"scout_jeep": "侦察吉普",
+	"gt3_gymkhana_car": "GT3漂移赛车",
+	"wedge_coupe_80s": "八十年代楔形跑车",
+	"muscle_car_60s": "六十年代肌肉车",
+	"rental_quad_bike": "四轮沙滩车",
+	"police_cruiser": "巡逻警车",
+	"food_delivery_bicycle": "外卖自行车",
+	"parked_bicycle": "自行车",
+	"cargo_forklift": "货运叉车",
+	"scissor_lift_platform": "剪叉升降车",
+	"wheeled_loader": "轮式装载机",
+	"aviation_fuel_tanker_truck": "航空加油车",
+	"tracked_excavator": "履带挖掘机",
+}
+
 # Cumulative percentages, followed by sRGB paint swatches for each group.
 const PAINT_GROUPS := [
 	[25, ["E8E6E1", "F2F1EB"]],

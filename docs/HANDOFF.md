@@ -6,6 +6,12 @@
 
 ---
 
+## 车队召唤与驾驶第 2 批（0.4.229）
+
+- 更新碰撞 JSON 后运行 `/home/box/bin/godot --headless --path . -s res://scripts/vehicles/bake_fleet.gd`。各车的 `hulls.tres` 含 BakedHulls 点集、预制 Shape3D、roof 和 walkable。第 3 批可读取车顶元数据，本批未接攀爬和随车移动。
+- `VehicleSystem.spawn_at_aim(id)` 走原车注册、上下车和清理流程。车队分支用 `fleet_visuals.gd` 推算轮位与驾驶员眼位，`fleet_physics.gd` 将目录加速度换算为牵引力，设置走 `vehicle_fleet`。专项测试为 `fleet_drive_check`。
+- 仅接管停放的空车。两轮、六轮和履带暂用四射线，工程车部件固定。自行车平衡、叉车后轮转向、装载机铰接、挖掘机差速和剪叉平台升降留到第 4 批。未加入交通、司机或警察响应。
+
 ## 车队资源导入第 1 批（0.4.228）
 
 - `assets/vehicles/fleet/catalog.json` 收录 24 台车和 7 个菜单分类。尺寸单位为米，车头朝 −Z，轮轴和转向节点使用导入名称。物理配置记录评估建议值，供后续驾驶接入。挖掘机使用履带节点及原地转向，转向角为空。
@@ -25,7 +31,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.228 = vc271）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.229 = vc272）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

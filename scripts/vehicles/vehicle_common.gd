@@ -21,9 +21,12 @@ static func apply_baked_hulls(body: CollisionObject3D, path: String) -> int:
 	for i in n:
 		var cs := CollisionShape3D.new()
 		cs.name = str(baked.hull_names[i])
-		var poly := ConvexPolygonShape3D.new()
-		poly.points = baked.hull_points[i]
-		cs.shape = poly
+		if baked.shapes.size() == n:
+			cs.shape = baked.shapes[i]
+		else:
+			var poly := ConvexPolygonShape3D.new()
+			poly.points = baked.hull_points[i]
+			cs.shape = poly
 		cs.transform = baked.hull_transforms[i]
 		body.add_child(cs)
 	return n

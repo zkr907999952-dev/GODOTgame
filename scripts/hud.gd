@@ -1202,6 +1202,17 @@ func _build_vehicle_panel() -> PanelContainer:
 		_style_button(b, false)
 		b.pressed.connect(_on_spawn_vehicle.bind(item[1]))
 		col.add_child(b)
+	var categories := {}
+	for entry in preload("res://scripts/vehicles/fleet_catalog.gd").load_entries():
+		if not categories.has(entry.menu_category):
+			categories[entry.menu_category] = _menu_group(col, entry.menu_category)
+		var button := Button.new()
+		button.text = "生成%s" % preload("res://scripts/vehicles/fleet_catalog.gd").MENU_LABELS[entry.id]
+		button.custom_minimum_size.y = 36
+		button.focus_mode = Control.FOCUS_NONE
+		_style_button(button, false)
+		button.pressed.connect(_on_spawn_vehicle.bind(entry.id))
+		categories[entry.menu_category].add_child(button)
 	col = _menu_group(body, "清理与重置")
 	var clr := Button.new()
 	clr.text = "清除生成的载具"
@@ -1231,6 +1242,7 @@ func _build_vehicle_panel() -> PanelContainer:
 	col.add_child(note)
 	_core_group(body, "载具物理与动力", "vehicle")
 	_core_group(body, "道具生成与使用", "props")
+	_core_group(body, "车队生成与驾驶", "vehicle_fleet")
 	_core_group(body, "跑车制动、转向与乘坐", "vehicle_car")
 	_core_group(body, "战机操纵与悬挂", "vehicle_plane")
 	_core_group(body, "载具镜头", "vehicle_camera")

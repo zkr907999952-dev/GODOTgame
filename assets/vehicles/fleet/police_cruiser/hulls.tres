@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_031pf"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_4sxf1"]
+size = Vector3(1.95, 0.838, 4.809)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_2wiy1"]
+points = PackedVector3Array(-0.8748, 1, -0.3253, -0.8748, 1, 1.1112, -0.7744, 1.4477, 0.1722, -0.7744, 1.4477, 0.2572, -0.7735, 1.4235, 1.0547, -0.745, 1.5, 1.0547, -0.63, 1.4302, 1.1112, -0.62, 1.535, -0.3253, -0.62, 1.535, -0.0853, 0.62, 1.535, -0.3253, 0.62, 1.535, -0.0853, 0.63, 1.4302, 1.1112, 0.745, 1.5, 1.0547, 0.7735, 1.4235, 1.0547, 0.7744, 1.4477, 0.1722, 0.7744, 1.4477, 0.2572, 0.8748, 1, -0.3253, 0.8748, 1, 1.1112)
+
+[resource]
+script = ExtResource("1_031pf")
+hull_names = PackedStringArray("Collision_LowerBody", "Collision_Cabin")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.581, 0), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-0.975, -0.419, -2.4045, -0.975, -0.419, 2.4045, -0.975, 0.419, -2.4045, -0.975, 0.419, 2.4045, 0.975, -0.419, -2.4045, 0.975, -0.419, 2.4045, 0.975, 0.419, -2.4045, 0.975, 0.419, 2.4045), PackedVector3Array(-0.8748, 1, -0.3253, -0.8748, 1, 1.1112, -0.7744, 1.4477, 0.1722, -0.7744, 1.4477, 0.2572, -0.7735, 1.4235, 1.0547, -0.745, 1.5, 1.0547, -0.63, 1.4302, 1.1112, -0.62, 1.535, -0.3253, -0.62, 1.535, -0.0853, 0.62, 1.535, -0.3253, 0.62, 1.535, -0.0853, 0.63, 1.4302, 1.1112, 0.745, 1.5, 1.0547, 0.7735, 1.4235, 1.0547, 0.7744, 1.4477, 0.1722, 0.7744, 1.4477, 0.2572, 0.8748, 1, -0.3253, 0.8748, 1, 1.1112)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_4sxf1"), SubResource("ConvexPolygonShape3D_2wiy1")])
+roof = {
+"area_m2": 2.5,
+"height": 1.5,
+"protrusion_above_roof_m": 0.188,
+"x_range": [-0.774, 0.774],
+"z_range": [-0.625, 1.111]
+}
+walkable = [{
+"height": 1.5,
+"name": "Roof",
+"x_range": [-0.774, 0.774],
+"z_range": [-0.625, 1.111]
+}]

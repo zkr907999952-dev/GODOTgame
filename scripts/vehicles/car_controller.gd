@@ -79,6 +79,10 @@ var gear: int = 1
 var rpm: float = IDLE_RPM
 var steer_angle: float = 0.0
 var wheel_spin: float = 0.0
+const FleetVisuals := preload("fleet_visuals.gd")
+const FleetPhysics := preload("fleet_physics.gd")
+var fleet_entry: Dictionary = {}
+var fleet: FleetPhysics
 var visuals: CarVisuals
 var _wheels: Array[RayCast3D] = []
 var _wheel_rest: Array[Vector3] = []
@@ -113,19 +117,25 @@ func _ready() -> void:
 		mat.bounce = 0.0
 		physics_material_override = mat
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
-	visuals = CarVisuals.new()
+	visuals = CarVisuals.new() if fleet_entry.is_empty() else FleetVisuals.new(fleet_entry)
 	visuals.name = "Visuals"
 	add_child(visuals)
 	if not visuals.setup():
 		push_error("CarController: visual setup failed")
 		return
-	_apply_ride_lift()
+	if visuals is FleetVisuals:
+		fleet = FleetPhysics.new(self, visuals, core_options)
+		VehicleCommon.apply_baked_hulls(self, fleet_entry.model.get_base_dir() + "/hulls.tres")
+	else:
+		_apply_ride_lift()
 	_build_wheels()
-	_build_collision()
+	if not fleet:
+		_build_collision()
 	_freeze_parked(true)
-	_skids = CarSkidMarksScript.new()
-	add_child(_skids)
-	_skids.setup()
+	if not fleet:
+		_skids = CarSkidMarksScript.new()
+		add_child(_skids)
+		_skids.setup()
 	_wheel_slip.resize(4)
 	_wheel_hit_pos.resize(4)
 	_wheel_hit_n.resize(4)
@@ -192,6 +202,10 @@ func _build_wheels() -> void:
 		# ray (down through the rest length + radius) sits on the pavement
 		# at rest, matching custom-3d-car's RayCast3D layout.
 		var wy := float(w["y"])
+		# Fleet origins are at ground level. Preload the suspension so even
+		# proxies reaching y=0 (tracks, bicycle wheels) clear the road.
+		if fleet:
+			wy -= fleet.sag + 0.02
 		ray.position = Vector3(float(w["x"]), wy + REST_DISTANCE, float(w["z"]))
 		ray.target_position = Vector3(0.0, -(REST_DISTANCE + r + 0.08), 0.0)
 		ray.collision_mask = 1
@@ -203,9 +217,9 @@ func _build_wheels() -> void:
 		var is_steer := bool(w["steer"])
 		_wheel_steer.append(is_steer)
 		# Rear-wheel drive (custom-3d-car default) with light front help off the line.
-		_wheel_drive.append(not is_steer)
+		_wheel_drive.append(fleet.driven(is_steer) if fleet else not is_steer)
 		_wheel_in_contact.append(false)
-		_wheel_prev_len[i] = REST_DISTANCE
+		_wheel_prev_len[i] = REST_DISTANCE - fleet.sag if fleet else REST_DISTANCE
 
 
 func _freeze_parked(on: bool) -> void:
@@ -283,6 +297,8 @@ func _lift_hulls_for_ride() -> void:
 
 
 func spawn_lift() -> float:
+	if fleet:
+		return 0.02
 	var r := visuals.wheel_r if visuals else 0.34
 	var contact := 1.0e9
 	if _wheels:
@@ -327,7 +343,7 @@ func _drive(delta: float) -> void:
 	# Nitro only when the dedicated 加速 button or Shift set the nitro flag.
 	# W / movement-joystick throttle does not start it. Flames follow this.
 	nitro_auto = false
-	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true)
+	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true) and not fleet
 	# Brief slight slip on a hard standing start, then grip returns quickly.
 	# Not a prolonged spin that throws the car out of control.
 	if occupied and throttle_in > 0.72 and absf(long_speed) < 2.4:
@@ -335,6 +351,8 @@ func _drive(delta: float) -> void:
 	else:
 		_launch_slip = maxf(_launch_slip - delta * 4.0, 0.0)
 	var steer_limit := MAX_STEER * float(core_options.get("car_steer_scale", 1.)) / (1.0 + speed * 0.022)
+	if fleet:
+		steer_limit = fleet.steer / (1.0 + speed * 0.035)
 	var steer_target := steer_in * steer_limit
 	steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
 	var wheel_r := visuals.wheel_r if visuals else 0.34
@@ -393,6 +411,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var spring_force := SPRING_STRENGTH * float(core_options.get("car_spring_scale", 1.)) * (REST_DISTANCE - spring_length)
 		var spring_vel := (_wheel_prev_len[i] - spring_length) / dt
 		var damper := SPRING_DAMP * float(core_options.get("car_damper_scale", 1.)) * spring_vel
+		if fleet:
+			spring_force = fleet.spring * (REST_DISTANCE - spring_length)
+			damper = fleet.damper * spring_vel
 		_wheel_prev_len[i] = spring_length
 		var susp_n := spring_force + damper
 		var wheel_up := (xf.basis * ray.basis).y.normalized()
@@ -417,10 +438,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			# Keep enough rear grip for a controllable slide, not a spin-out.
 			grip_factor *= 0.32
 		var max_lat := MAX_LATERAL_FORCE * grip_factor
+		if fleet:
+			var traction: float = fleet.grip * core_options.get("fleet_grip", 1.0)
+			desired_lat = -lat_v * mass * 5.0 * traction
+			max_lat = mass * 2.45 * traction * grip_factor
 		var lat := clampf(desired_lat, -max_lat, max_lat)
 		state.apply_force(wheel_side * lat, point - origin)
 		# Rolling resistance and brakes.
 		var long_v := vel.dot(wheel_fwd)
+		if fleet:
+			var braking := 1.0 if handbrake else brake_in
+			var force := fleet.longitudinal(long_v, throttle_in, braking, drive_count if _wheel_drive[i] else 0, mass, dt)
+			state.apply_force(wheel_fwd * force, point - origin)
+			_wheel_omega[i] = long_v / r
+			continue
 		var long_force := -long_v * ROLLING_FRICTION
 		if handbrake:
 			long_force *= HANDBRAKE_MULT
@@ -480,7 +511,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var long_s := float(_wheel_long_slip[i]) if i < _wheel_long_slip.size() else 0.0
 			_wheel_slip[i] = maxf(_wheel_slip[i], long_s)
 		state.apply_force(wheel_fwd * long_force, point - origin)
-	_apply_turn_and_air(state, xf, up, fwd)
+	if not fleet:
+		_apply_turn_and_air(state, xf, up, fwd)
 
 
 func grounded_wheel_count() -> int:
@@ -634,7 +666,7 @@ func cockpit_offset() -> Vector3:
 
 
 func exit_offset() -> Vector3:
-	return global_transform.basis * Vector3(-(visuals.half_w if visuals else 1.1) - 0.7, 0.0, 0.0)
+	return global_transform.basis * Vector3(-(visuals.half_w if visuals else 1.1) - 0.7, 0.0, cockpit_offset().z if fleet else 0.0)
 
 
 func on_enter() -> void:
@@ -664,7 +696,7 @@ func on_exit() -> void:
 
 
 func passenger_seat_count() -> int:
-	return 1
+	return 0 if fleet else 1
 
 
 # Front right eye anchor, before the shared seated eye trim.

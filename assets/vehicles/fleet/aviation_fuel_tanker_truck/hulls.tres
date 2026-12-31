@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="BakedHulls" format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicles/baked_hulls.gd" id="1_k8e56"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_dpvjl"]
+size = Vector3(2.8, 3.095, 2.16)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rqbyg"]
+size = Vector3(2.5, 2.478, 8.76)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rpubh"]
+size = Vector3(2.1, 0.625, 8.76)
+
+[resource]
+script = ExtResource("1_k8e56")
+hull_names = PackedStringArray("Collision_Cab", "Collision_Tank", "Collision_Chassis")
+hull_transforms = Array[Transform3D]([Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.823, -4.38), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.139, 1.08), Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.588, 1.08)])
+hull_points = Array[PackedVector3Array]([PackedVector3Array(-1.4, -1.5475, -1.08, -1.4, -1.5475, 1.08, -1.4, 1.5475, -1.08, -1.4, 1.5475, 1.08, 1.4, -1.5475, -1.08, 1.4, -1.5475, 1.08, 1.4, 1.5475, -1.08, 1.4, 1.5475, 1.08), PackedVector3Array(-1.25, -1.239, -4.38, -1.25, -1.239, 4.38, -1.25, 1.239, -4.38, -1.25, 1.239, 4.38, 1.25, -1.239, -4.38, 1.25, -1.239, 4.38, 1.25, 1.239, -4.38, 1.25, 1.239, 4.38), PackedVector3Array(-1.05, -0.3125, -4.38, -1.05, -0.3125, 4.38, -1.05, 0.3125, -4.38, -1.05, 0.3125, 4.38, 1.05, -0.3125, -4.38, 1.05, -0.3125, 4.38, 1.05, 0.3125, -4.38, 1.05, 0.3125, 4.38)])
+shapes = Array[Shape3D]([SubResource("BoxShape3D_dpvjl"), SubResource("BoxShape3D_rqbyg"), SubResource("BoxShape3D_rpubh")])
+roof = {
+"area_m2": 12.6,
+"height": 3.378,
+"protrusion_above_roof_m": 0.197,
+"x_range": [-1.12, 1.12],
+"z_range": [-4.94, 3.965]
+}
+walkable = [{
+"height": 3.378,
+"name": "Roof",
+"x_range": [-1.12, 1.12],
+"z_range": [-4.94, 3.965]
+}]
