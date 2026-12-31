@@ -8,6 +8,7 @@ class Pool:
 	var slots := []
 	var cursor := 0
 	var limit: int
+	var tint := Color(.83,.96,1.,.88)
 
 	func _init(parent: Node, capacity: int, spray: bool) -> void:
 		limit = capacity
@@ -34,6 +35,7 @@ class Pool:
 		mesh.use_colors = true
 		mesh.mesh = quad
 		mesh.instance_count = capacity
+		mesh.visible_instance_count = 0
 		var node := MultiMeshInstance3D.new()
 		node.top_level = true
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -45,6 +47,7 @@ class Pool:
 		cursor = (cursor + 1) % limit
 
 	func advance(dt: float, water: Node3D, enabled: bool, capacity: int) -> void:
+		var visible := 0
 		for i in limit:
 			if slots[i] == null:
 				continue
@@ -55,6 +58,7 @@ class Pool:
 				slots[i] = null
 				mesh.set_instance_color(i, Color.TRANSPARENT)
 				continue
+			visible = i + 1
 			var shape: Basis = slot.basis
 			if water:
 				slot.pos += slot.velocity * dt
@@ -64,10 +68,10 @@ class Pool:
 				slot.velocity.y -= 9.8 * dt
 				slot.pos += slot.velocity * dt
 			mesh.set_instance_transform(i, Transform3D(shape, slot.pos))
-			mesh.set_instance_color(i, Color(.83,.96,1.,.88 * (1. - t)))
+			mesh.set_instance_color(i, Color(tint, tint.a * (1. - t)))
 		limit = capacity
 		cursor %= limit
-		mesh.visible_instance_count = limit
+		mesh.visible_instance_count = visible
 
 
 var spray: Pool

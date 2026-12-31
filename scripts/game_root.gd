@@ -236,6 +236,8 @@ func _ready() -> void:
 	var ocean := _city.get_node("OceanWaterSystem")
 	ocean.bind_core_settings(settings)
 	atmosphere.setup(_lighting, ocean)
+	vehicle_system.wheel_effects.weather = atmosphere.fx
+	vehicle_system.wheel_effects.ocean = ocean
 	city_lights.name = "CityLightSystem"
 	_city.add_child(city_lights)
 	city_lights.setup(_city.get_node("Model"), _player, settings, atmosphere)

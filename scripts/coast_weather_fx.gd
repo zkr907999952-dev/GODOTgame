@@ -20,6 +20,44 @@ var splash_age := 0.
 var last_eye := Vector3.INF
 var settings
 var enhanced := false
+var snow_cover := 0.
+var surface_rain := Vector3.ZERO
+
+
+# x = retained water, y/z = current rain impact on puddles/open water.
+# The driver samples the same state as the ground shader, including quality gates.
+func sync_surface(w, wet: float, snow_depth: float, low: bool) -> void:
+	snow_cover = snow_depth
+	var amount := 0.
+	if not settings or settings.core_value("weather_puddles"):
+		var scale: float = settings.core_value("weather_puddle_amount") if settings else 1.
+		amount = minf(1.3, wet * scale) * (1. - snow_cover)
+	var impact: float = w.precipitation * (1. - w.snow_fraction) if precipitation_enabled else 0.
+	if settings:
+		impact *= settings.core_value("weather_ripple_strength")
+	if low:
+		impact *= .5
+	var water: bool = not settings or settings.core_value("weather_water_rings")
+	surface_rain = Vector3(amount, impact if rings_enabled and amount > 0. else 0., impact if water else 0.)
+	RenderingServer.global_shader_parameter_set("coast_rain", surface_rain)
+
+
+# Match puddle_mask in coast_ground.gdshader, in world metres.
+func puddle_at(point: Vector3) -> float:
+	var amount := surface_rain.x
+	if amount <= .15:
+		return 0.
+	var x := point.x
+	var z := point.z
+	var h := sin(x * 1.7 + z * .63) + sin(z * 2.2 - x * .48) + .45 * sin(x * 4.7 + z * 3.8)
+	return smoothstep(2.45, 2.75, h + amount * 1.8) * smoothstep(.15, .55, amount)
+
+
+func is_ground(body: Object) -> bool:
+	if body is StaticBody3D:
+		var surface := body.get_parent() as MeshInstance3D
+		return surface != null and surface.has_meta("coast_ground")
+	return false
 
 
 static func owns(mesh: MeshInstance3D, src: StandardMaterial3D) -> bool:
@@ -125,6 +163,7 @@ func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 						var key: String = kind + "_" + channel
 						mat.set_shader_parameter(key, load("res://assets/maps/pbr/%s.png" % key))
 				ground[src] = mat
+			mesh.set_meta("coast_ground", true)
 			surfaces.append([mesh,i,mesh.get_surface_override_material(i),ground[src]])
 	settings = options
 	if settings:
@@ -307,8 +346,8 @@ func update(cam: Camera3D, dt: float, state, low: bool):
 			var ray := PhysicsRayQueryParameters3D.create(point,point+Vector3.DOWN*8.)
 			var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 			if hit and hit.normal.y>.97 and hit.collider is StaticBody3D:
-				var surface = hit.collider.get_parent()
-				if surface is MeshInstance3D and surface.get_active_material(0) in ground.values():
+				# Puddles already have surface-aligned procedural ripples.
+				if damp and is_ground(hit.collider) and puddle_at(hit.position) < .1:
 					ring.global_position = hit.position+Vector3.UP*.018
 					mat.set_shader_parameter("age",0.)
 					mat.set_shader_parameter("brightness",light)

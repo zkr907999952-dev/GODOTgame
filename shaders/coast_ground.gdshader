@@ -1,7 +1,11 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords;
+#include "res://shaders/coast_rain.gdshaderinc"
 
 global uniform vec4 coast_weather;
+global uniform vec3 coast_horizon;
+global uniform vec3 coast_zenith;
+
 global uniform float city_terrain_detail;
 global uniform float city_surface_pbr;
 global uniform float city_ao_strength;
@@ -21,6 +25,12 @@ uniform sampler2D frost_normal : filter_linear_mipmap, repeat_enable;
 uniform sampler2D frost_roughness : filter_linear_mipmap, repeat_enable;
 varying vec3 world_pos;
 varying float up;
+
+// Same world-space field as CoastWeatherFX.puddle_at.
+float puddle_mask(vec2 p, float amount) {
+	float h = sin(p.x*1.7 + p.y*.63) + sin(p.y*2.2 - p.x*.48) + .45*sin(p.x*4.7 + p.y*3.8);
+	return smoothstep(2.45,2.75,h+amount*1.8)*smoothstep(.15,.55,amount);
+}
 
 // Value noise and analytic XZ derivatives share the same four corner hashes.
 vec3 field(vec2 p) {
@@ -111,6 +121,18 @@ void fragment() {
 			frost_r = ice.z;
 		}
 	}
+	float pool = 0.;
+	vec3 ring = vec3(0.);
+	if (coast_rain.x > .15 && up > .95) {
+		float dist = distance(world_pos,CAMERA_POSITION_WORLD);
+		if (dist < 65.) {
+			pool = puddle_mask(p,coast_rain.x)*(1.-smoothstep(38.,65.,dist));
+		}
+		if (pool > .0) {
+			ring = rain_ring(p,dist,coast_rain.y);
+			slope = mix(slope,slope*.09+ring.xy,pool);
+		}
+	}
 	float luma = dot(base,vec3(.299,.587,.114));
 	float crevice = (1.-smoothstep(.025,.32,luma))*.12;
 	float tuft = organic * (.5-.5*relief.x) * .19;
@@ -121,4 +143,14 @@ void fragment() {
 	ALBEDO = mix(base*(1.-.34*wet),vec3(.8,.88,.96),frost*.32);
 	ROUGHNESS = mix(mix(rough,wet_r,wet),frost_r,frost);
 	SPECULAR = mix(mix(dot(m,vec4(.10,.18,.42,.32)),.5,wet),.22,frost);
+	if (pool > .0) {
+		vec3 reflected = mat3(INV_VIEW_MATRIX)*reflect(-VIEW,NORMAL);
+		vec3 sky = mix(coast_horizon,coast_zenith,clamp(reflected.y,0.,1.));
+		float grazing = 1.-clamp(dot(VIEW,NORMAL),0.,1.);
+		float fresnel = .08 + .62*grazing*grazing*grazing;
+		ALBEDO *= 1.-pool*(.25+fresnel);
+		EMISSION = pool*sky*(fresnel+.32*ring.z);
+		ROUGHNESS = mix(ROUGHNESS,.085,pool);
+		SPECULAR = mix(SPECULAR,.58,pool);
+	}
 }

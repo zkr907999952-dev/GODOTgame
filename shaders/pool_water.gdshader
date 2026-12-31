@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded,cull_disabled,depth_draw_never;
+#include "res://shaders/coast_rain.gdshaderinc"
 uniform sampler2D scene : hint_screen_texture,filter_linear,repeat_disable;
 uniform vec3 sun_dir = vec3(0.,1.,0.);
 uniform vec3 water_light = vec3(1.);
@@ -14,6 +15,8 @@ void vertex(){
 }
 void fragment(){
 	vec2 ripple=.026*sin(p*4.+TIME*1.3+cos(p.yx*3.-TIME))+.012*cos(p.yx*9.+TIME*2.);
+	vec3 ring=rain_ring(p,length(VERTEX),coast_rain.z);
+	ripple+=ring.xy;
 	vec3 n=normalize(vec3(ripple.x,1.,ripple.y));
 	vec3 eye=mat3(INV_VIEW_MATRIX)*VIEW;
 	float c=abs(dot(n,eye));
@@ -26,6 +29,6 @@ void fragment(){
 	vec3 internal=mix(vec3(.02,.33,.42),vec3(.46,.78,.85),smoothstep(.455,.49,max(grid.x,grid.y)));
 	vec3 refracted=texture(scene,SCREEN_UV+ripple*.22).rgb;
 	vec3 water=mix(refracted,water_light*vec3(.015,.84,.91),.24);
-	ALBEDO=FRONT_FACING?mix(water,sky,f):mix(internal*water_light,refracted,smoothstep(.65,.67,c));
+	ALBEDO=FRONT_FACING?mix(water,sky,f)+water_light*.24*ring.z:mix(internal*water_light,refracted,smoothstep(.65,.67,c));
 	ALPHA=.97;
 }

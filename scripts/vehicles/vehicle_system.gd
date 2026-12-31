@@ -104,6 +104,7 @@ var _crossing: Dictionary = {}
 const Ship := preload("ship_controller.gd")
 const ShipCatalog := preload("ship_catalog.gd")
 var ship_population := preload("ship_population.gd").new()
+var wheel_effects := preload("wheel_effects.gd").new()
 var ship_effects := preload("ship_effects.gd").new()
 var peer_collision := true
 var core_options: Dictionary = {}
@@ -1021,6 +1022,7 @@ func _physics_process(delta: float) -> void:
 	if current_map == "city" and core_options.get("ship_enabled", true):
 		ship_population.tick(self)
 	ship_effects.tick(self, delta)
+	wheel_effects.tick(self, delta)
 	_update_nearest()
 	if occupied:
 		_process_occupied(delta)

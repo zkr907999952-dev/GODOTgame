@@ -4,7 +4,15 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
-## GB-205 第 1 批（未发布）
+## 水洼、雨纹与车轮印迹第 2 批（0.4.239）
+
+DynamicSkySystem 把 coast_weather 使用的湿度和雪量传给 CoastWeatherFX.sync_surface，沿用 graphics_wet_ground 和 graphics_snow_ground。project.godot 的 coast_rain 三分量依次为水洼量、地面雨纹、水面雨纹。雨纹只随液态降水出现，低画质强度减半。coast_ground.gdshader 的 puddle_mask 与 coast_weather_fx.gd 的 puddle_at 使用相同世界坐标公式，修改时同步。倒影根据视角混合地平线与天顶色，65 米外不算水洼。水洼、海面、泳池共用 coast_rain.gdshaderinc 的近景雨纹，22 米外关闭。原地面雨圈池补充水洼外的落点。
+
+VehicleSystem 的 wheel_effects.gd 只读当前城市驾驶车辆的悬挂射线。跑车和车队共用 96 段 MultiMesh 胎印，首次使用生成原创 32×64 胎纹和法线贴图，之后只写变换与颜色。水花、扬雪各复用 ship_effects.gd 的 32 槽粒子池。车轮接触点水深超过 1 厘米且不超过 65 厘米时溅水。离车后淡出，离开城市清空。原跑车材质、操控及 car_skids.gd 打滑轨迹保持不变。
+
+CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weather_rings、weather_water_rings、weather_ripple_strength，weather_precip_fx 总控粒子和雨纹。vehicle 组含 vehicle_tyre_tracks、vehicle_track_life、vehicle_wheel_splash、vehicle_wheel_snow、vehicle_spray_strength。数值走通用赋值模式和存档。专项 wheel_weather_check 覆盖赋值弹窗、读档、天气开关、浅海与雪地交互、复用和回收。地面起伏处的贴合度、雨纹可见度及性能待 Android Mobile 真机确认。
+
+## 车队材质细节第 1 批（0.4.238）
 
 保留 fleet_model_import.gd 设置的顶点色和 PBR 基值。FleetVisuals 在目录改色后调用 fleet_detail.gd，仅覆盖 fleet/ 下实例的有效材质。Paint、Glass、Rim 分别为车漆、玻璃、金属。Trim 默认塑料，车轮和履带带面按橡胶，履带内部滚轮及链轮按金属。混合在同一表面的部件无法再细分。灯和屏幕沿用原材质。
 
@@ -101,7 +109,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.238 = vc281）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.239 = vc282）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

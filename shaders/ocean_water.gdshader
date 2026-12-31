@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, fog_disabled;
+#include "res://shaders/coast_rain.gdshaderinc"
 #include "res://shaders/ocean_common.gdshaderinc"
 uniform float snell_cos = .661;
 uniform float tir_width = .035;
@@ -58,6 +59,8 @@ void fragment() {
 	float gale = smoothstep(5.,19.,length(coast_weather.xy));
 	vec2 g = slope*lod_factor + ripple*(.033+.004*length(coast_weather.xy));
 	g += coast_weather.xy*.006*medium_wave*chop.x;
+	vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
+	g += ring.xy;
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
@@ -86,6 +89,7 @@ void fragment() {
 		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
 	foam += gale*.29*smoothstep(.72,1.42,drift.x+chop.y*.6);
 	foam = foam*medium_wave + fringe*.38*coarse*(.7+.3*sin(clock*2.6-depth_m*9.+drift.y));
+	foam += .24*ring.z;
 	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
 	ALBEDO = water_light*(mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(foam)) + solar*glitter + fresnel*air_glow*pow(max(0.,dot(reflect(-v,n),day_dir)),5.);
 	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);

@@ -137,6 +137,7 @@ func _apply_light(delta: float):
 	var water_wind := w.wind * w.gust if not settings or settings.core_value("graphics_water_wind") else Vector2.ZERO
 	var wetness := w.wetness if not settings or settings.core_value("graphics_wet_ground") else 0.
 	var snow := w.snow_fraction * smoothstep(0., .48, w.precipitation) if not settings or settings.core_value("graphics_snow_ground") else 0.
+	fx.sync_surface(w, wetness, snow, low)
 	var b := fx.bearing
 	RenderingServer.global_shader_parameter_set("coast_layer", layer if not settings or settings.core_value("graphics_far_clouds") else Vector4(w.base, w.thickness, 0., 0.))
 	RenderingServer.global_shader_parameter_set("coast_flash",Vector4(b.x,b.y,b.z,fx.flash))
