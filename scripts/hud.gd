@@ -282,7 +282,12 @@ func setup(player: Node) -> void:
 	_sync_from_systems()
 
 
+const NumericInput = preload("res://scripts/ui/numeric_input.gd")
+var numeric_input := NumericInput.new()
+
+
 func _ready() -> void:
+	add_child(numeric_input)
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
@@ -783,12 +788,12 @@ func _slider_row(parent: Control, label: String, lo: float, hi: float, step: flo
 	sl.max_value = hi
 	sl.step = step
 	sl.value = value
-	sl.set_meta("numeric_setting", {"key": cb.get_method() if key.is_empty() else key, "min": lo, "max": hi, "step": step})
 	sl.custom_minimum_size = Vector2(200, 18)
 	sl.value_changed.connect(func(v: float):
 		vl.text = fmt % v
 		if cb.is_valid():
 			cb.call(v))
+	numeric_input.register_range(sl, label, cb.get_method() if key.is_empty() else key, row)
 	parent.add_child(sl)
 	return [sl, vl]
 
@@ -1945,7 +1950,7 @@ func _build_npc_controls(s: Node) -> void:
 		spin.max_value = 99
 		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(spin)
-		spin.set_meta("numeric_setting", {"key": "npc_male_ratio" if spin == male else "npc_female_ratio", "min": 0, "max": 99, "step": 1})
+		numeric_input.register_range(spin, "人口比例 · " + spin.prefix, "npc_male_ratio" if spin == male else "npc_female_ratio")
 		spin.value_changed.connect(func(_value):
 			s.set_npc_ratio(int(male.value), int(female.value))
 			# 两项不能同时为零。
@@ -2129,6 +2134,14 @@ func _build_settings_panel() -> PanelContainer:
 	_res_option.add_item("50%", 50)
 	_res_option.item_selected.connect(_on_render_scale_selected)
 	v.add_child(_res_option)
+	numeric_input.register_control(_res_option, "画面分辨率（%）",
+		func(): return _res_option.get_selected_id(),
+		func(value: float):
+			var index := roundi((100.0 - clampf(value, 50, 100)) / 25.0)
+			if index != _res_option.selected:
+				_res_option.select(index)
+				_res_option.item_selected.emit(index),
+		func(): return not _res_option.disabled, res_l)
 
 	var quality_title := Label.new()
 	quality_title.text = "画质选项（关闭可省电提帧）"
@@ -4219,6 +4232,11 @@ func _build_menu_preferences(s: Node) -> void:
 	_check(_menu_preferences, "允许折叠菜单", s.menu_collapsible, _set_menu_option.bind("menu_collapsible"))
 	_menu_dimension("滚动条宽度（像素）", 26, 48, s.menu_scroll_width, "menu_scroll_width")
 	_menu_dimension("菜单间距（像素）", 6, 18, s.menu_spacing, "menu_spacing")
+	var exact := _check(_menu_preferences, "赋值模式", s.numeric_input_mode, s.set_numeric_input_mode)
+	exact.name = "NumericInputMode"
+	numeric_input.set_mode(s.numeric_input_mode)
+	s.numeric_input_mode_changed.connect(numeric_input.set_mode)
+	s.numeric_input_mode_changed.connect(exact.set_pressed_no_signal)
 	# HUD 先于 GameSettings 入树，存档与默认值不同时才需要重排。
 	if s.menu_scroll_width != 34:
 		_refresh_menu_layout("menu_scroll_width")
@@ -4362,7 +4380,7 @@ func _over_interactive(n: Node, pos: Vector2) -> bool:
 		var r := c.get_global_rect()
 		if r.size.x < 2.0 or r.size.y < 2.0:
 			r.size = Vector2(maxf(r.size.x, c.custom_minimum_size.x), maxf(r.size.y, c.custom_minimum_size.y))
-		var interactive := c is BaseButton or c is Range or c is TextEdit or c is LineEdit or c is ItemList or c is OptionButton
+		var interactive := c is BaseButton or c is Range or c is TextEdit or c is LineEdit or c is ItemList or c is NumericInput.TapSurface
 		# 打开的设置 / 地图 / 面板：整块都算交互
 		var panel := c is PanelContainer or c is Panel
 		if r.grow(6.0).has_point(pos) and (interactive or (panel and c.visible and r.size.x > 80.0 and r.size.y > 80.0 and c.mouse_filter == Control.MOUSE_FILTER_STOP)):
@@ -5643,6 +5661,7 @@ func _build_surgery_ui(root: Control) -> void:
 	_speculum_slider.value = 0.0
 	_speculum_slider.custom_minimum_size = Vector2(240, 22)
 	_speculum_slider.value_changed.connect(_on_speculum_angle)
+	numeric_input.register_range(_speculum_slider, "开合角度（°）", "speculum_angle", sl_row)
 	_speculum_box.add_child(_speculum_slider)
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 8)
@@ -6090,6 +6109,7 @@ func _build_vagina_ui(root: Control) -> void:
 	_ball_slider.value = 20.0
 	_ball_slider.custom_minimum_size = Vector2(240, 22)
 	_ball_slider.value_changed.connect(_on_ball_diameter)
+	numeric_input.register_range(_ball_slider, "球杆直径（mm）", "ball_diameter", brow)
 	_ball_box.add_child(_ball_slider)
 	root.add_child(_ball_box)
 	_btn_precision = _make_chrome_button("精确控制")
@@ -6599,6 +6619,7 @@ func _build_ub_box(root: Control) -> void:
 	_ub_slider.step = 10.0
 	_ub_slider.custom_minimum_size = Vector2(240, 22)
 	_ub_slider.value_changed.connect(_on_ub_slider)
+	numeric_input.register_range(_ub_slider, "子宫球囊体积（ml）", "uterus_balloon_volume", row)
 	_ub_box.add_child(_ub_slider)
 	var brow := HBoxContainer.new()
 	brow.add_theme_constant_override("separation", 8)

@@ -3,6 +3,7 @@ extends Node
 const PATH := "user://settings.cfg"
 
 signal changed
+signal numeric_input_mode_changed(enabled: bool)
 signal core_setting_changed(key: String)
 
 # 分组、中文标签、默认值，以及数值设置的最小值、最大值、步长。
@@ -321,6 +322,7 @@ var menu_roomy := true
 var menu_collapsible := true
 var menu_scroll_width := 34
 var menu_spacing := 10
+var numeric_input_mode := false
 
 var default_third_person := false
 var ots_distance := 2.4
@@ -465,6 +467,7 @@ func load_cfg() -> void:
 	menu_collapsible = bool(c.get_value("menu", "collapsible", true))
 	menu_scroll_width = clampi(int(c.get_value("menu", "scroll_width", 34)), 26, 48)
 	menu_spacing = clampi(int(c.get_value("menu", "spacing", 10)), 6, 18)
+	numeric_input_mode = bool(c.get_value("debug", "numeric_input_mode", false))
 	clock.read_config(c)
 	npc_auto_spawn = bool(c.get_value("npc", "auto_spawn", true))
 	npc_threats = bool(c.get_value("npc", "threats", true))
@@ -565,6 +568,7 @@ func save_cfg(notify := true) -> void:
 	c.set_value("menu", "collapsible", menu_collapsible)
 	c.set_value("menu", "scroll_width", menu_scroll_width)
 	c.set_value("menu", "spacing", menu_spacing)
+	c.set_value("debug", "numeric_input_mode", numeric_input_mode)
 	clock.write_config(c)
 	c.set_value("npc", "auto_spawn", npc_auto_spawn)
 	c.set_value("npc", "threats", npc_threats)
@@ -631,6 +635,13 @@ func save_cfg(notify := true) -> void:
 	c.save(PATH)
 	if notify:
 		changed.emit()
+
+
+func set_numeric_input_mode(on: bool) -> void:
+	if numeric_input_mode != on:
+		numeric_input_mode = on
+		save_cfg(false)
+		numeric_input_mode_changed.emit(on)
 
 
 func set_npc_auto_spawn(on: bool) -> void:

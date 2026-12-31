@@ -74,6 +74,7 @@ func setup(owner_hud: Node) -> void:
 	depth_slider.size = Vector2(126,44)
 	depth_slider.focus_mode = FOCUS_NONE
 	depth_slider.value_changed.connect(func(v): core.control_depth = v)
+	hud.numeric_input.register_range(depth_slider, "互动深度", "pair_depth")
 	indicator.add_child(depth_slider)
 	reset_button = button("复位",indicator,_reset_control)
 	reset_button.position = Vector2(16,226)

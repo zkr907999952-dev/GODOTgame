@@ -372,6 +372,7 @@ func setup(p_hud: Node, root: Control) -> void:
 	voltage_slider.custom_minimum_size = Vector2(160, 36)
 	voltage_slider.focus_mode = Control.FOCUS_NONE
 	voltage_slider.value_changed.connect(func(x: float): set_voltage(x))
+	hud.numeric_input.register_range(voltage_slider, "电压（V）", "endoscope_voltage", voltage_label)
 	vcol.add_child(voltage_slider)
 	root.add_child(voltage_box)
 	_build_flow_panel(root, vsb)
@@ -409,6 +410,8 @@ func _build_flow_panel(root: Control, panel_style: StyleBoxFlat) -> void:
 	flow_slider.custom_minimum_size = Vector2(156, 48)
 	flow_slider.focus_mode = Control.FOCUS_NONE
 	flow_slider.value_changed.connect(_set_flow_from_slider)
+	hud.numeric_input.register_control(flow_slider, "流量（ml/s）", _flow_input_value,
+		_apply_flow_input, func(): return flow_slider.editable and endoscope() != null, flow_label)
 	column.add_child(flow_slider)
 	column.add_child(row)
 	for i in 3:
@@ -419,6 +422,18 @@ func _build_flow_panel(root: Control, panel_style: StyleBoxFlat) -> void:
 		row.add_child(btn)
 		flow_presets.append(btn)
 	root.add_child(flow_box)
+
+
+func _flow_input_value() -> float:
+	var em := endoscope() as EndoscopeMode
+	return em.get_fluid_flow_rate() if em.tool_id == "enema" else em.get_gas_flow_rate()
+
+
+func _apply_flow_input(value: float) -> void:
+	var em := endoscope() as EndoscopeMode
+	var maximum := _flow_max(em.tool_id)
+	var rate := clampf(value, EndoscopeModeScript.FLOW_MIN, maximum)
+	_set_flow_rate(em, rate, rate == maximum)
 
 
 func _flow_max(tool: String) -> float:
