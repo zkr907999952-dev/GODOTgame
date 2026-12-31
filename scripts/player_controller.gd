@@ -1,5 +1,7 @@
 extends CharacterBody3D
 
+const NpcDamage = preload("res://scripts/npc/npc_damage.gd")
+
 const SoftLocoScript = preload("res://scripts/soft_loco.gd")
 const OrganRigScript = preload("res://scripts/organs/organ_rig.gd")
 const SurgerySystemScript = preload("res://scripts/surgery/surgery_system.gd")
@@ -684,6 +686,7 @@ func _ready() -> void:
 	collision_mask = 1 | 2
 	_col_layer_live = collision_layer
 	_col_mask_live = collision_mask
+	_sync_npc_push_mask()
 	if _col.shape is CapsuleShape3D or _col.shape is CylinderShape3D:
 		_capsule_stand_h = _shape_h()
 		_capsule_stand_y = _col.position.y
@@ -750,7 +753,22 @@ func bind_core_settings(s: Node) -> void:
 		_apply_core_setting(key)
 
 
+func _sync_npc_push_mask() -> void:
+	_col_mask_live &= ~NpcDamage.PUSH_LAYER
+	if _core_options.get("npc_player_push", true) and float(_core_options.get("npc_player_force", 1.)) > 0.:
+		_col_mask_live |= NpcDamage.PUSH_LAYER
+	_restore_npc_push_layer()
+
+
+func _restore_npc_push_layer() -> void:
+	# Scene changes and vehicle exits may restore a mask saved before a settings edit.
+	if collision_mask != 0 and ((collision_mask ^ _col_mask_live) & NpcDamage.PUSH_LAYER):
+		collision_mask ^= NpcDamage.PUSH_LAYER
+
+
 func _apply_core_setting(key: String) -> void:
+	if key == "npc_player_push" or key == "npc_player_force":
+		_sync_npc_push_mask()
 	if _weapons and key.begins_with("weapon_"):
 		_weapons.apply_core_effect(key)
 	if _endoscope and key.begins_with("endoscope_"):
@@ -1280,6 +1298,22 @@ func _stomp_ragdolls(delta: float) -> void:
 		rag.call("apply_stomp", at, sideways + down)
 	# 踩在尸体上时取消布娃娃对角色的向上反推，避免把人弹飞。
 	_cancel_ragdoll_launch(not seen.is_empty())
+
+
+# Use incoming velocity, before sliding removes the component into the bone.
+func _push_npc_bones(incoming: Vector3, delta: float) -> void:
+	if not (collision_mask & NpcDamage.PUSH_LAYER) or NpcDamage.active.is_empty():
+		return
+	for i in get_slide_collision_count():
+		var contact := get_slide_collision(i)
+		var bone := contact.get_collider() as PhysicalBone3D
+		if not bone or not (bone.collision_layer & NpcDamage.PUSH_LAYER):
+			continue
+		var direction := -contact.get_normal()
+		var speed := incoming.dot(direction)
+		if speed > .2:
+			bone.apply_central_impulse(direction * minf(speed, 6.) * 24. * delta * float(_core_options.get("npc_player_force", 1.)))
+			return
 
 
 func _cancel_ragdoll_launch(stomping: bool = false) -> void:
@@ -4406,7 +4440,10 @@ func _physics_process(delta: float) -> void:
 		_try_step_up(Vector3(velocity.x, 0.0, velocity.z) * delta)
 	var _want_hv := Vector2(velocity.x, velocity.z).length()
 	var _pos_before := global_position
+	_restore_npc_push_layer()
+	var incoming := velocity
 	move_and_slide()
+	_push_npc_bones(incoming, delta)
 	_update_move_ratio(_pos_before, _want_hv, wish_len, delta)
 	if not swim.active:
 		_apply_ledge_support(jumped)

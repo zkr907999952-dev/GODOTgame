@@ -1042,6 +1042,22 @@ func pedestrian_trace(a: Vector3, b: Vector3, padding := 0., poses := {}) -> Dic
 		poses[self] = Damage.sample_pose(character.get_node("Skeleton3D"))
 	return Damage.trace(poses[self],a,b,padding)
 
+func _bullet_impulse(info: Dictionary) -> Vector3:
+	if not core_options.get("npc_bullet_push", true):
+		return Vector3.ZERO
+	var dir: Vector3 = info.get("dir", Vector3.FORWARD)
+	var par: Dictionary = info.get("par", {})
+	# Preserve the old 7 N·s kick for a standard pistol round.
+	var impulse: Vector3 = info.get("impulse", dir.normalized() * 7. * float(par.get("impulse", .4)) / .4)
+	return impulse * float(core_options.get("npc_bullet_force", 1.))
+
+func push_corpse(bone: PhysicalBone3D, info: Dictionary) -> void:
+	if not ragdoll.sim or not is_instance_valid(bone) or bone.get_parent() != ragdoll.sim:
+		return
+	var impulse := _bullet_impulse(info)
+	if not impulse.is_zero_approx():
+		bone.apply_central_impulse(impulse)
+
 func apply_damage(amount: float, info: Dictionary) -> void:
 	if not damage_enabled or is_dead() or amount <= 0.:
 		return
@@ -1072,7 +1088,9 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 			_switch(LOD.FAR)
 		if character:
 			if lod == LOD.NEAR and core_options.get("npc_death_ragdoll", true):
-				ragdoll.start(character.get_node("Skeleton3D"), info.get("impulse", dir.normalized()*7.), impact)
+				var impulse: Vector3 = _bullet_impulse(info) if kind == "gun" else info.get("impulse", dir.normalized()*7.)
+				var bone: String = info.get("bone", "") if kind == "gun" else ""
+				ragdoll.start(character.get_node("Skeleton3D"), impulse, impact, true, bone)
 			else:
 				_animated_death = true
 				_seek_death()
@@ -1107,8 +1125,7 @@ func _seek_death() -> void:
 
 func corpse_tick(delta: float) -> bool:
 	corpse_age += delta
-	if ragdoll.sim and corpse_age >= 5.:
-		ragdoll.freeze()
+	# Let nearby bones sleep until hit. LOD, eviction and pooling still freeze them.
 	if _animated_death:
 		_animation_elapsed += delta
 		if _animation_elapsed >= 1. / LOD_HZ[lod]:

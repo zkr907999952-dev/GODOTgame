@@ -1,4 +1,5 @@
 extends Node
+const NpcDamage = preload("res://scripts/npc/npc_damage.gd")
 const CombatDamage := preload("res://scripts/combat_damage.gd")
 ## 弹道：真实弹头网格按速度 / 重力 / 阻力飞行，扫掠检测避免高速穿透。
 ## 命中世界留下弹痕；命中人体交给 OrganRig.apply_ballistic_hit。保留 hit / shot 信号。
@@ -429,7 +430,7 @@ func _on_body(p: Dictionary, body: Node, hp: Vector3, hn: Vector3, dir: Vector3,
 		qinfo = organs.call("ballistic_query", hp - dir * 0.05, dir, par)
 	if body.is_in_group("pedestrian_targets"):
 		qinfo["part"] = contact.get("part",CombatDamage.zone_of(body,hp,col))
-		qinfo["bone"] = contact.get("bone","spine_03")
+		qinfo["bone"] = col.bone_name if col is PhysicalBone3D else contact.get("bone","spine_03")
 	qinfo["body"] = body
 	qinfo["organs"] = organs
 	qinfo["weapon_id"] = p["id"]
@@ -474,6 +475,11 @@ func _on_body(p: Dictionary, body: Node, hp: Vector3, hn: Vector3, dir: Vector3,
 		skip = (prev_skip as Array).duplicate()
 	if body is CollisionObject3D:
 		skip.append((body as CollisionObject3D).get_rid())
+	# A penetrating round must skip every bone, including newly activated ones.
+	if body.is_in_group("pedestrian_targets") and body.ragdoll.sim:
+		var sim: PhysicalBoneSimulator3D = body.ragdoll.sim
+		for i in sim.get_child_count():
+			skip.append(sim.get_child(i).get_rid())
 	p["skip"] = skip
 	var skip_bodies: Array = []
 	var prev_bodies = p.get("skip_bodies")
@@ -687,7 +693,7 @@ func _surface_ray(w3: World3D, from: Vector3, to: Vector3, extra: Array) -> Dict
 		ex.append(r)
 	q.exclude = ex
 	q.collide_with_areas = false
-	q.collision_mask = 1 | 2
+	q.collision_mask = 1 | 2 | NpcDamage.CORPSE_LAYER
 	var r := w3.direct_space_state.intersect_ray(q)
 	# 0.3.8：打到活人的移动胶囊 / 分身 BodyHit 时，改用跟随骨骼的精细胶囊命中箱判定：
 	# 命中则返回命中箱上的点（附 hitbox_bone），没打到任何部位（例如从腋下 / 两腿之间穿过）就忽略该胶囊继续检测。
@@ -1165,6 +1171,10 @@ func _apply_combat_hit(p: Dictionary, body: Node, hp: Vector3, dir: Vector3, col
 	if body.is_in_group("pedestrian_targets") and shooter:
 		qinfo.attacker = shooter
 	var was_dead := body.has_method("is_dead") and bool(body.call("is_dead"))
+	if was_dead and body.is_in_group("pedestrian_targets"):
+		if col is PhysicalBone3D:
+			body.push_corpse(col, qinfo)
+		return
 	if body.has_method("apply_damage") and not was_dead:
 		body.call("apply_damage", amount, qinfo)
 	var now_dead := body.has_method("is_dead") and bool(body.call("is_dead"))

@@ -67,11 +67,14 @@ static func trace(spheres: PackedVector3Array, a: Vector3, b: Vector3, padding: 
 			hit = {"position":pos,"normal":center.direction_to(pos),"bone":link[0],"part":link[3]}
 	return hit
 
+# Separate from live capsules, vehicles and the player corpse stomp query.
+const CORPSE_LAYER := 1 << 6
+const PUSH_LAYER := 1 << 7
 const MAX_ACTIVE := 4
 static var active: Array = []
 var sim: PhysicalBoneSimulator3D
 
-func start(sk: Skeleton3D, impulse: Vector3, at: Vector3) -> void:
+func start(sk: Skeleton3D, impulse: Vector3, at: Vector3, dead := false, hit_bone := "") -> void:
 	while active.size() >= MAX_ACTIVE:
 		active.front().freeze()
 	active.append(self)
@@ -85,7 +88,7 @@ func start(sk: Skeleton3D, impulse: Vector3, at: Vector3) -> void:
 		var pb := PhysicalBone3D.new()
 		pb.bone_name = link[0]
 		pb.mass = 4. if link[3] == "body" else 1.6
-		pb.collision_layer = 0
+		pb.collision_layer = PUSH_LAYER | (CORPSE_LAYER if dead else 0)
 		pb.collision_mask = 1
 		pb.angular_damp = 2.
 		if link[0] != "pelvis":
@@ -103,11 +106,15 @@ func start(sk: Skeleton3D, impulse: Vector3, at: Vector3) -> void:
 		pb.add_child(cs)
 		sim.add_child(pb)
 		var d := sk.to_global(pose * (axis*.5)).distance_squared_to(at)
+		# Hands, feet and neck have no separate body. Fall back to proximity.
+		if link[0] == hit_bone:
+			d = -1.
 		if d < distance:
 			closest = pb
 			distance = d
 	sim.physical_bones_start_simulation()
-	closest.apply_central_impulse(impulse)
+	if not impulse.is_zero_approx():
+		closest.apply_central_impulse(impulse)
 
 func freeze() -> void:
 	active.erase(self)
