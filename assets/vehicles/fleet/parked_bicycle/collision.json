@@ -1,0 +1,70 @@
+{
+ "id": "parked_bicycle",
+ "kind": "bike",
+ "bottom": 0.167,
+ "boxes": [
+  {
+   "name": "Collision_Frame",
+   "type": "box",
+   "center": [
+    0.0,
+    0.6,
+    0.0
+   ],
+   "size": [
+    0.24,
+    0.7,
+    1.1
+   ]
+  },
+  {
+   "name": "Collision_Wheel_F",
+   "type": "box",
+   "center": [
+    0.0,
+    0.34,
+    -0.553
+   ],
+   "size": [
+    0.12,
+    0.68,
+    0.68
+   ]
+  },
+  {
+   "name": "Collision_Wheel_B",
+   "type": "box",
+   "center": [
+    0.0,
+    0.34,
+    0.553
+   ],
+   "size": [
+    0.12,
+    0.68,
+    0.68
+   ]
+  },
+  {
+   "name": "Collision_Handlebar",
+   "type": "box",
+   "center": [
+    0.0,
+    0.957,
+    -0.485
+   ],
+   "size": [
+    0.6,
+    0.115,
+    0.27
+   ]
+  }
+ ],
+ "roof": null,
+ "walkable": [],
+ "notes": [
+  "自行车很窄，碰撞用细盒；不作为可站立平台"
+ ],
+ "shape_count": 4,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

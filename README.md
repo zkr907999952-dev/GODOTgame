@@ -1,5 +1,9 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
+## GB-198 车队资源导入（第 1 批）
+
+已导入 24 台车辆的模型、碰撞源文件及车型目录。车色、车轮和灯槽可通过车队资源接口读取。本批交付供后续批次接入菜单和地图。
+
 ## 0.4.227（vc270）：路人同伴简化分身互动
 
 招募后靠近路人同伴，打开互动菜单即可使用手指插脐、踩腹、腹击交 1–3、匕首刺腹和简化的手淫 1。踩腹时，玩家或路人担任主动方都会抬起右脚再踩下，另一方保持躺姿。手脚只做近似动作，匕首只作道具，无穿刺、形变或冲击波，拳交 1–3 不开放。招募设置中的「路人同伴分身互动」默认开启，与交谈等日常互动分开。互动中可切换攻受或结束。
@@ -1970,3 +1974,33 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - 弹道与毁伤：第一层已可用（创口、通道、冲击、肠道/子宫发红），完整的内脏状态机、出血和永久空腔见 `docs/wound_system_plan.md`，本轮未做断肢或血液流体。特写是电影速度跟随，不是按真实 800 m/s 放慢到能看清的物理时间。
 - 武器：素材手臂比我们角色前伸，视模型按武器缩放（`view_scale` 0.8）并后移，左手够不到时沿枪管往回滑、允许肩胛前伸和手臂最多拉长 18%，所以握把位置和素材不完全一致；冲锋枪左手是素材的托举姿势。素材没有空仓换弹动画（空仓换弹 = 换弹动画放慢 1.3×，手枪有空仓挂机）、没有音效、没有狙击枪 / 近战。弹道只是射线 + 调试弹孔，伤害未接入。
 - 0.3.8 命中箱是固定长度的胶囊，按骨骼姿态摆放，不随网格形变（胸 / 腹的软体形变不会改变命中箱）。死亡后由布娃娃骨骼负责命中。「显示碰撞」在大地图三角网上只画线框；面数超过 40 万的单个三角网会跳过，避免卡顿。「复原身体」站起前如果头顶空间不足，会保持蹲姿。
+
+
+## 车队模型署名
+
+下列模型按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。已调整朝向、车轮和可动件节点、材质分槽与网格，并另制碰撞代理。
+
+- Small Hatchback Car by Polyfork (https://polyfork.dev/asset/small-hatchback-car-7e8ab3), CC BY 4.0
+- Saloon Car by Polyfork (https://polyfork.dev/asset/saloon-car-06e7d9), CC BY 4.0
+- Crew Station Wagon by Polyfork (https://polyfork.dev/asset/crew-station-wagon-02961d), CC BY 4.0
+- Landside Car by Polyfork (https://polyfork.dev/asset/landside-car-7958aa), CC BY 4.0
+- Stretch Limousine by Polyfork (https://polyfork.dev/asset/stretch-limousine-284b73), CC BY 4.0
+- Istanbul Yellow Taxi by Polyfork (https://polyfork.dev/asset/istanbul-yellow-taxi-775152), CC BY 4.0
+- Istanbul Yellow City Bus by Polyfork (https://polyfork.dev/asset/istanbul-yellow-city-bus-dbd376), CC BY 4.0
+- Small Delivery Van by Polyfork (https://polyfork.dev/asset/small-delivery-van-9828e9), CC BY 4.0
+- Box Delivery Truck by Polyfork (https://polyfork.dev/asset/box-delivery-truck-4b4d0a), CC BY 4.0
+- Los Angeles Taco Truck by Polyfork (https://polyfork.dev/asset/los-angeles-taco-truck-202cc0), CC BY 4.0
+- Ranger Pickup Truck by Polyfork (https://polyfork.dev/asset/ranger-pickup-truck-97057d), CC BY 4.0
+- Scout Jeep by Polyfork (https://polyfork.dev/asset/scout-jeep-c02efe), CC BY 4.0
+- GT3 Gymkhana Car by Polyfork (https://polyfork.dev/asset/model-of-a-gt3-32b70d), CC BY 4.0
+- Wedge-coupe-80s by Polyfork (https://polyfork.dev/asset/wedge-coupe-80s-9f8b5e), CC BY 4.0
+- Muscle-car-60s by Polyfork (https://polyfork.dev/asset/muscle-car-60s-524d46), CC BY 4.0
+- Rental Quad Bike by Polyfork (https://polyfork.dev/asset/rental-quad-bike-b768ba), CC BY 4.0
+- Police Cruiser by Polyfork (https://polyfork.dev/asset/police-cruiser-a2d25e), CC BY 4.0
+- Food Delivery Bicycle by Polyfork (https://polyfork.dev/asset/food-delivery-bicycle-d5761f), CC BY 4.0
+- Parked Bicycle by Polyfork (https://polyfork.dev/asset/parked-bicycle-d07a59), CC BY 4.0
+- Cargo Forklift by Polyfork (https://polyfork.dev/asset/cargo-forklift-91f591), CC BY 4.0
+- Scissor Lift Platform by Polyfork (https://polyfork.dev/asset/scissor-lift-platform-3eae3f), CC BY 4.0
+- Wheeled Loader by Polyfork (https://polyfork.dev/asset/wheeled-loader-29dc45), CC BY 4.0
+- Aviation Fuel Tanker Truck by Polyfork (https://polyfork.dev/asset/aviation-fuel-tanker-truck-37ed29), CC BY 4.0
+- Tracked Excavator by Polyfork (https://polyfork.dev/asset/tracked-excavator-8ebd3c), CC BY 4.0

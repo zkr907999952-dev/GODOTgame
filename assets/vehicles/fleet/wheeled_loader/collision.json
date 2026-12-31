@@ -1,0 +1,98 @@
+{
+ "id": "wheeled_loader",
+ "kind": "loader",
+ "bottom": 0.36,
+ "boxes": [
+  {
+   "name": "Collision_RearUnit",
+   "type": "box",
+   "center": [
+    0.0,
+    1.325,
+    2.08
+   ],
+   "size": [
+    2.68,
+    1.75,
+    2.96
+   ]
+  },
+  {
+   "name": "Collision_Cab",
+   "type": "box",
+   "center": [
+    0.0,
+    2.599,
+    1.25
+   ],
+   "size": [
+    1.9,
+    0.799,
+    1.4
+   ],
+   "walkable_top": true
+  },
+  {
+   "name": "Collision_FrontUnit",
+   "type": "box",
+   "center": [
+    0.0,
+    1.305,
+    -0.375
+   ],
+   "size": [
+    2.72,
+    1.71,
+    1.95
+   ],
+   "follows": "Steer_Hitch"
+  },
+  {
+   "name": "Collision_Bucket",
+   "type": "box",
+   "center": [
+    0.0,
+    0.6,
+    -2.715
+   ],
+   "size": [
+    2.8,
+    1.2,
+    1.69
+   ],
+   "follows": "Bucket"
+  }
+ ],
+ "roof": {
+  "height": 2.999,
+  "area_m2": 1.99,
+  "x_range": [
+   -0.72,
+   0.72
+  ],
+  "z_range": [
+   0.434,
+   2.035
+  ],
+  "protrusion_above_roof_m": 0.231
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 2.999,
+   "x_range": [
+    -0.72,
+    0.72
+   ],
+   "z_range": [
+    0.434,
+    2.035
+   ]
+  }
+ ],
+ "notes": [
+  "铰接转向，前车体碰撞跟随 Steer_Hitch；铲斗跟随 Bucket"
+ ],
+ "shape_count": 4,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

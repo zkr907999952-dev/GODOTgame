@@ -1,0 +1,52 @@
+{
+ "id": "scout_jeep",
+ "kind": "jeepopen",
+ "bottom": 0.167,
+ "boxes": [
+  {
+   "name": "Collision_Body",
+   "type": "box",
+   "center": [
+    -0.0,
+    0.609,
+    0.0
+   ],
+   "size": [
+    1.514,
+    0.883,
+    3.433
+   ],
+   "walkable_top": true
+  }
+ ],
+ "roof": {
+  "height": 1.05,
+  "x_range": [
+   -0.757,
+   0.757
+  ],
+  "z_range": [
+   -1.716,
+   1.716
+  ],
+  "note": "敞篷吉普，可行走面为引擎盖和车身后部顶面",
+  "protrusion_above_roof_m": 0.476
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 1.05,
+   "x_range": [
+    -0.757,
+    0.757
+   ],
+   "z_range": [
+    -1.716,
+    1.716
+   ]
+  }
+ ],
+ "notes": [],
+ "shape_count": 1,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

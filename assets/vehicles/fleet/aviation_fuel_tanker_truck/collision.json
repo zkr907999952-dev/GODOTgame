@@ -1,0 +1,81 @@
+{
+ "id": "aviation_fuel_tanker_truck",
+ "kind": "tanker",
+ "bottom": 0.275,
+ "boxes": [
+  {
+   "name": "Collision_Cab",
+   "type": "box",
+   "center": [
+    0.0,
+    1.823,
+    -4.38
+   ],
+   "size": [
+    2.8,
+    3.095,
+    2.16
+   ],
+   "walkable_top": true
+  },
+  {
+   "name": "Collision_Tank",
+   "type": "box",
+   "center": [
+    0.0,
+    2.139,
+    1.08
+   ],
+   "size": [
+    2.5,
+    2.478,
+    8.76
+   ],
+   "walkable_top": true
+  },
+  {
+   "name": "Collision_Chassis",
+   "type": "box",
+   "center": [
+    0.0,
+    0.588,
+    1.08
+   ],
+   "size": [
+    2.1,
+    0.625,
+    8.76
+   ]
+  }
+ ],
+ "roof": {
+  "height": 3.378,
+  "area_m2": 12.6,
+  "x_range": [
+   -1.12,
+   1.12
+  ],
+  "z_range": [
+   -4.94,
+   3.965
+  ],
+  "protrusion_above_roof_m": 0.197
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 3.378,
+   "x_range": [
+    -1.12,
+    1.12
+   ],
+   "z_range": [
+    -4.94,
+    3.965
+   ]
+  }
+ ],
+ "notes": [],
+ "shape_count": 3,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

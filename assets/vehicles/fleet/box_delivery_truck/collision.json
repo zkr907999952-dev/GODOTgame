@@ -1,0 +1,66 @@
+{
+ "id": "box_delivery_truck",
+ "kind": "box",
+ "bottom": 0.2,
+ "boxes": [
+  {
+   "name": "Collision_Cab",
+   "type": "box",
+   "center": [
+    0.0,
+    1.29,
+    -1.955
+   ],
+   "size": [
+    2.38,
+    2.18,
+    2.01
+   ]
+  },
+  {
+   "name": "Collision_CargoBox",
+   "type": "box",
+   "center": [
+    -0.0,
+    1.639,
+    1.005
+   ],
+   "size": [
+    2.286,
+    2.878,
+    3.91
+   ],
+   "walkable_top": true
+  }
+ ],
+ "roof": {
+  "height": 3.078,
+  "area_m2": 8.66,
+  "x_range": [
+   -1.124,
+   1.124
+  ],
+  "z_range": [
+   -0.895,
+   2.931
+  ],
+  "protrusion_above_roof_m": 0.0
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 3.078,
+   "x_range": [
+    -1.124,
+    1.124
+   ],
+   "z_range": [
+    -0.895,
+    2.931
+   ]
+  }
+ ],
+ "notes": [],
+ "shape_count": 2,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

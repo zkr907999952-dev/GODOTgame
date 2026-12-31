@@ -1,0 +1,42 @@
+{
+ "id": "rental_quad_bike",
+ "kind": "quad",
+ "bottom": 0.16,
+ "boxes": [
+  {
+   "name": "Collision_Body",
+   "type": "box",
+   "center": [
+    0.0,
+    0.625,
+    0.0
+   ],
+   "size": [
+    0.84,
+    0.75,
+    1.71
+   ]
+  },
+  {
+   "name": "Collision_Handlebar",
+   "type": "box",
+   "center": [
+    0.0,
+    1.08,
+    -0.15
+   ],
+   "size": [
+    1.1,
+    0.16,
+    0.4
+   ]
+  }
+ ],
+ "roof": null,
+ "walkable": [],
+ "notes": [
+  "四轮摩托没有车顶，座椅和后货架可站但面积小，不作为跑酷目标"
+ ],
+ "shape_count": 2,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

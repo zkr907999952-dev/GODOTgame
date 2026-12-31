@@ -1,0 +1,82 @@
+{
+ "id": "los_angeles_taco_truck",
+ "kind": "box",
+ "bottom": 0.2,
+ "boxes": [
+  {
+   "name": "Collision_Hood",
+   "type": "box",
+   "center": [
+    0.0,
+    0.725,
+    -3.35
+   ],
+   "size": [
+    2.908,
+    1.05,
+    0.8
+   ]
+  },
+  {
+   "name": "Collision_Cab",
+   "type": "box",
+   "center": [
+    0.0,
+    1.53,
+    -2.6
+   ],
+   "size": [
+    2.908,
+    2.66,
+    0.7
+   ]
+  },
+  {
+   "name": "Collision_CargoBox",
+   "type": "box",
+   "center": [
+    0.234,
+    1.556,
+    0.75
+   ],
+   "size": [
+    2.884,
+    2.711,
+    6.0
+   ],
+   "walkable_top": true
+  }
+ ],
+ "roof": {
+  "height": 2.911,
+  "area_m2": 16.33,
+  "x_range": [
+   -0.998,
+   0.998
+  ],
+  "z_range": [
+   -2.487,
+   3.605
+  ],
+  "protrusion_above_roof_m": 0.375
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 2.911,
+   "x_range": [
+    -0.998,
+    0.998
+   ],
+   "z_range": [
+    -2.487,
+    3.605
+   ]
+  }
+ ],
+ "notes": [
+  "右侧遮阳棚展开，宽约 3.6 m；碰撞不含遮阳棚（行驶时应收起），棚下是售卖窗口"
+ ],
+ "shape_count": 3,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

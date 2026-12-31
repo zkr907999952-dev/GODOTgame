@@ -1,0 +1,66 @@
+{
+ "id": "small_delivery_van",
+ "kind": "van",
+ "bottom": 0.165,
+ "boxes": [
+  {
+   "name": "Collision_Body",
+   "type": "box",
+   "center": [
+    0.0,
+    1.032,
+    0.576
+   ],
+   "size": [
+    1.96,
+    1.735,
+    3.652
+   ],
+   "walkable_top": true
+  },
+  {
+   "name": "Collision_Hood",
+   "type": "box",
+   "center": [
+    0.0,
+    0.643,
+    -1.826
+   ],
+   "size": [
+    1.96,
+    0.955,
+    1.152
+   ]
+  }
+ ],
+ "roof": {
+  "height": 1.9,
+  "area_m2": 4.04,
+  "x_range": [
+   -0.793,
+   0.793
+  ],
+  "z_range": [
+   -0.913,
+   2.283
+  ],
+  "protrusion_above_roof_m": 0.0
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 1.9,
+   "x_range": [
+    -0.793,
+    0.793
+   ],
+   "z_range": [
+    -0.913,
+    2.283
+   ]
+  }
+ ],
+ "notes": [],
+ "shape_count": 2,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

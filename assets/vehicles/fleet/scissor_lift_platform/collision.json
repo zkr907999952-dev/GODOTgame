@@ -1,0 +1,81 @@
+{
+ "id": "scissor_lift_platform",
+ "kind": "scissor",
+ "bottom": 0.15,
+ "boxes": [
+  {
+   "name": "Collision_Chassis",
+   "type": "box",
+   "center": [
+    0.0,
+    0.65,
+    -0.02
+   ],
+   "size": [
+    1.2,
+    1.1,
+    2.56
+   ]
+  },
+  {
+   "name": "Collision_Scissor",
+   "type": "box",
+   "center": [
+    0.0,
+    2.075,
+    -0.025
+   ],
+   "size": [
+    1.08,
+    1.75,
+    2.37
+   ],
+   "follows": "scissor"
+  },
+  {
+   "name": "Collision_Platform",
+   "type": "box",
+   "center": [
+    0.0,
+    3.045,
+    -0.025
+   ],
+   "size": [
+    1.2,
+    0.19,
+    2.45
+   ],
+   "follows": "Platform",
+   "walkable_top": true
+  },
+  {
+   "name": "Collision_Rails",
+   "type": "box",
+   "center": [
+    0.0,
+    3.66,
+    -0.025
+   ],
+   "size": [
+    1.2,
+    1.04,
+    2.45
+   ],
+   "follows": "Platform",
+   "note": "护栏，攀爬时作为边缘"
+  }
+ ],
+ "roof": {
+  "height": 3.14,
+  "note": "平台甲板，随升降移动"
+ },
+ "walkable": [
+  {
+   "name": "Platform_deck",
+   "height": 3.14
+  }
+ ],
+ "notes": [],
+ "shape_count": 4,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}

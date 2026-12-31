@@ -1,0 +1,68 @@
+{
+ "id": "istanbul_yellow_city_bus",
+ "kind": "bus",
+ "bottom": 0.24,
+ "boxes": [
+  {
+   "name": "Collision_LowerBody",
+   "type": "box",
+   "center": [
+    -0.001,
+    0.645,
+    0.0
+   ],
+   "size": [
+    2.572,
+    0.81,
+    12.206
+   ]
+  },
+  {
+   "name": "Collision_UpperBody",
+   "type": "box",
+   "center": [
+    -0.001,
+    1.986,
+    0.0
+   ],
+   "size": [
+    2.572,
+    1.871,
+    12.206
+   ],
+   "walkable_top": true
+  }
+ ],
+ "roof": {
+  "height": 2.921,
+  "area_m2": 25.29,
+  "x_range": [
+   -1.06,
+   1.06
+  ],
+  "z_range": [
+   -5.708,
+   6.002
+  ],
+  "protrusion_above_roof_m": 0.189
+ },
+ "walkable": [
+  {
+   "name": "Roof",
+   "height": 2.921,
+   "x_range": [
+    -1.06,
+    1.06
+   ],
+   "z_range": [
+    -5.708,
+    6.002
+   ]
+  }
+ ],
+ "notes": [
+  "公交车身近似长方体，拆成下车身和上车身两盒，顶面为平整车顶"
+ ],
+ "shape_count": 2,
+ "coords": "glTF: front -Z, up +Y, metres; box = center+size, convex = points+faces"
+}
