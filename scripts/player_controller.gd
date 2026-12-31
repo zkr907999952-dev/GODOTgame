@@ -1578,7 +1578,7 @@ func _body_interp_apply() -> void:
 
 ## 0.4.08：坐在跑车 / 战斗机里时返回载具（插值后）的世界变换，乳摇与外露肠管据此在载具局部系里模拟；否则 null。
 func vehicle_carrier() -> Variant:
-	if occupancy != "car" and occupancy != "plane":
+	if occupancy not in ["car", "plane", "ship"]:
 		return null
 	var vs0: Node = get_parent().get("vehicle_system") if get_parent() else null
 	if vs0 == null or not vs0.has_method("seat_carrier_xf"):
@@ -2428,7 +2428,7 @@ func _process(delta: float) -> void:
 		if occupancy == "exam_bed" and play_mode == GameMode.DISPLAY:
 			_update_tp_camera(delta)
 			_push_view_spin(delta)
-		elif occupancy == "car" or occupancy == "plane":
+		elif occupancy in ["car", "plane", "ship"]:
 			# 0.4.08：驾驶坐姿在渲染帧里按载具「插值后」的变换摆放，且在本节点（-10）里先于
 			# 子节点（脏器 / 手术肠管）执行 → 身体与载具网格每帧刚性同步，不再闪烁 / 拖影。
 			var vs0: Node = get_parent().get("vehicle_system") if get_parent() else null
@@ -3167,7 +3167,7 @@ func touch_look(rel: Vector2) -> void:
 		if vs.has_method("begin_orbit"):
 			vs.call("begin_orbit")
 		return
-	if occupancy == "car" or occupancy == "plane":
+	if occupancy in ["car", "plane", "ship"]:
 		# Without 观察, look drag must not orbit the vehicle camera
 		# (right-side swipe is yaw; the view is bound to the vehicle).
 		return
@@ -3189,7 +3189,7 @@ func touch_orbit(rel: Vector2) -> void:
 		if vs.has_method("begin_orbit"):
 			vs.call("begin_orbit")
 		return
-	if occupancy == "car" or occupancy == "plane":
+	if occupancy in ["car", "plane", "ship"]:
 		return
 	_tp_orbit_pixels(rel)
 
@@ -3213,7 +3213,7 @@ func look_pan_enabled() -> bool:
 		return true
 	if occupancy == "exam_bed":
 		return true
-	if occupancy == "car" or occupancy == "plane":
+	if occupancy in ["car", "plane", "ship"]:
 		var vs := _vehicle_system_node()
 		if vs and vs.has_method("is_observe_orbit") and bool(vs.call("is_observe_orbit")):
 			return true
@@ -3238,7 +3238,7 @@ func _fp_pan_pixels(rel: Vector2) -> void:
 
 func _look_pan_pixels(rel: Vector2) -> void:
 	var vs := _vehicle_system_node()
-	if occupancy == "car" or occupancy == "plane":
+	if occupancy in ["car", "plane", "ship"]:
 		if vs and vs.has_method("pan_look"):
 			vs.call("pan_look", rel, 0.0025)
 		return
@@ -3402,7 +3402,7 @@ func _handle_vehicle_look(event: InputEvent) -> bool:
 				get_viewport().set_input_as_handled()
 				return true
 			# Without a held RMB, first-person stays locked to the vehicle basis.
-			return occupancy == "car" or occupancy == "plane"
+			return occupancy in ["car", "plane", "ship"]
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if observe:
@@ -3421,7 +3421,7 @@ func _handle_vehicle_look(event: InputEvent) -> bool:
 		# Without 观察, first-person is locked to the vehicle basis;
 		# do not accumulate a world-space _yaw/_pitch that would fight it.
 		# Don't let the walking camera overwrite the vehicle chase/cockpit cam.
-		return occupancy == "car" or occupancy == "plane"
+		return occupancy in ["car", "plane", "ship"]
 	return false
 
 
@@ -3518,7 +3518,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	# the enter/exit tap — the stick / HUD already owns that finger.
 	if touch_active and event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
-	if occupancy == "car" or occupancy == "plane":
+	if occupancy in ["car", "plane", "ship"]:
 		if _handle_vehicle_look(event):
 			return
 	if event is InputEventMouseMotion and event.position.distance_to(_face_press)>10:

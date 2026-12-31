@@ -20,6 +20,13 @@
 - 战斗组 `melee_kick_extend` 默认开，`melee_kick_reach` 默认 0.25 米。额外前伸一半用于前移，一半加到半径。路人、布娃娃和分身共享结果，拳击半径仍为 0.08 米。两个新数值走通用赋值控件。
 - 串行跑 `npc_step_kick_check`、`v0661_npc_walk_city_seams_check`（含赋值与重载）、`v0659_npc_wardrobe_check`、`v0657_npc_names_lod_melee_check` 和 `mobile_xray_check`。Android 真机复核近处普通走跑、受伤对照、路沿越障和踢击手感。
 
+## 船舶驾驶第 2 批（0.4.235）
+
+- 城市载具菜单可生成十艘空船。ShipController 使用独立刚体，读取远距船壳凸包、浮力柱和船型参数。模型原点在设计水线，局部 −Z 为船头，惯量按 Godot 的俯仰、偏航、横滚顺序重排。按探针滤波水位和水速计算浮力、阻尼，按前进速度、转弯半径和最大偏航率控制舵效。吃水余量低于 1.2 米开始限速，到 0.2 米停船。
+- `ship_spawn.gd` 从 `assets/vehicles/ships/navigation/sea_zones.json` 加载评估目录 map_zones.npz 的 zone 栅格，非 ocean 和 bridge 格清零。每行按区域号与连续格数压缩，原点 (−1769, −1471)，格宽 5 米。沿用船舶子目录 JSON 导出规则。瞄准失败时以当前朝向搜索最近有效格心，按船体矩形采样分区、水深和泳池，再用物理盒排除障碍。生成分区不限制玩家跨区行驶，禁区和过浅水域会停船。
+- `VehicleSystem` 在驾驶位检测接近，复用驾驶坐姿、相机和输入。载具设置组 `vehicle_ship` 走 CORE_SETTINGS。关闭系统时解除驾驶、隐藏并冻结船体。下批接水中登船、抢船、离船定位、详细碰撞和甲板随动。当前没有自动传送到驾驶位，远海船需调试定位。
+- 专项测试 `ship_drive_check` 使用真实城市和 10 艘船。PM 真机复核触屏、相机、靠岸碰撞和多船性能。
+
 ## 船舶资源导入第 1 批（0.4.232）
 
 - `assets/vehicles/ships/catalog.json` 收录 10 艘船，包含模型、驾驶位与退出点、碰撞、浮力、可行走采样和许可署名。模型以米为单位，+Y 向上、船头 −Z、左舷 −X，原点在水平中心的水线处。
@@ -66,7 +73,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.234 = vc277）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.235 = vc278）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

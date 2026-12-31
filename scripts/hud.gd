@@ -1213,6 +1213,15 @@ func _build_vehicle_panel() -> PanelContainer:
 		_style_button(button, false)
 		button.pressed.connect(_on_spawn_vehicle.bind(entry.id))
 		categories[entry.menu_category].add_child(button)
+	var ships := _menu_group(col, "船舶")
+	for id in preload("res://scripts/vehicles/ship_catalog.gd").MENU_LABELS:
+		var button := Button.new()
+		button.text = "生成%s" % preload("res://scripts/vehicles/ship_catalog.gd").MENU_LABELS[id]
+		button.custom_minimum_size.y = 36
+		button.focus_mode = Control.FOCUS_NONE
+		_style_button(button, false)
+		button.pressed.connect(_on_spawn_vehicle.bind(id))
+		ships.add_child(button)
 	col = _menu_group(body, "清理与重置")
 	var clr := Button.new()
 	clr.text = "清除生成的载具"
@@ -1242,6 +1251,7 @@ func _build_vehicle_panel() -> PanelContainer:
 	col.add_child(note)
 	_core_group(body, "载具物理与动力", "vehicle")
 	_core_group(body, "道具生成与使用", "props")
+	_core_group(body, "船舶", "vehicle_ship")
 	_core_group(body, "车队生成与驾驶", "vehicle_fleet")
 	_core_group(body, "跑车制动、转向与乘坐", "vehicle_car")
 	_core_group(body, "战机操纵与悬挂", "vehicle_plane")
@@ -1559,7 +1569,7 @@ func _refresh_vehicle_touch() -> void:
 		_btn_place_clone.disabled = false
 		if show_place:
 			_place_layout_btn(_btn_place_clone, "place_clone", Vector2(enter_x - enter_sz.x - 8.0, pair_y), enter_sz)
-	var in_drive := occ != null and kind in ["car", "plane"]
+	var in_drive := occ != null and kind in ["car", "plane", "ship"]
 	var editing := _touch != null and bool(_touch.get("layout_edit"))
 	# 观察 sits at the TOP, immediately left of 透视.
 	if _btn_observe:
@@ -1587,7 +1597,7 @@ func _refresh_vehicle_touch() -> void:
 			_btn_vehicle_cam.text = "切换·第三人称" if first else "切换·第一人称"
 			_style_button(_btn_vehicle_cam, first)
 		_place_layout_btn(_btn_vehicle_cam, "vcam", Vector2(v.x * 0.5 - 64.0, _safe.y + 8.0), Vector2(128, 40))
-	var show_car := touch_ui and occ != null and kind == "car" and not editing and not is_map_open()
+	var show_car := touch_ui and occ != null and kind in ["car", "ship"] and not editing and not is_map_open()
 	if _btn_car_accel:
 		_btn_car_accel.visible = show_car
 		_place_layout_btn(_btn_car_accel, "accel", Vector2(v.x - _safe.z - 16.0 - 88.0, v.y - _safe.w - 180.0), Vector2(88, 52))

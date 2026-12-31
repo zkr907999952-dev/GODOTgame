@@ -100,11 +100,17 @@ const CAM_DIST_MAX := 2.6
 var _cam_dist: float = 1.0
 
 
+const Ship := preload("ship_controller.gd")
+const ShipCatalog := preload("ship_catalog.gd")
 var peer_collision := true
 var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "ship_enabled":
+		if occupied is Ship and not core_options.get(key, true):
+			_finish_exit(player.global_position, true)
+		_sync_visibility()
 	if key == "prop_bed_actions" and not core_options.get(key, true):
 		stop_bed_action()
 	if key == "car_doors" and not core_options.get(key, true) and _board_phase != 0:
@@ -214,6 +220,9 @@ func _sync_visibility() -> void:
 		if not is_instance_valid(v):
 			continue
 		var on := _vehicle_visible(v)
+		if v is Ship:
+			on = on and core_options.get("ship_enabled", true)
+			v.freeze = not on
 		v.visible = on
 		if v is CollisionObject3D:
 			(v as CollisionObject3D).collision_layer = 1 if on else 0
@@ -953,6 +962,8 @@ func use_endo_monitor(v: Node) -> String:
 func kind_of(v: Node) -> String:
 	if v == null:
 		return ""
+	if v is Ship:
+		return "ship"
 	if v.get_script() == EndoMonitorScript:
 		return "endo_monitor"
 	if "KIND" in v:
@@ -1024,6 +1035,8 @@ func _update_nearest() -> void:
 		var d := p.distance_squared_to(v.global_position)
 		# Flatten y a little, like the web sim.
 		var dp: Vector3 = p - v.global_position
+		if v is Ship:
+			dp = p - v.to_global(v.helm)
 		if v is CarController and v.fleet:
 			var local: Vector3 = v.to_local(p)
 			local.z -= clampf(local.z, -v.visuals.half_l, v.visuals.half_l)
@@ -1452,7 +1465,7 @@ func toggle_observe_mode() -> String:
 
 func is_drive_occupied() -> bool:
 	var k := kind_of(occupied)
-	return occupied != null and (k == "car" or k == "plane")
+	return occupied != null and k in ["car", "plane", "ship"]
 
 
 func is_observe_orbit() -> bool:
@@ -2104,7 +2117,8 @@ func _attach_player_to_vehicle() -> void:
 	if occupied == null or player == null:
 		return
 	# Follow the vehicle origin but NEVER copy its pitch/roll onto the CharacterBody.
-	player.global_transform = Transform3D(Basis.IDENTITY, occupied.global_position)
+	var anchor: Vector3 = occupied.to_global(occupied.helm) if occupied is Ship else occupied.global_position
+	player.global_transform = Transform3D(Basis.IDENTITY, anchor)
 	player.velocity = Vector3.ZERO
 
 
@@ -2112,6 +2126,8 @@ func _drive_input(delta: float) -> void:
 	if player == null:
 		return
 	if bool(player.get("ui_blocks_capture")) or bool(player.get("input_locked")):
+		if occupied is Ship:
+			occupied.set_driver_input(0., 0., false)
 		return
 	var k := kind_of(occupied)
 	# PC stick: W/S = get_axis(back, forward) → W = +1. A/D = get_axis(left, right) → A = -1, D = +1.
@@ -2123,6 +2139,9 @@ func _drive_input(delta: float) -> void:
 			# touch_move: +x right, +y back (same as Input.get_vector).
 			axis_lr = tm.x
 			axis_fb = -tm.y
+	if occupied is Ship:
+		occupied.set_driver_input(1. if touch_car_accel else axis_fb, -axis_lr, touch_car_brake or Input.is_key_pressed(KEY_SPACE))
+		return
 	if k == "car" and occupied is CarController:
 		var throttle := axis_fb
 		if touch_car_accel:
@@ -2268,6 +2287,10 @@ func _vehicle_camera(delta: float) -> void:
 	var dist := (8.5 if k == "car" else 16.0) * clampf(_cam_dist, CAM_DIST_MIN, CAM_DIST_MAX) * float(core_options.get("vehicle_cam_distance", 1.))
 	var height := 2.4 if k == "car" else 4.6
 	var look_y_off := 1.2 if k == "car" else 1.8
+	if occupied is Ship:
+		dist *= maxf(.55, occupied.profile.length_m / 12.)
+		height = maxf(3., occupied.profile.height_m * 1.2)
+		look_y_off = occupied.profile.height_m * .4
 	if occupied is CarController and occupied.fleet:
 		dist *= maxf(1, occupied.visuals.half_l / 3.5)
 		height = maxf(height, occupied.visuals.height + 0.8)
@@ -2367,9 +2390,42 @@ func _apply_vehicle_cam_xform(pivot: Node3D, cam: Camera3D, xf: Transform3D, sna
 
 # ------------------------------------------------------------------ menu
 
+func _spawn_ship(id: String) -> Node:
+	if current_map != "city" or not core_options.get("ship_enabled", true) or not core_options.get("ship_spawn", true):
+		return null
+	var water := get_tree().get_first_node_in_group("ocean_water") as Node3D
+	if not water:
+		return null
+	var yaw := float(player.get("_yaw")) if player else 0.
+	var aim := player.global_position if player else Vector3.ZERO
+	var camera: Camera3D = player.get_camera() if player else null
+	if camera:
+		var origin := camera.global_position
+		var direction := camera.project_ray_normal(camera.get_viewport().get_visible_rect().size * .5)
+		var hit: Dictionary = water.raycast_water_surface(origin, origin + direction * 1500.)
+		if hit.get("hit", false):
+			var ray := PhysicsRayQueryParameters3D.create(origin, hit.position, 1, [player.get_rid()])
+			if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+				aim = hit.position
+	for entry in ShipCatalog.load_entries():
+		if entry.id != id:
+			continue
+		var location: Variant = Ship.Spawn.find_spawn(water, entry.physics_profile, aim, yaw)
+		if location == null:
+			return null
+		var ship := Ship.new()
+		ship.setup(entry, water, core_options)
+		ship.transform = global_transform.affine_inverse() * Transform3D(Basis(Vector3.UP, yaw), location)
+		_register(ship, _next_id("ship", false), false, true, current_map)
+		return ship
+	return null
+
+
 func spawn_at_aim(kind: String) -> Node:
 	if (kind == "exam_bed" and not core_options.get("prop_bed_spawn", true)) or (kind == "endo_monitor" and not core_options.get("prop_monitor_spawn", true)):
 		return null
+	if ShipCatalog.MENU_LABELS.has(kind):
+		return _spawn_ship(kind)
 	var pos := aim_point(kind)
 	var yaw := 0.0
 	if player:

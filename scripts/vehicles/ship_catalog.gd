@@ -24,3 +24,17 @@ static func instantiate_visual(entry: Dictionary) -> Node3D:
 		return visual
 	visual.free()
 	return null
+
+
+const MENU_LABELS := {
+	"feeder_container_ship": "支线集装箱船",
+	"amsterdam_canal_tour_boat": "阿姆斯特丹运河游船",
+	"huangpu_sightseeing_boat": "黄浦江游览船",
+	"motor_cruiser": "摩托游艇",
+	"harbour_tug": "港口拖船",
+	"painted_rowing_boat": "彩色划艇",
+	"hanga_roa_fishing_boat": "汉加罗阿渔船",
+	"ships_longboat": "长艇",
+	"hms_belfast": "贝尔法斯特号巡洋舰",
+	"transatlantic_ocean_liner": "跨洋邮轮",
+}
