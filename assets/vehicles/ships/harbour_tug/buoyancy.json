@@ -1,0 +1,127 @@
+{
+  "water_density_kg_m3": 1025,
+  "formula": "For each probe, submerged fraction=clamp((water_y-column_bottom_y)/column_height,0,1); buoyancy=1025*gravity*full_volume*fraction. Transform column with ship.",
+  "simplified_hull": {
+    "keel_y": -3.0,
+    "reserve_top_y": 1.8,
+    "length_m": 25.199,
+    "beam_m": 11.886
+  },
+  "center_of_mass": [
+    0,
+    -1.05,
+    0
+  ],
+  "probes": [
+    {
+      "position": [
+        -2.621,
+        -3.0,
+        -9.072
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_01",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        2.621,
+        -3.0,
+        -9.072
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_02",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -3.454,
+        -3.0,
+        -4.536
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_03",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        3.454,
+        -3.0,
+        -4.536
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_04",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -3.454,
+        -3.0,
+        0.0
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_05",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        3.454,
+        -3.0,
+        0.0
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_06",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -3.454,
+        -3.0,
+        4.536
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_07",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        3.454,
+        -3.0,
+        4.536
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_08",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -3.224,
+        -3.0,
+        9.072
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_09",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        3.224,
+        -3.0,
+        9.072
+      ],
+      "column_height_m": 4.8,
+      "name": "Buoyancy_10",
+      "full_volume_m3": 54.634146,
+      "rest_submerged_fraction": 0.625
+    }
+  ]
+}

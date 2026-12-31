@@ -6,6 +6,13 @@
 
 ---
 
+## 船舶资源导入第 1 批（0.4.232）
+
+- `assets/vehicles/ships/catalog.json` 收录 10 艘船，包含模型、驾驶位与退出点、碰撞、浮力、可行走采样和许可署名。模型以米为单位，+Y 向上、船头 −Z、左舷 −X，原点在水平中心的水线处。
+- `ship_catalog.gd` 读取目录并实例化视觉模型。船舶导入脚本开启顶点色，保留材质参数、独立活动部件和定位节点。部分船缺少独立螺旋桨或舵模型，对应位置以 `Anchor_*` 标记保存。
+- 海域沿用评估数据的 `harbor`、`near_shore`、`shallow_sea` 和 `far_sea`。支线集装箱船和跨大西洋邮轮只分配到 `far_sea`，贝尔法斯特号分配到 `shallow_sea`。驶入限制、生成、上下船、物理和特效留待后续批次接入。
+- 专项测试为 `ship_catalog_check`。导出预设包含船舶目录和逐船 JSON。模型署名见 README「船舶模型署名」。
+
 ## 特殊车辆操控与工程车停放第 4 批（0.4.231）
 
 - 车辆注册时读取共享的 vehicle_fleet 设置。FleetPhysics 选择控制器，关闭对应开关后新车沿用第 2 批逻辑。自行车用前后各一条射线和滚转稳定，压弯作用在模型。原驾驶无行人区限制，默认畅行。关闭行人区骑行后只对 pedestrian 组和可识别的 Sidewalk、Plaza、Park 节点制动，混合地面无法细分。
@@ -45,7 +52,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.231 = vc274）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.232 = vc275）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

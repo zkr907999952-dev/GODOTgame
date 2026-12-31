@@ -1,0 +1,149 @@
+{
+  "water_density_kg_m3": 1025,
+  "formula": "For each probe, submerged fraction=clamp((water_y-column_bottom_y)/column_height,0,1); buoyancy=1025*gravity*full_volume*fraction. Transform column with ship.",
+  "simplified_hull": {
+    "keel_y": -4.2,
+    "reserve_top_y": 2.52,
+    "length_m": 193.28,
+    "beam_m": 19.723
+  },
+  "center_of_mass": [
+    0,
+    -1.47,
+    0
+  ],
+  "probes": [
+    {
+      "position": [
+        -4.7,
+        -4.2,
+        -69.581
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_01",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        4.7,
+        -4.2,
+        -69.581
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_02",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -5.846,
+        -4.2,
+        -41.748
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_03",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        5.846,
+        -4.2,
+        -41.748
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_04",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -5.873,
+        -4.2,
+        -13.916
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_05",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        5.873,
+        -4.2,
+        -13.916
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_06",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -5.876,
+        -4.2,
+        13.916
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_07",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        5.876,
+        -4.2,
+        13.916
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_08",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -5.876,
+        -4.2,
+        41.748
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_09",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        5.876,
+        -4.2,
+        41.748
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_10",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        -5.527,
+        -4.2,
+        69.581
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_11",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    },
+    {
+      "position": [
+        5.527,
+        -4.2,
+        69.581
+      ],
+      "column_height_m": 6.72,
+      "name": "Buoyancy_12",
+      "full_volume_m3": 1495.934959,
+      "rest_submerged_fraction": 0.625
+    }
+  ]
+}

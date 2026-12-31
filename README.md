@@ -1,5 +1,9 @@
 # 蒂法的玉腹沙盒 / GODOTgame
 
+## 0.4.232（vc275）：船舶资源导入（第 1 批）
+
+已导入 10 艘船的模型和驾驶位、碰撞、浮力、可行走数据，并建立船舶目录。目录记录各船的生成和航行海域：港口船在码头和港口，划艇和长艇在近岸，贝尔法斯特号在浅海，支线集装箱船和跨大西洋邮轮只在远海。模型开启顶点色，活动部件保持独立。航行、上下船、菜单和特效在后续批次接入。署名见文末「船舶模型署名」。
+
 ## 0.4.231（vc274）：特殊车辆操控与工程车停放（第 4 批）
 
 两款自行车使用双轮平衡，转向时压弯。原有驾驶没有路面限制，默认可在人行道、广场和公园骑行。叉车用后轮转向，装载机从铰接处折转，挖掘机只打方向就能原地转向。
@@ -2024,3 +2028,18 @@ godot --headless --path . --script res://scripts/validate_headless.gd
 - Wheeled Loader by Polyfork (https://polyfork.dev/asset/wheeled-loader-29dc45), CC BY 4.0
 - Aviation Fuel Tanker Truck by Polyfork (https://polyfork.dev/asset/aviation-fuel-tanker-truck-37ed29), CC BY 4.0
 - Tracked Excavator by Polyfork (https://polyfork.dev/asset/tracked-excavator-8ebd3c), CC BY 4.0
+
+## 船舶模型署名
+
+下列模型按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。已统一朝向和水线原点、优化网格、拆分材质并添加定位标记，另制碰撞代理。
+
+- Feeder Container Ship, Kwai Chung, Hong Kong by Polyfork (https://polyfork.dev/asset/feeder-container-ship-kwai-fe224c), CC BY 4.0
+- Amsterdam Canal Tour Boat by Polyfork (https://polyfork.dev/asset/amsterdam-canal-tour-boat-96612d), CC BY 4.0
+- Huangpu Sightseeing Boat by Polyfork (https://polyfork.dev/asset/huangpu-sightseeing-boat-da0b2c), CC BY 4.0
+- Motor Cruiser by Polyfork (https://polyfork.dev/asset/motor-cruiser-79b1a7), CC BY 4.0
+- Harbour Tug by Polyfork (https://polyfork.dev/asset/harbour-tug-f3931d), CC BY 4.0
+- Painted Rowing Boat by Polyfork (https://polyfork.dev/asset/painted-rowing-boat-ca5c1a), CC BY 4.0
+- Hanga Roa Fishing Boat by Polyfork (https://polyfork.dev/asset/hanga-roa-fishing-boat-f09534), CC BY 4.0
+- Ship's Longboat by Polyfork (https://polyfork.dev/asset/ship-s-longboat-f159fd), CC BY 4.0
+- HMS Belfast Museum Cruiser, London by Polyfork (https://polyfork.dev/asset/hms-belfast-museum-cruiser-e7e9ac), CC BY 4.0
+- Transatlantic Ocean Liner by Polyfork (https://polyfork.dev/asset/transatlantic-ocean-liner-bb34cd), CC BY 4.0

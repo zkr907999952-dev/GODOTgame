@@ -1,0 +1,518 @@
+{
+  "id": "harbour_tug",
+  "name": "Harbour Tug",
+  "coordinates": "metres; +Y up; bow -Z; port -X; starboard +X; origin at waterline",
+  "helm": {
+    "description": "上层驾驶室后部、操纵台后方",
+    "target": [
+      0,
+      4.62,
+      1.7
+    ],
+    "driver_seat": [
+      -0.021,
+      5.07,
+      1.638
+    ],
+    "driver_floor": [
+      -0.021,
+      4.62,
+      1.638
+    ],
+    "facing": [
+      0,
+      0,
+      -1
+    ],
+    "exit": [
+      -0.021,
+      4.62,
+      2.394
+    ],
+    "exit_alternatives": [
+      [
+        -0.777,
+        4.62,
+        1.638
+      ],
+      [
+        0.735,
+        4.62,
+        1.638
+      ],
+      [
+        -0.021,
+        4.62,
+        2.898
+      ]
+    ],
+    "headroom_at_helm_m": 99.0,
+    "standing_at_helm": true,
+    "confidence": "estimated from model geometry"
+  },
+  "propellers": [
+    {
+      "name": "Propeller_Effect_1",
+      "position": [
+        -1.65,
+        -1.95,
+        11.969
+      ],
+      "source": "estimated; no separate source propeller"
+    },
+    {
+      "name": "Propeller_Effect_2",
+      "position": [
+        1.65,
+        -1.95,
+        11.969
+      ],
+      "source": "estimated; no separate source propeller"
+    }
+  ],
+  "rudders": [
+    {
+      "name": "Rudder_Effect",
+      "position": [
+        0.0,
+        -1.8,
+        12.449
+      ],
+      "source": "estimated"
+    }
+  ],
+  "oars": [],
+  "bow_splash_emitters": [
+    {
+      "name": "Splash_Bow_Port",
+      "position": [
+        -4.19,
+        0.0,
+        -8.568
+      ],
+      "source": "derived from hull cross-section"
+    },
+    {
+      "name": "Splash_Bow_Starboard",
+      "position": [
+        4.19,
+        0.0,
+        -8.568
+      ],
+      "source": "derived from hull cross-section"
+    }
+  ],
+  "stern_wake_emitters": [
+    {
+      "name": "Wake_Stern_1",
+      "position": [
+        -1.65,
+        0.0,
+        12.369
+      ],
+      "source": "derived"
+    },
+    {
+      "name": "Wake_Stern_2",
+      "position": [
+        1.65,
+        0.0,
+        12.369
+      ],
+      "source": "derived"
+    }
+  ],
+  "lights": [
+    {
+      "name": "mastheadLight",
+      "material": "Lamp_mastheadLight",
+      "color": "#fff4dc",
+      "intensity": 0.9,
+      "description": "White masthead lights and stern light.",
+      "source": "source palette",
+      "triangles": 34,
+      "center": [
+        0.0,
+        9.507,
+        3.438
+      ],
+      "min": [
+        -0.1,
+        2.58,
+        -0.341
+      ],
+      "max": [
+        0.1,
+        12.77,
+        12.379
+      ]
+    },
+    {
+      "name": "portLight",
+      "material": "Lamp_portLight",
+      "color": "#ff4a3a",
+      "intensity": 0.8,
+      "description": "Red port side light.",
+      "source": "source palette",
+      "triangles": 2,
+      "center": [
+        -1.21,
+        10.295,
+        -0.166
+      ],
+      "min": [
+        -1.247,
+        10.265,
+        -0.187
+      ],
+      "max": [
+        -1.173,
+        10.325,
+        -0.144
+      ]
+    },
+    {
+      "name": "starboardLight",
+      "material": "Lamp_starboardLight",
+      "color": "#5cff7a",
+      "intensity": 0.8,
+      "description": "Green starboard side light.",
+      "source": "source palette",
+      "triangles": 2,
+      "center": [
+        1.21,
+        10.295,
+        -0.166
+      ],
+      "min": [
+        1.173,
+        10.265,
+        -0.187
+      ],
+      "max": [
+        1.247,
+        10.325,
+        -0.144
+      ]
+    },
+    {
+      "name": "searchlight",
+      "material": "Lamp_searchlight",
+      "color": "#ffe2a0",
+      "intensity": 1,
+      "description": "Searchlight lenses on the wheelhouse roof.",
+      "source": "source palette",
+      "triangles": 12,
+      "center": [
+        0.0,
+        7.62,
+        -4.296
+      ],
+      "min": [
+        -1.628,
+        7.531,
+        -4.296
+      ],
+      "max": [
+        1.628,
+        7.709,
+        -4.296
+      ]
+    }
+  ],
+  "proposed_navigation_lights": [
+    {
+      "name": "Nav_Masthead",
+      "position": [
+        0.0,
+        6.82,
+        1.638
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Stern",
+      "position": [
+        0.0,
+        2.38,
+        12.399
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    }
+  ],
+  "doors": [],
+  "boarding": [
+    {
+      "side": "port",
+      "water_position": [
+        -6.371,
+        0.0,
+        -0.882
+      ],
+      "deck_position": [
+        -5.313,
+        1.38,
+        -0.882
+      ],
+      "freeboard_m": 1.38
+    },
+    {
+      "side": "starboard",
+      "water_position": [
+        6.371,
+        0.0,
+        -0.126
+      ],
+      "deck_position": [
+        3.255,
+        4.62,
+        -0.126
+      ],
+      "freeboard_m": 4.62
+    },
+    {
+      "side": "stern",
+      "water_position": [
+        0.0,
+        0.0,
+        13.399
+      ],
+      "deck_position": [
+        -0.021,
+        1.38,
+        9.702
+      ],
+      "freeboard_m": 1.38
+    }
+  ],
+  "walkable_areas": [
+    {
+      "height_m": 1.31,
+      "min_xz": [
+        -5.313,
+        -3.654
+      ],
+      "max_xz": [
+        4.011,
+        4.662
+      ],
+      "area_m2": 1.84,
+      "standing_area_m2": 1.84,
+      "covered_area_m2": 1.4,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 1.38,
+      "min_xz": [
+        -5.313,
+        -10.458
+      ],
+      "max_xz": [
+        4.263,
+        12.221
+      ],
+      "area_m2": 147.44,
+      "standing_area_m2": 136.01,
+      "covered_area_m2": 51.88,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 2.68,
+      "min_xz": [
+        -5.565,
+        -5.922
+      ],
+      "max_xz": [
+        0.735,
+        4.662
+      ],
+      "area_m2": 1.78,
+      "standing_area_m2": 1.78,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 2.92,
+      "min_xz": [
+        -5.313,
+        -7.182
+      ],
+      "max_xz": [
+        -5.061,
+        -6.678
+      ],
+      "area_m2": 0.13,
+      "standing_area_m2": 0.13,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 3.22,
+      "min_xz": [
+        -1.281,
+        3.654
+      ],
+      "max_xz": [
+        1.239,
+        4.914
+      ],
+      "area_m2": 0.76,
+      "standing_area_m2": 0.76,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 3.58,
+      "min_xz": [
+        -1.533,
+        -12.473
+      ],
+      "max_xz": [
+        1.491,
+        -11.214
+      ],
+      "area_m2": 4.95,
+      "standing_area_m2": 4.95,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 4.14,
+      "min_xz": [
+        -4.053,
+        7.182
+      ],
+      "max_xz": [
+        4.011,
+        7.938
+      ],
+      "area_m2": 4.19,
+      "standing_area_m2": 4.19,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 4.62,
+      "min_xz": [
+        -3.297,
+        -7.182
+      ],
+      "max_xz": [
+        3.255,
+        2.898
+      ],
+      "area_m2": 30.1,
+      "standing_area_m2": 25.27,
+      "covered_area_m2": 3.75,
+      "connected_to_helm_area_m2": 28.83
+    },
+    {
+      "height_m": 5.45,
+      "min_xz": [
+        -1.533,
+        -4.41
+      ],
+      "max_xz": [
+        1.995,
+        0.378
+      ],
+      "area_m2": 14.8,
+      "standing_area_m2": 0.0,
+      "covered_area_m2": 14.8,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 5.98,
+      "min_xz": [
+        -3.297,
+        1.134
+      ],
+      "max_xz": [
+        3.255,
+        2.898
+      ],
+      "area_m2": 5.08,
+      "standing_area_m2": 4.7,
+      "covered_area_m2": 0.13,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 7.1,
+      "min_xz": [
+        -2.289,
+        -4.662
+      ],
+      "max_xz": [
+        2.247,
+        1.134
+      ],
+      "area_m2": 26.73,
+      "standing_area_m2": 26.73,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 13.02,
+      "min_xz": [
+        -1.281,
+        -0.126
+      ],
+      "max_xz": [
+        1.239,
+        -0.126
+      ],
+      "area_m2": 0.7,
+      "standing_area_m2": 0.7,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    }
+  ],
+  "walkable_summary": {
+    "total_area_m2": 238.56,
+    "standing_area_m2": 207.13,
+    "covered_area_m2": 71.94,
+    "connected_to_helm_area_m2": 28.83,
+    "components": 23,
+    "grid_step_m": 0.252
+  },
+  "physics": {
+    "mass_kg": 350000,
+    "displacement_t": 350.0,
+    "length_m": 25.199,
+    "beam_m": 11.886,
+    "height_m": 16.25,
+    "draft_m": 3.0,
+    "model_submerged_depth_m": 3.23,
+    "max_speed_knots": 12.5,
+    "max_speed_mps": 6.431,
+    "reverse_speed_knots": 5.0,
+    "thrust_n": 168000.0,
+    "reverse_thrust_n": 100800.0,
+    "initial_acceleration_mps2": 0.48,
+    "time_to_90_percent_s": 21.2,
+    "turning_radius_m": 25.2,
+    "max_yaw_rate_deg_s": 14.62,
+    "forward_linear_drag_ns_m": 5225.059,
+    "forward_quadratic_drag_ns2_m2": 3250.147,
+    "lateral_linear_drag_ns_m": 28737.822,
+    "lateral_quadratic_drag_ns2_m2": 28601.295,
+    "vertical_drag_ns_m": 525000.0,
+    "wave_response": 0.4,
+    "propulsion": "双全回转推进",
+    "spawn_zone": "harbor",
+    "center_of_mass": [
+      0,
+      -1.05,
+      0
+    ],
+    "moment_of_inertia": [
+      4382896.99,
+      22640771.94,
+      18782874.95
+    ],
+    "minimum_spawn_depth_m": 3.9,
+    "human_powered": false
+  }
+}

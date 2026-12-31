@@ -1,0 +1,930 @@
+{
+  "coordinates": "metres; +Y up; bow -Z; port -X; starboard +X; origin at waterline",
+  "shapes": [
+    {
+      "name": "Hull_001",
+      "category": "hull",
+      "type": "convex",
+      "points": [
+        [
+          -0.157,
+          0.03,
+          -2.838
+        ],
+        [
+          -0.071,
+          0.03,
+          -3.277
+        ],
+        [
+          -0.056,
+          -0.141,
+          -3.107
+        ],
+        [
+          -0.054,
+          0.03,
+          -3.303
+        ],
+        [
+          -0.05,
+          -0.267,
+          -2.838
+        ],
+        [
+          -0.05,
+          -0.26,
+          -2.96
+        ],
+        [
+          -0.041,
+          -0.275,
+          -2.838
+        ],
+        [
+          -0.038,
+          -0.154,
+          -3.119
+        ],
+        [
+          -0.032,
+          -0.284,
+          -2.838
+        ],
+        [
+          -0.032,
+          -0.277,
+          -2.966
+        ],
+        [
+          0.032,
+          -0.284,
+          -2.838
+        ],
+        [
+          0.032,
+          -0.277,
+          -2.966
+        ],
+        [
+          0.038,
+          -0.154,
+          -3.119
+        ],
+        [
+          0.05,
+          -0.267,
+          -2.838
+        ],
+        [
+          0.05,
+          -0.26,
+          -2.96
+        ],
+        [
+          0.054,
+          0.03,
+          -3.303
+        ],
+        [
+          0.054,
+          0.03,
+          -3.302
+        ],
+        [
+          0.056,
+          -0.141,
+          -3.107
+        ],
+        [
+          0.071,
+          0.03,
+          -3.277
+        ],
+        [
+          0.168,
+          0.03,
+          -2.838
+        ]
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Hull_002",
+      "category": "hull",
+      "type": "convex",
+      "points": [
+        [
+          -0.68,
+          0.03,
+          -1.216
+        ],
+        [
+          -0.556,
+          -0.121,
+          -1.216
+        ],
+        [
+          -0.157,
+          0.03,
+          -2.838
+        ],
+        [
+          -0.032,
+          -0.32,
+          -1.216
+        ],
+        [
+          -0.032,
+          -0.284,
+          -2.838
+        ],
+        [
+          0.032,
+          -0.284,
+          -2.838
+        ],
+        [
+          0.168,
+          0.03,
+          -2.838
+        ],
+        [
+          0.556,
+          -0.121,
+          -1.216
+        ],
+        [
+          0.675,
+          0.03,
+          -1.216
+        ]
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Hull_003",
+      "category": "hull",
+      "type": "convex",
+      "points": [
+        [
+          -0.973,
+          0.03,
+          0.811
+        ],
+        [
+          -0.852,
+          -0.153,
+          0.811
+        ],
+        [
+          -0.68,
+          0.03,
+          -1.216
+        ],
+        [
+          -0.556,
+          -0.121,
+          -1.216
+        ],
+        [
+          -0.032,
+          -0.32,
+          -1.056
+        ],
+        [
+          -0.032,
+          -0.32,
+          0.811
+        ],
+        [
+          -0.032,
+          -0.32,
+          -1.216
+        ],
+        [
+          0.556,
+          -0.121,
+          -1.216
+        ],
+        [
+          0.675,
+          0.03,
+          -1.216
+        ],
+        [
+          0.852,
+          -0.153,
+          0.811
+        ],
+        [
+          0.973,
+          0.03,
+          0.811
+        ]
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Hull_004",
+      "category": "hull",
+      "type": "convex",
+      "points": [
+        [
+          -0.973,
+          0.03,
+          0.874
+        ],
+        [
+          -0.973,
+          0.03,
+          0.811
+        ],
+        [
+          -0.91,
+          0.03,
+          2.838
+        ],
+        [
+          -0.857,
+          -0.09,
+          2.838
+        ],
+        [
+          -0.853,
+          -0.153,
+          0.874
+        ],
+        [
+          -0.852,
+          -0.153,
+          0.811
+        ],
+        [
+          -0.032,
+          -0.32,
+          0.811
+        ],
+        [
+          -0.032,
+          -0.235,
+          2.838
+        ],
+        [
+          0.852,
+          -0.153,
+          0.811
+        ],
+        [
+          0.853,
+          -0.153,
+          0.874
+        ],
+        [
+          0.857,
+          -0.09,
+          2.838
+        ],
+        [
+          0.905,
+          0.03,
+          2.838
+        ],
+        [
+          0.973,
+          0.03,
+          0.811
+        ],
+        [
+          0.973,
+          0.03,
+          0.874
+        ]
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Hull_005",
+      "category": "hull",
+      "type": "convex",
+      "points": [
+        [
+          -0.91,
+          0.03,
+          2.838
+        ],
+        [
+          -0.882,
+          0.03,
+          3.113
+        ],
+        [
+          -0.857,
+          -0.09,
+          2.838
+        ],
+        [
+          -0.847,
+          -0.059,
+          3.108
+        ],
+        [
+          -0.032,
+          -0.235,
+          2.838
+        ],
+        [
+          -0.032,
+          -0.194,
+          3.145
+        ],
+        [
+          0.847,
+          -0.059,
+          3.108
+        ],
+        [
+          0.857,
+          -0.09,
+          2.838
+        ],
+        [
+          0.882,
+          0.03,
+          3.113
+        ],
+        [
+          0.905,
+          0.03,
+          2.838
+        ]
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Deck_001",
+      "category": "deck",
+      "type": "box",
+      "center": [
+        0.0,
+        0.407,
+        2.705
+      ],
+      "size": [
+        0.38,
+        0.14,
+        1.825
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": true,
+      "lod": "near"
+    },
+    {
+      "name": "Deck_002",
+      "category": "deck",
+      "type": "box",
+      "center": [
+        0.0,
+        0.407,
+        0.51
+      ],
+      "size": [
+        0.4,
+        0.14,
+        1.2
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": true,
+      "lod": "near"
+    },
+    {
+      "name": "Deck_003",
+      "category": "deck",
+      "type": "box",
+      "center": [
+        0.0,
+        2.228,
+        0.755
+      ],
+      "size": [
+        1.58,
+        0.14,
+        1.62
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "walkable": true,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_001",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.0,
+        0.474,
+        3.112
+      ],
+      "size": [
+        2.184,
+        0.889,
+        0.138
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_002",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.577,
+        0.551,
+        -1.642
+      ],
+      "size": [
+        2.406,
+        1.043,
+        0.492
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Superstructure_001",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        -0.661,
+        1.148,
+        0.81
+      ],
+      "size": [
+        1.311,
+        2.236,
+        0.123
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Railing_003",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.687,
+        0.551,
+        -1.642
+      ],
+      "size": [
+        2.406,
+        1.043,
+        0.712
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Superstructure_002",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        0.661,
+        1.148,
+        0.81
+      ],
+      "size": [
+        1.311,
+        2.236,
+        0.123
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Superstructure_003",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        0.0,
+        0.245,
+        2.515
+      ],
+      "size": [
+        1.825,
+        0.43,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Superstructure_004",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        0.0,
+        0.245,
+        2.895
+      ],
+      "size": [
+        1.825,
+        0.43,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Railing_004",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.706,
+        0.572,
+        -1.402
+      ],
+      "size": [
+        5.133,
+        1.084,
+        0.36
+      ],
+      "rotation": [
+        0.0,
+        -0.589095,
+        0.0,
+        0.808063
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_005",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.43,
+        0.572,
+        -2.814
+      ],
+      "size": [
+        2.06,
+        1.085,
+        0.55
+      ],
+      "rotation": [
+        0.0,
+        0.808064,
+        0.0,
+        -0.589095
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_006",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -1.071,
+        0.572,
+        -0.022
+      ],
+      "size": [
+        2.282,
+        1.084,
+        0.36
+      ],
+      "rotation": [
+        0.0,
+        0.808063,
+        0.0,
+        -0.589095
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_007",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        1.045,
+        0.562,
+        1.362
+      ],
+      "size": [
+        3.637,
+        1.065,
+        0.401
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_008",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -1.009,
+        0.562,
+        0.596
+      ],
+      "size": [
+        5.169,
+        1.065,
+        0.337
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_009",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.0,
+        0.569,
+        -2.646
+      ],
+      "size": [
+        1.237,
+        1.078,
+        0.36
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Superstructure_005",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        0.0,
+        0.245,
+        0.71
+      ],
+      "size": [
+        1.2,
+        0.43,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Superstructure_006",
+      "category": "superstructure",
+      "type": "box",
+      "center": [
+        0.0,
+        1.148,
+        0.226
+      ],
+      "size": [
+        1.421,
+        2.236,
+        0.168
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": true,
+      "lod": "far"
+    },
+    {
+      "name": "Railing_010",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.0,
+        0.415,
+        -0.474
+      ],
+      "size": [
+        0.852,
+        0.77,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_011",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.0,
+        0.415,
+        -1.616
+      ],
+      "size": [
+        0.852,
+        0.77,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_012",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.36,
+        0.572,
+        -3.237
+      ],
+      "size": [
+        1.135,
+        1.085,
+        0.334
+      ],
+      "rotation": [
+        0.0,
+        -0.557424,
+        0.0,
+        0.830228
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_013",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.0,
+        1.69,
+        1.435
+      ],
+      "size": [
+        1.421,
+        1.151,
+        0.12
+      ],
+      "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_014",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        0.242,
+        1.6,
+        -3.611
+      ],
+      "size": [
+        0.837,
+        0.972,
+        0.36
+      ],
+      "rotation": [
+        0.0,
+        -0.332677,
+        0.0,
+        0.943041
+      ],
+      "walkable": false,
+      "lod": "near"
+    },
+    {
+      "name": "Railing_015",
+      "category": "railing",
+      "type": "box",
+      "center": [
+        -0.242,
+        1.6,
+        -3.61
+      ],
+      "size": [
+        0.837,
+        0.972,
+        0.36
+      ],
+      "rotation": [
+        0.0,
+        0.943404,
+        0.0,
+        -0.331647
+      ],
+      "walkable": false,
+      "lod": "near"
+    }
+  ],
+  "counts": {
+    "hull": 5,
+    "deck": 3,
+    "railing": 15,
+    "superstructure": 6
+  },
+  "far_lod_count": 11,
+  "notes": "Doors are left open in collision data. Enable near-only shapes when player/camera is close."
+}

@@ -1,0 +1,682 @@
+{
+  "id": "hms_belfast",
+  "name": "HMS Belfast Museum Cruiser, London",
+  "coordinates": "metres; +Y up; bow -Z; port -X; starboard +X; origin at waterline",
+  "helm": {
+    "description": "前部上层驾驶桥",
+    "target": [
+      0,
+      19.42,
+      -25.0
+    ],
+    "driver_seat": [
+      0.138,
+      19.874,
+      -25.84
+    ],
+    "driver_floor": [
+      0.138,
+      19.424,
+      -25.84
+    ],
+    "facing": [
+      0,
+      0,
+      -1
+    ],
+    "exit": [
+      -0.662,
+      19.424,
+      -25.84
+    ],
+    "exit_alternatives": [
+      [
+        0.938,
+        19.424,
+        -25.84
+      ],
+      [
+        0.138,
+        19.424,
+        -26.64
+      ],
+      [
+        1.738,
+        19.424,
+        -25.84
+      ]
+    ],
+    "headroom_at_helm_m": 2.25,
+    "standing_at_helm": true,
+    "confidence": "estimated from model geometry"
+  },
+  "propellers": [
+    {
+      "name": "Propeller_Effect_1",
+      "position": [
+        -4.5,
+        -2.0,
+        91.808
+      ],
+      "source": "estimated; no separate source propeller"
+    },
+    {
+      "name": "Propeller_Effect_2",
+      "position": [
+        -1.5,
+        -2.0,
+        91.808
+      ],
+      "source": "estimated; no separate source propeller"
+    },
+    {
+      "name": "Propeller_Effect_3",
+      "position": [
+        1.5,
+        -2.0,
+        91.808
+      ],
+      "source": "estimated; no separate source propeller"
+    },
+    {
+      "name": "Propeller_Effect_4",
+      "position": [
+        4.5,
+        -2.0,
+        91.808
+      ],
+      "source": "estimated; no separate source propeller"
+    }
+  ],
+  "rudders": [
+    {
+      "name": "Rudder_Effect",
+      "position": [
+        0.0,
+        -0.35,
+        81.16
+      ],
+      "source": "source node"
+    }
+  ],
+  "oars": [],
+  "bow_splash_emitters": [
+    {
+      "name": "Splash_Bow_Port",
+      "position": [
+        -4.831,
+        0.0,
+        -65.715
+      ],
+      "source": "derived from hull cross-section"
+    },
+    {
+      "name": "Splash_Bow_Starboard",
+      "position": [
+        4.831,
+        0.0,
+        -65.715
+      ],
+      "source": "derived from hull cross-section"
+    }
+  ],
+  "stern_wake_emitters": [
+    {
+      "name": "Wake_Stern_1",
+      "position": [
+        -4.5,
+        0.0,
+        92.208
+      ],
+      "source": "derived"
+    },
+    {
+      "name": "Wake_Stern_2",
+      "position": [
+        -1.5,
+        0.0,
+        92.208
+      ],
+      "source": "derived"
+    },
+    {
+      "name": "Wake_Stern_3",
+      "position": [
+        1.5,
+        0.0,
+        92.208
+      ],
+      "source": "derived"
+    },
+    {
+      "name": "Wake_Stern_4",
+      "position": [
+        4.5,
+        0.0,
+        92.208
+      ],
+      "source": "derived"
+    }
+  ],
+  "lights": [
+    {
+      "name": "window",
+      "material": "Lamp_window",
+      "color": "#ffd996",
+      "intensity": 0.85,
+      "description": "Warm museum-ship interior glow through the two armoured bridge window tiers and aft control house.",
+      "source": "source palette",
+      "triangles": 42,
+      "center": [
+        0.0,
+        17.896,
+        -4.835
+      ],
+      "min": [
+        -5.475,
+        14.597,
+        -30.565
+      ],
+      "max": [
+        5.475,
+        19.942,
+        52.5
+      ]
+    }
+  ],
+  "proposed_navigation_lights": [
+    {
+      "name": "Nav_Port",
+      "position": [
+        -8.284,
+        20.424,
+        -25.84
+      ],
+      "color": "#ff3b30",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Starboard",
+      "position": [
+        8.284,
+        20.424,
+        -25.84
+      ],
+      "color": "#35dd66",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Masthead",
+      "position": [
+        0.0,
+        21.624,
+        -25.84
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Stern",
+      "position": [
+        0.0,
+        8.44,
+        96.44
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    }
+  ],
+  "doors": [],
+  "boarding": [
+    {
+      "side": "port",
+      "water_position": [
+        -10.662,
+        0.0,
+        -0.24
+      ],
+      "deck_position": [
+        -9.462,
+        9.108,
+        -0.24
+      ],
+      "freeboard_m": 9.11
+    },
+    {
+      "side": "starboard",
+      "water_position": [
+        10.662,
+        0.0,
+        -0.24
+      ],
+      "deck_position": [
+        8.938,
+        10.754,
+        -0.24
+      ],
+      "freeboard_m": 10.75
+    },
+    {
+      "side": "stern",
+      "water_position": [
+        0.0,
+        0.0,
+        97.44
+      ],
+      "deck_position": [
+        0.138,
+        8.254,
+        86.96
+      ],
+      "freeboard_m": 8.25
+    }
+  ],
+  "walkable_areas": [
+    {
+      "height_m": 7.44,
+      "min_xz": [
+        -5.462,
+        -85.84
+      ],
+      "max_xz": [
+        5.738,
+        -49.04
+      ],
+      "area_m2": 258.56,
+      "standing_area_m2": 241.28,
+      "covered_area_m2": 258.56,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 8.25,
+      "min_xz": [
+        -7.862,
+        -45.84
+      ],
+      "max_xz": [
+        8.138,
+        87.76
+      ],
+      "area_m2": 1262.72,
+      "standing_area_m2": 1235.2,
+      "covered_area_m2": 663.04,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 9.11,
+      "min_xz": [
+        -9.462,
+        -47.44
+      ],
+      "max_xz": [
+        -8.662,
+        65.36
+      ],
+      "area_m2": 181.76,
+      "standing_area_m2": 181.76,
+      "covered_area_m2": 18.56,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 9.43,
+      "min_xz": [
+        -8.662,
+        -72.24
+      ],
+      "max_xz": [
+        6.538,
+        -35.44
+      ],
+      "area_m2": 287.36,
+      "standing_area_m2": 119.68,
+      "covered_area_m2": 177.28,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 10.1,
+      "min_xz": [
+        -7.862,
+        -77.84
+      ],
+      "max_xz": [
+        2.538,
+        14.16
+      ],
+      "area_m2": 25.6,
+      "standing_area_m2": 25.6,
+      "covered_area_m2": 5.76,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 10.75,
+      "min_xz": [
+        -7.862,
+        -73.04
+      ],
+      "max_xz": [
+        8.938,
+        86.16
+      ],
+      "area_m2": 343.68,
+      "standing_area_m2": 343.68,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 11.21,
+      "min_xz": [
+        -8.662,
+        -85.84
+      ],
+      "max_xz": [
+        8.938,
+        76.56
+      ],
+      "area_m2": 904.32,
+      "standing_area_m2": 754.56,
+      "covered_area_m2": 205.44,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 11.71,
+      "min_xz": [
+        -5.462,
+        -51.44
+      ],
+      "max_xz": [
+        5.738,
+        -30.64
+      ],
+      "area_m2": 55.04,
+      "standing_area_m2": 55.04,
+      "covered_area_m2": 5.12,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 12.55,
+      "min_xz": [
+        -7.862,
+        -96.24
+      ],
+      "max_xz": [
+        7.338,
+        90.16
+      ],
+      "area_m2": 517.12,
+      "standing_area_m2": 517.12,
+      "covered_area_m2": 124.16,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 13.72,
+      "min_xz": [
+        -3.062,
+        -65.84
+      ],
+      "max_xz": [
+        3.338,
+        70.96
+      ],
+      "area_m2": 71.04,
+      "standing_area_m2": 71.04,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 14.36,
+      "min_xz": [
+        -3.062,
+        53.36
+      ],
+      "max_xz": [
+        3.338,
+        96.56
+      ],
+      "area_m2": 67.84,
+      "standing_area_m2": 67.84,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 15.42,
+      "min_xz": [
+        -6.262,
+        -57.04
+      ],
+      "max_xz": [
+        6.538,
+        51.76
+      ],
+      "area_m2": 272.64,
+      "standing_area_m2": 272.64,
+      "covered_area_m2": 158.08,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 16.02,
+      "min_xz": [
+        -3.062,
+        -47.44
+      ],
+      "max_xz": [
+        3.338,
+        -39.44
+      ],
+      "area_m2": 63.36,
+      "standing_area_m2": 63.36,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 19.42,
+      "min_xz": [
+        -7.862,
+        -30.64
+      ],
+      "max_xz": [
+        7.338,
+        50.96
+      ],
+      "area_m2": 265.6,
+      "standing_area_m2": 265.6,
+      "covered_area_m2": 110.72,
+      "connected_to_helm_area_m2": 109.44
+    },
+    {
+      "height_m": 19.85,
+      "min_xz": [
+        -1.462,
+        46.16
+      ],
+      "max_xz": [
+        1.738,
+        49.36
+      ],
+      "area_m2": 16.0,
+      "standing_area_m2": 16.0,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 21.73,
+      "min_xz": [
+        -6.262,
+        -30.64
+      ],
+      "max_xz": [
+        6.538,
+        40.56
+      ],
+      "area_m2": 46.72,
+      "standing_area_m2": 46.72,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 22.23,
+      "min_xz": [
+        -5.462,
+        -29.84
+      ],
+      "max_xz": [
+        4.938,
+        -16.24
+      ],
+      "area_m2": 138.24,
+      "standing_area_m2": 138.24,
+      "covered_area_m2": 9.6,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 24.1,
+      "min_xz": [
+        -2.262,
+        -0.24
+      ],
+      "max_xz": [
+        1.738,
+        41.36
+      ],
+      "area_m2": 36.48,
+      "standing_area_m2": 36.48,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 26.38,
+      "min_xz": [
+        -1.462,
+        -25.84
+      ],
+      "max_xz": [
+        1.738,
+        -22.64
+      ],
+      "area_m2": 16.0,
+      "standing_area_m2": 16.0,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 27.11,
+      "min_xz": [
+        -0.662,
+        22.96
+      ],
+      "max_xz": [
+        0.938,
+        22.96
+      ],
+      "area_m2": 1.28,
+      "standing_area_m2": 1.28,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 38.43,
+      "min_xz": [
+        -5.462,
+        23.76
+      ],
+      "max_xz": [
+        5.738,
+        25.36
+      ],
+      "area_m2": 19.2,
+      "standing_area_m2": 19.2,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 40.2,
+      "min_xz": [
+        -2.262,
+        23.76
+      ],
+      "max_xz": [
+        1.738,
+        27.76
+      ],
+      "area_m2": 15.36,
+      "standing_area_m2": 15.36,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 43.55,
+      "min_xz": [
+        -7.062,
+        -13.84
+      ],
+      "max_xz": [
+        7.338,
+        -12.24
+      ],
+      "area_m2": 16.64,
+      "standing_area_m2": 16.64,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 45.4,
+      "min_xz": [
+        -4.662,
+        -16.24
+      ],
+      "max_xz": [
+        3.338,
+        -7.44
+      ],
+      "area_m2": 56.96,
+      "standing_area_m2": 56.96,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    }
+  ],
+  "walkable_summary": {
+    "total_area_m2": 4940.16,
+    "standing_area_m2": 4577.28,
+    "covered_area_m2": 1736.96,
+    "connected_to_helm_area_m2": 109.44,
+    "components": 119,
+    "grid_step_m": 0.8
+  },
+  "physics": {
+    "mass_kg": 11500000,
+    "displacement_t": 11500.0,
+    "length_m": 193.28,
+    "beam_m": 19.723,
+    "height_m": 47.902,
+    "draft_m": 4.2,
+    "model_submerged_depth_m": 2.5,
+    "max_speed_knots": 30,
+    "max_speed_mps": 15.433,
+    "reverse_speed_knots": 12.0,
+    "thrust_n": 4600000.0,
+    "reverse_thrust_n": 2760000.0,
+    "initial_acceleration_mps2": 0.4,
+    "time_to_90_percent_s": 61.0,
+    "turning_radius_m": 347.9,
+    "max_yaw_rate_deg_s": 2.54,
+    "forward_linear_drag_ns_m": 59611.283,
+    "forward_quadratic_drag_ns2_m2": 15450.022,
+    "lateral_linear_drag_ns_m": 283153.592,
+    "lateral_quadratic_drag_ns2_m2": 117420.166,
+    "vertical_drag_ns_m": 17250000.0,
+    "wave_response": 0.15,
+    "propulsion": "四轴螺旋桨",
+    "spawn_zone": "shallow_sea",
+    "center_of_mass": [
+      0,
+      -1.47,
+      0
+    ],
+    "moment_of_inertia": [
+      389708873.77,
+      36173413554.89,
+      35817514681.12
+    ],
+    "minimum_spawn_depth_m": 5.1,
+    "human_powered": false
+  }
+}

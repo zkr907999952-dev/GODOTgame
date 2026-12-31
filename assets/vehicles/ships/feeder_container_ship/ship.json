@@ -1,0 +1,505 @@
+{
+  "id": "feeder_container_ship",
+  "name": "Feeder Container Ship, Kwai Chung, Hong Kong",
+  "coordinates": "metres; +Y up; bow -Z; port -X; starboard +X; origin at waterline",
+  "helm": {
+    "description": "船尾上层建筑的驾驶桥",
+    "target": [
+      0,
+      16.54,
+      33.2
+    ],
+    "driver_seat": [
+      -0.2,
+      16.819,
+      34.4
+    ],
+    "driver_floor": [
+      -0.2,
+      16.369,
+      34.4
+    ],
+    "facing": [
+      0,
+      0,
+      -1
+    ],
+    "exit": [
+      -0.2,
+      16.369,
+      35.2
+    ],
+    "exit_alternatives": [
+      [
+        -1.0,
+        16.369,
+        34.4
+      ],
+      [
+        0.6,
+        16.369,
+        34.4
+      ],
+      [
+        1.4,
+        16.369,
+        34.4
+      ]
+    ],
+    "headroom_at_helm_m": 2.08,
+    "standing_at_helm": true,
+    "confidence": "estimated from model geometry"
+  },
+  "propellers": [
+    {
+      "name": "Propeller_Effect_1",
+      "position": [
+        0.0,
+        -1.6,
+        43.7
+      ],
+      "source": "estimated; no separate source propeller"
+    }
+  ],
+  "rudders": [
+    {
+      "name": "Rudder_Effect",
+      "position": [
+        0.0,
+        -1.92,
+        45.85
+      ],
+      "source": "estimated"
+    }
+  ],
+  "oars": [],
+  "bow_splash_emitters": [
+    {
+      "name": "Splash_Bow_Port",
+      "position": [
+        -5.5,
+        0.0,
+        -31.28
+      ],
+      "source": "derived from hull cross-section"
+    },
+    {
+      "name": "Splash_Bow_Starboard",
+      "position": [
+        5.5,
+        0.0,
+        -31.28
+      ],
+      "source": "derived from hull cross-section"
+    }
+  ],
+  "stern_wake_emitters": [
+    {
+      "name": "Wake_Stern_1",
+      "position": [
+        0.0,
+        0.0,
+        44.1
+      ],
+      "source": "derived"
+    }
+  ],
+  "lights": [
+    {
+      "name": "window",
+      "material": "Lamp_window",
+      "color": "#ffd9a0",
+      "intensity": 0.75,
+      "description": "Warm cabin and navigation bridge lights glowing through the accommodation and wheelhouse windows after dark.",
+      "source": "source palette",
+      "triangles": 286,
+      "center": [
+        -0.127,
+        11.733,
+        37.095
+      ],
+      "min": [
+        -5.48,
+        7.057,
+        32.103
+      ],
+      "max": [
+        5.48,
+        18.067,
+        44.163
+      ]
+    }
+  ],
+  "proposed_navigation_lights": [
+    {
+      "name": "Nav_Port",
+      "position": [
+        -5.88,
+        17.369,
+        34.4
+      ],
+      "color": "#ff3b30",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Starboard",
+      "position": [
+        5.88,
+        17.369,
+        34.4
+      ],
+      "color": "#35dd66",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Masthead",
+      "position": [
+        0.0,
+        18.569,
+        34.4
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    },
+    {
+      "name": "Nav_Stern",
+      "position": [
+        0.0,
+        4.58,
+        45.8
+      ],
+      "color": "#fff4dc",
+      "source": "proposed emissive marker"
+    }
+  ],
+  "doors": [
+    {
+      "node": "Door_Port",
+      "min": [
+        -5.0,
+        16.47,
+        36.24
+      ],
+      "max": [
+        -4.88,
+        18.41,
+        37.2
+      ]
+    },
+    {
+      "node": "Door_Starboard",
+      "min": [
+        4.88,
+        16.47,
+        36.24
+      ],
+      "max": [
+        5.0,
+        18.41,
+        37.2
+      ]
+    }
+  ],
+  "boarding": [
+    {
+      "side": "port",
+      "water_position": [
+        -7.71,
+        0.0,
+        -20.0
+      ],
+      "deck_position": [
+        -5.0,
+        3.58,
+        -20.0
+      ],
+      "freeboard_m": 3.58
+    },
+    {
+      "side": "starboard",
+      "water_position": [
+        7.71,
+        0.0,
+        -7.2
+      ],
+      "deck_position": [
+        4.6,
+        3.58,
+        -7.2
+      ],
+      "freeboard_m": 3.58
+    },
+    {
+      "side": "stern",
+      "water_position": [
+        0.0,
+        0.0,
+        46.8
+      ],
+      "deck_position": [
+        -0.2,
+        3.58,
+        35.2
+      ],
+      "freeboard_m": 3.58
+    }
+  ],
+  "walkable_areas": [
+    {
+      "height_m": 3.58,
+      "min_xz": [
+        -5.0,
+        -42.4
+      ],
+      "max_xz": [
+        4.6,
+        44.8
+      ],
+      "area_m2": 696.32,
+      "standing_area_m2": 161.28,
+      "covered_area_m2": 668.16,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 3.96,
+      "min_xz": [
+        -5.0,
+        32.0
+      ],
+      "max_xz": [
+        4.6,
+        34.4
+      ],
+      "area_m2": 17.92,
+      "standing_area_m2": 0.0,
+      "covered_area_m2": 17.92,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 5.17,
+      "min_xz": [
+        -5.0,
+        -32.0
+      ],
+      "max_xz": [
+        4.6,
+        34.4
+      ],
+      "area_m2": 494.08,
+      "standing_area_m2": 494.08,
+      "covered_area_m2": 113.28,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 5.96,
+      "min_xz": [
+        -5.0,
+        -41.6
+      ],
+      "max_xz": [
+        4.6,
+        44.8
+      ],
+      "area_m2": 138.88,
+      "standing_area_m2": 138.88,
+      "covered_area_m2": 6.4,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 7.72,
+      "min_xz": [
+        -6.6,
+        -45.6
+      ],
+      "max_xz": [
+        6.2,
+        45.6
+      ],
+      "area_m2": 203.52,
+      "standing_area_m2": 203.52,
+      "covered_area_m2": 79.36,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 10.32,
+      "min_xz": [
+        -3.4,
+        20.0
+      ],
+      "max_xz": [
+        5.4,
+        31.2
+      ],
+      "area_m2": 35.84,
+      "standing_area_m2": 35.84,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 10.38,
+      "min_xz": [
+        -5.8,
+        -32.0
+      ],
+      "max_xz": [
+        6.2,
+        45.6
+      ],
+      "area_m2": 83.84,
+      "standing_area_m2": 83.84,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 12.5,
+      "min_xz": [
+        -1.0,
+        -44.8
+      ],
+      "max_xz": [
+        1.4,
+        -42.4
+      ],
+      "area_m2": 7.68,
+      "standing_area_m2": 7.68,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 12.9,
+      "min_xz": [
+        -5.8,
+        -26.4
+      ],
+      "max_xz": [
+        6.2,
+        31.2
+      ],
+      "area_m2": 488.96,
+      "standing_area_m2": 488.96,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 15.49,
+      "min_xz": [
+        -5.8,
+        -19.2
+      ],
+      "max_xz": [
+        6.2,
+        31.2
+      ],
+      "area_m2": 184.32,
+      "standing_area_m2": 184.32,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 16.37,
+      "min_xz": [
+        -6.6,
+        33.6
+      ],
+      "max_xz": [
+        6.2,
+        39.2
+      ],
+      "area_m2": 47.36,
+      "standing_area_m2": 47.36,
+      "covered_area_m2": 40.32,
+      "connected_to_helm_area_m2": 40.32
+    },
+    {
+      "height_m": 19.0,
+      "min_xz": [
+        -4.2,
+        32.8
+      ],
+      "max_xz": [
+        4.6,
+        37.6
+      ],
+      "area_m2": 50.56,
+      "standing_area_m2": 50.56,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 19.22,
+      "min_xz": [
+        -6.6,
+        32.0
+      ],
+      "max_xz": [
+        6.2,
+        42.4
+      ],
+      "area_m2": 52.48,
+      "standing_area_m2": 52.48,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    },
+    {
+      "height_m": 24.36,
+      "min_xz": [
+        -1.0,
+        35.2
+      ],
+      "max_xz": [
+        1.4,
+        35.2
+      ],
+      "area_m2": 2.56,
+      "standing_area_m2": 2.56,
+      "covered_area_m2": 0.0,
+      "connected_to_helm_area_m2": 0.0
+    }
+  ],
+  "walkable_summary": {
+    "total_area_m2": 2504.32,
+    "standing_area_m2": 1951.36,
+    "covered_area_m2": 925.44,
+    "connected_to_helm_area_m2": 40.32,
+    "components": 39,
+    "grid_step_m": 0.8
+  },
+  "physics": {
+    "mass_kg": 4200000,
+    "displacement_t": 4200.0,
+    "length_m": 92.0,
+    "beam_m": 14.0,
+    "height_m": 27.0,
+    "draft_m": 3.2,
+    "model_submerged_depth_m": 2.0,
+    "max_speed_knots": 16,
+    "max_speed_mps": 8.231,
+    "reverse_speed_knots": 6.4,
+    "thrust_n": 924000.0,
+    "reverse_thrust_n": 554400.0,
+    "initial_acceleration_mps2": 0.22,
+    "time_to_90_percent_s": 59.1,
+    "turning_radius_m": 184.0,
+    "max_yaw_rate_deg_s": 2.56,
+    "forward_linear_drag_ns_m": 22451.423,
+    "forward_quadratic_drag_ns2_m2": 10910.528,
+    "lateral_linear_drag_ns_m": 101031.405,
+    "lateral_quadratic_drag_ns2_m2": 78555.804,
+    "vertical_drag_ns_m": 6300000.0,
+    "wave_response": 0.18,
+    "propulsion": "单轴柴油机",
+    "spawn_zone": "far_sea",
+    "center_of_mass": [
+      0,
+      -1.12,
+      0
+    ],
+    "moment_of_inertia": [
+      72184000.0,
+      3031000000.0,
+      2965984000.0
+    ],
+    "minimum_spawn_depth_m": 4.1,
+    "human_powered": false
+  }
+}
