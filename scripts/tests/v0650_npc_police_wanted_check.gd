@@ -48,9 +48,12 @@ func check_settings() -> void:
 	var hud := preload("res://scripts/hud.gd").new()
 	hud._npc_box = VBoxContainer.new()
 	root.add_child(hud._npc_box)
+	hud.add_child(hud.numeric_input)
 	hud.add_child(hud.pair_menu)
 	hud.pair_menu.setup(hud)
 	hud._build_npc_controls(settings)
+	for group in ["npc_watch", "npc_recruitment"]:
+		check(hud._core_groups.has(group) and not hud._core_groups[group].visible, "collapsed " + group)
 	var sliders := {}
 	for child in hud._npc_box.find_children("*", "HSlider", true, false):
 		if child is HSlider and child.has_meta("numeric_setting"):

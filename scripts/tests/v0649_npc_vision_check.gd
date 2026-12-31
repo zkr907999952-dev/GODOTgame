@@ -152,6 +152,8 @@ func run() -> void:
 	vision.configure(true, 60, 30, true, settings.clock)
 	check(not sees(2.5, 180), "awareness occlusion")
 	settings.clock.seconds = 43200.
+	# GB-193 默认立即奔跑。旧惊吓动作的停顿时长仍可区分目击和听见。
+	sp.core_options.npc_flee_run_anim = false
 	var front := spawn(Vector3.ZERO)
 	var back := spawn(Vector3(0, 0, -16))
 	var heard := spawn(Vector3(45, 0, -8))
@@ -164,6 +166,7 @@ func run() -> void:
 	sp._sense(.1, Vector3.ZERO)
 	check(is_equal_approx(front._remaining, .35) and is_equal_approx(back._remaining, .55), "seen vs heard")
 	check(heard.state == Agent.State.FLEE and far.state != Agent.State.FLEE, "hearing boundary")
+	sp.core_options.erase("npc_flee_run_anim")
 	sp.clear_all()
 	var system := VehicleSystem.new()
 	root.add_child(system)

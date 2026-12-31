@@ -248,6 +248,8 @@ func _ready() -> void:
 	possession.call("setup", self, _player)
 	add_child(companion_system)
 	companion_system.setup(self, _player)
+	npc_spawner.social.clones = companion_system
+	companion_system.interaction_started.connect(npc_spawner.social.started)
 	# City mesh collisions + default vehicles load during init, not on the
 	# first map open (that hitch is what 0.2.31 is fixing).
 	if _city and _city.has_method("ensure_collisions"):
@@ -467,6 +469,11 @@ func run_action(action: String, key: int = 0) -> void:
 			var candidate := companion_system.companion_candidate()
 			if candidate:
 				companion_system.toggle_companion(candidate)
+			elif _hud._npc_context.visible:
+				var npc = npc_spawner.social.candidate
+				if npc:
+					var title := "强制招募" if npc.state == npc.State.SURRENDER else "招募伙伴"
+					npc_spawner.social.command(npc, "解除伙伴" if npc.recruited else title)
 		"possess_aim":
 			# 0.4.07：第一人称准星对准分身时按 P 立即附身（与屏幕上的「附身」按钮相同）。
 			if possession and possession.get("aimed") != null:
@@ -594,6 +601,7 @@ func switch_map(id: String, spawn_i: int = 0) -> void:
 	if vehicle_system and vehicle_system.has_method("release_occupancy"):
 		vehicle_system.call("release_occupancy")
 	_player.reset_swim()
+	npc_spawner.social.depart()
 	companion_system.depart()
 	_clear_living_clones()
 	current_map = str(m["id"])
@@ -603,10 +611,11 @@ func switch_map(id: String, spawn_i: int = 0) -> void:
 		_place_player(Vector3(float(s["x"]), 0.0, float(s["z"])), float(s["yaw"]))
 	else:
 		await _place_on_ground(float(s["x"]), float(s["z"]), float(s["yaw"]))
-	if current_map == "room" and not companion_system.members.is_empty():
+	if current_map == "room" and (not companion_system.members.is_empty() or npc_spawner.social.count() > 0):
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 	companion_system.arrive()
+	npc_spawner.social.arrive()
 	print("game_root: map=", current_map, " spawn=", s["label"], " pos=", _player.global_position)
 	_hud.call("sync")
 
@@ -716,6 +725,7 @@ func overhead_teleport() -> void:
 	close_overhead(false)
 	if vehicle_system and vehicle_system.has_method("release_occupancy"):
 		vehicle_system.call("release_occupancy")
+	npc_spawner.social.depart()
 	companion_system.depart()
 	current_map = "city"
 	_apply_map_visibility("city")
@@ -725,6 +735,7 @@ func overhead_teleport() -> void:
 	_player.set_physics_process(false)
 	await _place_on_ground(p.x, p.z, float(_player.get("_body_logic_yaw")), p.y + 3.0)
 	companion_system.arrive()
+	npc_spawner.social.arrive()
 	_hud.call("sync")
 
 

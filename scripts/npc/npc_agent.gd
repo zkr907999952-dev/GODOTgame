@@ -1,7 +1,26 @@
 extends CharacterBody3D
 
 const Graph = preload("res://scripts/npc/sidewalk_graph.gd")
-enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT, SURRENDER, BUMP, WITHDRAW, DEAD }
+enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT, SURRENDER, BUMP, WITHDRAW, DEAD, WATCH, ATTEND }
+var home := Vector3.ZERO
+var room_return := false
+var recruited := false
+var recruitable := false
+var social_speed := 1.5
+var capsule: CollisionShape3D:
+	get: return $Collision
+
+
+static func recruit_chance(gender: String, outfit: Dictionary, options: Dictionary) -> float:
+	if gender == "male":
+		return options.get("npc_recruit_male_chance", .3)
+	var parts: Array = outfit.get("parts", [])
+	var tags := int(outfit.get("no_underwear", false))
+	tags += int("female:CoralTop" in parts or "female:CoralBrief" in parts or "female:Cutout" in parts)
+	tags += int("female:Crop" in parts or "female:Flex" in parts or "female:Sprint" in parts)
+	tags += int("female:Mini" in parts or "female:TailMini" in parts or "female:Denim" in parts)
+	return minf(.9, options.get("npc_recruit_female_chance", .4) + tags * options.get("npc_recruit_reveal_bonus", .15))
+
 
 const Palettes = preload("res://scripts/npc/npc_palettes.gd")
 
@@ -93,6 +112,7 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	category = kind
 	manual = persistent
 	appearance = descriptor
+	recruitable = rng.randf() < recruit_chance(sex, descriptor, core_options)
 	officer = police_identity(kind, descriptor)
 	on_duty = officer
 	if not appearance.is_empty():
@@ -210,6 +230,8 @@ static func lod_limits(options: Dictionary) -> Vector3:
 func update_lod(distance_squared: float) -> bool:
 	if recovery != Recovery.NONE or dodge_left > 0.:
 		return false
+	if recruited:
+		distance_squared = 0.
 	var limits := lod_limits(core_options)
 	var target: int = lod
 	while target < LOD.STATIC and distance_squared > limits[target] * limits[target]:
@@ -301,7 +323,7 @@ func advance_animation(delta: float) -> void:
 		player.seek(.46 - dodge_left, true)
 		return
 	_animation_elapsed += delta
-	if _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
+	if not recruited and _animation_elapsed + 0.000001 < 1.0 / LOD_HZ[lod]:
 		return
 	var elapsed := _animation_elapsed
 	_animation_elapsed = 0.0
@@ -325,7 +347,7 @@ func advance_animation(delta: float) -> void:
 		animation_tick.emit(elapsed)
 		return
 	var speed := Vector2(velocity.x, velocity.z).length()
-	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.FOLLOW, State.BUMP, State.WITHDRAW]
+	var moving := speed > 0.01 and state in [State.WALK, State.AVOID, State.FLEE, State.WATCH, State.FOLLOW, State.BUMP, State.WITHDRAW]
 	if _running_away():
 		speed = float(core_options.get("npc_flee_speed", 3.2))
 		moving = true
@@ -408,7 +430,7 @@ func move_tick(delta: float) -> void:
 	if swimmer:
 		_swim(delta)
 		return
-	var speed := _speed
+	var speed := social_speed if state in [State.WATCH, State.FOLLOW] else _speed
 	if state == State.FLEE:
 		speed = core_options.get("npc_flee_speed", 3.2)
 		if not core_options.get("npc_flee_run_anim", true):
@@ -427,12 +449,33 @@ func move_tick(delta: float) -> void:
 	if state in [State.FLEE, State.BUMP, State.WITHDRAW] and not _direction.is_zero_approx():
 		# Never outrun the last floor probe, even when the AI budget is exhausted.
 		_checked_distance -= speed * delta
-		if _checked_distance < 0. or _graph.is_forbidden(global_position + _direction * speed * delta):
+		if _checked_distance < 0. or (not room_return and _graph.is_forbidden(global_position + _direction * speed * delta)):
 			_direction = Vector3.ZERO
 	velocity.x = _direction.x * speed
 	velocity.z = _direction.z * speed
 	velocity.y = -0.5 if is_on_floor() else velocity.y - 12.0*delta
 	move_and_slide()
+
+
+func social_move(next: State, goal: Vector3, center: Vector3, stop: float) -> void:
+	if state != next:
+		_interrupt()
+		state = next
+	if not activity.is_empty():
+		return
+	var offset := (goal - global_position).slide(Vector3.UP)
+	_direction = Vector3.ZERO
+	if offset.length() > stop:
+		var forward := offset.normalized()
+		for angle in [0., .85, -.85]:
+			var step := forward.rotated(Vector3.UP, angle)
+			if not _blocked(step):
+				_direction = step
+				break
+		social_speed = clampf(offset.length() * 2., 1., 5. if recruited else 1.6)
+	var face := center - global_position if _direction.is_zero_approx() else _direction
+	if face.length_squared() > .001:
+		rotation.y = atan2(-face.x, -face.z)
 
 
 func think() -> void:
@@ -484,7 +527,7 @@ func _blocked(direction: Vector3) -> bool:
 	var ray := PhysicsRayQueryParameters3D.create(origin, origin + direction * 1.15, 3, [get_rid()])
 	var space := get_world_3d().direct_space_state
 	var ahead := origin + direction * .65
-	if _graph.is_forbidden(ahead) or not space.intersect_ray(ray).is_empty():
+	if (not recruited and not room_return and _graph.is_forbidden(ahead)) or not space.intersect_ray(ray).is_empty():
 		return true
 	# Don't sidestep off a quay or follow an edge across a gap in collision.
 	var floor_ray := PhysicsRayQueryParameters3D.create(ahead, ahead + Vector3.DOWN * 1.25, 1)
@@ -537,6 +580,9 @@ func _steer(dt: float) -> void:
 
 
 func _reset_life() -> void:
+	room_return = false
+	recruited = false
+	recruitable = false
 	holster()
 	pistol = null
 	officer = false
@@ -778,7 +824,7 @@ func flee(origin: Vector3, seen := false) -> void:
 
 
 func surrender(origin: Vector3) -> void:
-	if on_duty or not core_options.get("npc_surrender", true):
+	if recruited or on_duty or not core_options.get("npc_surrender", true):
 		return
 	if is_dead() or swimmer or lod != LOD.NEAR or state == State.FLEE:
 		return
@@ -795,7 +841,7 @@ func bump(origin: Vector3) -> void:
 		return
 	if swimmer or lod != LOD.NEAR or _bump_cooldown > 0. or not activity.is_empty():
 		return
-	if state not in [State.WALK, State.AVOID, State.IDLE, State.WAIT, State.PICK_GOAL]:
+	if state not in [State.WALK, State.AVOID, State.IDLE, State.WAIT, State.PICK_GOAL, State.ATTEND, State.WATCH]:
 		return
 	_interrupt()
 	state = State.BUMP
@@ -806,7 +852,7 @@ func bump(origin: Vector3) -> void:
 
 
 func end_reaction() -> void:
-	var return_to_graph := state in [State.FLEE, State.WITHDRAW]
+	var return_to_graph := state in [State.FLEE, State.WITHDRAW, State.WATCH, State.FOLLOW, State.ATTEND]
 	if state == State.FLEE:
 		panic_cooldown = 8.
 	if not activity.is_empty():
@@ -1173,6 +1219,7 @@ func apply_damage(amount: float, info: Dictionary) -> void:
 	velocity = Vector3.ZERO
 	if is_dead():
 		state = State.DEAD
+		recruited = false
 		swimmer = false
 		$Label.hide()
 		collision_layer = 0

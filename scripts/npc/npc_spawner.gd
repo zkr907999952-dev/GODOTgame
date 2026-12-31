@@ -8,6 +8,8 @@ const MANUAL_CAP := 12
 const MAX_DENSITY := 2.0
 const AI_BUDGET := 6
 
+var social := preload("res://scripts/npc/npc_companion.gd").new(self)
+var city_active := true
 var graph := preload("res://scripts/npc/sidewalk_graph.gd").new()
 var rng := RandomNumberGenerator.new()
 var agents: Array[Agent] = []
@@ -53,14 +55,22 @@ func setup(player: Node3D, map_view: Node = null) -> void:
 func set_city_active(enabled: bool) -> void:
 	_shot = Vector3.INF
 	_last_motion = Vector3.ZERO
-	visible = enabled and graph.load_graph()
-	if not visible:
+	city_active = enabled and graph.load_graph()
+	visible = city_active or social.count() > 0
+	for child in get_children():
+		if child is MultiMeshInstance3D:
+			child.visible = city_active
+	if not city_active:
 		police.reset()
 	if enabled and is_inside_tree():
 		_ocean = get_tree().get_first_node_in_group("ocean_water")
 	set_physics_process(visible)
 	for agent in agents:
-		agent.set_active(visible)
+		if city_active and not agent.recruited and agent.room_return:
+			agent.global_position = agent.home
+			agent.room_return = false
+			agent.end_reaction()
+		agent.set_active((city_active and not agent.recruited) or (agent.recruited and not social.travelling))
 		if not agent.swimmer:
 			agent.ocean = _ocean
 
@@ -114,6 +124,7 @@ func _release(agent: Agent) -> void:
 	var index := agents.find(agent)
 	if index < 0:
 		return
+	social.forget(agent)
 	agents.remove_at(index)
 	if index < _cursor:
 		_cursor -= 1
@@ -129,7 +140,7 @@ func _trim() -> int:
 	var count := 0
 	for i in range(agents.size()-1, -1, -1):
 		var agent := agents[i]
-		if agent.manual:
+		if agent.manual or agent.recruited or agent.state == Agent.State.WITHDRAW:
 			continue
 		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > radius * radius):
 			_release(agent)
@@ -139,7 +150,28 @@ func _trim() -> int:
 
 
 func _physics_process(delta: float) -> void:
-	if not _player or (_map_view and _map_view.is_open):
+	if social.travelling or not _player or (_map_view and _map_view.is_open):
+		return
+	if not city_active:
+		social.tick(delta)
+		for i in range(agents.size()-1, -1, -1):
+			var a := agents[i]
+			if not a.visible:
+				continue
+			if a.is_dead():
+				social.forget(a)
+				if a.corpse_tick(delta):
+					_release(a)
+			elif a.recruited or a.state == Agent.State.WITHDRAW:
+				a.update_label(a.global_position.distance_squared_to(_player.global_position))
+				a.advance_animation(delta)
+				if a.think_due():
+					a.think()
+				a.move_tick(delta)
+			else:
+				a.set_active(false)
+				a.global_position = a.home
+				a.room_return = false
 		return
 	_cooldown -= delta
 	if _cooldown <= 0:
@@ -231,6 +263,7 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		var agent := agents[i]
 		var dist_sq := agent.global_position.distance_squared_to(center)
 		if agent.is_dead():
+			social.forget(agent)
 			if switches > 0 and agent.update_lod(dist_sq):
 				switches -= 1
 			if agent.corpse_tick(delta):
@@ -246,6 +279,7 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		agent.advance_animation(delta)
 	_vehicle_tick(delta, _sense_left <= delta)
 	_sense(delta, center)
+	social.tick(delta)
 	# Scan past agents that are not due. Resume after the last visited agent
 	# when the budget runs out, so every tier gets a turn.
 	var budget := AI_BUDGET
@@ -253,13 +287,14 @@ func _tick_agents(delta: float, center: Vector3) -> void:
 		_cursor %= agents.size()
 		var agent := agents[_cursor]
 		_cursor += 1
-		if not agent.is_dead() and agent.think_due():
+		if agent.visible and not agent.is_dead() and agent.think_due():
 			agent.think()
 			budget -= 1
 			if budget == 0:
 				break
 	for agent in agents:
-		agent.move_tick(delta)
+		if agent.visible:
+			agent.move_tick(delta)
 
 
 func _try_auto() -> void:
@@ -295,7 +330,7 @@ func _try_auto() -> void:
 
 
 func spawn_manual(sex: String, hit_pos: Vector3) -> Dictionary:
-	if not visible or not _player or (_map_view and _map_view.is_open):
+	if not city_active or not visible or not _player or (_map_view and _map_view.is_open):
 		return _fail("仅限城市中生成")
 	if sex not in ["male", "female"]:
 		return _fail("性别无效")
@@ -392,7 +427,7 @@ func _try_swimmer(count: int) -> bool:
 	for agent in agents:
 		if agent.swimmer:
 			swimmers += 1
-		elif not agent.manual and not agent.reinforcement and agent.global_position.distance_squared_to(center) > 55*55:
+		elif not agent.manual and not agent.recruited and not agent.reinforcement and agent.global_position.distance_squared_to(center) > 55*55:
 			distant = agent
 	if swimmers >= 2 or (count >= population_cap and not distant):
 		return false
@@ -475,7 +510,7 @@ func set_reactions(threats: bool, crowd: bool) -> void:
 
 # Coalesce pellets until the next sense tick.
 func _on_shot(origin: Vector3, _dir: Vector3, _weapon_id: String) -> void:
-	if threats_enabled and visible:
+	if threats_enabled and city_active and visible:
 		_shot = origin
 
 

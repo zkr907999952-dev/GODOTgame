@@ -136,6 +136,9 @@ var _clone_list: VBoxContainer
 var _clone_rows: Dictionary = {}  # clone instance_id -> Button
 var pair_menu := preload("res://scripts/ui/pair_menu.gd").new()
 var _near_companion: Button
+var _npc_context: HBoxContainer
+var _npc_target: Node
+var _npc_actions := false
 var _list_companion: Button
 var _btn_possess: Button
 var _btn_clone_restore: Button
@@ -572,6 +575,18 @@ func _build_health_ui(root: Control) -> void:
 	_near_companion.pressed.connect(func(): _game().run_action("companion_toggle"))
 	_style_button(_near_companion, true)
 	root.add_child(_near_companion)
+	_npc_context = HBoxContainer.new()
+	root.add_child(_npc_context)
+	_npc_context.hide()
+	_npc_context.add_theme_constant_override("separation", 8)
+	for action_title in ["招募伙伴", "强制招募", "互动", "解除伙伴", "交谈", "环顾", "抱臂", "返回"]:
+		var button := Button.new()
+		button.text = action_title
+		button.focus_mode = Control.FOCUS_NONE
+		_style_button(button, true)
+		button.custom_minimum_size = Vector2(112 if action_title.length() > 2 else 82, 52)
+		button.pressed.connect(_npc_pressed.bind(action_title))
+		_npc_context.add_child(button)
 	root.add_child(pair_menu)
 	pair_menu.setup(self)
 
@@ -1908,6 +1923,8 @@ func _build_npc_controls(s: Node) -> void:
 	var traffic := _menu_group(_npc_box, "交通与避让")
 	var spawn := _menu_group(_npc_box, "生成与清除")
 	_core_groups["npc_life"] = life
+	_core_group(_npc_box, "围观", "npc_watch")
+	_core_group(_npc_box, "招募与路人同伴", "npc_recruitment")
 	_core_group(life, "听觉、伤势与休息", "npc_reactions")
 	_core_groups["npc_police"] = police_box
 	_core_groups["npc_wanted"] = wanted
@@ -3170,6 +3187,32 @@ func _on_possess_aim_pressed() -> void:
 		_sync_from_systems()
 
 
+func _npc_pressed(title: String) -> void:
+	if title in ["互动", "返回"]:
+		_npc_actions = title == "互动"
+	else:
+		_game().npc_spawner.social.command(_npc_target, title)
+		_npc_actions = false
+
+
+func _refresh_npc_context(available: bool) -> void:
+	var social = _game().npc_spawner.social
+	var target: Node = social.candidate if available and not is_panel_open() and not is_wheel_open() else null
+	if target != _npc_target:
+		_npc_actions = false
+		_npc_target = target
+	_npc_context.visible = is_instance_valid(target) and not target.is_dead()
+	if not _npc_context.visible:
+		return
+	var titles := ["强制招募" if target.state == target.State.SURRENDER else "招募伙伴"]
+	if target.recruited:
+		titles = ["解除伙伴"]
+		if social.options.get("npc_companion_actions", true):
+			titles = ["交谈", "环顾", "抱臂", "返回"] if _npc_actions else ["互动", "解除伙伴"]
+	for button in _npc_context.get_children():
+		button.visible = button.text in titles
+
+
 func _refresh_possess_aim(delta: float) -> void:
 	if _possess_aim_btn == null:
 		return
@@ -3180,6 +3223,7 @@ func _refresh_possess_aim(delta: float) -> void:
 	_near_companion.visible = candidate != null
 	if candidate:
 		_near_companion.text = ("解除伙伴" if candidate.companion else "招募伙伴") + ("" if touch_ui else " (N)")
+	_refresh_npc_context(available and not show)
 	debug_possess_aim_visible = show
 	_possess_aim_btn.visible = show
 	_possess_aim_btn.mouse_filter = Control.MOUSE_FILTER_STOP if show else Control.MOUSE_FILTER_IGNORE

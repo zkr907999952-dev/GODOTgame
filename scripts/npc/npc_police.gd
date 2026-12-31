@@ -60,7 +60,7 @@ func configure(s: Node) -> void:
 func refresh_duty() -> void:
 	var count := 0
 	for a: Agent in sp.agents:
-		if not a.officer or a.is_dead():
+		if not a.officer or a.is_dead() or a.recruited:
 			continue
 		count += 1
 		a.on_duty = enabled and count <= cap
@@ -240,7 +240,7 @@ func reinforce() -> bool:
 	var count := 0
 	var farthest := 25. * 25.
 	for a: Agent in sp.agents:
-		if a.manual:
+		if a.manual or a.recruited:
 			continue
 		count += 1
 		var d := a.global_position.distance_squared_to(sp._player.global_position)

@@ -148,6 +148,12 @@ func _layout_actions() -> void:
 	var right: float = viewport.x-hud._safe.z-16
 	var row: float = indicator.position.y+294 if indicator.visible else maxf(hud._safe.y+64,viewport.y*.28)
 	var buttons := [control_button,observe_button,open_button,finish_button,hud._possess_aim_btn,hud._near_companion]
+	# NPC actions occupy the same stack as clone actions.
+	var context: HBoxContainer = hud._npc_context
+	if context and context.visible:
+		context.size = context.get_combined_minimum_size()
+		context.position = Vector2(right - context.size.x, roundf(row))
+		row += context.size.y + 6.
 	# Pack active actions first, keeping distinct slots even during visibility changes.
 	for shown in [true,false]:
 		for b: Button in buttons:

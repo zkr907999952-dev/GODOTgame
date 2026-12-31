@@ -7,6 +7,7 @@ const GROUP_TITLES := {
 	"locomotion": "地面移动与跳跃", "parkour": "跑酷", "swimming": "游泳与潜水",
 	"health": "生命与受击", "secondary": "次级动画参数", "companions": "伙伴与双人互动", "camera": "镜头行为", "interaction": "互动模式与工具",
 	"combat": "开火、近战与特效", "npc_life": "人口与日常行为",
+	"npc_watch": "围观", "npc_recruitment": "招募与路人同伴",
 	"npc_police": "警察与增援", "npc_wanted": "通缉与追捕",
 	"vehicle": "载具物理与动力", "weather": "天气效果", "graphics": "画面与性能",
 	"organs": "手术模式", "xray": "透视与脏器",

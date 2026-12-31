@@ -1,6 +1,7 @@
 extends Node
 ## 身份属于分身槽位。只缓存节点，不缓存附身会交换的 rig。
 signal companion_changed(clone: Node, enabled: bool)
+signal interaction_started(kind: String)
 signal interaction_ended(clone: Node, kind: String, reason: String)
 
 const SWIM_START := 5.2
@@ -252,6 +253,7 @@ func begin_interaction(c: Node, kind: String, ctx := {}) -> bool:
 	c.organs.clone_paired = true
 	c.organs.refresh_clone_sleep()
 	_kind = kind
+	interaction_started.emit(kind)
 	context = ctx
 	if members.has(c):
 		_refresh(c)
