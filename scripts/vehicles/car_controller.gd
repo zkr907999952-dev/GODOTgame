@@ -126,6 +126,9 @@ func _ready() -> void:
 	if visuals is FleetVisuals:
 		fleet = FleetPhysics.new(self, visuals, core_options)
 		VehicleCommon.apply_baked_hulls(self, fleet_entry.model.get_base_dir() + "/hulls.tres")
+		# The baked rail proxy fills the entire standing volume above the deck.
+		if fleet_entry.id == "scissor_lift_platform":
+			$Collision_Rails.disabled = true
 	else:
 		_apply_ride_lift()
 	_build_wheels()

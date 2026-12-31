@@ -1618,7 +1618,11 @@ func _base_origin() -> Vector3:
 		_fti_cur = global_position
 	if not is_inside_tree() or not get_tree().physics_interpolation or Engine.is_in_physics_frame():
 		return _fti_cur
-	return _fti_prev.lerp(_fti_cur, Engine.get_physics_interpolation_fraction())
+	var fraction := Engine.get_physics_interpolation_fraction()
+	var origin := _fti_prev.lerp(_fti_cur,fraction)
+	if parkour.roof.animating or _core_options.get("roof_carry",true):
+		return parkour.roof.render_origin(origin,fraction,_core_options.get("roof_smoothing",1.))
+	return origin
 
 
 func _sync_pivot() -> void:
@@ -4252,6 +4256,7 @@ func _physics_process(delta: float) -> void:
 	_leap_cooldown = maxf(0., _leap_cooldown - delta)
 	_check_water()
 	if occupancy != "" or is_dead():
+		parkour.roof.leave(self,false)
 		parkour.tick(self,Vector2.ZERO,false,false,delta)
 	var was_punching := melee.current != "" and not melee.kicking
 	melee.tick(_loco, delta, melee.current == "" or can_melee())
@@ -4288,6 +4293,13 @@ func _physics_process(delta: float) -> void:
 	_update_fp_eye_blend(delta)
 	_update_stance_capsule_blend(delta)
 
+	var roof := parkour.roof
+	if swim.active or _body_hold_on:
+		if roof.animating:
+			parkour.state = ""
+		roof.leave(self,false)
+	elif is_instance_valid(roof.car) and not roof.animating:
+		roof.restore(self,_core_options,delta)
 	var on_floor := is_on_floor() or _ledge_support
 	var jumped := false
 	# 土狼时间 + 跳跃缓冲（网页 coyote 0.14 / jumpBuf 0.14）
@@ -4446,12 +4458,36 @@ func _physics_process(delta: float) -> void:
 	var _want_hv := Vector2(velocity.x, velocity.z).length()
 	var _pos_before := global_position
 	_restore_npc_push_layer()
+	# Avoid double transport and automatic leave impulses on tracked floors.
+	var tracked := is_instance_valid(roof.car)
+	var layers := platform_floor_layers
+	var leave_mode := platform_on_leave
+	if tracked:
+		platform_floor_layers = 0
+		platform_on_leave = PLATFORM_ON_LEAVE_DO_NOTHING
+		if jumped:
+			roof.leave(self,_core_options.get("roof_inherit",true))
 	var incoming := velocity
-	move_and_slide()
-	_push_npc_bones(incoming, delta)
+	# A resting rider has already moved with the hull. Resolving a second
+	# motion against a dynamic floor can inject a tangential velocity.
+	var resting: bool = tracked and not jumped and velocity.is_zero_approx() and _core_options.get("roof_carry",true)
+	if not resting:
+		move_and_slide()
+	if tracked:
+		platform_floor_layers = layers
+		platform_on_leave = leave_mode
+	if not resting:
+		_push_npc_bones(incoming, delta)
 	_update_move_ratio(_pos_before, _want_hv, wish_len, delta)
-	if not swim.active:
+	if resting and roof.car.global_basis.y.y >= .72:
+		# The same local point on a rigid hull remains supported. A world ray
+		# can see the previous collision pose during a freeze-mode transition.
+		roof.attach(roof.car,global_position,false)
+		_ledge_support = true
+	elif not swim.active:
 		_apply_ledge_support(jumped)
+		if not _body_hold_on and not jumped:
+			roof.update_floor(self,_core_options,is_on_floor() or _ledge_support)
 	# T-15：站姿手术 / 阴道互动期间钉住站立位置（不被切口 / 器官 / 台阶逻辑挪动、不滑走）。
 	if _body_hold_on:
 		global_position = _body_hold_pos

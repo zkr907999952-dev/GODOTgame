@@ -20,6 +20,8 @@ var capsule := CapsuleShape3D.new()
 var targets := {}
 var plant := 0.
 var approaching := false
+var roof := preload("res://scripts/vehicles/roof_contact.gd").new()
+var action_up := Vector3.UP
 const STANDOFF := .38
 const LIFT := .085
 
@@ -79,10 +81,20 @@ func route(p, pos: Vector3) -> bool:
 
 # Search upwards in steps shorter than standing clearance. A ray starting
 # inside a solid is not evidence of a walkable top.
-func find_top(p, lip: Vector3, base: float) -> Dictionary:
+func find_top(p, lip: Vector3, base: float, vehicle: CarController = null) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(lip,lip,p.collision_mask,[p.get_rid()])
 	q.hit_from_inside = true
 	q.to = lip - UP*.03
+	if vehicle:
+		# Search from above so a recessed chassis cannot hide the deck.
+		var limit := base + float(options.get("roof_height",3.5))
+		q.from = Vector3(lip.x,limit+.01,lip.z)
+		if q.from.y <= q.to.y:
+			return {}
+		var top: Dictionary = p.get_world_3d().direct_space_state.intersect_ray(q)
+		if not top.is_empty() and top.collider == vehicle and top.normal.y >= .72 and top.position.y <= limit:
+			return top
+		return {}
 	for rise in [1.35,2.7,4.05]:
 		q.from = lip + UP*float(rise)
 		var hit := p.get_world_3d().direct_space_state.intersect_ray(q) as Dictionary
@@ -112,11 +124,14 @@ func probe(p, facing: Vector3, ground: bool, moving: bool) -> void:
 			distance = dist
 	if face.is_empty():
 		return
+	var vehicle := face.collider as CarController
+	if vehicle and (not options.get("roof_climb",true) or not roof.eligible(vehicle)):
+		return
 	forward = -Vector3(face.normal.x,0,face.normal.z).normalized()
 	# Approach along the wall normal to avoid sideways snapping on oblique hits.
 	edge = pos + forward*(face.position-pos).dot(forward)
 	edge.y = face.position.y
-	var top := find_top(p,edge+forward*.045,base)
+	var top := find_top(p,edge+forward*.045,base,vehicle)
 	if top.is_empty():
 		return
 	edge.y = top.position.y
@@ -165,8 +180,10 @@ func probe(p, facing: Vector3, ground: bool, moving: bool) -> void:
 		return
 	elif ground:
 		jump_speed = maxf(jump_speed,sqrt(2.*p.effective_gravity()*(height-1.66)))
-	elif clear_path(p,pos,edge-forward*STANDOFF-UP*1.51):
+	elif clear_path(p,pos,edge-forward*STANDOFF-action_up*1.51):
 		begin("HangIdle",pos)
+	if vehicle and state != "":
+		roof.attach(vehicle,pos,true)
 
 
 func slide(p, offset: Vector3) -> bool:
@@ -185,6 +202,41 @@ func slide(p, offset: Vector3) -> bool:
 
 
 func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
+	if not roof.animating:
+		action_up = UP
+	else:
+		if not roof.current(p.global_position) or not options.get("roof_climb",true) or not allowed(p):
+			state = ""
+			roof.leave(p,false)
+			action_up = UP
+		else:
+			# Transport the entire interpolation frame, including the old pose
+			# used for the swept clearance check, by the same rigid transform.
+			roof.previous = roof.local
+			var motion := roof.car.global_transform * roof.frame.affine_inverse()
+			start = motion * start
+			edge = motion * edge
+			destination = motion * destination
+			forward = motion.basis * forward
+			action_up = motion.basis * action_up
+			p.global_position = roof.car.to_global(roof.local)
+	var rolling := state == "Roll"
+	var active := _tick(p,stick,jump,ground,dt)
+	if roof.animating:
+		if state != "":
+			roof.attach(roof.car,p.global_position,true)
+		elif active:
+			p.velocity = Vector3.ZERO
+			roof.update_floor(p,options,true)
+			p._ledge_support = is_instance_valid(roof.car)
+		else:
+			roof.leave(p,options.get("roof_inherit",true))
+	elif active and (rolling or state == "Roll"):
+		roof.update_floor(p,options,true)
+	return active
+
+
+func _tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 	jump_speed = p.jump_velocity * float(options.get("player_jump_scale", 1.))
 	cooldown = maxf(0.,cooldown-dt)
 	if not allowed(p):
@@ -246,13 +298,13 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 			return false
 		if stick.y > -.35:
 			armed = true
-		next = start.lerp(edge-forward*STANDOFF-UP*1.51,smoothstep(0,.16,elapsed))
+		next = start.lerp(edge-forward*STANDOFF-action_up*1.51,smoothstep(0,.16,elapsed))
 		if elapsed >= .16:
 			if options.get("parkour_climb", true) and (jump or (armed and stick.y < -.55)) and route(p,pos):
 				begin("ClimbUp",pos)
 			elif options.get("parkour_shimmy", true) and absf(stick.x) > .2 and slide(p,forward.cross(UP)*stick.x*.86*dt):
 				state = "ShimmyL" if stick.x < 0 else "ShimmyR"
-				next = edge-forward*STANDOFF-UP*1.51
+				next = edge-forward*STANDOFF-action_up*1.51
 			else:
 				state = "HangIdle"
 	else:
@@ -264,11 +316,11 @@ func tick(p, stick: Vector2, jump: bool, ground: bool, dt: float) -> bool:
 				done = true
 				next = pos
 		else:
-			var lift := edge-forward*STANDOFF+UP*LIFT
-			var hold := lift-UP*1.35
-			hold.y = maxf(start.y,hold.y)
+			var lift := edge-forward*STANDOFF+action_up*LIFT
+			var hold := lift-action_up*1.35
+			hold += action_up*maxf(0.,(start-hold).dot(action_up))
 			var over := destination
-			over.y = lift.y
+			over += action_up*(lift-over).dot(action_up)
 			var cross_end := .82 if state == "Vault" else .92
 			var lift_end := .55
 			var rise := smoothstep(.32,lift_end,u)
