@@ -20,11 +20,18 @@
 - 战斗组 `melee_kick_extend` 默认开，`melee_kick_reach` 默认 0.25 米。额外前伸一半用于前移，一半加到半径。路人、布娃娃和分身共享结果，拳击半径仍为 0.08 米。两个新数值走通用赋值控件。
 - 串行跑 `npc_step_kick_check`、`v0661_npc_walk_city_seams_check`（含赋值与重载）、`v0659_npc_wardrobe_check`、`v0657_npc_names_lod_melee_check` 和 `mobile_xray_check`。Android 真机复核近处普通走跑、受伤对照、路沿越障和踢击手感。
 
+## 水中登船与甲板随船移动第 3 批（0.4.236）
+
+- 游泳时按船体局部 XZ 轮廓和登船点判距。导航目录的 hull_outlines.json 为逐船 collision.json 中每段 hull 的 XZ 投影外轮廓，扁平 x,z 数对，末点重复首点。船壳变化时离线重烘。默认 F 接管驾驶，HUD 另有「爬上甲板」。过渡期间占用载具、关闭游泳和胶囊碰撞，按局部坐标插值。
+- ShipController.captain 可指派 NPC，接管时清空引用，优先移到驾驶位出口，受阻时移到水中。菜单船仍为空船，未加入航行 AI。玩家退出按主出口、备用出口、登船点、舷外水面顺序选择，先探测脚底再检查胶囊，黄浦驾驶舱用蹲姿。
+- 刚体保留船壳，随船的 StaticBody3D 使用全部预烘焙形状，玩家与刚体互设碰撞例外。可见船始终保留细碰撞。RoofContact 将甲板映射回船体，用当前变换恢复物理位置、插值变换显示，离开时叠加接触点速度。船舶设置走 vehicle_ship。
+- 专项 ship_board_check。PM 真机确认触屏按钮、波浪中上下船、狭窄舱室以及多船碰撞开销。大船原模型没有贯通所有楼层的通道。
+
 ## 船舶驾驶第 2 批（0.4.235）
 
 - 城市载具菜单可生成十艘空船。ShipController 使用独立刚体，读取远距船壳凸包、浮力柱和船型参数。模型原点在设计水线，局部 −Z 为船头，惯量按 Godot 的俯仰、偏航、横滚顺序重排。按探针滤波水位和水速计算浮力、阻尼，按前进速度、转弯半径和最大偏航率控制舵效。吃水余量低于 1.2 米开始限速，到 0.2 米停船。
 - `ship_spawn.gd` 从 `assets/vehicles/ships/navigation/sea_zones.json` 加载评估目录 map_zones.npz 的 zone 栅格，非 ocean 和 bridge 格清零。每行按区域号与连续格数压缩，原点 (−1769, −1471)，格宽 5 米。沿用船舶子目录 JSON 导出规则。瞄准失败时以当前朝向搜索最近有效格心，按船体矩形采样分区、水深和泳池，再用物理盒排除障碍。生成分区不限制玩家跨区行驶，禁区和过浅水域会停船。
-- `VehicleSystem` 在驾驶位检测接近，复用驾驶坐姿、相机和输入。载具设置组 `vehicle_ship` 走 CORE_SETTINGS。关闭系统时解除驾驶、隐藏并冻结船体。下批接水中登船、抢船、离船定位、详细碰撞和甲板随动。当前没有自动传送到驾驶位，远海船需调试定位。
+- `VehicleSystem` 在驾驶位检测接近，复用驾驶坐姿、相机和输入。载具设置组 `vehicle_ship` 走 CORE_SETTINGS。关闭系统时解除驾驶、隐藏并冻结船体。
 - 专项测试 `ship_drive_check` 使用真实城市和 10 艘船。PM 真机复核触屏、相机、靠岸碰撞和多船性能。
 
 ## 船舶资源导入第 1 批（0.4.232）
@@ -73,7 +80,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.235 = vc278）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.236 = vc279）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

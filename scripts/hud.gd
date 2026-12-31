@@ -159,6 +159,7 @@ var _btn_map: Button
 var _btn_vehicle: Button
 var _panel_vehicle: PanelContainer
 var _vehicle_system: Node
+var _btn_climb_ship: Button
 var _btn_enter_exit: Button
 var _btn_place_clone: Button
 var _plane_throttle: VSlider
@@ -1280,6 +1281,10 @@ func _build_vehicle_touch(root: Control) -> void:
 	_btn_enter_exit.visible = false
 	_btn_enter_exit.pressed.connect(_on_enter_exit_pressed)
 	root.add_child(_btn_enter_exit)
+	_btn_climb_ship = _veh_btn("爬上甲板", Vector2(108, 48), 16)
+	_btn_climb_ship.hide()
+	_btn_climb_ship.pressed.connect(func(): _vehicle_system.try_enter(true))
+	root.add_child(_btn_climb_ship)
 
 	_btn_place_clone = _veh_btn("放置分身", Vector2(108, 48), 16)
 	_btn_place_clone.visible = false
@@ -1560,6 +1565,10 @@ func _refresh_vehicle_touch() -> void:
 		elif near:
 			_btn_enter_exit.text = "上检查床" if kind == "exam_bed" else "上载具"
 		_place_layout_btn(_btn_enter_exit, "enter", Vector2(enter_x, pair_y), enter_sz)
+		_btn_climb_ship.visible = _btn_enter_exit.visible and vs and vs.can_climb_ship()
+		if _btn_climb_ship.visible:
+			_btn_enter_exit.text = "接管驾驶"
+			_btn_climb_ship.position = _btn_enter_exit.position + Vector2.DOWN * 56.
 	if _btn_place_clone:
 		var show_place := false
 		if vs and vs.has_method("can_place_clone_on_bed"):
@@ -5945,6 +5954,7 @@ func _refresh_surgery_ui() -> void:
 			_touch.visible = show_chrome
 	if special and _btn_enter_exit:
 		_btn_enter_exit.visible = false
+		_btn_climb_ship.visible = false
 	if special and _btn_place_clone:
 		_btn_place_clone.visible = false
 	if _btn_surgery_enter:

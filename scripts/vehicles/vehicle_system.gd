@@ -100,6 +100,7 @@ const CAM_DIST_MAX := 2.6
 var _cam_dist: float = 1.0
 
 
+var _crossing: Dictionary = {}
 const Ship := preload("ship_controller.gd")
 const ShipCatalog := preload("ship_catalog.gd")
 var peer_collision := true
@@ -223,6 +224,7 @@ func _sync_visibility() -> void:
 		if v is Ship:
 			on = on and core_options.get("ship_enabled", true)
 			v.freeze = not on
+			v.deck.collision_layer = 1 if on else 0
 		v.visible = on
 		if v is CollisionObject3D:
 			(v as CollisionObject3D).collision_layer = 1 if on else 0
@@ -896,9 +898,21 @@ func _register(v: Node, id: String, defaulted: bool, menu: bool, map_id: String)
 	if v is CarController or v is PlaneController:
 		v.core_options = core_options
 	add_child(v)
-	if not peer_collision and v is RigidBody3D:
+	if v is Ship and player:
+		v.add_collision_exception_with(player)
+		player.add_collision_exception_with(v)
+	if v is RigidBody3D:
 		for peer in vehicles:
-			_set_peer_exception(v, peer as RigidBody3D)
+			if not is_instance_valid(peer) or not peer is RigidBody3D:
+				continue
+			# Vehicles interact through the rigid hull only. The deck proxy
+			# must not introduce a second contact or bypass peer_collision.
+			if v is Ship:
+				peer.add_collision_exception_with(v.deck)
+			if peer is Ship:
+				v.add_collision_exception_with(peer.deck)
+			if not peer_collision:
+				_set_peer_exception(v, peer)
 	vehicles.append(v)
 	_sync_visibility()
 
@@ -1036,7 +1050,17 @@ func _update_nearest() -> void:
 		# Flatten y a little, like the web sim.
 		var dp: Vector3 = p - v.global_position
 		if v is Ship:
-			dp = p - v.to_global(v.helm)
+			if player.is_swimming():
+				if not core_options.get("ship_water_board", true):
+					continue
+				r = core_options.get("ship_board_distance", 2.5)
+				var local: Vector3 = v.to_local(p)
+				var draft := float(core_options.get("swim_surface_draft", player.swim.DRAFT))
+				if absf(local.y + draft) > r or absf(local.z) > v.profile.length_m + r or absf(local.x) > v.profile.beam_m + r:
+					continue
+				dp = Vector3(v.boarding_distance(local), 0, 0)
+			else:
+				dp = p - v.to_global(v.helm)
 		if v is CarController and v.fleet:
 			var local: Vector3 = v.to_local(p)
 			local.z -= clampf(local.z, -v.visuals.half_l, v.visuals.half_l)
@@ -1159,7 +1183,13 @@ func apply_patient_pose(host: Node, bed: Node, delta: float = 0.016) -> void:
 			_update_bed_hair(sec, bed3, lie, seat, delta)
 
 
-func try_enter() -> bool:
+func can_climb_ship() -> bool:
+	return not occupied and nearest is Ship and player.is_swimming() and core_options.get("ship_water_board", true)
+
+
+func try_enter(climb := false) -> bool:
+	if climb and not can_climb_ship():
+		return false
 	# If a car door-exit is in progress, finish it so we can board another vehicle.
 	if occupied and _board_phase < 0:
 		var leaving := occupied
@@ -1174,9 +1204,19 @@ func try_enter() -> bool:
 	var v := nearest
 	if kind_of(v) == "exam_bed" and not core_options.get("prop_bed_access", true):
 		return false
+	if v is Ship and player.is_swimming():
+		_update_nearest()
+		if nearest != v:
+			return false
+		var start: Vector3 = v.to_local(player.global_position)
+		var spot: Dictionary = v.landing(start, player, false) if climb else {"local": v.helm}
+		if spot.is_empty():
+			return false
+		_crossing = {"start": start, "spot": spot, "climb": climb, "t": 0.}
 	player.pose_transition.begin(player, kind_of(v) == "exam_bed")
 	occupied = v
-	_board_companions(v)
+	if not climb:
+		_board_companions(v)
 	var body: Node3D = player.get_node_or_null("Body")
 	_saved_player = {
 		"col_layer": player.collision_layer,
@@ -1200,6 +1240,11 @@ func try_enter() -> bool:
 	player.set("occupancy", kind_of(v))
 	player.set("occupier", v)
 	_holster_occupied_weapons()
+	if v is Ship:
+		player.reset_swim()
+		player.parkour.roof.leave(player, false)
+		if not climb:
+			v.remove_captain()
 	if v.has_method("on_enter"):
 		# 检查床接收乘客参数；汽车/飞机的 on_enter 无参，不能硬传。
 		if v.get_method_argument_count("on_enter") >= 1:
@@ -1225,7 +1270,8 @@ func try_enter() -> bool:
 		_reset_vehicle_cam()
 		_sync_vehicle_look_from_heading()
 		# 0.4.07：不再隐藏身体，坐到驾驶位（坐姿 + 手握方向盘 / 操纵杆）。
-		_begin_seat(v, k)
+		if _crossing.is_empty():
+			_begin_seat(v, k)
 		if k == "car" and core_options.get("car_doors", true):
 			_begin_board_anim(1)
 	occupancy_changed.emit(v)
@@ -1241,8 +1287,25 @@ func try_exit() -> bool:
 	if kind_of(occupied) == "car" and core_options.get("car_doors", true):
 		_begin_board_anim(-1)
 		return true
+	if occupied is Ship:
+		if not _crossing.is_empty():
+			return false
+		return _land_ship(occupied.landing(occupied.helm, player, true))
 	var dest := _exit_stand_dest(occupied)
 	return _finish_exit(dest, true)
+
+
+func _land_ship(spot: Dictionary) -> bool:
+	var ship := occupied as Ship
+	if spot.is_empty():
+		return _finish_exit(ship.water_exit(ship.helm), true)
+	_finish_exit(ship.to_global(spot.local), true)
+	player.force_stance("crouch" if spot.crouch else "stand")
+	player._update_stance_capsule_blend(1.)
+	player.parkour.roof.attach(ship, player.global_position, false)
+	player._ledge_support = true
+	player._was_grounded = true
+	return true
 
 
 func release_occupancy() -> void:
@@ -1254,6 +1317,7 @@ func release_occupancy() -> void:
 
 
 func _finish_exit(dest: Vector3, restore_collision: bool) -> bool:
+	_crossing.clear()
 	if is_instance_valid(_passenger):
 		unboard(_passenger)
 	var v := occupied
@@ -1661,6 +1725,18 @@ func debug_orbit_state() -> Dictionary:
 
 func _process_occupied(delta: float) -> void:
 	if not is_instance_valid(occupied) or player == null:
+		return
+	if not _crossing.is_empty():
+		var path := _crossing
+		path.t = minf(1., path.t + delta / maxf(.01, core_options.get("ship_board_time", .6)))
+		var local: Vector3 = path.start.lerp(path.spot.local, smoothstep(0., 1., path.t))
+		player.global_position = occupied.to_global(local + Vector3.UP * sin(PI * path.t))
+		if path.t >= 1.:
+			_crossing = {}
+			if path.climb:
+				_land_ship(path.spot)
+			else:
+				_begin_seat(occupied, "ship")
 		return
 	_tick_board_anim(delta)
 	# If the exit animation just finished, occupancy may already be cleared.

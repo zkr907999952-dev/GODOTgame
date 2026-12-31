@@ -876,7 +876,8 @@ func effective_gravity() -> float:
 
 func _check_water() -> void:
 	var rising := _leap_cooldown > 0. and velocity.y > 0.
-	if not _core_options.get("player_swim", true) or is_dead() or occupancy != "" or _getup or _body_hold_on or rising or not swim.probe(self, get_parent()):
+	var on_deck := parkour.roof.aboard() and parkour.roof.current(global_position)
+	if on_deck or not _core_options.get("player_swim", true) or is_dead() or occupancy != "" or _getup or _body_hold_on or rising or not swim.probe(self, get_parent()):
 		reset_swim()
 	elif not swim.active:
 		finish_pose_transition()
@@ -1620,7 +1621,7 @@ func _base_origin() -> Vector3:
 		return _fti_cur
 	var fraction := Engine.get_physics_interpolation_fraction()
 	var origin := _fti_prev.lerp(_fti_cur,fraction)
-	if parkour.roof.animating or _core_options.get("roof_carry",true):
+	if parkour.roof.animating or parkour.roof.carry(_core_options):
 		return parkour.roof.render_origin(origin,fraction,_core_options.get("roof_smoothing",1.))
 	return origin
 
@@ -4466,11 +4467,11 @@ func _physics_process(delta: float) -> void:
 		platform_floor_layers = 0
 		platform_on_leave = PLATFORM_ON_LEAVE_DO_NOTHING
 		if jumped:
-			roof.leave(self,_core_options.get("roof_inherit",true))
+			roof.depart(self,_core_options)
 	var incoming := velocity
 	# A resting rider has already moved with the hull. Resolving a second
 	# motion against a dynamic floor can inject a tangential velocity.
-	var resting: bool = tracked and not jumped and velocity.is_zero_approx() and _core_options.get("roof_carry",true)
+	var resting: bool = tracked and not jumped and velocity.is_zero_approx() and roof.carry(_core_options)
 	if not resting:
 		move_and_slide()
 	if tracked:
@@ -4487,7 +4488,11 @@ func _physics_process(delta: float) -> void:
 	elif not swim.active:
 		_apply_ledge_support(jumped)
 		if not _body_hold_on and not jumped:
-			roof.update_floor(self,_core_options,is_on_floor() or _ledge_support)
+			# An upright capsule moving tangentially can lose the engine floor
+			# flag on a rolling deck. Verify support at the new foot position.
+			roof.update_floor(self,_core_options,is_on_floor() or _ledge_support or roof.aboard())
+			if roof.aboard():
+				_ledge_support = true
 	# T-15：站姿手术 / 阴道互动期间钉住站立位置（不被切口 / 器官 / 台阶逻辑挪动、不滑走）。
 	if _body_hold_on:
 		global_position = _body_hold_pos

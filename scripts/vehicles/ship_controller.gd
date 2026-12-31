@@ -12,6 +12,11 @@ var entry: Dictionary
 var profile: Dictionary
 var ocean: Node3D
 var helm: Vector3
+var captain: Node3D
+var deck := StaticBody3D.new()
+var exits: Array[Vector3] = []
+var boarding: Array = []
+var outline: Array[PackedVector2Array] = []
 var probes: Array
 var propellers: Array[Vector3] = []
 var density: float
@@ -34,6 +39,11 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 	var ship: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(entry.ship_data))
 	profile = ship.physics
 	helm = _vec(ship.helm.driver_floor)
+	exits.append(_vec(ship.helm.exit))
+	for alt in ship.helm.exit_alternatives:
+		exits.append(_vec(alt))
+	for point in ship.boarding:
+		boarding.append({"water": _vec(point.water_position), "floor": _vec(point.deck_position)})
 	for prop in ship.propellers:
 		propellers.append(_vec(prop.position))
 	var flotation: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(entry.buoyancy_data))
@@ -53,18 +63,38 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 	linear_damp = 0.
 	angular_damp = 0.
 	var collision: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(entry.collision_data))
+	# A separate static contact surface keeps capsule impulses off the rigid hull.
+	deck.collision_mask = 0
+	add_child(deck)
+	add_collision_exception_with(deck)
+	# Closed x,z projections of each baked hull section, in collision.json order.
+	var sections: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/vehicles/ships/navigation/hull_outlines.json"))
+	for section in sections[entry.id]:
+		var polygon := PackedVector2Array()
+		for i in range(0, section.size(), 2):
+			polygon.append(Vector2(section[i], section[i+1]))
+		outline.append(polygon)
 	for part in collision.shapes:
-		if part.category != "hull" or part.lod != "far":
-			continue
-		var points := PackedVector3Array()
-		for point in part.points:
-			points.append(_vec(point))
-		var hull := ConvexPolygonShape3D.new()
-		hull.points = points
 		var node := CollisionShape3D.new()
-		node.shape = hull
 		node.name = part.name
-		add_child(node)
+		if part.type == "box":
+			var box := BoxShape3D.new()
+			box.size = _vec(part.size)
+			node.shape = box
+			var q: Array = part.rotation
+			node.transform = Transform3D(Basis(Quaternion(q[0], q[1], q[2], q[3])), _vec(part.center))
+		else:
+			var points := PackedVector3Array()
+			for point in part.points:
+				points.append(_vec(point))
+			var shape := ConvexPolygonShape3D.new()
+			shape.points = points
+			node.shape = shape
+			if part.category == "hull":
+				var rigid := CollisionShape3D.new()
+				rigid.shape = shape
+				add_child(rigid)
+		deck.add_child(node)
 	add_child(preload("ship_catalog.gd").instantiate_visual(entry))
 
 
@@ -174,3 +204,83 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 	var accel := righting * 12. - local_spin * 4. * drag
 	accel.y = (target - omega.y) * 3.
 	state.apply_torque(xf.basis * (accel * inertia))
+
+
+func boarding_distance(local: Vector3) -> float:
+	var p := Vector2(local.x, local.z)
+	var best := INF
+	for point in boarding:
+		best = minf(best, p.distance_to(Vector2(point.water.x, point.water.z)))
+	for section in outline:
+		if Geometry2D.is_point_in_polygon(p, section):
+			return 0.
+		for i in range(1, section.size()):
+			best = minf(best, p.distance_to(Geometry2D.get_closest_point_to_segment(p, section[i-1], section[i])))
+	return best
+
+
+func nearest_points(local: Vector3) -> Array:
+	var points := boarding.duplicate()
+	points.sort_custom(func(a, b): return local.distance_squared_to(a.water) < local.distance_squared_to(b.water))
+	return points
+
+
+func water_exit(local: Vector3) -> Vector3:
+	var p: Vector3 = nearest_points(local)[0].water
+	if absf(p.x) < .1:
+		p.z = maxf(p.z + .8, profile.length_m * .5 + .6)
+	else:
+		p.x = signf(p.x) * maxf(absf(p.x) + .8, profile.beam_m * .5 + .6)
+	var world := to_global(p)
+	world.y = ocean.get_water_height_at(world) - 1.18
+	return world
+
+
+func landing(local: Vector3, actor: Node3D, at_helm: bool, captain_only := false) -> Dictionary:
+	var candidates: Array[Vector3] = []
+	if at_helm:
+		candidates.append_array(exits)
+	if not captain_only:
+		for point in nearest_points(local):
+			candidates.append(point.floor)
+			# Narrow boats can have benches directly across a boarding marker.
+			if not at_helm:
+				for radius in [.35, .7, 1.05]:
+					for i in 8:
+						candidates.append(point.floor + Vector3.RIGHT.rotated(Vector3.UP, i * PI/4.) * radius)
+		if not at_helm:
+			candidates.append_array(exits)
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.collision_mask = 1 | 2
+	query.exclude = [get_rid(), actor.get_rid()] if actor is CollisionObject3D else [get_rid()]
+	var capsule := CapsuleShape3D.new()
+	query.shape = capsule
+	for candidate in candidates:
+		var pos := to_global(candidate)
+		var ray := PhysicsRayQueryParameters3D.create(pos + Vector3.UP*.32, pos - Vector3.UP*.36, 1, query.exclude)
+		var hit := space.intersect_ray(ray)
+		if hit.get("collider") != deck or hit.normal.y < .72:
+			continue
+		pos = hit.position + Vector3.UP*.025
+		var crouch: bool = candidate in exits and not entry.helm.standing_at_helm and not captain_only
+		capsule.radius = .26 if crouch else .30
+		capsule.height = .94 if crouch else 1.64
+		query.transform = Transform3D(Basis.IDENTITY, pos + Vector3.UP * (capsule.height*.5 + .02))
+		if space.intersect_shape(query, 1).is_empty():
+			return {"local": to_local(pos), "crouch": crouch}
+	return {}
+
+
+func remove_captain() -> void:
+	if not is_instance_valid(captain):
+		return
+	var npc := captain
+	captain = null
+	var spot := landing(helm, npc, true, true)
+	if npc.get_parent() == self or npc.get_parent() == deck:
+		npc.reparent(get_parent())
+	npc.global_position = water_exit(helm) if spot.is_empty() else to_global(spot.local)
+	if npc is CharacterBody3D:
+		npc.velocity = Vector3.ZERO
+	npc.reset_physics_interpolation()
