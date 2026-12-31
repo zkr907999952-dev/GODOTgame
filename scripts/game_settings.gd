@@ -271,6 +271,7 @@ const CORE_SETTINGS := {
 	"npc_crowd_limit": ["npc_watch", "最远跟随距离（米）", 12.0, 2.0, 40.0, 1.0],
 	"npc_crowd_pair": ["npc_watch", "围观双人互动", true],
 	"npc_crowd_tools": ["npc_watch", "围观工具互动", true],
+	"npc_companion_pair": ["npc_recruitment", "路人同伴分身互动", true],
 	"npc_companion_actions": ["npc_recruitment", "路人同伴互动", true],
 	"npc_companion_duration": ["npc_recruitment", "互动时长（秒）", 5.0, 1.0, 15.0, 1.0],
 	"npc_wardrobe": ["npc_wardrobe", "路人换装", true],

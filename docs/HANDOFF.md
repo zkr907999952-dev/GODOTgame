@@ -6,6 +6,10 @@
 
 ---
 
+## 路人同伴简化分身互动（0.4.227）
+
+招募后靠近路人同伴，打开互动菜单即可使用手指插脐、踩腹、腹击交 1–3、匕首刺腹和简化的手淫 1。踩腹时，玩家或路人担任主动方都会抬起右脚再踩下，另一方保持躺姿。手脚只做近似动作，匕首只作道具，无穿刺、形变或冲击波，拳交 1–3 不开放。招募设置中的「路人同伴分身互动」默认开启，与交谈等日常互动分开。离线工具 `tools/bake_npc_pair.gd` 生成 `assets/npc/anim/npc_pair.res`，由路人原有 AnimationPlayer 播放。`npc_pair.gd` 按循环进度调整主动方右大腿和小腿方向，保留片段中的脚掌朝向，不求解落点。分身仍走原有腿部 IK。专项测试 `v0662_npc_companion_pair_check` 覆盖双方换位后的抬脚、落脚和路人互动受方躺姿。
+
 ## 路人行走动画与城市地面接缝（0.4.226）
 
 - GB-199：路人手动动画改为显式推进并采样步态相位，按物理步维护停步缓冲。两种相位模式均在逃跑且瞬时速度为零时继续播放跑步。三个蒙皮 LOD 入树后检查路径，并在最终姿势更新后刷新骨骼，继续继承根节点物理插值。Android Mobile 的滑步现象待真机确认。
@@ -15,7 +19,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.226 = vc269，见 §11.160）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.227 = vc270，见 §11.161）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
@@ -1676,3 +1680,9 @@ Godot 4.7.2 串行无头 v0631、v0628、v0630、v0597、v0564、v0569 均退出
 - GB-200：`City/SeamRepairs` 加载预烘焙网格和独立静态地面碰撞。47 处缺少竖面的高度错位加裙边，12 处已有遮挡的高差保留，水平细缝补齐 130 处，另有 3 处由原补面封闭。RichAreaB 与别墅花园之间只补两块地面相向的窄带。水平补面按相邻边界取高并共享顶点，双面裙边覆盖默认 4 mm 与可调 0–10 mm 下沉造成的边界缝。草沙地形恢复内部顶点位移，加载时固定地块和 UV 边界顶点以保持接合。开关及下沉量由城市设置持久化，生成工具为 `tools/build_city_seams.py` 与 `tools/save_city_seams.gd`。专项测试使用仓库内的 `scripts/tests/v0661_city_seams_fixture.json`，用实测网格核对已有遮挡、老补面和低角度封口。
 - 新增设置：npc_walk_phase_sync（开）、npc_walk_stop_grace（0.20 秒）、npc_skin_pose_sync（开）、city_seam_repairs（开）、city_seam_sink_mm（0 毫米）。两项数值均支持赋值模式。
 - 串行测试：v0661_npc_walk_city_seams_check、npc_loco_check、v0655_npc_ragdoll_push_check、v0632_map_ground_fix_check、mobile_xray_check 均通过；OpenGL 轻量检查通过。Codex 模型 gpt-6.2-sol（medium）。
+
+### 11.161 路人同伴简化分身互动（0.4.227（vc270））
+
+招募后靠近路人同伴，打开互动菜单即可使用手指插脐、踩腹、腹击交 1–3、匕首刺腹和简化的手淫 1。踩腹时，玩家或路人担任主动方都会抬起右脚再踩下，另一方保持躺姿。手脚只做近似动作，匕首只作道具，无穿刺、形变或冲击波，拳交 1–3 不开放。招募设置中的「路人同伴分身互动」默认开启，与交谈等日常互动分开。离线工具 `tools/bake_npc_pair.gd` 生成 `assets/npc/anim/npc_pair.res`，由路人原有 AnimationPlayer 播放。`npc_pair.gd` 按循环进度调整主动方右大腿和小腿方向，保留片段中的脚掌朝向，不求解落点。分身仍走原有腿部 IK。专项测试 `v0662_npc_companion_pair_check` 覆盖双方换位后的抬脚、落脚和路人互动受方躺姿。
+- 新增设置：npc_companion_pair（路人同伴分身互动，默认开），与原有「路人同伴互动」分开。未新增数值设置。
+- 串行测试：v0662_npc_companion_pair_check、npc_loco_check、mobile_xray_check 通过。v0612 fails=1、v0611 fails=2，与 f22ad54 基线相同。Codex 模型 gpt-6.3-astra（medium）。

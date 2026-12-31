@@ -36,15 +36,7 @@ func run() -> void:
 			push_error("Different bind: " + joint)
 			quit(1)
 			return
-	for bone in config.source_to_target:
-		mapping[config.source_to_target[bone]] = bone
-	scale_y = rest.pelvis.origin.y / source.C_Hip_a.origin.y
-	for side in SIDES:
-		for chain in [["upperarm_", "lowerarm_"], ["lowerarm_", "hand_"], ["thigh_", "calf_"], ["calf_", "foot_"]]:
-			var a: String = chain[0] + side
-			var b: String = chain[1] + side
-			correction[a] = Quaternion(direction(rest, a, b), direction(source, mapping[a], mapping[b]))
-		correction["hand_" + side] = correction["lowerarm_" + side]
+	configure_retarget(config, source)
 	var clips = JSON.parse_string(FileAccess.get_file_as_string(sampler.CLIPS_PATH)).clips
 	var library := AnimationLibrary.new()
 	setup_grounding(library)
@@ -334,3 +326,15 @@ func ground_clip(key: String, anim: Animation) -> void:
 		var position: Vector3 = anim.track_get_key_value(track, i)
 		anim.track_set_key_value(track, i, position + up * lift)
 	print(key, " sole clearance correction <= ", max_lift, " m")
+
+
+func configure_retarget(config: Dictionary, source: Dictionary) -> void:
+	for bone in config.source_to_target:
+		mapping[config.source_to_target[bone]] = bone
+	scale_y = rest.pelvis.origin.y / source.C_Hip_a.origin.y
+	for side in SIDES:
+		for chain in [["upperarm_", "lowerarm_"], ["lowerarm_", "hand_"], ["thigh_", "calf_"], ["calf_", "foot_"]]:
+			var a: String = chain[0] + side
+			var b: String = chain[1] + side
+			correction[a] = Quaternion(direction(rest, a, b), direction(source, mapping[a], mapping[b]))
+		correction["hand_" + side] = correction["lowerarm_" + side]

@@ -341,6 +341,8 @@ func _pair_capsules(sk: Skeleton3D) -> Array:
 
 func _clear_pair_eye(eye: Vector3, up: Vector3) -> Vector3:
 	# The viewer's face is hidden. Only the other rig constrains the lens.
+	if not pair_partner.has_method("get_skeleton"):
+		return eye
 	var volumes := _pair_capsules(pair_partner.get_skeleton())
 	var aspect := get_viewport().get_visible_rect().size.aspect()
 	var margin := maxf(.062,.02*sqrt(1.+(1.+aspect*aspect)*pow(tan(deg_to_rad(_camera.fov)*.5),2))+.003)
@@ -448,7 +450,10 @@ func update_pair_eye(target: Vector3, direct := false, elevated := false, lower 
 
 func _sync_pair_organ_layer() -> void:
 	var visible_organs := _pair_organs_visible and not first_person
-	for rig in [_organs, pair_partner.get_organs()]:
+	var rigs := [_organs]
+	if pair_partner.has_method("get_organs"):
+		rigs.append(pair_partner.get_organs())
+	for rig in rigs:
 		if rig.show_organs and (rig.effective_xray() > .001 or rig.xray_sphere_radius_ab() > .001 or rig.viscera_only):
 			visible_organs = true
 			break

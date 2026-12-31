@@ -217,7 +217,7 @@ func _watch(a: Agent, event: bool, dt: float) -> void:
 
 
 func _follow(a: Agent, index: int, dt: float) -> void:
-	if a.undressing():
+	if a.pair_active or a.undressing():
 		return
 	retry[a] = float(retry.get(a, 0.)) - dt
 	var distance := a.global_position.distance_to(center)

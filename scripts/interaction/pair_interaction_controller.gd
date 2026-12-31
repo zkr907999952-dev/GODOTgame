@@ -1,5 +1,7 @@
 extends Node
 
+const NpcPair = preload("npc_pair.gd")
+var npc_pair: NpcPair
 const Strike = preload("pair_belly_strike.gd")
 const Stomp = preload("pair_stomp_belly.gd")
 const Navel = preload("pair_dagger_navel.gd")
@@ -112,21 +114,24 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	partner = companion
 	_partner_interpolation = partner.physics_interpolation_mode
 	partner.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	partner._update_lod()
+	if not partner is NpcPair.Agent:
+		partner._update_lod()
 	interaction_id = id
 	actor = _host.player if player_role=="actor" else partner
 	receiver = partner if player_role=="actor" else _host.player
 	actors = [actor,receiver]
-	if config.get("paired_fist",false):
+	if partner is NpcPair.Agent:
+		npc_pair = NpcPair.new(self)
+	elif config.get("paired_fist",false):
 		actors.reverse() # These clips put the active hands on B.
 		fist = Fisting.new()
 		fist.variant = config.variant
 		receiver.get_organs().begin_pair_fist()
-	if config.has("strike"):
+	elif config.has("strike"):
 		strike = Strike.new(config.strike)
-	if config.get("stomp",false):
+	elif config.get("stomp",false):
 		stomp = Stomp.new()
-	if config.has("dagger"):
+	elif config.has("dagger"):
 		navel = Navel.new(actor,config.dagger)
 	_config = config
 	_start = partner.global_transform
@@ -139,6 +144,14 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 	_host.player.input_locked = true
 	_host.player.pair_camera_begin(partner)
 	speed = config.get("speed",1.0)
+	if not npc_pair:
+		_setup_contacts(config,id)
+	set_process(true)
+	_change(State.ALIGN)
+	return true
+
+
+func _setup_contacts(config: Dictionary, id: String) -> void:
 	for i in 2:
 		var participant = actors[i]
 		participant.get_loco().pair_render_pose = true
@@ -173,9 +186,6 @@ func begin(id: String, companion: Node3D, player_role := "actor") -> bool:
 					owned[sk.find_bone(hand.side+digit+"_"+link)] = true
 		_base.append(owned)
 		_output.append({})
-	set_process(true)
-	_change(State.ALIGN)
-	return true
 
 
 func reset_control() -> void:
@@ -186,7 +196,7 @@ func reset_control() -> void:
 
 
 func set_control_mode(enabled: bool) -> void:
-	interaction_control_mode = enabled and state in [State.ALIGN,State.ENTER,State.ACTIVE]
+	interaction_control_mode = enabled and not npc_pair and state in [State.ALIGN,State.ENTER,State.ACTIVE]
 
 
 func _change(next: State) -> void:
@@ -237,7 +247,10 @@ func _cleanup(reason: String) -> void:
 	if is_instance_valid(partner):
 		partner.physics_interpolation_mode = _partner_interpolation
 		partner.reset_physics_interpolation()
-	for i in 2:
+	if npc_pair:
+		npc_pair.clear()
+		npc_pair = null
+	for i in surfaces.size():
 		if is_instance_valid(actors[i]):
 			actors[i].get_loco().pair_render_pose = false
 			actors[i].get_organs().set_pair_render_pose(false)
@@ -305,6 +318,9 @@ func _process(delta: float) -> void:
 	var root_frame := Transform3D(Basis(Vector3.UP,atan2(facing.z.x,facing.z.z)),_host.player._base_origin())
 	var relative := Transform3D(Basis(Vector3.UP,yaw),Vector3(root_offset[0],root_offset[1],root_offset[2]))
 	var goal := root_frame * (relative if actors[0]==_host.player else relative.affine_inverse())
+	if npc_pair:
+		# MPFB model is rotated PI under the steering capsule.
+		goal.basis = goal.basis * Basis(Vector3.UP,PI)
 	var stage: Dictionary = _config.get("enter" if state==State.ENTER else "exit",{}) if state in [State.ENTER,State.EXIT] else {}
 	var t := clampf(_elapsed/float(stage.get("dur",.22)),0,1)
 	if not stage.is_empty():
@@ -314,10 +330,13 @@ func _process(delta: float) -> void:
 		if stomp and _elapsed<=delta and not _host.player.first_person:
 			_host.player.frame_stomp((root_frame.origin+goal.origin)*.5+Vector3.UP*.62)
 		partner.global_transform = _start.interpolate_with(goal,smoothstep(0,1,t))
-		_focus_camera(smoothstep(0,1,t),delta)
+		if npc_pair:
+			npc_pair.focus(smoothstep(0,1,t),delta)
+		else:
+			_focus_camera(smoothstep(0,1,t),delta)
 		if t>=1:
 			# Root alignment is scripted displacement, not an impulse.
-			var secondary = feedback[actors.find(partner)].secondary
+			var secondary = null if npc_pair else feedback[actors.find(partner)].secondary
 			if secondary and secondary.breasts:
 				secondary.breasts.reset()
 			_host.player._start_view_blend()
@@ -340,13 +359,17 @@ func _process(delta: float) -> void:
 		if not stage.is_empty() and _exit_weight>0:
 			if _landing == Vector3.INF:
 				_landing = goal.origin + (goal.origin-root_frame.origin).normalized()*.23
-				if fist or stomp or strike:
+				if npc_pair or fist or stomp or strike:
 					_landing = _release_position(goal.origin)
 			partner.global_position = goal.origin.lerp(_landing,smoothstep(.35,1,t))
 		if t>=1:
 			_cleanup("finished")
 			return
-	_solve(clip,delta,_exit_framing*(1-smoothstep(0,1,t)) if state==State.EXIT else 1.)
+	var framing := _exit_framing*(1-smoothstep(0,1,t)) if state==State.EXIT else 1.
+	if npc_pair:
+		npc_pair.play(self,clip,framing,delta)
+	else:
+		_solve(clip,delta,framing)
 
 
 # Behind the player a straight step back can cross a wall or ledge.

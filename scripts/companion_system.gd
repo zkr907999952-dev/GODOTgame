@@ -4,6 +4,8 @@ signal companion_changed(clone: Node, enabled: bool)
 signal interaction_started(kind: String)
 signal interaction_ended(clone: Node, kind: String, reason: String)
 
+const Agent = preload("res://scripts/npc/npc_agent.gd")
+const NpcPair = preload("res://scripts/interaction/npc_pair.gd")
 const SWIM_START := 5.2
 const SWIM_STOP := 3.6
 const DIVE_STOP := 3.5
@@ -51,6 +53,8 @@ var core_options: Dictionary = {}
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "npc_companion_pair" and _partner is Agent and not core_options.get(key,true):
+		end_interaction(_partner, "settings")
 	if key.begins_with("pair_style_") and _partner and not interaction_enabled(_kind):
 		end_interaction(_partner, "settings")
 	if key in ["companion_swim_follow", "companion_stance", "companion_sprint", "companion_greeting"]:
@@ -179,6 +183,9 @@ func _player_ready() -> bool:
 
 
 func idle(c: Node) -> bool:
+	if c is Agent:
+		return core_options.get("npc_companion_pair", true) and c.recruited and c.is_visible_in_tree() and not c.is_queued_for_deletion() \
+			and c.player and not c.undressing() and c.activity.is_empty() and game.npc_spawner.social._free(c)
 	if not current(c) or c.passenger_vehicle_system or c.is_dead() or c.is_ragdoll() or c.is_getting_up() or c.is_on_exam_bed():
 		return false
 	var vm: Node = c.get_vagina_mode()
@@ -193,7 +200,7 @@ func companion_can_follow(c: Node) -> bool:
 
 func companion_candidate(pair_only := false) -> Node:
 	var focus := get_viewport().gui_get_focus_owner()
-	if _registered.is_empty() or _partner or not _player_ready() or player.input_locked \
+	if (_registered.is_empty() and not pair_only) or _partner or not _player_ready() or player.input_locked \
 			or game._hud.is_panel_open() or game._hud.is_wheel_open() or focus is LineEdit or focus is TextEdit:
 		return null
 	var best: Node
@@ -201,11 +208,21 @@ func companion_candidate(pair_only := false) -> Node:
 	var cam := get_viewport().get_camera_3d()
 	var forward := -cam.global_basis.z if cam else Vector3.ZERO
 	var origin: Vector3 = player.global_position + Vector3.UP
-	for c in _registered:
-		if not current(c) or c.is_dead():
-			continue
-		if pair_only and (not is_companion(c) or c.get_stance()!="stand" or player.get_stance()!="stand" or player.is_swimming() or c.is_swimming()):
-			continue
+	var candidates := _registered
+	if pair_only:
+		if player.get_stance()!="stand" or player.is_swimming():
+			return null
+		if core_options.get("npc_companion_pair", true) and game.get("npc_spawner"):
+			candidates = _registered.duplicate()
+			for npc in game.npc_spawner.agents:
+				if npc.recruited:
+					candidates.append(npc)
+	for c in candidates:
+		if not c is Agent:
+			if not current(c) or c.is_dead():
+				continue
+			if pair_only and (not is_companion(c) or c.get_stance()!="stand" or c.is_swimming()):
+				continue
 		var target: Vector3 = c.global_position + Vector3.UP
 		var offset := (target - origin) * Vector3(1, 0, 1)
 		if offset.length() > 2.2 or absf(target.y - origin.y) > 1.6:
@@ -238,6 +255,9 @@ func interaction_enabled(kind: String) -> bool:
 func can_interact(c: Node, kind := "") -> bool:
 	if _partner or not core_options.get("pair_access", true) or not interaction_enabled(kind):
 		return false
+	if c is Agent:
+		return kind in NpcPair.CLIPS and idle(c) and _player_ready() and not player.is_swimming() \
+			and player.get_stance()=="stand" and player.global_position.distance_to(c.global_position)<=2.5
 	if is_companion(c):
 		return companion_can_follow(c)
 	# Direct pair starts do not recruit the doll or change the companion menu.
@@ -250,8 +270,9 @@ func begin_interaction(c: Node, kind: String, ctx := {}) -> bool:
 	if not can_interact(c, kind):
 		return false
 	_partner = c
-	c.organs.clone_paired = true
-	c.organs.refresh_clone_sleep()
+	if not c is Agent:
+		c.organs.clone_paired = true
+		c.organs.refresh_clone_sleep()
 	_kind = kind
 	interaction_started.emit(kind)
 	context = ctx
@@ -265,7 +286,7 @@ func end_interaction(c: Node, reason := "") -> void:
 		return
 	var kind := _kind
 	_partner = null
-	if is_instance_valid(c):
+	if is_instance_valid(c) and not c is Agent:
 		c.organs.clone_paired = false
 		c.organs.refresh_clone_sleep()
 	_kind = ""

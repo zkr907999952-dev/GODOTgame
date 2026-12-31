@@ -1,4 +1,5 @@
 extends Control
+const Agent = preload("res://scripts/npc/npc_agent.gd")
 
 class Indicator extends Control:
 	var xy := Vector2.ZERO
@@ -118,7 +119,10 @@ func refresh(sys: Node) -> void:
 		return
 	var active: bool = core != null and core.state != 0
 	if not active:
-		target = sys.companion_candidate(true) if not sys.members.is_empty() and not sys.player.weapon_drawn() else null
+		var previous := target
+		target = sys.companion_candidate(true) if not sys.player.weapon_drawn() else null
+		if target != previous and panel.visible:
+			close()
 		if target and not core:
 			core = sys.pair_interactions()
 			core.changed.connect(_changed)
@@ -129,7 +133,7 @@ func refresh(sys: Node) -> void:
 		return
 	var center := get_viewport_rect().size*.5
 	var controlling: bool = active and core.interaction_control_mode
-	control_button.visible = active and core.state in [core.State.ALIGN,core.State.ENTER,core.State.ACTIVE]
+	control_button.visible = active and not core.npc_pair and core.state in [core.State.ALIGN,core.State.ENTER,core.State.ACTIVE]
 	indicator.position = Vector2(size.x-hud._safe.z-224,hud._safe.y+16)
 	open_button.visible = not controlling
 	finish_button.visible = active and not controlling
@@ -176,6 +180,8 @@ func toggle() -> void:
 	for child in choices.get_children():
 		child.free()
 	for item in core.list_interactions():
+		if target is Agent and item.id not in core.NpcPair.CLIPS:
+			continue
 		button(item.label,choices,choose.bind(item.id))
 	captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if captured:

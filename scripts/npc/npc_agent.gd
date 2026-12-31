@@ -5,6 +5,7 @@ enum State { IDLE, PICK_GOAL, WALK, WAIT, AVOID, RECOVER, FOLLOW, FLEE, INTERACT
 var home := Vector3.ZERO
 var room_return := false
 var recruited := false
+var pair_active := false
 var recruitable := false
 var social_speed := 1.5
 var capsule: CollisionShape3D:
@@ -328,11 +329,11 @@ func _update_batch() -> bool:
 
 
 func think_due() -> bool:
-	return _elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]
+	return not pair_active and _elapsed + 0.000001 >= 1.0 / LOD_HZ[lod]
 
 
 func advance_animation(delta: float) -> void:
-	if is_dead() or recovery != Recovery.NONE:
+	if pair_active or is_dead() or recovery != Recovery.NONE:
 		return
 	if dodge_left > 0. and player:
 		if player.current_animation != "life/hit_knockback":
@@ -444,7 +445,7 @@ func deactivate() -> void:
 
 # Integrate every physics frame. The spawner schedules steering separately.
 func move_tick(delta: float) -> void:
-	if is_dead():
+	if pair_active or is_dead():
 		return
 	for i in range(_punch_ages.size() - 1, -1, -1):
 		_punch_ages[i] += delta
