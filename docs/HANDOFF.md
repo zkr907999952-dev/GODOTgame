@@ -6,6 +6,14 @@
 
 ---
 
+## 路人步态、越障与踢击（0.4.233）
+
+- GB-199 在 4.7.2 Linux 发布模板加载 0.4.232 APK 解出的资源时复现。0.4.224 引入的 `npc_clothing_drop.gd` 三处裸 `free()` 在发布模板解析失败，导致预加载它的 `npc_agent.gd` 静态初始化未完成。普通走跑在读取 `clips[clip].speed_mps` 时中断，受伤步态在此前已由 `_injured_animation` 采样并返回。仅改用 `queue_free()` 即恢复走跑、名字表和配色表。保留 0.4.226 的两种相位模式、LOD 与停步缓冲。
+- 编辑器无头测试漏报此错误。运行 `python3 scripts/tests/npc_release_walk_check.py` 可在本机已安装的 Linux 发布模板中检查真实路人脚骨、相位和静态数据。该测试使用项目已有导入缓存，在 wip 临时目录运行。
+- GB-203 仅在贴地且前向受阻时检查静态落脚面、原避障规则及胶囊上方和前方净空，探测间隔至少 0.35 秒。按高度给竖直初速，沿用原重力和碰撞，失败保留原 3 秒卡住恢复。路人步态组 `npc_step_up` 默认开，`npc_step_height` 默认 0.30 米。
+- 战斗组 `melee_kick_extend` 默认开，`melee_kick_reach` 默认 0.25 米。额外前伸一半用于前移，一半加到半径。路人、布娃娃和分身共享结果，拳击半径仍为 0.08 米。两个新数值走通用赋值控件。
+- 串行跑 `npc_step_kick_check`、`v0661_npc_walk_city_seams_check`（含赋值与重载）、`v0659_npc_wardrobe_check`、`v0657_npc_names_lod_melee_check` 和 `mobile_xray_check`。Android 真机复核近处普通走跑、受伤对照、路沿越障和踢击手感。
+
 ## 船舶资源导入第 1 批（0.4.232）
 
 - `assets/vehicles/ships/catalog.json` 收录 10 艘船，包含模型、驾驶位与退出点、碰撞、浮力、可行走采样和许可署名。模型以米为单位，+Y 向上、船头 −Z、左舷 −X，原点在水平中心的水线处。
@@ -52,7 +60,7 @@
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.232 = vc275）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.233 = vc276）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

@@ -301,6 +301,14 @@ func sweep(player, loco) -> void:
 	else:
 		dir = Basis(Vector3.UP, player._yaw) * Vector3.FORWARD
 	_volume.radius = 0.095 if kicking else 0.08
+	if kicking and core_options.get("melee_kick_extend", true):
+		# Split the extension between radius and forward shift. The original
+		# sweep stays inside the new one, including close and sideways hits.
+		var extra := float(core_options.get("melee_kick_reach", .25)) * .5
+		var shift := Basis(Vector3.UP, player._yaw) * Vector3.FORWARD * extra
+		a += shift
+		b += shift
+		_volume.radius += extra
 	_volume.height = 2 * _volume.radius + motion.length()
 	_query.transform = Transform3D(axis, (a + b) * 0.5)
 	var own = player.get_hitboxes()

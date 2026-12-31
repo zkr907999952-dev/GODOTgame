@@ -86,6 +86,8 @@ var _direction := Vector3.ZERO
 var _timer := 0.0
 var _best := INF
 var _stuck := 0.0
+var _hop_cooldown := 0.0
+const GRAVITY := 12.0
 var _elapsed := 0.0
 var _reaction_left := 0.
 var _escape := Vector3.ZERO
@@ -497,8 +499,33 @@ func move_tick(delta: float) -> void:
 			_direction = Vector3.ZERO
 	velocity.x = _direction.x * speed
 	velocity.z = _direction.z * speed
-	velocity.y = -0.5 if is_on_floor() else velocity.y - 12.0*delta
+	velocity.y = -0.5 if is_on_floor() else velocity.y - GRAVITY * delta
+	_hop_cooldown = maxf(0., _hop_cooldown - delta)
+	# Use the previous slide contacts. Unobstructed pedestrians need no extra queries.
+	if is_on_floor() and is_on_wall() and _hop_cooldown <= 0. and speed > 0. \
+			and _direction.dot(get_wall_normal()) < -.5 and core_options.get("npc_step_up", true) \
+			and dodge_left <= 0. and injury != "crawl" and activity.is_empty():
+		_try_hop()
 	move_and_slide()
+
+
+func _try_hop() -> void:
+	_hop_cooldown = .35
+	var limit := float(core_options.get("npc_step_height", .30))
+	# Probe just beyond the 32 cm capsule rim, even for narrow curbs.
+	var normal := get_wall_normal().slide(Vector3.UP).normalized()
+	var probe := global_position - normal * .35
+	var ray := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * (limit + .01), probe, 1)
+	var top := get_world_3d().direct_space_state.intersect_ray(ray)
+	if top.is_empty() or not top.collider is StaticBody3D or top.normal.y < .8:
+		return
+	var rise: float = top.position.y - global_position.y
+	if rise < .01 or rise > limit or _blocked(_direction):
+		return
+	var lift := Vector3.UP * (rise + .08)
+	if test_move(global_transform, lift) or test_move(global_transform.translated(lift), _direction * .45):
+		return
+	velocity.y = sqrt(2. * GRAVITY * (rise + .05))
 
 
 func social_move(next: State, goal: Vector3, center: Vector3, stop: float) -> void:
@@ -644,6 +671,7 @@ func _reset_life() -> void:
 	_hands = 0.
 	panic_cooldown = 0.
 	_bump_cooldown = 0.
+	_hop_cooldown = 0.
 	$Label.position.y = 2.
 	$Collision.position.y = .88
 	activity = ""

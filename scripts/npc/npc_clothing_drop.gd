@@ -7,13 +7,13 @@ var remaining := 10.
 func place(agent: CharacterBody3D, rig: Skeleton3D, id: String, options: Dictionary) -> void:
 	var cap := int(options.get("npc_drop_max", 12))
 	if not options.get("npc_drops", true) or cap <= 0:
-		free()
+		queue_free()
 		return
 	var point := agent.global_position + Vector3(randf_range(-.45,.45), 0, randf_range(-.45,.45))
 	var query := PhysicsRayQueryParameters3D.create(point + Vector3.UP * .6, point + Vector3.DOWN * 3., 1, [agent.get_rid()])
 	var hit := agent.get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		free()
+		queue_free()
 		return
 	var bounds := AABB()
 	for source in rig.get_children():
@@ -31,7 +31,7 @@ func place(agent: CharacterBody3D, rig: Skeleton3D, id: String, options: Diction
 		bounds = box if get_child_count() == 0 else bounds.merge(box)
 		add_child(piece)
 	if not get_child_count():
-		free()
+		queue_free()
 		return
 	var drops := agent.get_tree().get_nodes_in_group(GROUP)
 	while drops.size() >= cap:

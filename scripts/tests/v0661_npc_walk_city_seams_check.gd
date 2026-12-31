@@ -123,22 +123,24 @@ func settings_check() -> void:
 		hud._core_groups[definition[0]] = panel
 	hud._build_core_controls(defaults)
 	var cfg := ConfigFile.new()
-	for key in ["npc_walk_phase_sync", "npc_skin_pose_sync", "city_seam_repairs"]:
+	var switches := ["npc_walk_phase_sync", "npc_skin_pose_sync", "city_seam_repairs",
+			"npc_step_up", "melee_kick_extend"]
+	for key in switches:
 		check(defaults.core_value(key) and hud._core_controls[key] is BaseButton, key)
 		defaults.set_core_value(false, key)
-	for key in ["npc_walk_stop_grace", "city_seam_sink_mm"]:
+	var numbers := {"npc_walk_stop_grace":[.2, .3], "city_seam_sink_mm":[0., 4.],
+			"npc_step_height":[.30, .22], "melee_kick_reach":[.25, .31]}
+	for key in numbers:
 		var slider: HSlider = hud._core_controls[key]
-		var expected := .2 if key == "npc_walk_stop_grace" else 0.
-		check(is_equal_approx(slider.value, expected) and slider.get_meta("numeric_setting").key == key, key)
-		hud.numeric_input._apply_range(.3 if key == "npc_walk_stop_grace" else 4., slider)
+		check(is_equal_approx(slider.value, numbers[key][0]) and slider.get_meta("numeric_setting").key == key, key)
+		hud.numeric_input._apply_range(numbers[key][1], slider)
 	check(cfg.load(Settings.PATH) == OK, "settings saved")
 	var loaded := Settings.new()
 	loaded._load_core(cfg)
-	for key in ["npc_walk_phase_sync", "npc_skin_pose_sync", "npc_walk_stop_grace",
-			"city_seam_repairs", "city_seam_sink_mm"]:
-		check(loaded.core_value(key) == defaults.core_value(key), "settings reload " + key)
-	check(is_equal_approx(loaded.core_value("npc_walk_stop_grace"), .3)
-		and loaded.core_value("city_seam_sink_mm") == 4., "numeric input applied")
+	for key in switches:
+		check(not loaded.core_value(key), "settings reload " + key)
+	for key in numbers:
+		check(is_equal_approx(loaded.core_value(key), numbers[key][1]), "numeric input applied " + key)
 	harness.free()
 	if had_settings:
 		backup.save(Settings.PATH)
