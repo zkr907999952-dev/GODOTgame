@@ -64,6 +64,7 @@ const KEYMAP := {
 
 var current_map: String = "room"
 var map_view: Node3D
+var lane_editor := preload("res://scripts/traffic/lane_editor.gd").new()
 var _overhead_preview: bool = false
 var _busy: bool = false
 var _clones_root: Node3D
@@ -220,6 +221,7 @@ func _ready() -> void:
 	add_child(bullet_cam)
 	if _hud and _hud.has_method("setup"):
 		_hud.call("setup", _player)
+		lane_editor.setup(self, _hud)
 	vehicle_system = VehicleSystemScript.new()
 	npc_spawner.vehicle_system = vehicle_system
 	vehicle_system.name = "VehicleSystem"

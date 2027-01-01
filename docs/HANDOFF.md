@@ -4,6 +4,15 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 城市交通路网与修正（0.4.240，GB-202 A）
+
+- `python3 tools/build_city_traffic.py` 从 city.glb 重烘焙。复用 build_city_population.py 的图集分类、斑马线和 0.5 米栅格。可加 `--preview /workspace/notes/wip/gb202/codex/lanes.png`。MainBridge 单独栅格化，西侧跨 Little Havana 的桥面在抽骨架前截开，再按高处端点接回，匝道与下层街道独立连接。车道和转弯线按不超过 0.12 米的间距复核沥青与高度。若替换地图，先复核 freeway() 的定位点。
+- `assets/maps/city_traffic.json` 有 283 条车道，273 条在最大强连通分量，另 10 条在尽端支路。60 个节点含端点与汇入口，791 条默认连接，50 组信号数据，117 个生成点。1127 条备选曲线供反向或补连。右行，速度单位 m/s，未识别可靠方向箭头的路段保留 `review_one_way`。保护左转默认关闭。130 条行人过街边中 128 条匹配，西南斜路的 [18,19]、[35,36] 未与车道相交，保留待查。
+- `scripts/traffic/road_graph.gd` 只读烘焙数据，`load_graph()` 建立空间索引，`nearby()` 按三维距离查车道，`route()` 按连接数寻路，`route_points()` 拼入转向线。LaneEditor 在城市调试开启时才加载图，俯视图沿用 MapView 手势。没有车流、司机或信号控制逻辑。导出预设只增补地图 JSON 收录规则。
+- 设置 → 城市交通的 `traffic_debug`、`traffic_edit` 默认关。修正模式自带显示。赋值模式可调 `traffic_radius`（20–240 米，默认 80）和 `traffic_speed`（5–180 公里/时，默认 50）。操作顺序见 README。手机触控和叠层可读性待真机确认。
+- 本机操作日志为 `user://city_traffic_edits.json`。导出后取回 `user://city_traffic_overrides.json`，执行 `python3 tools/build_city_traffic.py --merge <导出文件路径>`。按操作 UID 去重合入 `assets/maps/city_traffic_overrides.json`，普通重烘焙保留该文件。运行时按正式修正、本机新增顺序回放，撤销仅作用于本机新增。车道 ID 或原起点位置偏差超过 1 米会告警并跳过，修正记录保留待复核。正式包内资源只读。
+- 串行检查 `traffic_graph_check`、`v0640_npc_check`、`v0661_npc_walk_city_seams_check`、`mobile_xray_check --rendering-method mobile`。专项测试故意注入过期位置，预期有一条无法匹配的警告。
+
 ## 水洼、雨纹与车轮印迹第 2 批（0.4.239）
 
 DynamicSkySystem 把 coast_weather 使用的湿度和雪量传给 CoastWeatherFX.sync_surface，沿用 graphics_wet_ground 和 graphics_snow_ground。project.godot 的 coast_rain 三分量依次为水洼量、地面雨纹、水面雨纹。雨纹只随液态降水出现，低画质强度减半。coast_ground.gdshader 的 puddle_mask 与 coast_weather_fx.gd 的 puddle_at 使用相同世界坐标公式，修改时同步。倒影根据视角混合地平线与天顶色，65 米外不算水洼。水洼、海面、泳池共用 coast_rain.gdshaderinc 的近景雨纹，22 米外关闭。原地面雨圈池补充水洼外的落点。
@@ -109,7 +118,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.239 = vc282）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.240 = vc283）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

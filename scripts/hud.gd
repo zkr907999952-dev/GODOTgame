@@ -2217,6 +2217,7 @@ func _build_settings_panel() -> PanelContainer:
 		_graphics_buttons[key] = button
 
 	_core_group(body, "城市地图 · 地面接缝", "city_seams")
+	_core_group(body, "城市交通", "traffic")
 
 	v = _menu_group(body, "脏器与膨胀")
 	_core_group(v, "手术模式", "organs")
@@ -4494,6 +4495,10 @@ func _panel_scroll(p: PanelContainer) -> ScrollContainer:
 
 ## 触摸点是否落在 HUD 控件上（交给 GUI，不当作场景手势）
 func point_over_ui(pos: Vector2) -> bool:
+	if _root_ui and _root_ui.is_visible_in_tree():
+		var overlay := _root_ui.get_node_or_null("TrafficOverlay") as Control
+		if overlay and overlay.visible and overlay.mouse_filter == Control.MOUSE_FILTER_STOP:
+			return true
 	if _root_ui == null or not _root_ui.visible:
 		return false
 	return _over(_root_ui, pos, get_viewport().get_visible_rect().size)

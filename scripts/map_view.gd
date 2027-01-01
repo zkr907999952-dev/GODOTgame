@@ -389,7 +389,12 @@ func _pan_by_pixels(rel: Vector2) -> void:
 	_update_cam()
 
 
+var traffic_pick: Callable
+
+
 func pick_at(screen: Vector2) -> void:
+	if traffic_pick.is_valid() and traffic_pick.call(screen):
+		return
 	var o := _cam.project_ray_origin(screen)
 	var d := _cam.project_ray_normal(screen)
 	var q := PhysicsRayQueryParameters3D.create(o, o + d * (height + 900.0), 1)

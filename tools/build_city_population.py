@@ -101,7 +101,7 @@ def raster(height, kind, t, label):
     kind[j : s + 1, i : r + 1][mask] = label
 
 
-def terrain():
+def terrain(viaduct=None):
     height = np.full(SIZE[::-1], -99.0, np.float32)
     kind = np.zeros_like(height, np.uint8)
     walls = Image.new("L", SIZE)
@@ -170,8 +170,10 @@ def terrain():
                     ]
                 )
         valid = (up > 0.84) & (hi > -4.6)
+        # Traffic needs the street below the elevated freeway as a separate layer.
+        layer = viaduct if viaduct is not None and name.startswith("MainBridge") else (height, kind)
         for tri, label in zip(t[valid], k[valid]):
-            raster(height, kind, tri, label)
+            raster(*layer, tri, label)
     for tri in repairs():
         raster(height, kind, tri, OPEN)
     shoreline(height, kind, banks)

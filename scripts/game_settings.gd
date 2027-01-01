@@ -8,6 +8,10 @@ signal core_setting_changed(key: String)
 
 # 分组、中文标签、默认值，以及数值设置的最小值、最大值、步长。
 const CORE_SETTINGS := {
+	"traffic_debug": ["traffic", "显示附近路网", false],
+	"traffic_edit": ["traffic", "路网修正模式（点选车道）", false],
+	"traffic_radius": ["traffic", "调试绘制距离（米）", 80., 20., 240., 1.],
+	"traffic_speed": ["traffic", "修正限速（公里/时）", 50., 5., 180., 1.],
 	"breath_enabled": ["secondary", "呼吸", true],
 	"blink_enabled": ["secondary", "眨眼", true],
 	"breast_enabled": ["secondary", "乳摇物理", true],
