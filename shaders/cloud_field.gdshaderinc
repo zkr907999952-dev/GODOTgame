@@ -51,7 +51,8 @@ float noise2d(vec2 p) {
 
 const mat2 turn = mat2(vec2(-.73737,.67549),vec2(-.67549,-.73737));
 
-float density(vec2 pos, float h) {
+// Keep the unthresholded field for lighting cloud shoulders in the sky.
+float cloud_field(vec2 pos, float h) {
 	vec2 w = (pos - cloud_drift + vec2(.18,-.08)*h)/1900.+vec2(3.84,7.2);
 	vec2 warp = vec2(noise2d(w),noise2d(turn*w+17.))-.5;
 	vec2 p = w+warp*.48;
@@ -62,7 +63,15 @@ float density(vec2 pos, float h) {
 	float z = 2.*(h-cloud_layer.x)/cloud_layer.y-1.;
 	float c = cloud_layer.z;
 	float bias = .277*(c-.25)+.045*smoothstep(.78,.95,c)+.14*smoothstep(.95,1.,c)-.38*(1.-smoothstep(0.,.18,c));
-	return smoothstep(.562,.592,n-.21*z*z+bias);
+	return n-.21*z*z+bias;
+}
+
+float cloud_density(float field) {
+	return smoothstep(.562,.592,field);
+}
+
+float density(vec2 pos, float h) {
+	return cloud_density(cloud_field(pos,h));
 }
 
 float phase_sun(float mu) {

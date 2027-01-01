@@ -181,7 +181,16 @@ const CORE_SETTINGS := {
 	"graphics_lamp_gain": ["graphics_night", "路灯光池倍率", 1.0, 0.0, 3.0, 0.05],
 	"graphics_window_gain_enabled": ["graphics_night", "窗光", true],
 	"graphics_window_gain": ["graphics_night", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
+	"graphics_cloud_steps": ["graphics_coast", "远景积云采样次数", 6., 3., 6., 1.],
 	"graphics_far_clouds": ["graphics_coast", "远景天空云层", true],
+	"graphics_cumulus_enabled": ["graphics_coast", "积云明暗与细节", true],
+	"graphics_cumulus": ["graphics_coast", "积云明暗与细节强度", 1.0, 0.0, 1.5, 0.05],
+	"graphics_cloud_bank_enabled": ["graphics_coast", "低空远云", true],
+	"graphics_cloud_bank": ["graphics_coast", "低空远云强度", 1.0, 0.0, 1.5, 0.05],
+	"graphics_cirrus_enabled": ["graphics_coast", "高空卷云", true],
+	"graphics_cirrus": ["graphics_coast", "高空卷云强度", 1.0, 0.0, 1.5, 0.05],
+	"graphics_sky_depth_enabled": ["graphics_coast", "晴空蓝调与地平线薄雾", true],
+	"graphics_sky_depth": ["graphics_coast", "晴空蓝调与地平线薄雾强度", 1.0, 0.0, 1.5, 0.05],
 	"graphics_water_glint": ["graphics_ocean", "水面太阳反光", true],
 	"graphics_ocean_swell": ["graphics_ocean", "海面涌浪幅度倍率", 1.0, 0.0, 2.0, 0.05],
 	"graphics_ocean_detail": ["graphics_ocean", "海面细节（1 低至 4 最高）", 3.0, 1.0, 4.0, 1.0],
@@ -605,6 +614,10 @@ const QUALITY_VALUES := {
 	"neon_glow_enabled": [false, false, true, true],
 	"graphics_clouds": [false, false, true, true],
 	"graphics_far_clouds": [false, true, true, true],
+	"graphics_cirrus_enabled": [false, false, true, true],
+	"graphics_cloud_bank_enabled": [false, true, true, true],
+	"graphics_cumulus_enabled": [false, true, true, true],
+	"graphics_cloud_steps": [3., 4., 6., 6.],
 	"graphics_lens": [false, false, true, true],
 	"graphics_mirror": [false, false, true, true],
 	"graphics_water_splashes": [false, true, true, true],
@@ -985,7 +998,8 @@ func load_cfg() -> void:
 		if quality_preset == Quality.LOW and not c.has_section_key("core", "ship_wake_count"):
 			_core_values.ship_bow = true
 			_core_values.ship_wake = true
-		for key in ["ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+		for key in ["graphics_cirrus_enabled", "graphics_cloud_bank_enabled", "graphics_cumulus_enabled",
+				"graphics_cloud_steps", "ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

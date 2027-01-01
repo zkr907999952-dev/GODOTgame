@@ -171,8 +171,11 @@ func _apply_light(delta: float):
 		refreshes += 1
 		if settings:
 			sky.set_shader_parameter("moon_size", settings.core_value("graphics_moon_size"))
-			for key in ["star_pulse", "star_gain", "moon_gain", "sun_halo"]:
+			sky.set_shader_parameter("cloud_steps", settings.core_value("graphics_cloud_steps"))
+			for key in ["star_pulse", "star_gain", "moon_gain", "sun_halo",
+					"sky_depth", "cirrus", "cloud_bank", "cumulus"]:
 				sky.set_shader_parameter(key, settings.night_value(key))
+			puff.set_shader_parameter("cumulus", settings.night_value("cumulus"))
 		sky.set_shader_parameter("cloud_base",state.cloud_base)
 		sky.set_shader_parameter("cloud_top",state.cloud_top)
 		sky.set_shader_parameter("zenith",state.zenith)

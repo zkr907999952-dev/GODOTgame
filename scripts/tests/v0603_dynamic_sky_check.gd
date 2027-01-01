@@ -128,13 +128,17 @@ func probe():
 		var clear := 0
 		var core := 0
 		var cirrus := 0
+		var feathered := 0
 		for i in 2048:
 			var eye := Vector2.ZERO if y==0. else Vector2(i%8*1627,i%7*943)
 			var slope := (i+.5)/2048.
 			var dir := Vector2.RIGHT.rotated(i*2.399963)*sqrt(1.-slope*slope)
-			var c: Vector2 = (eye+dir*(1800.-y)/maxf(.04,slope))*Vector2(.001,.006)
-			if .7*field.noise(c)+.3*field.noise(field.TURN*c*2.732)>.69:
-				cirrus += 1
+			var c: Vector2 = (eye+dir*(1800.-y)/maxf(.08,slope))*Vector2(.001,.006)
+			var streak := .7*field.noise(c)+.3*field.noise(field.TURN*c*2.732)
+			var feather := .24+.23*field.noise(c*Vector2(4.,7.))
+			var opacity := smoothstep(.08,.4,slope)*smoothstep(.69,.89,streak)*feather
+			cirrus += int(opacity>0.)
+			feathered += int(opacity>.16)
 			var up: bool = y<310.
 			var start := maxf(0.,(140.-y if up else y-480.)/maxf(.025,slope))
 			var span := minf(950.,(480.-y if up else y-140.)/maxf(.025,slope)-start)
@@ -147,7 +151,8 @@ func probe():
 			cloud += int(alpha>=.5)
 			clear += int(alpha==0.)
 			core += int(alpha>.9)
-		check(cirrus>=164 and cirrus<=307,"cirrus")
+		check(cirrus>=164 and cirrus<=307,"visible cirrus")
+		check(feathered>20 and feathered<cirrus,"bright wisps and translucent edges")
 		print("y=",y," coverage=",cloud/2048.," clear=",clear/2048.," core=",core/2048.," veil=",1.-(cloud+clear)/2048.," cirrus=",cirrus/2048.)
 		check(cloud>=410 and cloud<=778 and clear>=1229 and core>100 and cloud+clear>1843,"coverage")
 	for shift in [Vector2(1000,0),Vector2(0,2240),Vector2(5000,0)]:

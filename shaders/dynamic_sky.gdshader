@@ -4,6 +4,11 @@ shader_type sky;
 global uniform float city_night_glow;
 global uniform vec4 coast_flash;
 global uniform bool coast_low;
+uniform float cloud_steps = 6.;
+uniform float sky_depth = 1.;
+uniform float cirrus = 1.;
+uniform float cloud_bank = 1.;
+uniform float cumulus = 1.;
 global uniform vec3 coast_zenith;
 global uniform vec3 coast_horizon;
 global uniform vec3 coast_glow;
@@ -80,6 +85,16 @@ void sky(){
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){
+		// Grade only the visible dome. Keep fog, reflections and ambient light unchanged.
+		float daylight = smoothstep(-.06,.28,sun_dir.y);
+		float clear_day = daylight*smoothstep(.12,.84,direct.r);
+		float grade = clear_day*sky_depth;
+		if(grade>0.){
+			vec3 blue = mix(top_color*vec3(.32,.48,.69),haze*vec3(.15,.46,.88),
+				(1.-y)*(1.-y))*(1.-.45*smoothstep(100.,1400.,altitude));
+			blue = mix(blue,haze,exp(-15.*y))*(1.-.32*max(0.,grade-1.));
+			air = mix(air,blue+direct*.012*forward,min(1.,grade)*smoothstep(0.,.065,y));
+		}
 		// Lift the visible sRGB sky without increasing diffuse radiance.
 		if(compatibility_sky) air += night * vec3(.018,.035,.065);
 		vec3 ambient_air = air;
@@ -87,7 +102,7 @@ void sky(){
 		float r = length(d-sun_dir);
 		vec3 disk = mix(vec3(1.,.22,.045),vec3(1.,.94,.8),smoothstep(.0,.36,sun_dir.y));
 		air += disk*smoothstep(-.005,.003,d.y)*smoothstep(-.03,0.,sun_dir.y)*
-			(sun_halo*(2.8*exp(-58.*r)+.52*exp(-11.*r))+9.*(1.-smoothstep(.00463-pixel,.00463+pixel,r)));
+			(sun_halo*((2.8+2.*clear_day)*exp(-58.*r)+.52*exp(-11.*r))+9.*(1.-smoothstep(.00463-pixel,.00463+pixel,r)));
 		vec3 moon = coast_moon.xyz;
 		float mr = length(d-moon);
 		float radius = .006*moon_size;
@@ -107,33 +122,69 @@ void sky(){
 		float veil = smoothstep(.68,1.,cloud_layer.z)*(1.-smoothstep(cloud_layer.x,cloud_layer.x+cloud_layer.y,altitude));
 		air = mix(air,ambient_air,veil);
 		vec2 eye = coast_eye.xz;
-		vec2 c = (eye+d.xz*max(0.,1800.-altitude)/max(.04,y)
-			+vec2(coast_drift.y,-coast_drift.x)*1.2)*vec2(.001,.006);
-		air = mix(air,coast_cloud_top,.16*smoothstep(0.,.25,cloud_layer.z)*smoothstep(.08,.4,y)*smoothstep(.69,.89,
-			.7*noise2d(c)+.3*noise2d(turn*c*2.732)));
+		float cover = smoothstep(0.,.25,cloud_layer.z);
+		float wisps = cirrus*cover*smoothstep(.08,.4,y)*(1.-smoothstep(1450.,1800.,altitude));
+		if(wisps>0.){
+			vec2 c = (eye+d.xz*(1800.-altitude)/max(.08,y)
+				+vec2(coast_drift.y,-coast_drift.x)*1.2)*vec2(.001,.006);
+			float streak = .7*noise2d(c)+.3*noise2d(turn*c*2.732);
+			float feather = .16;
+			if(daylight>0.) feather += daylight*(.08+.23*noise2d(c*vec2(4.,7.)));
+			air = mix(air,coast_cloud_top,feather*wisps*smoothstep(.69,.89,streak));
+		}
+		// A distant belt on a cylinder avoids undersampling a horizontal plane
+		// at grazing angles. Fade into the same haze as the coast.
+		float belt = cloud_bank*cover*daylight*smoothstep(.008,.07,y)
+			*(1.-smoothstep(.13,.24,y))*(1.-smoothstep(0.,cloud_layer.x,altitude));
+		if(belt>0.){
+			vec2 p = (eye-coast_drift*.65+d.xz*6500.)*.002;
+			float crest = .035+.125*noise2d(p)+.045*noise2d(turn*p*3.7);
+			float height = y+altitude/6500.;
+			float ragged = crest-height+.034*(noise2d(p*12.+height*65.)-.5);
+			vec3 bank = mix(coast_cloud_top,coast_cloud_base,smoothstep(.0,.074,ragged));
+			air = mix(air,mix(haze,bank,.64),min(1.,belt*.73)*smoothstep(-.008,.009,ragged));
+		}
 		vec2 segment = cloud_interval(altitude,d.y);
 		float start = segment.x, span = segment.y;
 		float trans = 1.;
 		vec3 light = vec3(0.);
-		if(span>0. && start<9000.){
-			float steps = coast_low ? 4. : 6.;
+		float fade = cloud_fade(segment,d.y);
+		if(cover>0. && cloud_layer.w>0. && span>0. && fade>0.){
+			// Preserve the reduced night budget on phones at 75% render scale.
+			float steps = coast_low && night>.5 ? min(4.,cloud_steps) : cloud_steps;
+			float relief = cumulus*clear_day;
 			for(int i=0;i<6;i++){
-				if(float(i)>=steps) break;
+				if(float(i)>=steps || trans<.004) break;
 				float t = start+(float(i)+.5)*span/steps;
 				float h = altitude+t*d.y;
-				float n = density(eye+t*d.xz,h);
+				vec2 pos = eye+t*d.xz;
+				float field = cloud_field(pos,h);
+				float n = cloud_density(field);
+				if(n<=0.) continue;
 				float extinction = n*cloud_layer.w*mix(1.,.24,night);
 				float opacity = 1.-exp(-extinction*span*.024/steps);
 				float z = (h-cloud_layer.x)/cloud_layer.y;
 				float shade = exp(-extinction*(1.-z)*cloud_layer.y*.006);
 				vec3 lit_cloud = mix(coast_cloud_base,coast_cloud_top,smoothstep(-.06,.66,z)*.62+.38*shade);
+				if(relief>0.){
+					// Use the density margin as a cheap estimate of optical depth
+					// toward the rim. Only occupied samples need fine turbulence.
+					vec2 uv = (pos-coast_drift+vec2(.18,-.08)*h)*.036;
+					float detail = noise2d(uv)-.5;
+					if(steps>4.) detail += .48*(noise2d(turn*uv*3.17)-.5);
+					float rim = 1.-smoothstep(.565,.67,field+.055*detail);
+					float sunlit = smoothstep(.14,.83,z+(.42*rim+.44*detail)*relief);
+					vec3 base = coast_cloud_base*vec3(.45,.55,.68)*(1.+.4*detail);
+					vec3 crown = coast_cloud_top+direct*rim*(.24+.22*max(0.,mu));
+					lit_cloud = mix(lit_cloud,mix(base,crown,sunlit),min(1.,relief));
+				}
 				light += trans*opacity*(lit_cloud+direct*.12*forward*shade*(1.-n));
 				trans *= 1.-opacity;
 			}
 		}
 		float pulse = max(0.,dot(d,coast_flash.xyz));
 		light += vec3(.58,.74,1.)*coast_flash.w*(1.-trans)*pow(pulse,12.);
-		air = mix(air,air*trans+light,cloud_fade(segment,d.y));
+		air = mix(air,air*trans+light,fade);
 	}
 	COLOR = air;
 }

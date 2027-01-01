@@ -4,6 +4,12 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 0.4.253（296）· GB-212 A 天空
+
+- 仅改天空。 `dynamic_sky.gdshader` 在可见天空叠加晴空渐变、卷云细丝与远云带。中层用 `cloud_field.gdshaderinc` 原始密度场估算受光边缘，保留 CPU 太阳透射探针对应的阈值。近景 `volumetric_cloud_3d.gdshader` 复用原 MultiMesh，按光向和噪声调整轮廓与明暗。
+- `graphics_coast` 新增 `graphics_sky_depth`、`graphics_cumulus`、`graphics_cirrus`、`graphics_cloud_bank` 及各自的 `_enabled`。强度 0–1.5。远云总开关仍是 `graphics_far_clouds`。低 / 中 / 高 / 最高的 `graphics_cloud_steps` 分别为 3 / 4 / 6 / 6，低档默认跳过远近云，渲染比例 ≤ 75% 时夜间上限为 4。旧预设缺项按原档位补齐。
+- `v04253_check` 验证预设、迁移、参数与保存，有显示时比较天空开关前后像素。`v0603_dynamic_sky_check` 更新卷云探针。另跑 `v0654_night_sky_ground_check`、`mobile_xray_check`。OpenGL 命令见 `/workspace/notes/wip/gb212/codex/summary_a.md`，画面与真机帧率待确认。城市街景留给 B。
+
 ## 0.4.252（295）· GB-210 A+B
 
 - `ship_routes.gd` 从四处码头生成 8 条往返航道，检查航线中心与两侧的海区、水深和水池。`ship_population.gd` 分开调度空船和有人船，清空载具后暂停补船。`ship_pilot.gd` 以 5 Hz 规划航向、避让和靠港，默认停留 9 秒。近处沿用刚体浮力和精细甲板，远处冻结刚体并插值海面高度与姿态。水中登船后可站在甲板上，到舵位接管才触发夺船、船长让位和目击报警。
