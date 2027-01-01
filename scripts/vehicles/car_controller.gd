@@ -21,9 +21,7 @@ const PEAK_RPM := 5200.0
 const FINAL_DRIVE := 3.54
 const GEAR_RATIOS := [0.0, 3.21, 2.11, 1.47, 1.14, 0.92, 0.74]
 # custom-3d-car: ENGINE_POWER = 15 * HP at ~1000 kg. Scale ~1.42 for this mass.
-# 0.2.29: nitro is only the 加速 button / Shift (not W or the joystick).
-# When it does engage, the boost is clearly stronger. Shift is still a
-# slightly harder manual punch on top of the button boost.
+# 0.2.29: nitro is only the 氮气加速 button / Shift (not W or the joystick).
 const ENGINE_POWER := 18800.0
 const ENGINE_POWER_NITRO := 36000.0
 const ENGINE_POWER_SHIFT := 42000.0
@@ -107,6 +105,9 @@ var spawn_map: String = "city"
 func set_traffic_contact(enabled: bool) -> void:
 	collision_layer = (collision_layer & ~CAR_LAYER) | (CAR_LAYER if enabled else 0)
 	collision_mask = (collision_mask & ~TRAFFIC_LAYER) | (TRAFFIC_LAYER if enabled else 0)
+
+
+var immersion := preload("vehicle_flooding.gd").new()
 
 
 func _ready() -> void:
@@ -241,6 +242,8 @@ func _build_wheels() -> void:
 
 
 func _freeze_parked(on: bool) -> void:
+	if immersion.active:
+		return
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	freeze = on and not occupied
 	if fleet:
@@ -341,11 +344,28 @@ func spawn_lift() -> float:
 
 
 func set_driver_input(throttle: float, steer: float, brake: float, hb: bool, nt: bool) -> void:
+	if immersion.active:
+		return
 	throttle_in = clampf(throttle, -1.0, 1.0)
 	steer_in = clampf(steer, -1.0, 1.0) if core_options.get("car_steering", true) else 0.0
 	brake_in = clampf(brake, 0.0, 1.0) if core_options.get("car_service_brake", true) else 0.0
 	handbrake = hb and core_options.get("vehicle_handbrake", true)
 	nitro = nt
+
+
+func stop_water_engine() -> void:
+	throttle_in = 0.
+	steer_in = 0.
+	lift_input = 0.
+	brake_in = 0.
+	handbrake = false
+	nitro = false
+	nitro_active = false
+	rpm = 0.
+	_wheel_omega.fill(0.)
+	_wheel_in_contact.fill(false)
+	if fleet:
+		fleet.track_speed = Vector2.ZERO
 
 
 func _physics_process(delta: float) -> void:
@@ -356,7 +376,7 @@ func _physics_process(delta: float) -> void:
 			visuals.rotation.z = lerpf(visuals.rotation.z, 0., 1. - exp(-8. * delta))
 		return
 	_restore_wheel_positions()
-	if not occupied:
+	if not occupied or immersion.active:
 		throttle_in = 0.0
 		steer_in = 0.0
 		brake_in = 1.0
@@ -400,7 +420,7 @@ func _drive(delta: float) -> void:
 	var speed := linear_velocity.length()
 	var fwd := -global_transform.basis.z
 	var long_speed := linear_velocity.dot(fwd)
-	# Nitro only when the dedicated 加速 button or Shift set the nitro flag.
+	# Nitro only when the dedicated 氮气加速 button or Shift set the nitro flag.
 	# W / movement-joystick throttle does not start it. Flames follow this.
 	nitro_auto = false
 	nitro_active = occupied and nitro and core_options.get("vehicle_nitro", true) and (not fleet or core_options.get("fleet_boost", true))
@@ -415,7 +435,7 @@ func _drive(delta: float) -> void:
 		steer_angle = fleet.steer_toward(steer_angle, steer_in, long_speed, linear_velocity.dot(global_basis.x), delta, nitro_active)
 	else:
 		var steer_target := steer_in * steer_limit
-		steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta)
+		steer_angle = move_toward(steer_angle, steer_target, STEER_SPEED * delta * (1.25 if absf(steer_in) < .02 else 1.))
 	if fleet and fleet.mode == "loader":
 		_articulate()
 	if fleet and fleet.mode == "lift":
@@ -436,6 +456,9 @@ func _drive(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if immersion.active:
+		immersion.integrate(state)
+		return
 	if _wheels.is_empty() or (fleet and freeze and not occupied):
 		return
 	var dt := state.step
@@ -549,7 +572,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if handbrake:
 			long_force *= HANDBRAKE_MULT
 		elif brake_in > 0.05:
-			long_force += -signf(long_v) * brake_in * power * BRAKE_FORCE_MULT * (float(core_options.get("car_brake_scale", 1.)) if occupied else 1.) / float(maxi(_wheels.size(), 1))
+			var demand := brake_in * power * BRAKE_FORCE_MULT * (float(core_options.get("car_brake_scale", 1.)) if occupied else 1.)
+			long_force -= signf(long_v) * minf(demand, mass * absf(long_v) / dt) / _wheels.size()
 		# Drive: rear wheels, force along the visual nose (-Z), capped by
 		# tire friction so a hard launch can spin the wheels (burnout).
 		if occupied and _wheel_drive[i] and not handbrake:
@@ -791,6 +815,8 @@ func exit_offset() -> Vector3:
 
 
 func on_enter() -> void:
+	if immersion.active:
+		return
 	occupied = true
 	door_target = 1.0
 	_freeze_parked(false)

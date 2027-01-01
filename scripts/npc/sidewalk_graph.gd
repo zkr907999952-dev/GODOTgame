@@ -104,6 +104,34 @@ func is_crossing(a: int, b: int) -> bool:
 	return _crossings.has(_edge(a, b))
 
 
+# The population baker assigns cost 4 if ANY raster sample touches a
+# road, including shortcuts whose two endpoints are both on pavement.
+func walkable_edge(a: int, b: int) -> bool:
+	return is_crossing(a, b) or (edge_cost(a, b) < 4. and _kinds[a] != "road" and _kinds[b] != "road")
+
+
+func spawn_edge(a: int, b: int) -> bool:
+	return not is_crossing(a, b) and walkable_edge(a, b)
+
+
+# Project onto a safe segment, never onto a zebra stripe. Used only on
+# placement or recovery, not during regular route following.
+func nearest_walk(pos: Vector3, radius: float) -> Dictionary:
+	var best := radius * radius
+	var result := {}
+	for a in nearby(pos, radius + 16.):
+		for b in _links[a]:
+			if b < a or not spawn_edge(a, b):
+				continue
+			var point := Geometry3D.get_closest_point_to_segment(pos, positions[a], positions[b])
+			var d := point.distance_squared_to(pos)
+			if d < best:
+				best = d
+				var node := a if point.distance_squared_to(positions[a]) < point.distance_squared_to(positions[b]) else b
+				result = {"point": point, "node": node}
+	return result
+
+
 func crossing_count() -> int:
 	return _crossings.size()
 
@@ -116,11 +144,15 @@ func zone_polygon(index: int) -> PackedVector2Array:
 	return _polygons[index]
 
 
-func random_destination(start: int, previous: int, rng: RandomNumberGenerator) -> int:
+func random_destination(start: int, previous: int, rng: RandomNumberGenerator, strict := false) -> int:
 	var cursor := start
 	var visited := [start]
 	for step in rng.randi_range(3, 7):
 		var choices := _links[cursor].duplicate()
+		if strict:
+			for i in range(choices.size() - 1, -1, -1):
+				if not walkable_edge(cursor, choices[i]):
+					choices.remove_at(i)
 		for id in visited:
 			if choices.has(id):
 				choices.remove_at(choices.find(id))
@@ -138,7 +170,7 @@ func random_destination(start: int, previous: int, rng: RandomNumberGenerator) -
 
 # Dijkstra with a hop budget. A more expensive arrival can still be useful
 # if it leaves more hops. Keep the cheapest pending entry at the back.
-func path(start: int, goal: int, limit := 16) -> Array[int]:
+func path(start: int, goal: int, limit := 16, strict := false) -> Array[int]:
 	var empty: Array[int] = []
 	var frontier := [[0.0, start, empty]]
 	var settled_hops := {}
@@ -153,6 +185,8 @@ func path(start: int, goal: int, limit := 16) -> Array[int]:
 			continue
 		settled_hops[id] = route.size()
 		for other in _links[id]:
+			if strict and not walkable_edge(id, other):
+				continue
 			if route.size() + 1 >= settled_hops.get(other, limit + 1):
 				continue
 			var d := positions[other] - positions[id]

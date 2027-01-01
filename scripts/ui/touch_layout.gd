@@ -45,7 +45,9 @@ const IDS := {
 	"vcam": "载具视角",
 	"observe": "观察",
 	"accel": "加速",
-	"brake": "手刹",
+	"brake": "减速/倒车",
+	"drift": "漂移手刹",
+	"nitro": "氮气加速",
 	"thrust_up": "飞机加速",
 	"thrust_down": "飞机减速",
 	"yaw_l": "左偏航",
@@ -56,6 +58,13 @@ const IDS := {
 	"flight_yaw_slider": "偏航滑块",
 	"thrust_bar": "推力条",
 }
+
+# Top-left offsets from the bottom-right safe edge (after the 16 px right inset).
+const CAR_OFFSETS := {
+	"accel": Vector2(-88, -180), "brake": Vector2(-88, -122),
+	"drift": Vector2(-88, -64), "nitro": Vector2(-184, -122),
+}
+const CAR_SIZE := Vector2(88, 52)
 
 static var _cache: Dictionary = {}
 static var _loaded: bool = false

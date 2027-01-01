@@ -376,6 +376,8 @@ func _try_auto() -> void:
 		var a := nearby[rng.randi_range(0, nearby.size()-1)]
 		var links := graph.neighbours(a)
 		var b := links[rng.randi_range(0, links.size()-1)]
+		if core_options.get("npc_obey_crossings", true) and not graph.spawn_edge(a, b):
+			continue
 		var pos := graph.positions[a].lerp(graph.positions[b], rng.randf())
 		var distance := pos.distance_to(center)
 		if distance < 25 or distance > 80:
@@ -411,6 +413,12 @@ func spawn_manual(sex: String, hit_pos: Vector3) -> Dictionary:
 	if graph.is_forbidden(hit_pos):
 		return _fail("建筑禁区")
 	var id := graph.nearest_node(hit_pos, 14)
+	if core_options.get("npc_obey_crossings", true):
+		var walk := graph.nearest_walk(hit_pos, 14.)
+		if walk.is_empty():
+			return _fail("距离步行路线太远")
+		hit_pos = walk.point
+		id = walk.node
 	if id < 0:
 		return _fail("距离步行路线太远")
 	var zone := graph.zone_at(hit_pos)

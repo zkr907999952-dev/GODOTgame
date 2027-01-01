@@ -69,6 +69,8 @@ var touch_throttle: float = -1.0  # >=0 overrides plane throttle (0..1)
 var touch_steer: Vector2 = Vector2.ZERO
 var touch_car_accel: bool = false
 var touch_car_brake: bool = false
+var touch_car_drift := false
+var touch_car_nitro := false
 var touch_yaw: float = 0.0  # -1 left, +1 right (mobile yaw buttons)
 var touch_thrust_up: bool = false
 var touch_thrust_down: bool = false
@@ -106,6 +108,9 @@ var _crossing: Dictionary = {}
 const Ship := preload("ship_controller.gd")
 const ShipCatalog := preload("ship_catalog.gd")
 var ship_population := preload("ship_population.gd").new()
+const WaterPool = preload("ship_effects.gd").Pool
+var _bubbles: WaterPool
+var _bubble_tail := 0.
 var wheel_effects := preload("wheel_effects.gd").new()
 var ship_effects := preload("ship_effects.gd").new()
 var peer_collision := true
@@ -235,6 +240,8 @@ func _sync_visibility() -> void:
 		if not is_instance_valid(v):
 			continue
 		var on := _vehicle_visible(v)
+		if _immersed(v):
+			v.freeze = current_map != "city" or v.immersion.settled
 		if v is Ship:
 			on = on and core_options.get("ship_enabled", true)
 			v.freeze = not on or not v.berth.is_empty()
@@ -1024,9 +1031,45 @@ func can_toggle() -> bool:
 	return occupied != null or nearest != null
 
 
+func _immersed(v: Node) -> bool:
+	return (v is CarController or v is PlaneController) and v.immersion.active
+
+
+func _water_exit(v: Node3D, side := -1.) -> Vector3:
+	var right := Basis(Vector3.UP, v.rotation.y).x
+	var dest: Vector3 = v.global_position + side * right * (v.visuals.half_w + 1.)
+	dest.y = v.immersion.surface - float(core_options.get("swim_surface_draft", 1.18))
+	return dest
+
+
+func _tick_flooding(dt: float) -> void:
+	var ocean := get_tree().get_first_node_in_group("ocean_water") as Node3D if current_map == "city" else null
+	var fx: bool = ocean != null and core_options.get("vehicle_water_fx", true) and core_options.get("graphics_water_splashes", true)
+	if _bubble_tail > 0.:
+		_bubbles.advance(dt, null, fx, 64, true)
+		_bubble_tail -= dt
+	if not ocean:
+		return
+	for v in vehicles:
+		if not is_instance_valid(v) or not v.visible or not (v is CarController or v is PlaneController):
+			continue
+		var wet = v.immersion
+		wet.tick(v, ocean, dt, fx)
+		if not wet.active:
+			continue
+		if v == occupied and (wet.wrecked or _board_phase < 0):
+			_finish_exit(_water_exit(v), true)
+		if fx and not wet.settled:
+			if not _bubbles:
+				_bubbles = WaterPool.new(self, 64, true)
+			wet.emit_bubbles(v, _bubbles)
+			_bubble_tail = 3.1
+
+
 func _physics_process(delta: float) -> void:
 	if current_map == "city" and core_options.get("ship_enabled", true):
 		ship_population.tick(self)
+	_tick_flooding(delta)
 	ship_effects.tick(self, delta)
 	wheel_effects.tick(self, delta)
 	if player and player.collision_mask and not occupied:
@@ -1065,7 +1108,7 @@ func _update_nearest() -> void:
 	var p := player.global_position
 	var best_d := 1e9
 	for v in vehicles:
-		if not is_instance_valid(v) or not v.visible:
+		if not is_instance_valid(v) or not v.visible or _immersed(v):
 			continue
 		# 载具被占用则跳过；检查床上若只躺着分身，玩家仍可靠近开始手术。
 		if bool(v.get("occupied")):
@@ -1249,7 +1292,7 @@ func try_enter(climb := false) -> bool:
 		_finish_exit(dest, true)
 		if is_instance_valid(leaving) and leaving.get("door_target") != null:
 			leaving.set("door_target", 0.0)
-	if occupied or nearest == null or player == null:
+	if occupied or nearest == null or player == null or _immersed(nearest):
 		return false
 	if nearest == traffic:
 		var spec: Dictionary = traffic.takeover(player.global_position)
@@ -1346,6 +1389,8 @@ func try_enter(climb := false) -> bool:
 func try_exit() -> bool:
 	if occupied == null or player == null:
 		return false
+	if _immersed(occupied):
+		return _finish_exit(_water_exit(occupied), true)
 	if _board_phase < 0:
 		return true  # already opening the door to step out
 	if kind_of(occupied) == "car" and core_options.get("car_doors", true):
@@ -2263,11 +2308,13 @@ func _attach_player_to_vehicle() -> void:
 
 
 func _drive_input(delta: float) -> void:
-	if player == null:
+	if player == null or _immersed(occupied):
 		return
 	if bool(player.get("ui_blocks_capture")) or bool(player.get("input_locked")):
 		if occupied is Ship:
 			occupied.set_driver_input(0., 0., false)
+		elif occupied is CarController:
+			occupied.set_driver_input(0., 0., 0., false, false)
 		return
 	var k := kind_of(occupied)
 	# PC stick: W/S = get_axis(back, forward) → W = +1. A/D = get_axis(left, right) → A = -1, D = +1.
@@ -2283,27 +2330,31 @@ func _drive_input(delta: float) -> void:
 		occupied.set_driver_input(1. if touch_car_accel else axis_fb, -axis_lr, touch_car_brake or Input.is_key_pressed(KEY_SPACE))
 		return
 	if k == "car" and occupied is CarController:
-		var throttle := axis_fb
-		if touch_car_accel:
-			throttle = maxf(throttle, 1.0)
-		# A = steer left (positive Godot steering), D = right.
-		var steer := -axis_lr
-		var hb: bool = core_options.get("vehicle_handbrake", true) and Input.is_key_pressed(KEY_SPACE)
-		# Nitro is ONLY the on-screen 加速 button and/or Shift. W and the
-		# movement joystick never start it.
-		var nt := Input.is_key_pressed(KEY_SHIFT) or touch_car_accel
-		var brake := 1.0 if hb or touch_car_brake else 0.0
-		if touch_car_brake:
-			throttle = 0.
-			nt = false
 		var car := occupied as CarController
-		var fwd_speed := car.linear_velocity.dot(-car.global_transform.basis.z)
-		if throttle < -0.05 and fwd_speed > 1.0:
-			brake = maxf(brake, -throttle)
+		var throttle := 1. if touch_car_accel else axis_fb
+		var steer := -axis_lr
+		var hb: bool = core_options.get("vehicle_handbrake", true) and (touch_car_drift or Input.is_key_pressed(KEY_SPACE))
+		var nt := touch_car_nitro or Input.is_key_pressed(KEY_SHIFT)
+		var brake := 1. if hb else 0.
+		var fwd_speed := car.linear_velocity.dot(-car.global_basis.z)
+		if touch_car_brake:
+			throttle = -1.
+		if throttle < -.05:
+			nt = false
+			if fwd_speed > .1 or hb:
+				brake = maxf(brake, -throttle)
+				throttle = 0.
+			else:
+				# Ease into reverse without a second opposing engine/brake impulse.
+				throttle = move_toward(minf(0., car.throttle_in), throttle, delta * 4.)
+		elif nt and not hb and core_options.get("vehicle_nitro", true) and (not car.fleet or core_options.get("fleet_boost", true)):
+			throttle = 1.
 		if car.fleet and car.fleet.mode == "lift":
 			car.lift_input = float(Input.is_key_pressed(KEY_PAGEUP)) - float(Input.is_key_pressed(KEY_PAGEDOWN))
-			if touch_car_brake:
+			if touch_car_brake and absf(axis_fb) > .05:
 				car.lift_input = axis_fb
+				throttle = 0.
+				brake = 1.
 		car.set_driver_input(throttle, steer, brake, hb, nt)
 	elif k == "plane" and occupied is PlaneController:
 		var pl := occupied as PlaneController
@@ -2795,6 +2846,10 @@ func _sync_passenger() -> void:
 
 
 func _place_outside(c: Node) -> void:
+	if _immersed(occupied):
+		c.global_position = _water_exit(occupied, 1.)
+		c.finish_relocation()
+		return
 	var right: Vector3 = occupied.passenger_exit_offset()
 	right.y = 0
 	if right.length_squared() < 0.01:

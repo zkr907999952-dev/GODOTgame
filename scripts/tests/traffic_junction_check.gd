@@ -9,7 +9,7 @@ const Light = Manager.Light
 class Game extends Node:
 	var settings := Settings.new()
 	var npc_spawner := preload("res://scripts/npc/npc_spawner.gd").new()
-	var vehicle_system := {"occupied": null}
+	var vehicle_system := {"occupied": null, "vehicles": []}
 	var _player := CharacterBody3D.new()
 	var _busy := false
 

@@ -289,7 +289,7 @@ func vehicle_gap(car) -> float:
 			var width: float = t.visuals.models[other.model].dimensions_m.width
 			gap = minf(gap, _hull_gap(car, d, other.pose.basis.z, width, other.half))
 	for other in t._game.vehicle_system.vehicles:
-		if not other is CarController or not other.is_visible_in_tree():
+		if not is_instance_valid(other) or not other is CarController or not other.is_visible_in_tree():
 			continue
 		var offset: Vector3 = other.global_position - car.pose.origin
 		if absf(offset.y) > 2.5 or offset.length_squared() > 40.*40.:

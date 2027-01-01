@@ -87,7 +87,7 @@ func set_enabled(on: bool) -> void:
 func _release_all() -> void:
 	for idx in fingers.keys():
 		_end_finger(idx, fingers[idx]["pos"])
-	fingers.clear()
+		fingers.erase(idx)
 	stick_vec = Vector2.ZERO
 	_push_stick()
 	flight_stick_vec = Vector2.ZERO
@@ -331,6 +331,9 @@ func _rect_from(id: String, default_pos: Vector2, default_size: Vector2) -> Rect
 
 func stick_center() -> Vector2:
 	var raw := Vector2(safe.x + EDGE_X + STICK_SIZE * 0.5, vp().y - safe.w - EDGE_B - STICK_SIZE * 0.5)
+	# On narrow portraits keep the stick's touch halo clear of nitro.
+	if _in_drive() and not _in_plane() and vp().x - safe.x - safe.z < 360.:
+		raw.y -= 110.
 	return _layout_center("stick", raw)
 
 
@@ -490,10 +493,9 @@ func _default_item(id: String) -> Dictionary:
 			var bs := Vector2(28, 150)
 			var bc := _thrust_bar_default_center(right, by, bs)
 			return {"center": bc, "size": bs, "label": "推力"}
-		"accel":
-			return {"center": Vector2(right - 44.0, by - 180.0 + 26.0), "size": Vector2(88, 52), "label": "加速"}
-		"brake":
-			return {"center": Vector2(right - 44.0, by - 122.0 + 26.0), "size": Vector2(88, 52), "label": "手刹"}
+		"accel", "brake", "drift", "nitro":
+			var center: Vector2 = Vector2(right, by) + TouchLayout.CAR_OFFSETS[id] + TouchLayout.CAR_SIZE * .5
+			return {"center": center, "size": TouchLayout.CAR_SIZE, "label": TouchLayout.IDS[id]}
 		"thrust_up":
 			if _flight_slider_mode():
 				var sl_up := Vector2(200, 52)
@@ -562,7 +564,7 @@ func buttons() -> Dictionary:
 			out["drag"] = [_rect_from("drag", it["center"] - it["size"] * 0.5, it["size"]), "放下" if _drag_holding() else "拖拽"]
 	if layout_edit:
 		# 载具按键也画出来，方便一次编好行走和载具两套位置。
-		for id in ["enter", "vcam", "observe", "accel", "brake", "thrust_up", "thrust_down", "yaw_l", "yaw_r", "gear", "thrust", "flight_stick", "flight_yaw_slider", "thrust_bar"]:
+		for id in ["enter", "vcam", "observe", "accel", "brake", "drift", "nitro", "thrust_up", "thrust_down", "yaw_l", "yaw_r", "gear", "thrust", "flight_stick", "flight_yaw_slider", "thrust_bar"]:
 			var it := _default_item(id)
 			out[id] = [_rect_from(id, it["center"] - it["size"] * 0.5, it["size"]), it["label"]]
 	return out
@@ -698,6 +700,14 @@ func _on_down(idx: int, p: Vector2) -> void:
 			queue_redraw()
 		get_viewport().set_input_as_handled()
 		return
+	# Track individual fingers so steering, throttle and boost can be held together.
+	if _in_drive() and hud and hud.has_method("driving_button_at") and not _blocked():
+		var pedal: String = hud.driving_button_at(p)
+		if not pedal.is_empty():
+			f.role = "btn:" + pedal
+			_button(pedal, true)
+			get_viewport().set_input_as_handled()
+			return
 	# 手术模式：只挡住真正的按钮 / 面板，避免工具条空边或半透明层吞掉腹部点击。
 	if _in_surgery() and hud and hud.has_method("point_over_interactive"):
 		if bool(hud.call("point_over_interactive", p)):
@@ -976,6 +986,10 @@ func _end_finger(idx: int, _p: Vector2) -> void:
 	elif role.begins_with("btn:"):
 		if role == "btn:weapon":
 			_weapon_drag_moved = bool(fingers[idx].get("moved", false))
+		if TouchLayout.CAR_OFFSETS.has(role.substr(4)):
+			for other in fingers:
+				if other != idx and fingers[other].role == role:
+					return
 		_button(role.substr(4), false)
 	queue_redraw()
 
@@ -1119,6 +1133,9 @@ func _button(id: String, down: bool) -> void:
 	else:
 		_pressed_btn.erase(id)
 	match id:
+		"accel", "brake", "nitro", "drift":
+			hud._set_vs("touch_car_" + id, down)
+			get_viewport().set_input_as_handled()
 		"mode":
 			if down:
 				player.call("toggle_play_mode")

@@ -169,6 +169,9 @@ var _btn_observe: Button
 var _btn_vehicle_cam: Button
 var _btn_car_accel: Button
 var _btn_car_brake: Button
+var _btn_car_drift: Button
+var _btn_car_nitro: Button
+var _car_buttons := {}
 var _btn_thrust_up: Button
 var _btn_thrust_down: Button
 var _btn_yaw_l: Button
@@ -1326,12 +1329,15 @@ func _build_vehicle_touch(root: Control) -> void:
 	)
 	root.add_child(_btn_vehicle_cam)
 
-	_btn_car_accel = _veh_btn("加速", Vector2(88, 52), 16)
-	_btn_car_brake = _veh_btn("手刹", Vector2(88, 52), 16)
-	_hold_btn(_btn_car_accel, "touch_car_accel")
-	_hold_btn(_btn_car_brake, "touch_car_brake")
-	root.add_child(_btn_car_accel)
-	root.add_child(_btn_car_brake)
+	for id in TouchLayout.CAR_OFFSETS:
+		var button := _veh_btn(TouchLayout.IDS[id], TouchLayout.CAR_SIZE, 15 if id == "brake" else 16)
+		_car_buttons[id] = button
+		_hold_btn(button, "touch_car_" + id)
+		root.add_child(button)
+	_btn_car_accel = _car_buttons.accel
+	_btn_car_brake = _car_buttons.brake
+	_btn_car_drift = _car_buttons.drift
+	_btn_car_nitro = _car_buttons.nitro
 
 	_btn_thrust_up = _veh_btn("加速", Vector2(88, 48), 15)
 	_btn_thrust_down = _veh_btn("减速", Vector2(88, 48), 15)
@@ -1626,12 +1632,14 @@ func _refresh_vehicle_touch() -> void:
 			_style_button(_btn_vehicle_cam, first)
 		_place_layout_btn(_btn_vehicle_cam, "vcam", Vector2(v.x * 0.5 - 64.0, _safe.y + 8.0), Vector2(128, 40))
 	var show_car := touch_ui and occ != null and kind in ["car", "ship"] and not editing and not is_map_open()
-	if _btn_car_accel:
-		_btn_car_accel.visible = show_car
-		_place_layout_btn(_btn_car_accel, "accel", Vector2(v.x - _safe.z - 16.0 - 88.0, v.y - _safe.w - 180.0), Vector2(88, 52))
-	if _btn_car_brake:
-		_btn_car_brake.visible = show_car
-		_place_layout_btn(_btn_car_brake, "brake", Vector2(v.x - _safe.z - 16.0 - 88.0, v.y - _safe.w - 122.0), Vector2(88, 52))
+	for id in _car_buttons:
+		var button: Button = _car_buttons[id]
+		button.visible = show_car and (kind == "car" or id in ["accel", "brake"])
+		if id == "brake":
+			button.text = "制动" if kind == "ship" else TouchLayout.IDS[id]
+		_place_layout_btn(button, id, Vector2(right, v.y - _safe.w) + TouchLayout.CAR_OFFSETS[id], TouchLayout.CAR_SIZE)
+		if vs and not button.visible:
+			vs.set("touch_car_" + id, false)
 	var show_plane := occ != null and kind == "plane"
 	var stick_mode := _is_flight_stick_mode()
 	var slider_mode := _is_flight_slider_mode()
@@ -1705,9 +1713,14 @@ func _refresh_vehicle_touch() -> void:
 		# Stick covers accel / decel; do not leave leftover button flags on.
 		vs.set("touch_thrust_up", false)
 		vs.set("touch_thrust_down", false)
-	if vs and not show_car:
-		vs.set("touch_car_accel", false)
-		vs.set("touch_car_brake", false)
+
+
+func driving_button_at(point: Vector2) -> String:
+	for id in _car_buttons:
+		var button: Button = _car_buttons[id]
+		if button.is_visible_in_tree() and button.get_global_rect().has_point(point):
+			return id
+	return ""
 
 
 func _make_chrome_button(text: String) -> Button:

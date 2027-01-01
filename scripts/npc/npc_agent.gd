@@ -82,6 +82,9 @@ var _rng: RandomNumberGenerator
 var _route: Array[int] = []
 var _last := -1
 var _previous := -1
+var _jaywalk := false
+var _approach := Vector3.ZERO
+var _returning := false
 var _speed := 1.3
 var _direction := Vector3.ZERO
 var _timer := 0.0
@@ -135,6 +138,9 @@ func activate(graph: Graph, rng: RandomNumberGenerator, pos: Vector3, node: int,
 	_direction = Vector3.ZERO
 	_speed = rng.randf_range(1.2, 1.5)
 	_last = -1
+	_approach = pos
+	_returning = false
+	_jaywalk = false
 	_previous = -1
 	_route.assign([node])
 	_elapsed = 0.0
@@ -500,6 +506,11 @@ func move_tick(delta: float) -> void:
 		_checked_distance -= speed * delta
 		if _checked_distance < 0. or (not room_return and _graph.is_forbidden(global_position + _direction * speed * delta)):
 			_direction = Vector3.ZERO
+	# Think is budgeted, so an avoidance step can outlive the curb probe.
+	if state in [State.WALK, State.AVOID, State.WATCH] and obeys_crossings() and not _route.is_empty():
+		if not _within_path(global_position + _direction * speed * delta):
+			_direction = Vector3.ZERO
+			_timer = 0.
 	velocity.x = _direction.x * speed
 	velocity.z = _direction.z * speed
 	velocity.y = -0.5 if is_on_floor() else velocity.y - GRAVITY * delta
@@ -532,6 +543,8 @@ func _try_hop() -> void:
 
 
 func social_move(next: State, goal: Vector3, center: Vector3, stop: float) -> void:
+	if obeys_crossings() and crossing_edge().x >= 0:
+		return # Finish the crossing before stopping to watch.
 	if state != next:
 		_interrupt()
 		state = next
@@ -539,7 +552,7 @@ func social_move(next: State, goal: Vector3, center: Vector3, stop: float) -> vo
 		return
 	var offset := (goal - global_position).slide(Vector3.UP)
 	_direction = Vector3.ZERO
-	if offset.length() > stop:
+	if offset.length() > stop and not (next == State.WATCH and obeys_crossings() and _route.is_empty()):
 		var forward := offset.normalized()
 		for angle in [0., .85, -.85]:
 			var step := forward.rotated(Vector3.UP, angle)
@@ -580,20 +593,61 @@ func think() -> void:
 				state = State.PICK_GOAL
 		State.PICK_GOAL:
 			if _route.is_empty():
-				var goal := _graph.random_destination(_last, _previous, _rng)
-				_route = _graph.path(_last, goal)
+				# Roll once per trip. A long red light never retries the roll.
+				var chance: float = core_options.get("npc_jaywalk_probability", 0.)
+				_jaywalk = chance > 0. and _rng.randf() < chance
+				var strict := obeys_crossings()
+				var goal := _graph.random_destination(_last, _previous, _rng, strict)
+				_route = _graph.path(_last, goal, 16, strict)
 			state = State.WALK if not _route.is_empty() else State.RECOVER
 		State.WALK, State.AVOID:
 			_steer(dt)
 		State.RECOVER:
-			var nearest := _graph.nearest_node(global_position)
-			if nearest >= 0:
-				_previous = _route[0] if not _route.is_empty() else -1
-				_last = nearest
-				_route.clear()
-				_best = INF
-				_stuck = 0
-				state = State.PICK_GOAL
+			if _timer <= 0.:
+				_return_to_walk()
+
+
+func obeys_crossings() -> bool:
+	return core_options.get("npc_obey_crossings", true) and not _jaywalk and not drawn \
+		and not recruited and not room_return and state not in [State.FLEE, State.WITHDRAW]
+
+
+func _return_to_walk() -> void:
+	_direction = Vector3.ZERO
+	_jaywalk = false
+	var nearest := -1
+	_approach = global_position
+	_returning = false
+	if obeys_crossings():
+		var walk := _graph.nearest_walk(global_position, 60.)
+		if not walk.is_empty():
+			nearest = walk.node
+			_approach = walk.point
+			_returning = true
+	else:
+		nearest = _graph.nearest_node(global_position, 60.)
+	if nearest >= 0:
+		_last = -1
+		_route.assign([nearest])
+		_best = INF
+		_stuck = 0.
+		state = State.PICK_GOAL
+	else:
+		state = State.RECOVER
+		_timer = 1.
+
+
+func _within_path(point: Vector3) -> bool:
+	var start := _graph.positions[_last] if _last >= 0 else _approach
+	var end := _graph.positions[_route[0]]
+	var a := Vector2(start.x, start.z)
+	var b := Vector2(end.x, end.z)
+	var p := Vector2(point.x, point.z)
+	var q := Geometry2D.get_closest_point_to_segment(p, a, b) if a != b else a
+	if p.distance_squared_to(q) <= .25:
+		return true
+	# Allow a pedestrian pushed out of the corridor to walk back in.
+	return p.distance_squared_to(q) < Vector2(global_position.x, global_position.z).distance_squared_to(q)
 
 
 func _blocked(direction: Vector3) -> bool:
@@ -601,6 +655,8 @@ func _blocked(direction: Vector3) -> bool:
 	var ray := PhysicsRayQueryParameters3D.create(origin, origin + direction * 1.15, 3, [get_rid()])
 	var space := get_world_3d().direct_space_state
 	var ahead := origin + direction * .65
+	if state in [State.WALK, State.AVOID, State.WATCH] and obeys_crossings() and not _route.is_empty() and not _within_path(global_position + direction * .35):
+		return true
 	if (not recruited and not room_return and _graph.is_forbidden(ahead)) or not space.intersect_ray(ray).is_empty():
 		return true
 	# Don't sidestep off a quay or follow an edge across a gap in collision.
@@ -616,7 +672,20 @@ func crossing_edge() -> Vector2i:
 
 
 func _steer(dt: float) -> void:
+	if _last >= 0 and obeys_crossings() and not _graph.walkable_edge(_last, _route[0]):
+		_direction = Vector3.ZERO
+		_route.clear()
+		state = State.RECOVER
+		return
 	var offset := _graph.positions[_route[0]] - global_position
+	# Return to the closest point first rather than cutting across a corner
+	# to reach the segment endpoint after fleeing.
+	if _returning and obeys_crossings():
+		var delta := (_approach - global_position).slide(Vector3.UP)
+		if delta.length_squared() >= .16:
+			offset = delta
+		else:
+			_returning = false
 	offset.y = 0
 	var distance := offset.length()
 	if distance < .4:
@@ -632,7 +701,7 @@ func _steer(dt: float) -> void:
 		elif core_options.get("npc_idle_actions", true) and injury.is_empty() and state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
 			_begin(STANDING[_rng.randi_range(0,2)],_rng.randf_range(4.,9.))
 		return
-	if _graph.crossing_gate.is_valid() and _graph.is_crossing(_last, _route[0]) \
+	if obeys_crossings() and _graph.crossing_gate.is_valid() and _graph.is_crossing(_last, _route[0]) \
 			and not _graph.crossing_gate.call(self, crossing_edge()):
 		_direction = Vector3.ZERO
 		_stuck = 0.
@@ -713,6 +782,8 @@ func _finish_activity() -> void:
 
 
 func apply_core_toggle(key: String) -> void:
+	if key in ["npc_obey_crossings", "npc_jaywalk_probability"]:
+		_jaywalk = false
 	if key == "npc_show_model_name":
 		_refresh_label_text()
 		return
@@ -955,9 +1026,7 @@ func end_reaction() -> void:
 		return
 	# Walk back to an actual node before asking for the next graph path.
 	if return_to_graph or _route.is_empty():
-		var nearest := _graph.nearest_node(global_position, 60.)
-		if nearest >= 0:
-			_route.assign([nearest])
+		_return_to_walk()
 
 
 func _react(dt: float) -> void:

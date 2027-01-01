@@ -99,6 +99,9 @@ var _prev_vel: Vector3 = Vector3.ZERO
 var _prev_vel_ok: bool = false
 
 
+var immersion := preload("vehicle_flooding.gd").new()
+
+
 func _ready() -> void:
 	mass = MASS_KG
 	# Slightly nose-forward inertia; custom inertia keeps pitch/roll from feeling floaty.
@@ -188,6 +191,8 @@ func _build_gear_setup() -> void:
 
 
 func _freeze_parked(on: bool) -> void:
+	if immersion.active:
+		return
 	freeze = on and not occupied
 	if freeze:
 		linear_velocity = Vector3.ZERO
@@ -196,6 +201,8 @@ func _freeze_parked(on: bool) -> void:
 
 
 func set_pilot_input(pitch: float, roll: float, yaw: float, throttle_delta: float, brake: float, steer: float) -> void:
+	if immersion.active:
+		return
 	ctrl_pitch = clampf(pitch, -1.0, 1.0) * float(core_options.get("plane_pitch_scale", 1.)) if core_options.get("plane_pitch", true) else 0.0
 	ctrl_roll = clampf(roll, -1.0, 1.0) * float(core_options.get("plane_roll_scale", 1.)) if core_options.get("plane_roll", true) else 0.0
 	ctrl_yaw = clampf(yaw, -1.0, 1.0) * float(core_options.get("plane_yaw_scale", 1.)) if core_options.get("plane_yaw", true) else 0.0
@@ -214,6 +221,8 @@ func throttle_limit() -> float:
 
 
 func set_throttle(t: float) -> void:
+	if immersion.active:
+		return
 	thrust = clampf(t, 0.0, throttle_limit())
 
 
@@ -244,6 +253,8 @@ func weight_on_gear() -> bool:
 
 
 func toggle_gear() -> void:
+	if immersion.active:
+		return
 	if not core_options.get("vehicle_gear", true):
 		return
 	## G / mobile button / Ctrl. Refuse to retract while settled on the runway
@@ -259,12 +270,22 @@ func toggle_gear() -> void:
 		gear_want = 1.0
 
 
+func stop_water_engine() -> void:
+	thrust = 0.
+	ctrl_pitch = 0.
+	ctrl_roll = 0.
+	ctrl_yaw = 0.
+	steer_angle = 0.
+	airspeed = 0.
+	airborne = false
+
+
 func _physics_process(delta: float) -> void:
 	door += (door_target - door) * (1.0 - exp(-8.0 * delta))
 	# Auto gear, unless the pilot toggled it (G / Ctrl / mobile).
 	# Retract only when the weight is off the wheels and AGL is past the
 	# Ace Combat / old-project threshold. Auto-extend again on approach.
-	if not gear_manual and core_options.get("vehicle_auto_gear", true):
+	if not immersion.active and not gear_manual and core_options.get("vehicle_auto_gear", true):
 		# Retract once clearly off the pavement (AGL + no weight on the legs).
 		# Do not wait on the airborne flag alone — a late flag used to leave
 		# the gear hanging after a normal takeoff.
@@ -305,6 +326,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if immersion.active:
+		immersion.integrate(state)
+		return
 	var dt := state.step
 	if dt <= 0.0:
 		return
@@ -614,6 +638,8 @@ func exit_offset() -> Vector3:
 
 
 func on_enter() -> void:
+	if immersion.active:
+		return
 	occupied = true
 	door_target = 1.0
 	_freeze_parked(false)
@@ -629,7 +655,7 @@ func on_enter() -> void:
 
 func on_exit() -> void:
 	occupied = false
-	can_sleep = true
+	can_sleep = not immersion.active
 	door_target = 1.0
 	ctrl_pitch = 0.0
 	ctrl_roll = 0.0

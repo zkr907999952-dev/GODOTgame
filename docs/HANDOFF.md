@@ -4,6 +4,15 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## GB-208 第二批（未升版）
+
+- `VehicleSystem._tick_flooding` 只在城市检查 CarController 和 PlaneController，包括车队与抢来的车。水深至少 0.8 米，车身或机腹探针入水后由 `vehicle_flooding.gd` 接管刚体积分，关闭动力、抑制水平速度、跟随波面，再逐渐低头下沉。进水期间可直接离开，进水满时自动脱离，海床或稳定接触处冻结。切图暂停，停车计时器不会冻结下沉中的载具。入水起屏蔽附近提示、旧提示和直接登车。关闭开关不修复已报废的车。
+- `vehicle_water_sinking`、`vehicle_water_fx` 默认开，`vehicle_flood_seconds` 默认 7 秒（1～30，步长 0.5），倒扣或深浸加快。水花复用海洋池，气泡复用船舶特效池类的独立 64 槽 MultiMesh，受全局水花开关约束。船只浮力与驾驶不变。
+- `TouchLayout.CAR_OFFSETS` 统一 HUD 与编辑器的默认位置。保留 accel、brake 布局码，新增 drift、nitro。加速与氮气分离，反向输入先制动，前向速度降到 0.1 米/秒时逐步倒车。手刹仍走后轮侧滑。窄竖屏默认摇杆上移，旧自定义布局可在编辑器重排。
+- `npc_obey_crossings` 默认开，`npc_jaywalk_probability` 默认 0（0～1，步长 0.01）。每次选路只抽一次。普通路线的随机终点与最短路都过滤烘焙代价 4 的非斑马线穿路边及 road 节点。生成时避开过街边，靠近路缘的避让限制在步行路径旁。过街沿用 IntersectionManager.request 的信号、让行和已获准行人的通行保留机制。逃跑、战斗与已招募同伴继续走各自行为。五项设置走 CORE_SETTINGS、赋值模式与存档。
+- `traffic_police.gd` 计算车距时先跳过已释放的载具。`traffic_junction_check` 的模拟载具系统补齐空 vehicles 列表，原十分钟车流验收阈值不变。
+- 专项 `gb208_batch2_check`。记录见 `/workspace/notes/wip/gb208/codex/batch2_summary.md`。Android Mobile 待真机确认多指操作、窄屏安全区、水下气泡和离车镜头。
+
 ## 房间贴图修复、打滑胎印、平滑转弯与全城车流（0.4.248）
 
 - `PlayerController._apply_fp_mesh_visibility()` 只管理相机图层。不可遍历 Body 后对每个网格强制显示。骨架下还有 16 个预热弹孔和两种路线管，空闲暂停会跳过摆放和显隐刷新。退出座位的 `_end_seat`、`_finish_exit` 都会刷新视角。透视关闭时 OrganRig 立即同步路线，保留原有内脏模式和内窥镜条件。

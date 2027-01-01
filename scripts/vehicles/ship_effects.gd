@@ -46,7 +46,7 @@ class Pool:
 		slots[cursor] = {"pos": pos, "basis": basis, "velocity": velocity, "life": life, "age": 0.}
 		cursor = (cursor + 1) % limit
 
-	func advance(dt: float, water: Node3D, enabled: bool, capacity: int) -> void:
+	func advance(dt: float, water: Node3D, enabled: bool, capacity: int, rising := false) -> void:
 		var visible := 0
 		for i in limit:
 			if slots[i] == null:
@@ -64,6 +64,8 @@ class Pool:
 				slot.pos += slot.velocity * dt
 				slot.pos.y = water.get_water_height_at(slot.pos) + .075
 				shape = shape.scaled_local(Vector3(1. + t, 1., 1.))
+			elif rising:
+				slot.pos += slot.velocity * dt
 			else:
 				slot.velocity.y -= 9.8 * dt
 				slot.pos += slot.velocity * dt
