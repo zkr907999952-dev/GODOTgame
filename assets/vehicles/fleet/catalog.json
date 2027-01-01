@@ -267,7 +267,7 @@
           "target_kmh": 100,
           "seconds": 10.0
         },
-        "grip": 0.9,
+        "grip": 0.95,
         "braking_m_s2": 7.5,
         "steer_angle_deg": 38,
         "drive": "后驱",
@@ -376,7 +376,7 @@
           "target_kmh": 50,
           "seconds": 15.0
         },
-        "grip": 0.8,
+        "grip": 0.72,
         "braking_m_s2": 5.5,
         "steer_angle_deg": 40,
         "drive": "后驱",
@@ -486,7 +486,7 @@
           "target_kmh": 60,
           "seconds": 10.0
         },
-        "grip": 0.85,
+        "grip": 0.75,
         "braking_m_s2": 6.5,
         "steer_angle_deg": 38,
         "drive": "后驱",
@@ -541,7 +541,7 @@
           "target_kmh": 60,
           "seconds": 12.0
         },
-        "grip": 0.85,
+        "grip": 0.75,
         "braking_m_s2": 6.5,
         "steer_angle_deg": 38,
         "drive": "后驱",
@@ -754,7 +754,7 @@
           "target_kmh": 100,
           "seconds": 6.5
         },
-        "grip": 1.05,
+        "grip": 1.15,
         "braking_m_s2": 9.0,
         "steer_angle_deg": 34,
         "drive": "中置后驱",
@@ -809,7 +809,7 @@
           "target_kmh": 100,
           "seconds": 6.0
         },
-        "grip": 1.0,
+        "grip": 1.1,
         "braking_m_s2": 8.0,
         "steer_angle_deg": 34,
         "drive": "后驱",

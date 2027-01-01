@@ -1,5 +1,8 @@
 extends Node3D
-## One fixed batch for the fleet's lamps and one for the nearest road pools.
+## Fixed batches for lamps, world-sized indicators and nearby road pools.
+const Visuals = preload("traffic_visuals.gd")
+var indicators: MultiMesh
+var _lit := 0
 const Manager = preload("intersection_manager.gd")
 const Graph = preload("road_graph.gd")
 const Routes = preload("traffic_routes.gd")
@@ -28,6 +31,8 @@ func _batch(mesh: Mesh, count: int, parent: Node, custom := false) -> MultiMesh:
 	batch.instance_count = count
 	batch.visible_instance_count = 0
 	var node := MultiMeshInstance3D.new()
+	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	node.custom_aabb = Visuals.CITY_BOUNDS
 	node.multimesh = batch
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(node)
@@ -42,8 +47,6 @@ func _lamp_mesh() -> Mesh:
 	for side in [-1., 1.]:
 		for spec in [[0,.57,.59,-1.,.30,Color(1.,.94,.8)],
 				[1,.57,.70,1.,.30,Color(1.,.012,.005)],
-				[2 if side < 0 else 3,.79,.70,1.,.12,Color(1.,.32,.01)],
-				[2 if side < 0 else 3,.79,.59,-1.,.12,Color(1.,.32,.01)],
 				[4,.34,.70,1.,.13,Color.WHITE]]:
 			var offset := Vector3(side*spec[1],spec[2],spec[3]*.974)
 			for i in box[Mesh.ARRAY_INDEX]:
@@ -65,6 +68,12 @@ func build(graph: Graph, routes: Routes, controller: Manager, cap: int) -> void:
 		signs = Node3D.new()
 		add_child(signs)
 		lamps = _batch(_lamp_mesh(), cap + 1, self, true)
+		var amber := StandardMaterial3D.new()
+		amber.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		amber.albedo_color = Color(1., .32, .01)
+		var box := BoxMesh.new()
+		box.material = amber
+		indicators = _batch(box, 4 * cap, self)
 		var plane := PlaneMesh.new()
 		plane.size = Vector2.ONE
 		var material := ShaderMaterial.new()
@@ -108,6 +117,7 @@ func build(graph: Graph, routes: Routes, controller: Manager, cap: int) -> void:
 
 func begin(level: float) -> void:
 	_used = 0
+	_lit = 0
 	_head = cfg.head_gain * maxf(level, .32 if cfg.day_lights else 0.) if cfg.heads else 0.
 	_tail = level * cfg.tail_gain if cfg.tails else 0.
 	_blink = cfg.indicators and fposmod(_controller.time, cfg.blink) < cfg.blink*.5
@@ -154,7 +164,18 @@ func _put(xf: Transform3D, width: float, half: float, brake: bool, turn: int, re
 	var tail := _tail
 	if brake and cfg.stops:
 		tail = maxf(1., _tail) * cfg.stop_gain
-	var power := Color(_head, tail, float(turn & 1), float(turn >> 1))
+	# Scale only the corner positions with the body. Keep lens depth at 5 cm.
+	if turn:
+		var edge: float = cfg.indicator_cm * .01
+		var height := clampf(width * .53, 1., 1.5)
+		for side in [-1, 1]:
+			if (turn & (1 if side < 0 else 2)) == 0:
+				continue
+			for end in [-1, 1]:
+				var corner := Vector3(side * width * .39, height * (.59 if end < 0 else .70), end * (half - .03))
+				indicators.set_instance_transform(_lit, xf.translated_local(corner).scaled_local(Vector3(edge, edge, .05)))
+				_lit += 1
+	var power := Color(_head, tail, 0., 0.)
 	if reverse and cfg.reverse_lights:
 		power.b += 2.
 	if power == Color(0,0,0,0):
@@ -182,6 +203,7 @@ func finish(near: Array, occupied: Node3D) -> void:
 		if not car.crashed and not car.barrier:
 			count += _patch(slot, count, car.display(), car.half)
 			slot += 1
+	indicators.visible_instance_count = _lit
 	lamps.visible_instance_count = _used
 	patches.visible_instance_count = count
 
@@ -222,6 +244,7 @@ func _clearance(start: Vector3, forward: Vector3, length: float) -> float:
 func clear() -> void:
 	_probes.clear()
 	if lamps:
+		indicators.visible_instance_count = 0
 		lamps.visible_instance_count = 0
 		patches.visible_instance_count = 0
 		signs.visible = false

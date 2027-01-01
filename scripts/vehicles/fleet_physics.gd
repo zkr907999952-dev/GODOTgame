@@ -15,7 +15,7 @@ var mode := ""
 var bicycle := false
 var supports := 4
 var launch := 1.58
-var bite := 17.0
+var bite := 20.0
 var rear_grip := 1.0
 var track_speed := Vector2.ZERO
 
@@ -126,6 +126,24 @@ func lateral(slip: float, front: bool, handbrake: bool, mass: float) -> float:
 	if handbrake and not front:
 		peak *= .35
 	return -mass / supports * peak * tanh(slip * bite * traction / peak)
+
+
+# Dampen sideslip and yaw beyond the tyres' turning capacity. Blend in
+# parking-speed damping without resisting a normal rolling turn.
+func stabilize(state: PhysicsDirectBodyState3D) -> void:
+	if mode != "" or not options.get("fleet_stability", true):
+		return
+	var strength := float(options.get("fleet_stability_strength", 1.))
+	var axes := state.transform.basis
+	var speed := absf(state.linear_velocity.dot(axes.z))
+	var slow := 1. - smoothstep(.2, 3., speed)
+	var side := state.linear_velocity.dot(axes.x)
+	var yaw := state.angular_velocity.dot(axes.y)
+	var limit := 9.8 * grip * float(options.get("fleet_grip", 1.)) / maxf(speed, 6.)
+	var excess := yaw - clampf(yaw, -limit, limit)
+	var step := state.step * strength
+	state.linear_velocity -= axes.x * side * minf(1., step * (2.5 + 5. * slow))
+	state.angular_velocity -= axes.y * (yaw * (.65 + 6. * slow) + excess * 10.) * minf(step, .055)
 
 
 func steering_limit() -> float:

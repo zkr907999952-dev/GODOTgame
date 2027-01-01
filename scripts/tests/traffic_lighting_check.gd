@@ -85,6 +85,12 @@ func exercise() -> void:
 	game.settings.clock.seek(0)
 	var lights := t.lights
 	var sound := t.sounds
+	for group in [t.visuals, lights]:
+		var batches: Array[Node] = group.find_children("*", "MultiMeshInstance3D", true, false)
+		check(not batches.is_empty(), "traffic batches")
+		for batch in batches:
+			check(batch.physics_interpolation_mode == Node.PHYSICS_INTERPOLATION_MODE_OFF, "manual interpolation")
+			check(batch.custom_aabb == Traffic.Visuals.CITY_BOUNDS, "shared city bounds")
 	check(t.light_level.call() == 1., "midnight")
 	check(t.find_children("*","Light3D",true,false).is_empty(), "no dynamic lights")
 	for i in range(8,0,-1):
@@ -133,7 +139,11 @@ func exercise() -> void:
 	c.crashed = false
 	lights.submit(c,c.pose,2.)
 	lights.submit(t.cars.back(),c.pose,2.)
-	check(lights._used == 1, "same model independent daytime brake")
+	check(lights._used == 1 and lights._lit == 0, "independent daytime brake, no indicators")
+	lights._put(c.pose, 2.6, 6., false, 1, false)
+	check(lights._lit == 2 and lights._used == 1, "front and rear indicators only")
+	lights._put(c.pose, 1.6, 2., false, 3, false)
+	check(lights._lit == 6, "four hazard lenses")
 	lights._put(c.pose,2.,2.,false,0,true)
 	check(lights._used == 2, "reverse alone")
 	t._cfg.reverse_lights = false
@@ -146,7 +156,7 @@ func exercise() -> void:
 	for emitter in sound.loops:
 		check(not emitter.playing, "mute engines")
 	t.set_city_active(false)
-	check(lights.lamps.visible_instance_count == 0 and not lights.signs.visible,"cleanup")
+	check(lights.lamps.visible_instance_count == 0 and lights.indicators.visible_instance_count == 0 and not lights.signs.visible,"cleanup")
 	game.queue_free()
 	floor_body.queue_free()
 	await process_frame

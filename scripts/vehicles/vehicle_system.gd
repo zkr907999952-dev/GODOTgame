@@ -2288,11 +2288,14 @@ func _drive_input(delta: float) -> void:
 			throttle = maxf(throttle, 1.0)
 		# A = steer left (positive Godot steering), D = right.
 		var steer := -axis_lr
-		var hb: bool = core_options.get("vehicle_handbrake", true) and (Input.is_key_pressed(KEY_SPACE) or touch_car_brake)
+		var hb: bool = core_options.get("vehicle_handbrake", true) and Input.is_key_pressed(KEY_SPACE)
 		# Nitro is ONLY the on-screen 加速 button and/or Shift. W and the
 		# movement joystick never start it.
 		var nt := Input.is_key_pressed(KEY_SHIFT) or touch_car_accel
-		var brake := 1.0 if hb else 0.0
+		var brake := 1.0 if hb or touch_car_brake else 0.0
+		if touch_car_brake:
+			throttle = 0.
+			nt = false
 		var car := occupied as CarController
 		var fwd_speed := car.linear_velocity.dot(-car.global_transform.basis.z)
 		if throttle < -0.05 and fwd_speed > 1.0:
@@ -2301,7 +2304,6 @@ func _drive_input(delta: float) -> void:
 			car.lift_input = float(Input.is_key_pressed(KEY_PAGEUP)) - float(Input.is_key_pressed(KEY_PAGEDOWN))
 			if touch_car_brake:
 				car.lift_input = axis_fb
-				throttle = 0.
 		car.set_driver_input(throttle, steer, brake, hb, nt)
 	elif k == "plane" and occupied is PlaneController:
 		var pl := occupied as PlaneController

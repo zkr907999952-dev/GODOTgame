@@ -29,19 +29,19 @@ func settings_roundtrip():
 	var cfg := Settings.new()
 	cfg.set_numeric_input_mode(true)
 	var values := {"fleet_detail_normal": .41, "fleet_detail_roughness": .32,
-		"fleet_anti_roll": 1.35, "fleet_steer_assist": .85,
+		"fleet_grip": 1.15, "fleet_stability_strength": .75, "fleet_anti_roll": 1.35, "fleet_steer_assist": .85,
 		"fleet_boost_mult": 1.75, "fleet_boost_top_mult": 1.32}
 	for key in values:
 		check(Settings.CORE_SETTINGS[key][0] == "vehicle_fleet", key)
 		cfg.set_core_value(values[key], key)
-	for key in ["fleet_detail", "fleet_boost", "fleet_torque_curve"]:
+	for key in ["fleet_stability", "fleet_detail", "fleet_boost", "fleet_torque_curve"]:
 		check(cfg.core_value(key), key)
 		cfg.set_core_value(false, key)
 	cfg.clock.free()
 	cfg.free()
 	cfg = Settings.new()
 	cfg.load_cfg()
-	check(cfg.numeric_input_mode and not cfg.core_value("fleet_detail") and not cfg.core_value("fleet_boost") and not cfg.core_value("fleet_torque_curve"), "reload toggles")
+	check(cfg.numeric_input_mode and not cfg.core_value("fleet_stability") and not cfg.core_value("fleet_detail") and not cfg.core_value("fleet_boost") and not cfg.core_value("fleet_torque_curve"), "reload toggles")
 	for key in values:
 		check(is_equal_approx(cfg.core_value(key), values[key]), key + " reload")
 	cfg.clock.free()
@@ -110,6 +110,81 @@ func sample(entry: Dictionary, boost: bool) -> float:
 	return launch
 
 
+# Stub only the offer/ejection result. Exercise the actual takeover spawn,
+# boarding, input and contact physics on the same road as menu vehicles.
+class Offer extends Node:
+	var entry: Dictionary
+
+	func takeover(_position: Vector3) -> Dictionary:
+		return {"entry": entry, "pose": Transform3D(Basis.IDENTITY, Vector3.UP * .02), "velocity": Vector3.ZERO}
+
+
+func road_test(hijack: bool):
+	var vs := preload("res://scripts/vehicles/vehicle_system.gd").new()
+	var player := preload("fleet_drive_check.gd").Driver.new()
+	root.add_child(player)
+	root.add_child(vs)
+	vs.player = player
+	vs.core_options = {"car_passengers": false}
+	vs.set_physics_process(false)
+	vs.set_process(false)
+	var label := "traffic" if hijack else "menu"
+	if hijack:
+		var offer := Offer.new()
+		for entry in preload("res://scripts/vehicles/fleet_catalog.gd").load_entries():
+			if entry.id == "small_hatchback_car":
+				offer.entry = entry.duplicate()
+				offer.entry.traffic_passenger = true
+		vs.add_child(offer)
+		vs.traffic = offer
+		vs.nearest = offer
+	else:
+		vs.nearest = vs.spawn_at_aim("saloon_car")
+	if not vs.try_enter():
+		check(false, label + " board")
+		vs.free()
+		player.free()
+		return
+	vs._tick_board_anim(1.)
+	var car := vs.occupied as Car
+	check(car.is_menu_spawned != hijack and vs._taken.has(car) == hijack, label + " source")
+	for i in 40:
+		await physics_frame
+	player.touch_move = Vector2.UP
+	vs._drive_input(1./60.)
+	var accel := 0
+	while car.linear_velocity.length() < 60./3.6 and accel < 480:
+		await physics_frame
+		accel += 1
+	player.touch_move = Vector2.ZERO
+	vs.touch_car_brake = true
+	vs._drive_input(1./60.)
+	check(car.brake_in == 1. and not car.handbrake, label + " service brake")
+	var stop := 0
+	while car.linear_velocity.length() > .1 and stop < 300:
+		await physics_frame
+		stop += 1
+	check(accel > 90 and accel < 480 and stop > 60 and stop < 300, label + " acceleration/braking")
+	vs.touch_car_brake = false
+	player.touch_move = Vector2.LEFT
+	vs._drive_input(1./60.)
+	var yaw := 0.
+	var slip := 0.
+	for i in 120:
+		# Hold longitudinal speed so coasting cannot mask persistent slide.
+		var forward := -car.global_basis.z
+		car.linear_velocity += forward * (40./3.6 - car.linear_velocity.dot(forward))
+		await physics_frame
+		if i >= 30:
+			yaw = maxf(yaw, absf(car.angular_velocity.y))
+			slip = maxf(slip, absf(car.linear_velocity.dot(car.global_basis.x)))
+	print(label, " 0-60=", accel/60., " 60-0=", stop/60., " yaw=", yaw, " slip=", slip)
+	check(yaw > .4 and yaw < 1. and slip < 1.8, label + " 40 km/h full steer")
+	vs.free()
+	player.free()
+	await physics_frame
+
+
 func run():
 	settings_roundtrip()
 	check(Car.MASS_KG == 1760. and Car.ENGINE_POWER == 18800. and Car.ENGINE_POWER_SHIFT == 42000.
@@ -119,6 +194,9 @@ func run():
 	surface.shape = WorldBoundaryShape3D.new()
 	road.add_child(surface)
 	root.add_child(road)
+	await physics_frame
+	await road_test(false)
+	await road_test(true)
 	var launches := {}
 	for entry in JSON.parse_string(FileAccess.get_file_as_string("res://assets/vehicles/fleet/catalog.json")).vehicles:
 		if entry.id in SAMPLES:

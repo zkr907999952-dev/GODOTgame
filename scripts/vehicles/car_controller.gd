@@ -607,6 +607,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if not fleet:
 		_apply_turn_and_air(state, xf, up, fwd)
 	elif _wheels.size() == 4:
+		if occupied and not handbrake and grounded_wheel_count() >= 3:
+			fleet.stabilize(state)
 		# Couple only grounded wheels on the same axle. Opposing forces add
 		# roll stiffness without changing net lift or suppressing pitch.
 		var bar := fleet.spring * .32 * float(core_options.get("fleet_anti_roll", 1.))

@@ -1,6 +1,7 @@
 extends Node3D
 ## Fleet GLBs use vertex colours. Flatten their static parts once, then submit
 ## transforms to fixed-size batches. Never instantiate a vehicle controller.
+const CITY_BOUNDS := AABB(Vector3(-2500, -100, -2500), Vector3(5000, 400, 5000))
 const Catalog = preload("res://scripts/vehicles/fleet_catalog.gd")
 const Common = preload("res://scripts/vehicles/vehicle_common.gd")
 # Approximate seated eye positions, in the fleet's ground-relative -Z frame.
@@ -41,6 +42,9 @@ func _batch(source: Mesh, limit: int, material: Material = null) -> Batch:
 	batch.mesh.instance_count = limit
 	batch.mesh.visible_instance_count = 0
 	var node := MultiMeshInstance3D.new()
+	# display() already interpolates and distance sorting can reassign slots.
+	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	node.custom_aabb = CITY_BOUNDS
 	node.multimesh = batch.mesh
 	node.material_override = material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
