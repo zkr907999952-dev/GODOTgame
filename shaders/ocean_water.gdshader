@@ -69,6 +69,67 @@ float view_depth(vec2 uv, mat4 inv_projection) {
 	return -hit.z / max(hit.w, .00001);
 }
 
+// World XZ on the displaced surface. Only pixels inside a ship's swept
+// bounds search its polyline. Each sample stores XZ, arc length and 1/ds².
+uniform int wake_count = 0;
+uniform vec4 wake_bounds[4];
+uniform vec4 wake_hulls[4];
+uniform vec4 wake_data[4];
+uniform vec4 wake_points[48];
+
+float ship_foam(vec2 p, vec2 noise_wave) {
+	float result = 0.;
+	for (int i = 0; i < wake_count; i++) {
+		vec4 box = wake_bounds[i];
+		if (any(lessThan(p,box.xy)) || any(greaterThan(p,box.zw))) continue;
+		vec4 hull = wake_hulls[i];
+		vec4 data = wake_data[i];
+		int start = i * 12;
+		vec4 a = wake_points[start];
+		vec2 axis = a.xy - hull.xy;
+		float size_m = length(axis);
+		axis /= size_m;
+		vec2 local_p = p - hull.xy;
+		float aft = dot(local_p,axis);
+		float side = abs(dot(local_p,vec2(-axis.y,axis.x)));
+		// Bow curls out into two narrow white shoulders along the hull.
+		float shoulder = hull.z * (.1 + .48 * smoothstep(0., .34*size_m, aft));
+		float bow = 1. - smoothstep(.03, .22, abs(side - shoulder) / hull.z);
+		bow *= smoothstep(-.04, .08, aft/size_m) * (1. - smoothstep(.28, 1., aft/size_m)) * hull.w;
+		float best = 1e8;
+		float along = 0.;
+		float tail = 0.;
+		for (int j = 1; j <= int(data.w); j++) {
+			vec4 b = wake_points[start+j];
+			vec2 delta = b.xy - a.xy;
+			vec2 rel = p - a.xy;
+			float t = clamp(dot(rel,delta) * b.w, 0., 1.);
+			vec2 off = rel - delta*t;
+			float d2 = dot(off,off);
+			if (d2 < best) {
+				along = mix(a.z,b.z,t);
+				best = d2;
+			}
+			tail = b.z;
+			a = b;
+		}
+		// Kelvin half-angle ~19.5 degrees. Broaden and break the crests
+		// with distance, leaving a narrower turbulent streak on centre.
+		float across = sqrt(best);
+		float age = along * data.z;
+		float ridge = .38*data.x + .354*along;
+		float band = .28*data.x + .065*along;
+		float arms = 1. - smoothstep(.1,1.,abs(across-ridge)/band);
+		float wash = 1. - smoothstep(.05,.48,across/(data.x + .26*along));
+		float start_fade = smoothstep(-.24, .14, (aft-size_m+along)/data.x);
+		float fade = (1. - smoothstep(.18,1.,age)) * smoothstep(0.,min(data.x,tail+.001),tail-along);
+		float froth = max(arms, wash*(1.38-age)) * fade * start_fade;
+		result = max(result, data.y * max(bow, froth));
+	}
+	float cells = abs(noise_wave.x + noise_wave.y);
+	return clamp(result * (.57 + .52*smoothstep(.13,1.3,cells)), 0., .98);
+}
+
 void fragment() {
 	float radius = distance(pos.xz,basin_center);
 	if(radius>=1440.) discard;
@@ -90,6 +151,11 @@ void fragment() {
 	g += coast_weather.xy*.006*medium_wave*chop.x;
 	vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
 	g += ring.xy;
+	float wake = 0.;
+	if (FRONT_FACING && wake_count > 0) {
+		wake = ship_foam(pos.xz + .13*ripple, ripple);
+		g += .12 * wake * ripple;
+	}
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
@@ -127,6 +193,8 @@ void fragment() {
 			foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
 			color = mix(color, vec3(.91,.99,1.)*water_light, foam);
 		}
+		color = mix(color, vec3(.91,.99,1.)*water_light, wake);
+		foam = max(foam, wake);
 		float opacity = clamp(absorption + fresnel + foam + solar.g*glitter, .04, 1.);
 		if (refraction_strength > 0. && opacity < 1. && lod_factor > 0.) {
 			// One offset tap. Reject foreground silhouettes and fade at screen edges.

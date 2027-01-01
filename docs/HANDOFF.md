@@ -4,6 +4,14 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 0.4.252（295）· GB-210 A+B
+
+- `ship_routes.gd` 从四处码头生成 8 条往返航道，检查航线中心与两侧的海区、水深和水池。`ship_population.gd` 分开调度空船和有人船，清空载具后暂停补船。`ship_pilot.gd` 以 5 Hz 规划航向、避让和靠港，默认停留 9 秒。近处沿用刚体浮力和精细甲板，远处冻结刚体并插值海面高度与姿态。水中登船后可站在甲板上，到舵位接管才触发夺船、船长让位和目击报警。
+- `ship_controller.gd` 按船长在 15–65 米间平滑过渡。中小船提高舵速、偏航响应和转速上限，航线也使用新上限。大船沿用原加速与偏航限制，松油滑行时阻力降至 58%。抬艏和内倾通过有上限的目标角修正回正力矩，甲板与模型仍共用刚体。远距航线用相同目标角插值，不改变水平航向规划。
+- `ship_effects.gd` 选择玩家 220 米内最近的前进船，远距船取驾驶员航速。低 / 中 / 高 / 最高默认 1 / 2 / 3 / 4 艘，按海面细节每船 4 / 6 / 9 / 12 个点（含实时船尾），共享 0 / 24 / 48 / 80 个飞沫槽。按距离采样环形轨迹，`ocean_water.gdshader` 在位移后的世界坐标按包围盒筛选，沿折线生成 V 浪、桨流及法线扰动，在艏部生成白浪。中档起复用 MultiMesh 粒子池生成两舷与船头水花、船尾短时泡沫。未改海面查询。
+- 「载具 → 船只」沿用 `vehicle_ship` 分类。航线开关 `ship_routes`，`ship_route_*` 控制停靠、夺船、数量（预设 2 / 4 / 6 / 8）、速度、切换距离和避让。沿用 `ship_wake` 和 `ship_bow`，新增 `ship_spray`、`ship_planing`，`ship_wake_count` 0–4，`ship_wake_strength` 和 `ship_spray_amount` 0–3，`ship_agility` 0.5–2，`ship_bank_scale` 0–2。倍率默认 1，数值支持赋值模式，旧预设补齐新增值。
+- `v04252_check` 复用 `gb210_ship_wake_check`，另跑 `ship_drive_check`、`gb210_route_ships_check`、`gb211_ocean_check`。记录在 `/workspace/notes/wip/gb210/codex/summary_{a,b}.md`。PM 需在沙箱外跑 OpenGL 检查。Android Vulkan Mobile 的浪形、船长与甲板对齐、转弯连续性和各档帧耗待真机确认。
+
 ## 0.4.251（294）· GB-211 A+B
 
 - `ocean_water_system.gd` 与 `ocean_water.gdshader` 同步 Gerstner 波、风雨过渡和潮汐。CPU 在水平位移后的网格三角形内插值。网格只在初始化与切档时创建，海床碰撞独立。低 / 中 / 高 / 最高使用 2 / 3 / 4 / 5 组波，水面顶点 113575 / 263250 / 497421 / 805464。0.4.250 各档共用 673 × 493 的海床网格。

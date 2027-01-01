@@ -31,6 +31,7 @@ var rudder := 0.
 var _input := Vector2.ZERO
 var _brake := false
 var _stroke := 0.
+var _heavy := 0.
 
 
 static func _vec(a: Array) -> Vector3:
@@ -48,6 +49,7 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 	for marker in ship.stern_wake_emitters:
 		stern += _vec(marker.position) / ship.stern_wake_emitters.size()
 	profile = ship.physics
+	_heavy = smoothstep(15., 65., profile.length_m)
 	helm = _vec(ship.helm.driver_floor)
 	exits.append(_vec(ship.helm.exit))
 	for alt in ship.helm.exit_alternatives:
@@ -212,12 +214,43 @@ func _drive_speed(speed: float, dt: float, shallow: float, drag: float, immersio
 	var power: float = drive * shallow * core_options.get("ship_thrust", 1.)
 	if _brake:
 		power = -speed * mass * .65
+	if throttle == 0. and not _brake:
+		resistance *= lerpf(1., .58, _heavy)
 	var accel := (power - resistance) / mass
 	if arcade and throttle != 0.:
 		# Integral to 90% for the catalog drag curve (20% linear, 80% quadratic).
 		# Scale net acceleration to preserve thrust/drag equilibrium.
 		accel *= 1.58 * top / (seconds * profile.initial_acceleration_mps2) * core_options.get("ship_accel", 1.)
 	return clampf(speed + accel * dt, -profile.reverse_speed_knots * .514444 * scale * shallow, top * scale * shallow)
+
+
+# Scale both the rudder flow and the catalog cap. Leave ocean ships at 1x.
+func agility() -> float:
+	return lerpf(1.45 * core_options.get("ship_agility", 1.), 1., _heavy)
+
+
+func yaw_limit() -> float:
+	return deg_to_rad(profile.max_yaw_rate_deg_s) * agility()
+
+
+# Local +X lifts the -Z bow. Positive yaw turns left, so +Z lowers port.
+func running_trim(speed: float, yaw: float) -> Vector3:
+	if speed <= 0. or not core_options.get("ship_planing", true):
+		return Vector3.ZERO
+	var drive := smoothstep(.4, maxf(1.5, profile.max_speed_mps * .85), speed)
+	var turn := clampf(yaw / yaw_limit(), -1., 1.)
+	var pitch := minf(deg_to_rad(3.2), .55 / profile.length_m)
+	var bank: float = deg_to_rad(5.) * turn * core_options.get("ship_bank_scale", 1.)
+	return Vector3(pitch, 0., bank) * drive * lerpf(1., .08, _heavy)
+
+
+# Bias the existing righting spring against probe stiffness. Never rotate
+# the visible hull independently of deck contacts, crew or boarding markers.
+func _righting(xf: Transform3D, spin: Vector3, drag: float, speed: float) -> Vector3:
+	var accel := xf.basis.y.cross(Vector3.UP) * xf.basis * 12. - (spin * xf.basis) * 4. * drag
+	accel += running_trim(speed, spin.y) * 22.
+	accel.y = 0.
+	return accel
 
 
 func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> void:
@@ -234,12 +267,12 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 		var spin := state.angular_velocity
 		spin.y = pilot.yaw_rate
 		state.angular_velocity = spin
-		var restoring := xf.basis.y.cross(Vector3.UP) * xf.basis * 12. - (spin * xf.basis) * 4. * drag
-		restoring.y = 0.
+		var restoring := _righting(xf, spin, drag, pilot.speed * shallow)
 		state.apply_torque(xf.basis * (restoring * inertia))
 		return
 	var steering := float(core_options.get("ship_steering", 1.))
-	rudder = move_toward(rudder, clampf(_input.y * steering, -1., 1.) * 35., dt * 60. * steering)
+	var response := agility()
+	rudder = move_toward(rudder, clampf(_input.y * steering, -1., 1.) * 35., dt * 60. * steering * response)
 	var immersion := 0.
 	if not profile.human_powered:
 		for prop in propellers:
@@ -256,8 +289,8 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 	state.linear_velocity = forward * speed + side * slip + Vector3.UP * state.linear_velocity.y
 
 	# Rudder flow sets a signed target yaw. Azimuth thrusters also work at rest.
-	var rate := deg_to_rad(profile.max_yaw_rate_deg_s)
-	var flow: float = speed / profile.turning_radius_m
+	var rate := yaw_limit()
+	var flow: float = speed * response / profile.turning_radius_m
 	if entry.id == "harbour_tug" and absf(speed) < 1.:
 		flow = (.35 * rate) * (-1. if speed < -.05 else 1.)
 	var cap := minf(absf(flow), rate) * shallow
@@ -265,10 +298,8 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 	var omega := state.angular_velocity
 	omega.y = clampf(omega.y, -cap, cap)
 	state.angular_velocity = omega
-	var local_spin := omega * xf.basis
-	var righting := xf.basis.y.cross(Vector3.UP) * xf.basis
-	var accel := righting * 12. - local_spin * 4. * drag
-	accel.y = (target - omega.y) * 3.
+	var accel := _righting(xf, omega, drag, speed)
+	accel.y = (target - omega.y) * 3. * response
 	state.apply_torque(xf.basis * (accel * inertia))
 
 

@@ -98,14 +98,15 @@ func tick(ship: Node3D, system: Node, dt: float) -> void:
 			_level = ship.ocean.get_water_height_at(ship.global_position)
 	var forward := -ship.global_basis.z.slide(Vector3.UP).normalized()
 	var angle := forward.signed_angle_to(_desired, Vector3.UP)
-	var rate := deg_to_rad(ship.profile.max_yaw_rate_deg_s)
+	var rate: float = ship.yaw_limit()
 	yaw_rate = clampf(angle / dt, -rate, rate) if wait <= 0. else 0.
 	var requested := _cruise * smoothstep(.15, .94, cos(angle)) if wait <= 0. else 0.
 	speed = move_toward(speed, requested, dt * (4. if requested < speed else 1.7))
 	if far:
 		var upright := Basis(Vector3.UP, atan2(-forward.x, -forward.z) + yaw_rate * dt)
 		var pose := ship.global_transform
-		pose.basis = pose.basis.rotated(Vector3.UP, yaw_rate * dt).slerp(upright, minf(1., dt * 3.))
+		var target_basis := upright * Basis.from_euler(ship.running_trim(speed, yaw_rate))
+		pose.basis = pose.basis.rotated(Vector3.UP, yaw_rate * dt).slerp(target_basis, minf(1., dt * 3.))
 		pose.origin -= upright.z * speed * dt
 		pose.origin.y = lerpf(pose.origin.y, _level, minf(1., dt * 5.))
 		ship.global_transform = pose
@@ -135,7 +136,7 @@ func _plan(ship: Node3D, system: Node) -> void:
 		else:
 			_stalled += DECISION_STEP
 			# An occupied approach or a grounded peer must not trap a queue.
-			if _stalled > 5. + 180. / ship.profile.max_yaw_rate_deg_s:
+			if _stalled > 5. + PI / ship.yaw_limit():
 				direction *= -1
 				_advance(target + direction)
 	var delta := (points[target] - p).slide(Vector3.UP)

@@ -292,7 +292,11 @@ const CORE_SETTINGS := {
 	"ship_route_avoid": ["vehicle_ship", "航线船避让半径倍率", 1., .75, 2., .05],
 	"ship_bow": ["vehicle_ship", "船头水花", true],
 	"ship_bow_strength": ["vehicle_ship", "船头水花强度", 1., 0., 3., .05],
-	"ship_wake": ["vehicle_ship", "船尾尾流", true],
+	"ship_spray": ["vehicle_ship", "船舷与船头飞沫", true],
+	"ship_spray_amount": ["vehicle_ship", "飞沫数量倍率", 1., 0., 3., .05],
+	"ship_wake": ["vehicle_ship", "船尾尾流与艏浪", true],
+	"ship_wake_strength": ["vehicle_ship", "尾流强度倍率", 1., 0., 3., .05],
+	"ship_wake_count": ["vehicle_ship", "最大尾流船数", 3., 0., 4., 1.],
 	"ship_wake_length": ["vehicle_ship", "尾流长度倍率", 1., .25, 3., .05],
 	"ship_wake_width": ["vehicle_ship", "尾流宽度倍率", 1., .25, 3., .05],
 	"ship_wake_limit": ["vehicle_ship", "最大尾流贴片数", 96., 8., 192., 1.],
@@ -305,6 +309,9 @@ const CORE_SETTINGS := {
 	"ship_leave_scale": ["vehicle_ship", "离开甲板速度倍率", 1., 0., 3., .05],
 	"ship_buoyancy": ["vehicle_ship", "浮力倍率", 1., .75, 1.5, .05],
 	"ship_wave": ["vehicle_ship", "波浪响应倍率", 1., .1, 2., .05],
+	"ship_planing": ["vehicle_ship", "加速抬艏与转弯内倾", true],
+	"ship_agility": ["vehicle_ship", "中小船转向灵敏倍率", 1., .5, 2., .05],
+	"ship_bank_scale": ["vehicle_ship", "转弯内倾角倍率", 1., 0., 2., .05],
 	"ship_arcade": ["vehicle_ship", "灵敏操控（加速、制动与浅水辅助）", true],
 	"ship_accel": ["vehicle_ship", "游戏加速倍率", 1., .25, 3., .05],
 	"ship_brake": ["vehicle_ship", "制动强度倍率", 1., .25, 3., .05],
@@ -620,8 +627,10 @@ const QUALITY_VALUES := {
 	"vehicle_wheel_snow": [false, true, true, true],
 	"ship_deck_distance": [850., 900., 1000., 5000.],
 	"ship_route_count": [2., 4., 6., 8.],
-	"ship_bow": [false, true, true, true],
-	"ship_wake": [false, true, true, true],
+	"ship_bow": [true, true, true, true],
+	"ship_spray": [false, true, true, true],
+	"ship_wake": [true, true, true, true],
+	"ship_wake_count": [1., 2., 3., 4.],
 	"ship_wake_limit": [8., 48., 96., 192.],
 	"npc_lod_extended": [false, true, true, true],
 	"npc_lod_near": [25., 30., 40., 80.],
@@ -971,7 +980,12 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic and ocean detail. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["ship_route_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+		# The previous low preset disabled both legacy particle effects.
+		# It now keeps the two shader effects and gates particles separately.
+		if quality_preset == Quality.LOW and not c.has_section_key("core", "ship_wake_count"):
+			_core_values.ship_bow = true
+			_core_values.ship_wake = true
+		for key in ["ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()
