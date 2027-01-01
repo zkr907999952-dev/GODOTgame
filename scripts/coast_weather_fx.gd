@@ -73,9 +73,15 @@ static func owns(mesh: MeshInstance3D, src: StandardMaterial3D) -> bool:
 		or (site.begins_with("Grass_Trees_") and src.resource_name == "MAT_Miami_Ground"))
 
 
+func _on_material_setting(key: String) -> void:
+	if key.begins_with("graphics_paving") or key.begins_with("graphics_night_asphalt") or key == "graphics_wet_ground":
+		_refresh_ground()
+
+
 func _refresh_ground():
 	var active: bool = damp or (settings != null and (settings.terrain_detail_enabled
-		or settings.surface_pbr_enabled or settings.city_ao_enabled))
+		or settings.surface_pbr_enabled or settings.city_ao_enabled or settings.night_value("paving") > 0.
+		or (settings.core_value("graphics_wet_ground") and settings.night_value("night_asphalt") > 0.)))
 	if active == enhanced:
 		return
 	enhanced = active
@@ -161,6 +167,7 @@ func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 			if not ground.has(src):
 				var mat := ShaderMaterial.new()
 				mat.shader = preload("res://shaders/coast_ground.gdshader")
+				mat.set_shader_parameter("city_atlas", src.albedo_texture == preload("res://assets/maps/city_5.png"))
 				mat.set_shader_parameter("atlas",src.albedo_texture)
 				mat.set_shader_parameter("tint",src.albedo_color)
 				for kind in ["grass", "sand", "asphalt", "concrete", "wet", "frost"]:
@@ -172,6 +179,7 @@ func setup(model: Node, options = null, repairs: MeshInstance3D = null):
 			surfaces.append([mesh,i,mesh.get_surface_override_material(i),ground[src]])
 	settings = options
 	if settings:
+		settings.core_setting_changed.connect(_on_material_setting)
 		settings.changed.connect(_refresh_ground)
 	_refresh_ground()
 	var plane := PlaneMesh.new()

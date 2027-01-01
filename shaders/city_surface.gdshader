@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords;
+global uniform vec4 street_style;
 
 global uniform float city_surface_pbr;
 global uniform float city_ao_strength;
@@ -7,6 +8,9 @@ uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat
 uniform vec4 tint : source_color = vec4(1.);
 uniform sampler2D normal_map : filter_linear_mipmap, repeat_enable;
 uniform sampler2D roughness_map : filter_linear_mipmap, repeat_enable;
+global uniform vec3 coast_horizon;
+global uniform vec3 coast_zenith;
+uniform bool tower_atlas;
 uniform float base_roughness;
 uniform float tile_scale;
 uniform float normal_strength;
@@ -46,6 +50,19 @@ void fragment() {
 		ROUGHNESS = roughness_range.y < .5 ? mix(roughness_range.x, roughness_range.y,
 			clamp((r - .55) / .3, 0., 1.)) : clamp(r, roughness_range.x, roughness_range.y);
 		cavity = min(.12, dot(bump,bump) * 1.6);
+	}
+	// Top row of the Villas atlas. Keep spandrels and mullions matte.
+	if (tower_atlas && street_style.x > .0 && fract(UV.y) < .25 && abs(world_normal.y) < .35 && world_pos.y > 3.) {
+		vec2 tile = fract(UV) * 4.;
+		vec2 grid = fract(tile * (tile.x < 1. ? vec2(8.,4.) : (tile.x < 3. ? vec2(6.,3.) : vec2(13.,4.))));
+		float pane = smoothstep(.06,.14,min(grid.x,1.-grid.x)) * smoothstep(.05,.13,min(grid.y,1.-grid.y));
+		if (tile.x < 1.) { pane *= smoothstep(.42,.5,grid.y); }
+		vec3 ray = reflect(mat3(INV_VIEW_MATRIX)*(-VIEW),normalize(world_normal));
+		vec3 sky = mix(coast_horizon,coast_zenith,smoothstep(.02,.86,ray.y));
+		float glass = min(.91,street_style.x * pane * (.64 + .22 * abs(ray.x)));
+		ALBEDO = mix(base,vec3(.026,.085,.14),glass);
+		EMISSION = sky * vec3(.46,.72,.96) * glass;
+		ROUGHNESS = mix(ROUGHNESS,.11,glass);
 	}
 	float contact = 1. - smoothstep(0.,1.2,world_pos.y);
 	float dark = 1. - smoothstep(.03,.4,dot(base,vec3(.299,.587,.114)));

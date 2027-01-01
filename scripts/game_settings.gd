@@ -179,6 +179,28 @@ const CORE_SETTINGS := {
 	"graphics_sun_halo": ["graphics_night", "太阳光晕", 1.0, 0.0, 3.0, 0.05],
 	"graphics_lamp_gain_enabled": ["graphics_night", "路灯光池", true],
 	"graphics_lamp_gain": ["graphics_night", "路灯光池倍率", 1.0, 0.0, 3.0, 0.05],
+	"graphics_night_asphalt_enabled": ["graphics_night", "晴夜路面湿润", true],
+	"graphics_night_asphalt": ["graphics_night", "晴夜路面湿润强度", .8, 0., 1., .05],
+	"graphics_street_reflection_enabled": ["graphics_night", "霓虹与车灯倒影", true],
+	"graphics_street_reflection": ["graphics_night", "霓虹与车灯倒影强度", 1., 0., 1.5, .05],
+	"graphics_window_variation_enabled": ["graphics_night", "窗光冷暖与明暗变化", true],
+	"graphics_window_variation": ["graphics_night", "窗光冷暖与明暗变化强度", 1., 0., 1.5, .05],
+	"graphics_violet_haze_enabled": ["graphics_night", "蓝紫夜空辉光", true],
+	"graphics_violet_haze": ["graphics_night", "蓝紫夜空辉光强度", 1., 0., 1.5, .05],
+	"graphics_day_sun_enabled": ["graphics_coast", "白天日照增强", true],
+	"graphics_day_sun": ["graphics_coast", "白天日照增强强度", 1., 0., 1.5, .05],
+	"graphics_tower_glass_enabled": ["graphics_coast", "高楼玻璃映天", true],
+	"graphics_tower_glass": ["graphics_coast", "高楼玻璃映天强度", 1., 0., 1.5, .05],
+	"graphics_paving_enabled": ["graphics_coast", "人行道砖缝与路缘", true],
+	"graphics_paving": ["graphics_coast", "人行道砖缝与路缘强度", 1., 0., 1.5, .05],
+	"graphics_leaf_color_enabled": ["graphics_coast", "棕榈与绿篱层次", true],
+	"graphics_leaf_color": ["graphics_coast", "棕榈与绿篱层次强度", 1., 0., 1.5, .05],
+	"graphics_street_trees_enabled": ["graphics_coast", "街边乔木与花池", true],
+	"graphics_street_trees": ["graphics_coast", "街边乔木与花池显示距离（米）", 85., 20., 130., 5.],
+	"graphics_furniture_enabled": ["graphics_coast", "长椅、路桩与指示牌", true],
+	"graphics_furniture": ["graphics_coast", "长椅、路桩与指示牌显示距离（米）", 85., 20., 130., 5.],
+	"graphics_lamp_warmth_enabled": ["graphics_night", "暖色路灯", true],
+	"graphics_lamp_warmth": ["graphics_night", "路灯暖色强度", 1., 0., 1.5, .05],
 	"graphics_window_gain_enabled": ["graphics_night", "窗光", true],
 	"graphics_window_gain": ["graphics_night", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
 	"graphics_cloud_steps": ["graphics_coast", "远景积云采样次数", 6., 3., 6., 1.],
@@ -591,6 +613,19 @@ var _core_values := {}
 enum Quality { LOW, MEDIUM, HIGH, ULTRA, CUSTOM }
 const QUALITY_NAMES := ["低", "中", "高", "最高", "自定义"]
 const QUALITY_VALUES := {
+	"graphics_lamp_warmth_enabled": [false, true, true, true],
+	"graphics_night_asphalt_enabled": [false, false, true, true],
+	"graphics_street_reflection_enabled": [false, false, true, true],
+	"graphics_window_variation_enabled": [false, true, true, true],
+	"graphics_violet_haze_enabled": [false, false, true, true],
+	"graphics_day_sun_enabled": [false, true, true, true],
+	"graphics_tower_glass_enabled": [false, true, true, true],
+	"graphics_paving_enabled": [false, false, true, true],
+	"graphics_leaf_color_enabled": [false, true, true, true],
+	"graphics_street_trees_enabled": [false, false, true, true],
+	"graphics_street_trees": [40., 55., 85., 115.],
+	"graphics_furniture_enabled": [false, false, true, true],
+	"graphics_furniture": [40., 55., 85., 115.],
 	"traffic_physics_cap": [2., 3., 4., 6.],
 	"traffic_patch_cap": [0., 2., 4., 6.],
 	"traffic_loop_cap": [2., 4., 6., 8.],
@@ -998,7 +1033,12 @@ func load_cfg() -> void:
 		if quality_preset == Quality.LOW and not c.has_section_key("core", "ship_wake_count"):
 			_core_values.ship_bow = true
 			_core_values.ship_wake = true
-		for key in ["graphics_cirrus_enabled", "graphics_cloud_bank_enabled", "graphics_cumulus_enabled",
+		for key in [
+				"graphics_night_asphalt_enabled", "graphics_street_reflection_enabled", "graphics_window_variation_enabled",
+				"graphics_violet_haze_enabled", "graphics_day_sun_enabled", "graphics_tower_glass_enabled",
+				"graphics_paving_enabled", "graphics_leaf_color_enabled", "graphics_street_trees_enabled",
+				"graphics_street_trees", "graphics_furniture_enabled", "graphics_furniture",
+				"graphics_lamp_warmth_enabled", "graphics_cirrus_enabled", "graphics_cloud_bank_enabled", "graphics_cumulus_enabled",
 				"graphics_cloud_steps", "ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]

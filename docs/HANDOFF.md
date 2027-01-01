@@ -4,6 +4,13 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 0.4.254（297）· GB-212 B 昼夜街景
+
+- 晴夜湿润只影响近处柏油路，沿用湿地总开关、水洼开关和覆盖倍率，不写回天气、车轮或雨滴状态。霓虹与车灯反光复用现有光池和车灯投影。路灯暖色同步已有灯头、光池和近灯。未增加灯源，未改灯杆破坏逻辑、角色和渲染器。
+- 高楼按 Villas 图集窗格采样天空渐变。沿街树池与街具由 `tools/build_city_streets.py` 生成 316 个点位，地图或路网更新后重烘 `assets/maps/city_streets.json`。运行时按 64 米分区共享两种 MultiMesh 原型，无碰撞和动态阴影。
+- 11 组开关和参数位于「夜景与天体」「海岸与天气材质」，支持赋值模式。低档默认全关，中档开日照、玻璃、叶色、路灯暖色和窗光变化，高与最高全开。按预设补缺失键。街具和树池距离可独立调整。
+- 专项 `v04254_check` 有显示时渲染天空与六种材质并读回。相关回归 `v0643_night_surface_quality_check`、`v0639_city_light_check`、`v0610_foliage_wind_check`、`mobile_xray_check -- --rendering-method mobile`。PM 补跑 OpenGL 专项和 fix_check，夜间帧率、反光贴合及点位待真机确认。
+
 ## 0.4.253（296）· GB-212 A 天空
 
 - 仅改天空。 `dynamic_sky.gdshader` 在可见天空叠加晴空渐变、卷云细丝与远云带。中层用 `cloud_field.gdshaderinc` 原始密度场估算受光边缘，保留 CPU 太阳透射探针对应的阈值。近景 `volumetric_cloud_3d.gdshader` 复用原 MultiMesh，按光向和噪声调整轮廓与明暗。

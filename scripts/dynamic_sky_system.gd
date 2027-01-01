@@ -112,6 +112,29 @@ func _apply_night(env: Environment) -> void:
 		env.volumetric_fog_density = .005 * mist
 
 
+# Cosmetic film never enters weather, wheel splashes or rain ripple state.
+var street_finish := Vector4.ZERO
+var street_style := Vector4.ZERO
+
+
+func _street_materials(wet: float, snow: float) -> void:
+	var night := 1. - smoothstep(-.22, .02, sun_dir.y)
+	var film: float = settings.night_value("night_asphalt") * night * (1. - snow)
+	if not settings.core_value("graphics_wet_ground"):
+		film = 0.
+	var amount: float = film * settings.core_value("weather_puddle_amount") if settings.core_value("weather_puddles") else 0.
+	var streak: float = maxf(film, wet * (1. - snow)) * night * settings.night_value("street_reflection")
+	var finish := Vector4(film, amount, streak, settings.night_value("paving"))
+	var style := Vector4(settings.night_value("tower_glass") * state.daylight,
+		settings.night_value("leaf_color"), settings.night_value("violet_haze"), settings.night_value("window_variation"))
+	if finish != street_finish:
+		street_finish = finish
+		RenderingServer.global_shader_parameter_set("street_finish", finish)
+	if style != street_style:
+		street_style = style
+		RenderingServer.global_shader_parameter_set("street_style", style)
+
+
 func _apply_light(delta: float):
 	var eye := Vector3(sky_eye.x-drift.x,sky_eye.y,sky_eye.z-drift.y)
 	state.evaluate(clock.day if clock else 1,clock.seconds if clock else 43200.,eye,delta,_dirty)
@@ -130,6 +153,7 @@ func _apply_light(delta: float):
 	env.fog_depth_end = state.visibility
 	env.fog_depth_begin = state.visibility*.065
 	if settings:
+		sun.light_energy *= 1. + .23 * state.daylight * settings.night_value("day_sun")
 		_apply_night(env)
 	ocean.apply_environment(state)
 	var w := state.weather
@@ -137,6 +161,8 @@ func _apply_light(delta: float):
 	var water_wind := w.wind * w.gust if not settings or settings.core_value("graphics_water_wind") else Vector2.ZERO
 	var wetness := w.wetness if not settings or settings.core_value("graphics_wet_ground") else 0.
 	var snow := w.snow_fraction * smoothstep(0., .48, w.precipitation) if not settings or settings.core_value("graphics_snow_ground") else 0.
+	if settings:
+		_street_materials(wetness, snow)
 	fx.sync_surface(w, wetness, snow, low)
 	var b := fx.bearing
 	RenderingServer.global_shader_parameter_set("coast_layer", layer if not settings or settings.core_value("graphics_far_clouds") else Vector4(w.base, w.thickness, 0., 0.))

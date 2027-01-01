@@ -1,4 +1,5 @@
 shader_type sky;
+global uniform vec4 street_style;
 #define COAST_SKY
 #include "res://shaders/cloud_field.gdshaderinc"
 global uniform float city_night_glow;
@@ -81,7 +82,8 @@ void sky(){
 	vec3 urban_haze = vec3(.024, .016, .049) * (1. - smoothstep(.06, .87, elevation));
 	float night = 1.-smoothstep(-.25,0.,sun_dir.y);
 	air += night * mix(vec3(.055,.079,.145),vec3(.009,.017,.048),smoothstep(0.,.85,elevation));
-	air += city_night_glow * (sodium + urban_haze);
+	air += city_night_glow * (sodium + urban_haze + street_style.z * vec3(.031,.014,.089)
+		* (1. - smoothstep(.08,.66,elevation)) * (.72 + .28*d.x));
 	float forward = phase_sun(dot(d,key));
 	air += direct*.016*forward;
 	if(!AT_CUBEMAP_PASS){

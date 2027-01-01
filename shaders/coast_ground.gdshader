@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords;
+global uniform vec4 street_finish;
 #include "res://shaders/coast_rain.gdshaderinc"
 
 global uniform vec4 coast_weather;
@@ -10,6 +11,7 @@ global uniform float city_terrain_detail;
 global uniform float city_surface_pbr;
 global uniform float city_ao_strength;
 uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool city_atlas;
 uniform vec4 tint : source_color = vec4(1.);
 uniform sampler2D grass_normal : filter_linear_mipmap, repeat_enable;
 uniform sampler2D sand_normal : filter_linear_mipmap, repeat_enable;
@@ -105,7 +107,26 @@ void fragment() {
 		slope += detail.xy * up * .78;
 		rough = mix(rough,detail.z,up);
 	}
-	float wet = coast_weather.z*up;
+	float film = 0.;
+	float pool_amount = coast_rain.x;
+	if (city_atlas && UV.y > .5 && up > .95) {
+		if (UV.x > .75 && street_finish.x > .0) {
+			float near_road = 1. - smoothstep(38.,65.,length(VERTEX));
+			film = street_finish.x * near_road;
+			pool_amount = max(pool_amount,street_finish.y);
+		} else if (street_finish.w > .0 && UV.x > .5 && UV.x < .75 && length(VERTEX) < 34.) {
+			// Staggered sandstone courses and pale precast edging.
+			bool curb = UV.x < .521;
+			vec2 q = p * (curb ? vec2(1.) : vec2(1.65,2.5));
+			q.x += .5 * mod(floor(q.y),2.);
+			vec2 rim = abs(fract(q)-.5);
+			float joint = smoothstep(.46,.499,max(rim.x,rim.y));
+			float grain = fract(dot(floor(q),vec2(.318,.739)));
+			base *= 1. + street_finish.w * (1.-smoothstep(12.,34.,length(VERTEX))) *
+				((curb ? .26 : -.08) + .14*grain - .39*joint);
+		}
+	}
+	float wet = max(coast_weather.z*up,film);
 	float frost = coast_weather.w*up;
 	float wet_r = .29;
 	float frost_r = .95;
@@ -121,12 +142,16 @@ void fragment() {
 			frost_r = ice.z;
 		}
 	}
+	if (film > coast_weather.z) {
+		slope *= 1. - .68 * film;
+		wet_r = .17;
+	}
 	float pool = 0.;
 	vec3 ring = vec3(0.);
-	if (coast_rain.x > .15 && up > .95) {
+	if (pool_amount > .15 && up > .95) {
 		float dist = distance(world_pos,CAMERA_POSITION_WORLD);
 		if (dist < 65.) {
-			pool = puddle_mask(p,coast_rain.x)*(1.-smoothstep(38.,65.,dist));
+			pool = puddle_mask(p,pool_amount)*(1.-smoothstep(38.,65.,dist));
 		}
 		if (pool > .0) {
 			ring = rain_ring(p,dist,coast_rain.y);

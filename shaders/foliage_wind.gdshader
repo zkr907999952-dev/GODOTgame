@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, diffuse_burley, specular_schlick_ggx;
+global uniform vec4 street_style;
 
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D leaf_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -68,7 +69,8 @@ void fragment() {
 		vec2 relief = clamp(vec2(dFdx(leaf.g), dFdy(leaf.g)), vec2(-.1), vec2(.1));
 		n = normalize(n - vec3(relief, 0.) * 1.25);
 		float occlusion = mix(.71, 1., weight);
-		ALBEDO = leaf.rgb * occlusion;
+		ALBEDO = leaf.rgb * occlusion * (1. + street_style.y *
+			mix(vec3(-.14,.08,-.1), vec3(.23,.37,.07), vein * weight));
 		AO = occlusion;
 		ROUGHNESS = mix(.75, .42, vein);
 		vec3 toward_sun = mat3(VIEW_MATRIX) * sun_dir;

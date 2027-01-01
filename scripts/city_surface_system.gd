@@ -32,6 +32,7 @@ func setup(model: Node, options: Node) -> void:
 			if not materials.has(src):
 				materials[src] = _material(src, PROFILES[src.resource_name])
 			surfaces.append([mesh, i, mesh.get_surface_override_material(i), materials[src]])
+	settings.core_setting_changed.connect(_on_material_setting)
 	settings.changed.connect(_refresh)
 	_refresh()
 
@@ -39,6 +40,7 @@ func setup(model: Node, options: Node) -> void:
 func _material(src: StandardMaterial3D, profile: Array) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/city_surface.gdshader")
+	mat.set_shader_parameter("tower_atlas", src.resource_name == "MAT_Villas")
 	mat.set_shader_parameter("atlas", src.albedo_texture)
 	mat.set_shader_parameter("tint", src.albedo_color)
 	mat.set_shader_parameter("base_roughness", src.roughness)
@@ -51,8 +53,13 @@ func _material(src: StandardMaterial3D, profile: Array) -> ShaderMaterial:
 	return mat
 
 
+func _on_material_setting(key: String) -> void:
+	if key.begins_with("graphics_tower_glass"):
+		_refresh()
+
+
 func _refresh() -> void:
-	var enabled: bool = settings.surface_pbr_enabled or settings.city_ao_enabled
+	var enabled: bool = settings.surface_pbr_enabled or settings.city_ao_enabled or settings.night_value("tower_glass") > 0.
 	if active == enabled:
 		return
 	active = enabled

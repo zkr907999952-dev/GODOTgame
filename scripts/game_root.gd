@@ -258,6 +258,9 @@ func _ready() -> void:
 	surfaces.name = "CitySurfaceSystem"
 	_city.add_child(surfaces)
 	surfaces.setup(_city.get_node("Model"), settings)
+	var streets := preload("res://scripts/city_streets.gd").new()
+	_city.add_child(streets)
+	streets.setup(settings)
 	if _hud and _hud.has_method("setup_vehicles"):
 		_hud.call("setup_vehicles", vehicle_system)
 	possession = PossessionScript.new()

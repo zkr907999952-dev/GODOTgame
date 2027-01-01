@@ -172,6 +172,7 @@ func setup(model: Node3D, player: Node3D, settings: Node, sky: Node) -> void:
 		light.light_energy = 0.
 		light.visible = false
 		_reserve.append(light)
+	_sync_gain("graphics_lamp_warmth")
 	settings.clock.sought.connect(_refresh)
 	settings.changed.connect(_refresh)
 	set_city_active(model.get_parent().visible)
@@ -468,6 +469,7 @@ func set_city_active(active: bool) -> void:
 
 
 func _refresh() -> void:
+	_pools.set_shader_parameter("neon_enabled", _settings.neon_glow_enabled)
 	visible = _active and _settings.city_lights_enabled
 	set_process(visible)
 	_apply_quality()
@@ -487,6 +489,12 @@ func _refresh() -> void:
 func _sync_gain(key: String) -> void:
 	if key.begins_with("graphics_window_gain"):
 		_windows.set_shader_parameter("window_gain", _settings.night_value("window_gain"))
+	elif key.begins_with("graphics_lamp_warmth"):
+		var warmth: float = _settings.night_value("lamp_warmth")
+		for mat in [_heads, _pools]:
+			mat.set_shader_parameter("warmth", warmth)
+		for light in _lights + _reserve:
+			light.light_color = Color("#ffdaaa").lerp(Color("#ffb670"), warmth)
 	elif key.begins_with("graphics_lamp_gain"):
 		_pools.set_shader_parameter("pool_gain", _settings.night_value("lamp_gain"))
 

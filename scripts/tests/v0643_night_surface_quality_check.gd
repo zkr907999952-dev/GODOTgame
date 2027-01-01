@@ -18,6 +18,7 @@ class TestSky extends "res://scripts/dynamic_sky_system.gd":
 
 class SettingsHUD extends "res://scripts/hud.gd":
 	func _ready() -> void:
+		add_child(numeric_input)
 		add_child(pair_menu)
 		pair_menu.setup(self)
 		add_child(_build_settings_panel())
@@ -80,6 +81,9 @@ func check_surfaces(system, fx, enabled: bool):
 
 
 func exercise(city, settings):
+	# Isolate the legacy AO/PBR override owners from GB-212 material switches.
+	for effect in ["night_asphalt", "paving", "tower_glass"]:
+		settings.set_core_value(false, "graphics_" + effect + "_enabled")
 	var model := preload("res://assets/maps/city.glb").instantiate()
 	model.name = "Model"
 	city.add_child(model)
@@ -96,6 +100,19 @@ func exercise(city, settings):
 	var system := preload("res://scripts/city_surface_system.gd").new()
 	city.add_child(system)
 	system.setup(model, settings)
+	var tower := false
+	for row in system.surfaces:
+		if "Skyscraper" in row[0].name and row[3].get_shader_parameter("tower_atlas"):
+			tower = true
+	check(tower, "tower glass atlas")
+	var asphalt := false
+	for row in sky.fx.surfaces:
+		if "MAT_Miami_Ground" in row[0].name and row[3].get_shader_parameter("city_atlas"):
+			asphalt = true
+	check(asphalt, "asphalt atlas")
+	check(lights._pools.get_shader_parameter("warmth") == 1., "warm street lamps")
+	settings.set_core_value(false,"graphics_lamp_warmth_enabled")
+	check(lights._heads.get_shader_parameter("warmth") == 0., "warmth switch")
 	settings.clock.seek(0)
 	rig.set_map("city")
 	var batch: MultiMesh = lights._shafts.multimesh
@@ -107,6 +124,17 @@ func exercise(city, settings):
 		check(not (light.light_cull_mask & (1 << 19)), "light mask " + light.name)
 	var hud := SettingsHUD.new()
 	city.add_child(hud)
+	# This fixture builds only the settings panel. Other tabs have no containers.
+	var unused := VBoxContainer.new()
+	hud.add_child(unused)
+	for definition in settings.CORE_SETTINGS.values():
+		hud._core_groups.get_or_add(definition[0], unused)
+	hud._build_core_controls(settings)
+	for key in ["night_asphalt", "street_reflection", "lamp_warmth", "window_variation", "violet_haze",
+			"day_sun", "tower_glass", "leaf_color", "paving", "street_trees", "furniture"]:
+		var id: String = "graphics_" + key
+		check(hud._core_controls[id].get_meta("numeric_setting").key == id, "numeric entry " + key)
+		check(hud._core_controls[id + "_enabled"] is CheckButton, "toggle " + key)
 	for on in [true,false,true]:
 		for key in OPTIONS:
 			var button := hud.find_child(OPTIONS[key],true,false) as CheckButton

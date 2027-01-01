@@ -47,6 +47,7 @@ func check_settings(settings, system):
 	host.add_child(settings)
 	var hud := preload("res://scripts/hud.gd").new()
 	host.add_child(hud)
+	hud.add_child(hud.numeric_input)
 	hud.add_child(hud.pair_menu)
 	hud.pair_menu.setup(hud)
 	var box := VBoxContainer.new()
@@ -59,6 +60,7 @@ func check_settings(settings, system):
 		check(quality.selected == 1 and neon.button_pressed and system._cards.visible, "default tier and glow")
 		neon.button_pressed = false
 		check(not system._cards.visible and not settings.neon_glow_enabled, "live glow toggle")
+		check(not system._pools.get_shader_parameter("neon_enabled"), "neon reflection switch")
 		var original := system._lights.duplicate() as Array
 		for tier in [0, 1, 2]:
 			quality.select(tier)
@@ -84,9 +86,6 @@ func check_settings(settings, system):
 		toggle.button_pressed = false
 		check(Array(system._window_levels).max() == 0., "window disable")
 		check(not settings.city_lights_enabled and not system.visible and not system.is_processing(), "live disable")
-	box.free()
-	host.remove_child(settings)
-	host.free()
 	settings.set_night_brightness(1.25)
 	settings.set_city_lights_enabled(true)
 	settings.set_city_lights_enabled(false)
@@ -104,6 +103,9 @@ func check_settings(settings, system):
 	settings.set_night_brightness(1.)
 	settings.set_city_lights_enabled(true)
 	check(system._cards.visible, "glow restored")
+	box.free()
+	host.remove_child(settings)
+	host.free()
 	if existed:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		if file:
