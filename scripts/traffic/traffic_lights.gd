@@ -179,7 +179,7 @@ func finish(near: Array, occupied: Node3D) -> void:
 	for car in near:
 		if slot >= cap:
 			break
-		if not car.crashed:
+		if not car.crashed and not car.barrier:
 			count += _patch(slot, count, car.display(), car.half)
 			slot += 1
 	lamps.visible_instance_count = _used

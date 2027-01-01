@@ -78,7 +78,7 @@ func update(near: Array) -> void:
 		for car in near:
 			if used >= cfg.loop_cap:
 				break
-			if car.crashed:
+			if car.crashed or car.parked:
 				continue
 			if used == loops.size():
 				loops.append(_player("engine"))

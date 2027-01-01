@@ -4,6 +4,13 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 城市警车与路障（0.4.246）
+
+- `npc_police.gd` 继续管理目击、通缉圈与消警。成功抢车在交接前报告，攻击事件先核对攻击者。车内观察复用 NPC 的视角、视距、天气和遮挡。目击时记录位置、行进方向和是否步行，失去视野后冻结这些信息。普通目击犯罪累加 1，致命伤害或袭警累加 2，每经过一次增援间隔再加 1，内部响应强度上限 4。
+- `traffic_police.gd` 每 0.5 秒调度。巡逻用车流中的 Saloon，车辆上限低于 40 时默认巡逻一辆，其余两辆。响应 1 派最近一辆，2 可增援并预判直行出口，3 起可设路障。复用右行车道、A* 每帧配额、路口预约、车流总量、近景刚体和司机上限。路网断开时可返回部分路径，部分路径不写入共享缓存。普通车每 0.2 秒检查同向后方警灯。步行目标附近，停车且有安全落脚点、NPC 和警察名额时，通过原有放置接口下车增援。
+- 沿最后目击方向寻找 80～180 米内的双车道直路，避开桥面、过街点、路口、镜头内和占用位置。左道警车和护栏共用静态碰撞体，占用车道并增加寻路代价，右侧留 3.25～3.75 米。无合适位置时推迟。消警、关警察、关追捕、关车流、切图或重建路网时取消任务、撤路障并清理占道。警灯仅用预建 MultiMesh 和红蓝自发光材质。
+- `traffic_*` 新项注册到既有 npc_police 和 npc_wanted 分组。专项 `traffic_police_check` 覆盖目击与归因、调度、让行、避碰、路障实际碰撞通道、清理、赋值与重载。帧耗和检查记录见 /workspace/notes/wip/gb202/codex/batchG_summary.md。待 Android Mobile 真机确认警灯、追逐、下车增援、冲过通道和密集车流性能。
+
 ## 交通灯光与声音（0.4.245）
 
 - `city_light_system.gd` 读取城市时钟、降水和能见度。交通系统按距离排序近车，司机、光斑和发动机共享这份列表。`traffic_lights.gd` 只在初始化时建车灯和光斑网格。车灯用 `traffic_lamps.gdshader` 读取 MultiMesh 实例数据，光斑用 `traffic_patch.gdshader` 渐变叠加，默认 12 米。沿车道姿态低频探测墙和路面落差，不加动态灯。接管后由驾驶中的车队车辆提供制动输入和倒车速度。
@@ -160,7 +167,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.245 = vc288）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.246 = vc289）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

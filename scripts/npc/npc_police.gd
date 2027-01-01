@@ -1,5 +1,7 @@
 extends RefCounted
 
+signal cleared
+
 const Agent = preload("res://scripts/npc/npc_agent.gd")
 const RELOAD := 2.
 var sp
@@ -21,6 +23,10 @@ var center := Vector3.ZERO
 var remaining := 0.
 var outside := 0.
 var spawn_time := 0.
+var severity := 0
+var elapsed := 0.
+var heading := Vector3.ZERO
+var on_foot := false
 var _ray := PhysicsRayQueryParameters3D.new()
 
 
@@ -83,10 +89,15 @@ func apply_core_setting(key: String) -> void:
 
 
 func reset() -> void:
+	severity = 0
+	elapsed = 0.
+	heading = Vector3.ZERO
+	on_foot = false
 	remaining = 0.
 	center = Vector3.ZERO
 	outside = 0.
 	spawn_time = 0.
+	cleared.emit()
 	for a: Agent in sp.agents:
 		if a.officer:
 			a.holster()
@@ -128,21 +139,41 @@ func _sees_player(a: Agent) -> bool:
 
 
 func witness(victim: Node3D, attacker: Node) -> void:
-	if not enabled or not core_options.get("npc_wanted", true) or not sp.visible or attacker != sp._player:
+	if attacker != sp._player:
 		return
-	var witnessed := false
+	var serious: bool = victim is Agent and (victim.hp <= 0. or victim.officer)
+	report(victim.global_position, 2 if serious else 1)
+
+
+# Only a completed player takeover or witness()'s verified player attack enters here.
+func report(position: Vector3, weight: int) -> void:
+	if not enabled or not core_options.get("npc_wanted", true) or not sp.visible:
+		return
+	var witnessed: bool = sp.traffic != null and sp.traffic.police.sees_player()
 	for a: Agent in sp.agents:
 		if not _ready_to_see(a):
 			continue
-		if _sees(a, victim.global_position + Vector3.UP) or _sees_player(a):
+		if _sees(a, position + Vector3.UP) or _sees_player(a):
 			witnessed = true
 			if not a.retreat():
 				a.draw_pistol()
 	if witnessed:
-		center = victim.global_position
+		center = position
+		severity = mini(4, severity + weight)
+		# Seeing the victim alone reveals no motion of a hidden attacker.
+		heading = Vector3.ZERO
+		on_foot = false
 		remaining = radius
 		outside = 0.
 		_sync_map()
+
+
+# Update the prediction only on an actual sighting.
+func _record_motion() -> void:
+	var vehicle = sp.vehicle_system.occupied if sp.vehicle_system else null
+	on_foot = vehicle == null
+	heading = vehicle.linear_velocity if vehicle is RigidBody3D else sp._player.velocity
+	heading = heading.slide(Vector3.UP).normalized() if heading.length() > 1. else Vector3.ZERO
 
 
 # Evaluate engagement against one snapshot, then publish the latest sighting.
@@ -150,7 +181,7 @@ func tick(dt: float, pos: Vector3) -> void:
 	if not enabled:
 		return
 	refresh_duty()
-	var spotted := false
+	var spotted: bool = remaining > 0. and sp.traffic != null and sp.traffic.police.sees_player()
 	for a: Agent in sp.agents:
 		if not _ready_to_see(a):
 			continue
@@ -173,8 +204,10 @@ func tick(dt: float, pos: Vector3) -> void:
 			a.holster()
 	if remaining <= 0.:
 		return
+	elapsed += dt
 	if spotted:
-		center = pos
+		_record_motion()
+		center = sp.vehicle_system.occupied.global_position if not on_foot else pos
 		remaining = radius
 	if inside(pos):
 		outside = 0.

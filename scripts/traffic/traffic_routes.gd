@@ -102,7 +102,7 @@ func begin_frame(budget: int, size: int) -> void:
 		cache.erase(cache.keys()[0])
 
 
-func route(start: int, goal: int) -> PackedInt64Array:
+func route(start: int, goal: int, allow_partial := false) -> PackedInt64Array:
 	var key := Vector2i(start, goal)
 	if cache.has(key):
 		cache_hits += 1
@@ -110,8 +110,8 @@ func route(start: int, goal: int) -> PackedInt64Array:
 	if remaining <= 0 or not has_point(start) or not has_point(goal):
 		return PackedInt64Array()
 	remaining -= 1
-	var path := get_id_path(start, goal)
-	if capacity and path.size() > 1:
+	var path := get_id_path(start, goal, allow_partial)
+	if capacity and path.size() > 1 and path[-1] == goal:
 		if cache.size() >= capacity:
 			cache.erase(cache.keys()[0])
 		cache[key] = path

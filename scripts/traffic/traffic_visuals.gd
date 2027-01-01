@@ -137,3 +137,58 @@ func flush() -> void:
 		if batch.mesh.visible_instance_count != batch.used:
 			batch.mesh.visible_instance_count = batch.used
 		batch.used = 0
+
+
+# Roof bars and striped barricades share immutable unit boxes. Only transforms
+# and the two shared emission gains change during play.
+var _trim: Batch
+var _orange: Batch
+var _white: Batch
+var _beacons: Array[Batch] = []
+var _flash: Array[StandardMaterial3D] = []
+var _phase := -1
+
+
+func _boxes(color: Color, count: int, flash := false) -> Batch:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	if flash:
+		mat.emission_enabled = true
+		mat.emission = color
+		_flash.append(mat)
+	var box := BoxMesh.new()
+	box.material = mat
+	return _batch(box, count)
+
+
+func build_police(cap: int) -> void:
+	if _trim:
+		return
+	_trim = _boxes(Color("172439"), cap)
+	_orange = _boxes(Color("ff6214"), 12)
+	_white = _boxes(Color.WHITE, 12)
+	for color in [Color("ff1428"), Color("166cff")]:
+		_beacons.append(_boxes(color.darkened(.75), cap))
+		_beacons.append(_boxes(color, cap, true))
+
+
+func police_car(xf: Transform3D, height: float, active: bool, time: float, barrier_width: float) -> void:
+	var phase := int(time * 6.) % 2
+	if phase != _phase:
+		_phase = phase
+		for i in 2:
+			_flash[i].emission_energy_multiplier = 5. if phase == i else .12
+	var roof := xf.translated_local(Vector3(0.,height,0.))
+	_trim.put(roof.scaled_local(Vector3(1.36,.1,.34)))
+	for i in 2:
+		var lamp := roof.translated_local(Vector3((i-.5)*.65,.115,0.))
+		_beacons[i*2 + int(active)].put(lamp.scaled_local(Vector3(.62,.16,.29)))
+	if barrier_width <= 0.:
+		return
+	var bar := xf.translated_local(Vector3((barrier_width-3.25)*.5,.78,3.4))
+	for i in 8:
+		var stripe := bar.translated_local(Vector3((i-3.5)*barrier_width/8.,0.,0.))
+		(_orange if i%2 else _white).put(stripe.scaled_local(Vector3(barrier_width/8.,.35,.16)))
+	for side in [-1.,1.]:
+		_orange.put(bar.translated_local(Vector3(side*.95,-.47,0.)).scaled_local(Vector3(.13,.62,.14)))
+		_white.put(bar.translated_local(Vector3(side*.95,-.735,0.)).scaled_local(Vector3(.37,.09,.6)))
