@@ -312,6 +312,20 @@ func _try_auto_bind() -> void:
 		setup(main.get_node("Player"))
 
 
+func show_traffic_horn(_position: Vector3) -> void:
+	if _root_ui.has_node("TrafficHorn"):
+		return
+	var caption := Label.new()
+	caption.name = "TrafficHorn"
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption.text = "嘀嘀！附近车辆正在等你让行"
+	caption.add_theme_constant_override("outline_size", 5)
+	_root_ui.add_child(caption)
+	caption.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	caption.position.y = 86.
+	caption.create_tween().tween_callback(caption.queue_free).set_delay(1.6)
+
+
 func _build_ui() -> void:
 	var root := Control.new()
 	root.name = "HudRoot"

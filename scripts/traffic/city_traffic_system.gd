@@ -1,6 +1,9 @@
 class_name CityTrafficSystem
 extends Node3D
 ## Ambient traffic owns no physics bodies, raycasts or NPC agents.
+signal horn_requested(position: Vector3)
+
+const Intersections = preload("intersection_manager.gd")
 const Routes = preload("traffic_routes.gd")
 const Track = Routes.Track
 const Visuals = preload("traffic_visuals.gd")
@@ -31,6 +34,17 @@ class Car:
 	var lod := 2
 	var elapsed := 0.
 	var interval := 0.
+	var reserved: Track
+	var intent: Track
+	var denied := false
+	var expiry := 0.
+	var waiting := 0.
+	var stopped := 0.
+	var boost := false
+	var player_wait := 0.
+	var honked := false
+	var detoured := false
+	var emergency := false
 	var previous := Transform3D.IDENTITY
 	var pose := Transform3D.IDENTITY
 
@@ -41,6 +55,11 @@ class Car:
 var cars: Array[Car] = []
 var pool: Array[Car] = []
 var routes := Routes.new()
+var junctions := Intersections.new()
+var _control_elapsed := 0.
+var _ped_cells := {}
+var _velocity := Vector3.ZERO
+var _player_radius := .4
 var visuals := Visuals.new()
 var rng := RandomNumberGenerator.new()
 var graph: Graph
@@ -96,6 +115,7 @@ func set_city_active(active: bool) -> void:
 	if graph.lanes.is_empty() and not graph.load_graph():
 		set_process(false)
 		return
+	_game.npc_spawner.graph.crossing_gate = junctions.request
 	if not graph.rebuilt.is_connected(_rebuild):
 		graph.rebuilt.connect(_rebuild)
 		_rebuild()
@@ -107,6 +127,8 @@ func _rebuild() -> void:
 	_sample_center = Vector3.INF
 	_candidates.clear()
 	var edited := routes.build(graph)
+	junctions.build(graph, routes, _cfg)
+	_control_elapsed = .1
 	# Prune dead ends recursively so a random destination always has a way out.
 	_exits.clear()
 	for lane in graph.lanes:
@@ -120,17 +142,36 @@ func _rebuild() -> void:
 					exits.remove_at(i)
 					changed = true
 
+	# Propagate bottleneck lengths backwards. Never send a bus into a
+	# pocket whose only onward connection cannot hold the whole bus.
+	for t in routes.lanes:
+		t.clearance = t.length
+	changed = true
+	while changed:
+		changed = false
+		for t in routes.lanes:
+			var room := 0.
+			for id in _exits[t.lane]:
+				room = maxf(room, routes.lanes[id].clearance)
+			if t.clearance > room:
+				t.clearance = room
+				changed = true
+
 	# Road editor updates replace the track index. Keep unrelated traffic alive.
 	for car: Car in cars.duplicate():
 		var t := car.track
+		car.reserved = null
+		car.intent = null
 		var key := Vector2i(t.lane, t.target)
-		if _exits[t.lane].is_empty() or (t.target < 0 and t.points[0] != routes.lanes[t.lane].points[0]) \
+		if routes.lanes[t.lane if t.target < 0 else t.target].clearance < car.half*2. + .5 or (t.target < 0 and t.points[0] != routes.lanes[t.lane].points[0]) \
 				or (t.target >= 0 and (not routes.turns.has(key) or _exits[t.target].is_empty())):
 			_release(car)
 			continue
 		t.cars.erase(car)
 		car.track = routes.lanes[t.lane] if t.target < 0 else routes.turns[key]
 		_insert(car, car.track)
+		if t.target >= 0:
+			junctions.grant(car, car.track)
 		if car.changing:
 			var id := car.changing.lane
 			car.changing.cars.erase(car)
@@ -149,6 +190,15 @@ func _exit_tree() -> void:
 
 
 func _clear() -> void:
+	if is_instance_valid(_game) and is_instance_valid(_game.npc_spawner):
+		_game.npc_spawner.graph.crossing_gate = Callable()
+	for w in junctions.active_walks.values():
+		w.users.clear()
+		w.occupied = false
+		w.requested = false
+	junctions.active_walks.clear()
+	junctions.time = 0.
+	_ped_cells.clear()
 	while not cars.is_empty():
 		_release(cars.back())
 	pool.clear()
@@ -162,6 +212,16 @@ func _clear() -> void:
 
 
 func _release(car: Car) -> void:
+	junctions.release(car)
+	car.intent = null
+	car.denied = false
+	car.stopped = 0.
+	car.waiting = 0.
+	car.boost = false
+	car.player_wait = 0.
+	car.honked = false
+	car.detoured = false
+	car.emergency = false
 	car.track.cars.erase(car)
 	if car.changing:
 		car.changing.cars.erase(car)
@@ -247,6 +307,8 @@ func _spawn(center: Vector3) -> bool:
 	for attempt in mini(_candidates.size(), 28):
 		var slot: Array = _candidates[rng.randi_range(0, _candidates.size()-1)]
 		var t: Track = slot[0]
+		if t.clearance < 2.*half + .5:
+			continue
 		var s: float = slot[1]
 		var p: Vector3 = slot[2]
 		var distance := p.distance_to(_center)
@@ -296,6 +358,13 @@ func _plan(car: Car) -> void:
 	if goal == start:
 		goal = _exits[start][0]
 	car.path = routes.route(start, goal)
+	for id in car.path:
+		if routes.lanes[id].clearance < car.half*2. + .5:
+			for dest in _exits[start]:
+				if routes.lanes[dest].clearance >= car.half*2. + .5:
+					car.path = PackedInt64Array([start, dest])
+					break
+			break
 
 
 func _next(car: Car) -> Track:
@@ -310,11 +379,13 @@ func _accel(car: Car, desired: float, lead: Car, gap: float) -> float:
 	var style: Array = STYLES[car.personality]
 	var a: float = _cfg.accel * style[3]
 	var free := 1. - pow(car.speed / maxf(.5, desired), 4.)
-	if not lead or not _cfg.follow:
+	if not lead:
 		return a * free
 	var closing := car.speed - lead.speed
-	if closing > 0. and gap < closing * _cfg.ttc:
+	if _cfg.ttc_enabled and closing > 0. and gap <= closing * _cfg.ttc:
 		return -_cfg.emergency
+	if not _cfg.follow:
+		return a * free
 	var dynamic_gap: float = car.speed * (_cfg.headway * style[1] + closing / (2. * sqrt(a * _cfg.brake)))
 	var safe: float = _cfg.gap * style[2] + maxf(0., dynamic_gap)
 	return a * (free - pow(safe / maxf(.1, gap), 2.))
@@ -324,15 +395,17 @@ func _desired(car: Car, track: Track) -> float:
 	return track.limit * _cfg.speed_scale * STYLES[car.personality][0] * car.variation
 
 
-func _try_change(car: Car, lead: Car, current: float) -> void:
+func _try_change(car: Car, lead: Car, current: float, bypass := false) -> void:
 	var t := car.track
-	if not _cfg.change or car.cooldown > 0. or car.changing or t.target >= 0 or car.s < 10.:
+	if not _cfg.change or car.cooldown > 0. or car.changing or car.reserved or t.target >= 0 or car.s < 10.:
 		return
-	if t.length - car.s < 12. + CHANGE_TIME * _desired(car, t) or lead.speed >= _desired(car, t) * .9:
+	if t.length - car.s < 12. + CHANGE_TIME * (car.speed if bypass else _desired(car, t)):
+		return
+	if not bypass and lead.speed >= _desired(car, t) * .9:
 		return
 	var lane: Dictionary = graph.lanes[t.lane]
 	for id in [lane.left, lane.right]:
-		if id < 0 or _exits[id].is_empty():
+		if id < 0 or routes.lanes[id].clearance < 2.*car.half + .5:
 			continue
 		var dest := routes.lanes[id]
 		var s := car.at(dest)
@@ -356,11 +429,96 @@ func _try_change(car: Car, lead: Car, current: float) -> void:
 				continue
 			cost = _accel(back, v, front, behind + ahead + 2.*car.half) - after
 		var gain := _accel(car, _desired(car, dest), front, ahead) - current
-		if gain - .3 * cost > STYLES[car.personality][4]:
+		if bypass or gain - .3 * cost > STYLES[car.personality][4]:
 			car.changing = dest
 			car.lateral = 0.
 			_insert(car, dest)
 			return
+
+
+func _detour(car: Car, reclaim := false) -> bool:
+	if reclaim:
+		if car.interacted or car.reserved or _on_screen(get_viewport().get_camera_3d(), car.pose.origin):
+			return false
+		_release(car)
+		return true
+	var t := car.track
+	if t.target >= 0 or car.reserved or car.changing or car.path.size() < 2:
+		return false
+	for id in _exits[t.lane]:
+		if id == car.path[1] or routes.lanes[id].clearance < car.half*2. + .5:
+			continue
+		var turn: Track = routes.turns[Vector2i(t.lane, id)]
+		if not junctions.blocker(car, turn):
+			car.path = PackedInt64Array([t.lane, id])
+			car.waiting = 0.
+			return true
+	return false
+
+
+func _ped_cell(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / 32.), floori(p.z / 32.))
+
+
+func _index_people() -> void:
+	_ped_cells.clear()
+	for agent in _game.npc_spawner.agents:
+		if agent.visible and not agent.swimmer:
+			_ped_cells.get_or_add(_ped_cell(agent.global_position), []).append(agent)
+
+
+# Project onto the current lane tangent. A moving pedestrian can enter the
+# swept width before the car reaches them. Ignore overpasses and receding feet.
+func _hazard(car: Car, p: Vector3, velocity: Vector3, radius: float) -> Vector2:
+	var diff := p - car.pose.origin
+	if absf(diff.y) > 2.5:
+		return Vector2(INF, INF)
+	var forward := -car.pose.basis.z
+	var along := diff.dot(forward)
+	if along <= 0.:
+		return Vector2(INF, INF)
+	var gap := maxf(0., along - car.half - radius)
+	var closing := car.speed - velocity.dot(forward)
+	var ttc := gap / closing if closing > .01 else INF
+	var side := diff.dot(car.pose.basis.x)
+	var width := 1.05 + radius
+	if absf(side) <= width or (ttc <= _cfg.ttc and absf(side + velocity.dot(car.pose.basis.x)*ttc) <= width):
+		return Vector2(gap, ttc)
+	return Vector2(INF, INF)
+
+
+func _people_gap(car: Car, dt: float, lead_gap: float) -> float:
+	var hit := _hazard(car, _center, _velocity, _player_radius)
+	var gap := hit.x
+	if gap < minf(lead_gap, 5.) and car.speed < .5:
+		car.player_wait += dt
+		if _cfg.horn and not car.honked and car.player_wait >= _cfg.horn_wait:
+			car.honked = true
+			horn_requested.emit(car.pose.origin)
+		if not car.detoured and car.player_wait >= _cfg.detour_wait:
+			_try_change(car, null, 0., true)
+			car.detoured = car.changing != null or _detour(car)
+	else:
+		car.player_wait = 0.
+		car.honked = false
+		car.detoured = false
+	if not _cfg.ttc_enabled:
+		return gap
+	car.emergency = car.emergency or hit.y <= _cfg.ttc
+	var cell := _ped_cell(car.pose.origin)
+	for x in range(cell.x-1, cell.x+2):
+		for z in range(cell.y-1, cell.y+2):
+			var key := Vector2i(x,z)
+			if not _ped_cells.has(key):
+				continue
+			for agent in _ped_cells[key]:
+				if not is_instance_valid(agent) or not agent.visible:
+					continue
+				hit = _hazard(car, agent.global_position, agent.velocity, .4)
+				if hit.y <= _cfg.ttc or hit.x <= _cfg.gap:
+					gap = minf(gap, hit.x)
+					car.emergency = car.emergency or hit.y <= _cfg.ttc
+	return gap
 
 
 func _advance(car: Car, dt: float) -> void:
@@ -384,6 +542,7 @@ func _advance(car: Car, dt: float) -> void:
 	if next and next.target >= 0:
 		desired = minf(desired, sqrt(next.limit * next.limit + 2.*_cfg.brake*(t.length-car.s)))
 	var accel := _accel(car, desired, lead, gap)
+	car.emergency = _cfg.ttc_enabled and lead != null and car.speed > lead.speed and gap <= (car.speed-lead.speed)*_cfg.ttc
 	car.cooldown -= dt
 	if lead and lead.track == t:
 		_try_change(car, lead, accel)
@@ -395,8 +554,42 @@ func _advance(car: Car, dt: float) -> void:
 			var clearance := other.at(dest) - car.at(dest) - car.half - other.half
 			gap = minf(gap, clearance * t.length / dest.length)
 			accel = minf(accel, _accel(car, desired, other, clearance))
+	var stop := junctions.walk_gap(car, t, -car.s)
+	var remaining := t.length - car.s
+	if next:
+		stop = minf(stop, junctions.walk_gap(car, next, remaining))
+	if _cfg.ttc_enabled and car.speed > 0. and stop <= car.speed * _cfg.ttc:
+		car.emergency = true
+	if car.pose.origin.distance_squared_to(_center) <= _cfg.near * _cfg.near:
+		stop = minf(stop, _people_gap(car, dt, gap))
+		next = _next(car)
+	elif car.player_wait > 0.:
+		car.player_wait = 0.
+		car.honked = false
+		car.detoured = false
+	if next and next.target >= 0 and _cfg.junctions and car.reserved == next and remaining >= car.half:
+		if junctions.blocker(car, next) or junctions.crossing_blocked(car, next) \
+				or not junctions.permits(next, car.speed, remaining-car.half, car.stopped):
+			junctions.release(car)
+			car.denied = true
+	# Leave the standstill gap after a pedestrian/player emergency stop.
+	# Releasing the brake at zero closing speed would produce repeated
+	# accelerate/brake pulses all the way up to the pedestrian.
+	if stop <= _cfg.gap:
+		accel = minf(accel, -car.speed/dt)
 	if not next or car.changing:
-		gap = minf(gap, t.length - car.s)
+		stop = minf(stop, remaining - car.half)
+	elif next.target >= 0 and _cfg.junctions and car.reserved != next:
+		# Hard limit even between arbitration ticks or on a far-LOD step.
+		gap = minf(gap, remaining - car.half)
+		if car.denied:
+			stop = minf(stop, remaining - car.half)
+	if stop < INF:
+		gap = minf(gap, stop)
+		var target := sqrt(2.*_cfg.brake*maxf(0., stop-.3))
+		accel = minf(accel, (target-car.speed) / dt)
+	if car.emergency:
+		accel = -_cfg.emergency
 	# Even at 2 Hz, never take a step through the leader's current rear bumper.
 	var speed := maxf(0., car.speed + maxf(-_cfg.emergency, accel) * dt)
 	car.speed = minf(speed, maxf(0., gap - .3) / dt)
@@ -422,6 +615,10 @@ func _advance(car: Car, dt: float) -> void:
 		car.track = next
 		if t.target >= 0:
 			car.path = car.path.slice(1)
+			car.stopped = 0.
+			car.waiting = 0.
+			car.intent = null
+			car.denied = false
 		_insert(car, next)
 	car.previous = car.pose
 	car.pose = car.track.pose(car.s)
@@ -436,7 +633,15 @@ func _process(delta: float) -> void:
 	var occupied: Node3D = _game.vehicle_system.occupied
 	_center = occupied.global_position if occupied else _game._player.global_position
 	var velocity: Vector3 = occupied.linear_velocity if occupied is RigidBody3D else Vector3.ZERO
+	_velocity = velocity if occupied else _game._player.velocity
+	_player_radius = 1.8 if occupied else .4
 	var dt := minf(delta, .1)
+	junctions.time += dt
+	_control_elapsed += dt
+	if _control_elapsed >= .09999:
+		_index_people()
+		junctions.arbitrate(cars, _control_elapsed, _detour)
+		_control_elapsed = 0.
 	_refresh -= dt
 	if _refresh <= 0. or _center.distance_to(_last_center) > 40.:
 		_last_center = _center

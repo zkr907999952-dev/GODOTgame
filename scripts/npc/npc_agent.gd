@@ -609,6 +609,12 @@ func _blocked(direction: Vector3) -> bool:
 	return floor_hit.is_empty() or floor_hit.normal.y < .8 or too_deep(ocean,floor_hit.position)
 
 
+func crossing_edge() -> Vector2i:
+	if _graph and state in [State.WALK, State.AVOID] and not _route.is_empty() and _graph.is_crossing(_last, _route[0]):
+		return _graph._edge(_last, _route[0])
+	return Vector2i(-1, -1)
+
+
 func _steer(dt: float) -> void:
 	var offset := _graph.positions[_route[0]] - global_position
 	offset.y = 0
@@ -625,6 +631,11 @@ func _steer(dt: float) -> void:
 			start_rest()
 		elif core_options.get("npc_idle_actions", true) and injury.is_empty() and state == State.WAIT and lod == LOD.NEAR and _rng.randf() < .35:
 			_begin(STANDING[_rng.randi_range(0,2)],_rng.randf_range(4.,9.))
+		return
+	if _graph.crossing_gate.is_valid() and _graph.is_crossing(_last, _route[0]) \
+			and not _graph.crossing_gate.call(self, crossing_edge()):
+		_direction = Vector3.ZERO
+		_stuck = 0.
 		return
 	if distance < _best - .12:
 		_best = distance

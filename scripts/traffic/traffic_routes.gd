@@ -11,6 +11,13 @@ class Track:
 	var limit: float
 	var cars := [] # Increasing longitudinal position, including lane-change reservations.
 	var blocked_spawns := []
+	var clearance := 0. # Longest vehicle that can continue beyond this lane.
+	var walks := {} # Sidewalk edge -> distance along this track.
+	var junction := -1
+	var main_phase := false
+	var curve_id := -1
+	var conflicts := {}
+	var priority := 0
 
 	func _init(id: int, end: int, geometry: PackedVector3Array, speed: float) -> void:
 		lane = id

@@ -29,9 +29,16 @@ func settings_check(game: Node) -> void:
 		var slider: HSlider = hud._core_controls[key]
 		var tap := slider.get_node("NumericInputTap")
 		check(slider.get_meta("numeric_setting").key == key and tap.visible, "numeric " + key)
-	for key in ["traffic_cap", "traffic_distance", "traffic_density", "traffic_far_hz"]:
+	var edits := {
+		"traffic_cap": 53., "traffic_distance": 213., "traffic_density": .75, "traffic_far_hz": 5.,
+		"traffic_main_green": 20., "traffic_side_green": 15., "traffic_yellow": 4.5,
+		"traffic_all_red": 1.5, "traffic_stop_wait": 1.3, "traffic_walk_ahead": 3.,
+		"traffic_deadlock_wait": 8., "traffic_reservation": 6., "traffic_ttc": 1.8,
+		"traffic_horn_wait": 2.5, "traffic_detour_wait": 6.,
+	}
+	for key in edits:
 		cfg.apply_quality_preset(2)
-		var value: float = {"traffic_cap": 53., "traffic_distance": 213., "traffic_density": .75, "traffic_far_hz": 5.}[key]
+		var value: float = edits[key]
 		hud._core_controls[key].get_node("NumericInputTap")._open.call()
 		if hud.numeric_input._dialog and hud.numeric_input._dialog.visible:
 			hud.numeric_input._edit.text = str(value)
@@ -43,8 +50,7 @@ func settings_check(game: Node) -> void:
 		check(saved.numeric_input_mode and is_equal_approx(saved.core_value(key), value), "saved " + key)
 		saved.clock.free()
 		saved.free()
-	cfg.set_core_value(1., "traffic_density")
-	cfg.set_core_value(3., "traffic_far_hz")
+		cfg.set_core_value(Settings.CORE_SETTINGS[key][2], key)
 	# A pre-traffic save must keep its selected tier when loading the new keys.
 	cfg.apply_quality_preset(0)
 	var legacy := ConfigFile.new()

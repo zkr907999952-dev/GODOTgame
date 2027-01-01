@@ -9,6 +9,7 @@ var _links: Array[PackedInt32Array] = []
 var _kinds := PackedStringArray()
 var _costs := {}
 var _crossings := {}
+var crossing_gate: Callable
 var _cells := {}
 var _boxes := {}
 var _polygons: Array[PackedVector2Array] = []
