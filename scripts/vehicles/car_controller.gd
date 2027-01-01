@@ -9,6 +9,8 @@ class_name CarController
 const CarSkidMarksScript := preload("res://scripts/vehicles/car_skids.gd")
 
 const KIND := "car"
+const TRAFFIC_LAYER := 1 << 23
+const CAR_LAYER := 1 << 25
 const ENTER_RADIUS := 4.2
 const MASS_KG := 1760.0
 const MAX_STEER := 0.70  # rad (~40°); more lock at low and driving speeds
@@ -99,6 +101,12 @@ var _wheel_long_slip: PackedFloat32Array = PackedFloat32Array()
 var _vis_spin: float = 0.0
 var _launch_slip: float = 0.0  # brief, slight burnout window on a hard start
 var spawn_map: String = "city"
+
+
+# Jolt resolves one-way masks as an immovable contact on the unmasked side.
+func set_traffic_contact(enabled: bool) -> void:
+	collision_layer = (collision_layer & ~CAR_LAYER) | (CAR_LAYER if enabled else 0)
+	collision_mask = (collision_mask & ~TRAFFIC_LAYER) | (TRAFFIC_LAYER if enabled else 0)
 
 
 func _ready() -> void:
@@ -798,7 +806,7 @@ func on_exit() -> void:
 
 
 func passenger_seat_count() -> int:
-	return 0 if fleet else 1
+	return int(fleet_entry.get("traffic_passenger", false)) if fleet else 1
 
 
 # Front right eye anchor, before the shared seated eye trim.

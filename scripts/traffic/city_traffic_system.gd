@@ -1,6 +1,8 @@
 class_name CityTrafficSystem
 extends Node3D
-## Ambient traffic owns no physics bodies, raycasts or NPC agents.
+## One lane record per AI vehicle. Only the closest collision risks own bodies.
+const Body = preload("traffic_body.gd")
+const KIND := "traffic"
 signal horn_requested(position: Vector3)
 
 const Intersections = preload("intersection_manager.gd")
@@ -31,6 +33,12 @@ class Car:
 	var personality := 0
 	var variation := 1.
 	var interacted := false
+	var body: Body
+	var risk := 0.
+	var crashed := false
+	var crash_time := 0.
+	var last_sweep := Vector3.INF
+	var obstacle_wait := 0.
 	var lod := 2
 	var elapsed := 0.
 	var interval := 0.
@@ -47,6 +55,11 @@ class Car:
 	var emergency := false
 	var previous := Transform3D.IDENTITY
 	var pose := Transform3D.IDENTITY
+
+	func display() -> Transform3D:
+		if crashed or interval <= 0.:
+			return pose
+		return previous.interpolate_with(pose, minf(1., elapsed/interval))
 
 	func at(t: Track) -> float:
 		return s if t == track else s * t.length / track.length
@@ -65,6 +78,10 @@ var rng := RandomNumberGenerator.new()
 var graph: Graph
 var _game: Node
 var _city := false
+var _offer: Car
+var _nearby: Array[Car] = []
+var _physical: Array[Car] = []
+var _player_cooldown := 0.
 var _cfg := {}
 var _center := Vector3.ZERO
 var _last_center := Vector3.INF
@@ -80,6 +97,7 @@ var _exits := {}
 
 func setup(game: Node, roads: Graph) -> void:
 	_game = game
+	process_physics_priority = -1 # Refresh the near list before NPC sweeps.
 	graph = roads
 	add_child(visuals)
 	game.settings.core_setting_changed.connect(_setting)
@@ -108,12 +126,14 @@ func set_city_active(active: bool) -> void:
 		return
 	var enabled: bool = active and _cfg.enabled
 	set_process(enabled)
+	set_physics_process(enabled)
 	visible = enabled
 	if not enabled:
 		_clear()
 		return
 	if graph.lanes.is_empty() and not graph.load_graph():
 		set_process(false)
+		set_physics_process(false)
 		return
 	_game.npc_spawner.graph.crossing_gate = junctions.request
 	if not graph.rebuilt.is_connected(_rebuild):
@@ -170,6 +190,8 @@ func _rebuild() -> void:
 		t.cars.erase(car)
 		car.track = routes.lanes[t.lane] if t.target < 0 else routes.turns[key]
 		_insert(car, car.track)
+		if car.crashed:
+			car.track.accidents += 1
 		if t.target >= 0:
 			junctions.grant(car, car.track)
 		if car.changing:
@@ -199,6 +221,7 @@ func _clear() -> void:
 	junctions.active_walks.clear()
 	junctions.time = 0.
 	_ped_cells.clear()
+	_player_cooldown = 0.
 	while not cars.is_empty():
 		_release(cars.back())
 	pool.clear()
@@ -212,6 +235,17 @@ func _clear() -> void:
 
 
 func _release(car: Car) -> void:
+	if car == _offer:
+		_offer = null
+	_nearby.erase(car)
+	_drop_body(car)
+	if car.crashed:
+		car.track.accidents -= 1
+		routes.cache.clear()
+	car.crashed = false
+	car.interacted = false
+	car.last_sweep = Vector3.INF
+	car.obstacle_wait = 0.
 	junctions.release(car)
 	car.intent = null
 	car.denied = false
@@ -258,7 +292,7 @@ func _population() -> void:
 			car.lod = 1
 		else:
 			car.lod = 2
-		if not car.interacted and (reducing or (_cfg.recycle and distance > _cfg.distance + 6.)):
+		if (car.crashed and cars.size() > cap) or (not car.interacted and (reducing or (_cfg.recycle and distance > _cfg.distance + 6.))):
 			farthest.append(car)
 	# Steady traffic only needs to remove departures, in any order.
 	if reducing:
@@ -268,7 +302,7 @@ func _population() -> void:
 		var distance := car.pose.origin.distance_to(_center)
 		# Hard cap changes are immediate. Normal depletion waits for a distant,
 		# off-camera car, or one already outside the display radius.
-		if cars.size() > cap or (_cfg.recycle and (distance > _cfg.distance + 6. or
+		if cars.size() > cap or (not car.interacted and _cfg.recycle and (distance > _cfg.distance + 6. or
 				(cars.size() > _target and distance > _cfg.near and not _on_screen(camera, car.pose.origin)))):
 			_release(car)
 
@@ -502,6 +536,11 @@ func _people_gap(car: Car, dt: float, lead_gap: float) -> float:
 		car.player_wait = 0.
 		car.honked = false
 		car.detoured = false
+	# With a physical car, brake at the configured maximum. A sudden step
+	# into the bumper can still reach the swept hit test this frame.
+	if car.body and _cfg.player_hits and not _game.vehicle_system.occupied and car.speed >= 2. and gap < car.speed * dt + .32:
+		car.emergency = true
+		gap = INF
 	if not _cfg.ttc_enabled:
 		return gap
 	car.emergency = car.emergency or hit.y <= _cfg.ttc
@@ -516,7 +555,8 @@ func _people_gap(car: Car, dt: float, lead_gap: float) -> float:
 					continue
 				hit = _hazard(car, agent.global_position, agent.velocity, .4)
 				if hit.y <= _cfg.ttc or hit.x <= _cfg.gap:
-					gap = minf(gap, hit.x)
+					if not (car.body and _cfg.npc_hits and _game.npc_spawner.vehicle_hits and car.speed >= 2. and hit.x < car.speed * dt + .32):
+						gap = minf(gap, hit.x)
 					car.emergency = car.emergency or hit.y <= _cfg.ttc
 	return gap
 
@@ -544,8 +584,18 @@ func _advance(car: Car, dt: float) -> void:
 	var accel := _accel(car, desired, lead, gap)
 	car.emergency = _cfg.ttc_enabled and lead != null and car.speed > lead.speed and gap <= (car.speed-lead.speed)*_cfg.ttc
 	car.cooldown -= dt
-	if lead and lead.track == t:
-		_try_change(car, lead, accel)
+	if lead and lead.crashed:
+		car.obstacle_wait += dt
+		if _cfg.horn and car.obstacle_wait >= _cfg.horn_wait and car.obstacle_wait - dt < _cfg.horn_wait:
+			horn_requested.emit(car.pose.origin)
+		if lead.track == t:
+			_try_change(car, lead, accel, true)
+		elif _detour(car):
+			next = _next(car)
+	else:
+		car.obstacle_wait = 0.
+		if lead and lead.track == t:
+			_try_change(car, lead, accel)
 	if car.changing:
 		var dest := car.changing
 		var j := dest.cars.find(car) + 1
@@ -657,8 +707,16 @@ func _process(delta: float) -> void:
 			_spawn(_center + velocity.limit_length(40.))
 			_spawn_credit = 0.
 	routes.begin_frame(int(_cfg.paths), int(_cfg.cache_size) if _cfg.cache else 0)
-	var drivers := 0
+	for i in range(cars.size()-1, -1, -1):
+		var car := cars[i]
+		if car.crashed:
+			var overdue: float = junctions.time - car.crash_time - _cfg.accident_time
+			if not _cfg.accidents or (_cfg.recover and overdue >= 0. and (overdue >= 5. or
+					not _on_screen(get_viewport().get_camera_3d(), car.pose.origin))):
+				_release(car)
 	for car in cars:
+		if car.crashed:
+			continue
 		if car.path.size() < 2 and routes.remaining > 0:
 			_plan(car)
 		car.elapsed += dt
@@ -667,9 +725,205 @@ func _process(delta: float) -> void:
 			car.elapsed -= car.interval
 			car.interval = 1. / hz
 			_advance(car, car.interval)
-		if car.pose.origin.distance_squared_to(_center) > _cfg.distance * _cfg.distance:
-			continue
-		var driver: bool = _cfg.drivers and drivers < _cfg.driver_cap and car.pose.origin.distance_to(_center) < _cfg.near
-		drivers += int(driver)
-		visuals.submit(car.model, car.previous.interpolate_with(car.pose, minf(1., car.elapsed/car.interval)), driver)
+	_draw_cars()
+
+
+func _draw_cars() -> void:
+	var drivers := []
+	if _cfg.drivers:
+		for car in cars:
+			if car.pose.origin.distance_squared_to(_center) < _cfg.near * _cfg.near:
+				drivers.append(car)
+		if drivers.size() > int(_cfg.driver_cap):
+			drivers.sort_custom(func(a, b): return a.pose.origin.distance_squared_to(_center) < b.pose.origin.distance_squared_to(_center))
+			drivers.resize(int(_cfg.driver_cap))
+	for car in cars:
+		if car.pose.origin.distance_squared_to(_center) <= _cfg.distance * _cfg.distance:
+			visuals.submit(car.model, car.display(), car in drivers)
 	visuals.flush()
+
+
+func _drop_body(car: Car) -> void:
+	if not car.body:
+		return
+	_physical.erase(car)
+	car.body.filters(false, false)
+	car.body.queue_free()
+	car.body = null
+
+
+func _physics_process(delta: float) -> void:
+	if _game._busy:
+		return
+	_player_cooldown -= delta
+	var occupied: Node3D = _game.vehicle_system.occupied
+	var center: Vector3 = occupied.global_position if occupied else _game._player.global_position
+	var velocity: Vector3 = occupied.linear_velocity if occupied is RigidBody3D else _game._player.velocity
+	_nearby.clear()
+	var candidates: Array[Car] = []
+	var radius := minf(_cfg.physics_radius, _cfg.near)
+	for car in cars:
+		var d := car.pose.origin - center
+		if d.length_squared() > _cfg.near * _cfg.near:
+			car.last_sweep = Vector3.INF
+			continue
+		_nearby.append(car)
+		if not (_cfg.collisions or _cfg.peer_hits) or d.length_squared() > radius * radius:
+			continue
+		# Rank by closest approach in the next half second. A crossing car
+		# in the player's path outranks a closer car moving away.
+		var relative := -car.pose.basis.z * car.speed - velocity
+		var t := clampf(-d.dot(relative) / maxf(.01, relative.length_squared()), 0., .5)
+		car.risk = (d + relative*t).length() + t*4. - car.half - (1. if car.body else 0.)
+		candidates.append(car)
+	if candidates.size() > int(_cfg.physics_cap):
+		candidates.sort_custom(func(a, b): return a.risk < b.risk)
+		candidates.resize(int(_cfg.physics_cap))
+	for car: Car in _physical.duplicate():
+		var body := car.body
+		if body.impact:
+			body.impact = false
+			_crash(car)
+		if car.crashed and not body.freeze:
+			# Shift the blocking distance with the sliding wreck. Preserve
+			# the lane ordering even after a high-speed rear impact.
+			var slide := body.global_position - car.pose.origin
+			var lane := car.track
+			var index := lane.cars.find(car)
+			var low: float = lane.cars[index-1].at(lane) if index > 0 else 0.
+			var high: float = lane.cars[index+1].at(lane) if index+1 < lane.cars.size() else lane.length
+			car.s = clampf(car.s - slide.dot(lane.pose(car.s).basis.z), low, high)
+			car.pose = body.global_transform
+			if junctions.time - car.crash_time > .95 or not _cfg.spin:
+				body.freeze = true
+				body.linear_velocity = Vector3.ZERO
+				body.angular_velocity = Vector3.ZERO
+		if car not in candidates:
+			_drop_body(car)
+	for car in candidates:
+		if not car.body:
+			car.body = Body.new()
+			car.body.setup(visuals.models[car.model], car.display())
+			car.body.freeze = car.crashed
+			add_child(car.body)
+			_physical.append(car)
+		car.body.filters(_cfg.collisions, _cfg.peer_hits)
+		if not car.crashed:
+			var xf := car.display()
+			car.body.follow(xf, -xf.basis.z * car.speed)
+
+
+func _crash(car: Car) -> void:
+	if car.crashed or not _cfg.accidents:
+		return
+	car.pose = car.display()
+	car.crashed = true
+	car.interacted = true
+	car.crash_time = junctions.time
+	car.speed = 0.
+	car.track.accidents += 1
+	routes.cache.clear()
+	# A crashed car stays in the ordered lane list. Keep its reservation if
+	# it is already inside the crossing, never grant a new approach to it.
+	if car.track.target < 0 and car.s >= car.half:
+		junctions.release(car)
+	if car.body:
+		var body := car.body
+		var outgoing := body.incoming.lerp(body.linear_velocity, _cfg.impulse)
+		body.linear_velocity = outgoing.slide(Vector3.UP).limit_length(9.)
+		body.angular_velocity = body.angular_velocity.limit_length(2.) if _cfg.spin else Vector3.ZERO
+		car.pose = body.global_transform
+	car.previous = car.pose
+
+
+func sweep_people(delta: float, sense: bool) -> void:
+	var sp: Node = _game.npc_spawner
+	var player: CharacterBody3D = _game._player
+	for car in _nearby:
+		if car.crashed:
+			continue
+		var xf := car.display()
+		var velocity := -xf.basis.z * car.speed
+		var travel := xf.origin - car.last_sweep
+		if not travel.is_finite() or travel.length() > car.speed * delta * 2. + 1.:
+			travel = velocity * delta
+		car.last_sweep = xf.origin
+		if car.speed < .1:
+			continue
+		var size: Dictionary = visuals.models[car.model].dimensions_m
+		var half := Vector3(size.width * .5, size.height * .5, car.half)
+		var hit := false
+		if _cfg.player_hits and _player_cooldown <= 0. and not _game.vehicle_system.occupied:
+			var extent := half + Vector3(.32, .88, .32)
+			var bounds := AABB(Vector3.UP * half.y - extent, extent * 2.)
+			if sp.swept_hit(bounds, xf.basis.transposed(), player.global_position - xf.origin, travel):
+				var speed := (velocity - player.velocity).slide(Vector3.UP).length()
+				if speed >= 2.:
+					_player_cooldown = 1.25
+					hit = true
+					var amount: float = sp.Agent.vehicle_damage(speed) * _cfg.damage
+					if player.apply_damage(amount, {"kind":"vehicle", "dir":velocity.normalized()}) > 0.:
+						player.velocity += velocity.limit_length(8.) * .75
+		if not _ped_cells.is_empty() and ((_cfg.npc_hits and sp.vehicle_hits) or (sense and sp.vehicle_dodge)):
+			var people := []
+			var cell := _ped_cell(xf.origin)
+			for x in range(cell.x-1, cell.x+2):
+				for z in range(cell.y-1, cell.y+2):
+					var key := Vector2i(x,z)
+					if _ped_cells.has(key):
+						people.append_array(_ped_cells[key])
+			var scale: float = sp.vehicle_damage_scale * _cfg.damage if _cfg.npc_hits else 0.
+			var rid := car.body.get_rid() if car.body else RID()
+			if sp.vehicle_sweep(people, xf, velocity, travel, half, sense, rid, scale, car.body if car.body else self):
+				hit = true
+		if hit:
+			_crash(car)
+
+
+func _can_take(car: Car, p: Vector3) -> float:
+	if not _cfg.enter or not _cfg.carjack or car.speed > _cfg.takeover_speed:
+		return INF
+	if car.crashed and car.body and car.body.linear_velocity.length() > _cfg.takeover_speed:
+		return INF
+	var entry := visuals.models[car.model]
+	if entry.controller_type != "car_controller":
+		return INF
+	var xf := car.display()
+	var door := xf * Vector3(-entry.dimensions_m.width*.5, 0., Visuals.EYES[entry.id].z)
+	return p.distance_squared_to(door) if absf(p.y-door.y) < 2. else INF
+
+
+func offer(p: Vector3, best: float) -> bool:
+	_offer = null
+	if not is_processing():
+		return false
+	best = minf(best, 3. * 3.)
+	for car in _nearby:
+		var distance := _can_take(car, p)
+		if distance < best:
+			best = distance
+			_offer = car
+	return _offer != null
+
+
+func _blocked(p: Vector3) -> bool:
+	for car in _nearby:
+		var local := car.display().affine_inverse() * p
+		if absf(local.y) < 2. and absf(local.z) < car.half + .4 and absf(local.x) < visuals.models[car.model].dimensions_m.width*.5 + .4:
+			return true
+	return false
+
+
+func takeover(p: Vector3) -> Dictionary:
+	var car := _offer
+	if not car or not is_processing() or _can_take(car, p) >= 9.:
+		return {}
+	var entry := visuals.models[car.model]
+	var xf := car.display()
+	if not _game.npc_spawner.eject_driver(xf, entry.dimensions_m.width*.5, Visuals.EYES[entry.id].z, _cfg.flee, _blocked):
+		return {}
+	var velocity := car.body.linear_velocity if car.crashed and car.body else -xf.basis.z * car.speed
+	var spec := {"entry":entry, "pose":xf, "velocity":velocity}
+	_release(car)
+	_draw_cars()
+	return spec

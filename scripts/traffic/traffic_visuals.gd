@@ -24,6 +24,7 @@ class Batch:
 		used += 1
 
 
+var models: Array[Dictionary] = []
 var lengths := PackedFloat32Array()
 var _body: Array[Batch] = []
 var _glass: Array[Batch] = []
@@ -67,6 +68,10 @@ func build(cap: int, drivers: int) -> void:
 	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
 	for id in EYES:
 		var entry: Dictionary = entries[id]
+		# The traffic batches use the imported paint. Keep it on handover.
+		entry.recolourable = false
+		entry.traffic_passenger = id != "istanbul_yellow_city_bus"
+		models.append(entry)
 		var scene: Node3D = load(entry.model).instantiate()
 		var parts := [SurfaceTool.new(), SurfaceTool.new()]
 		var offsets := [0, 0]

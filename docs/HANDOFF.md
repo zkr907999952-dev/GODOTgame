@@ -4,6 +4,14 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 城市交通碰撞与接管（0.4.244）
+
+- `city_traffic_system.gd` 保留单一 Car 记录和 MultiMesh 显示。物理帧按未来 0.5 秒最近接近距离排序，在近景内且不超过物理激活距离（默认 22 米）时挂接 `traffic_body.gd`。按车队尺寸和质量建立无轮射线的刚体，启用 CCD，正常行驶跟随车道高度。物理车和近景司机两项上限分别随低 / 中 / 高 / 最高切为 2 / 3 / 4 / 6，均可自定义。
+- 城市 CarController 和交通刚体用独立的双向 Jolt 碰撞过滤（1 << 23 和 1 << 25），AI 互撞用 1 << 24。保留载具之间碰撞总开关，船、甲板、飞机和路面不参与这组碰撞。实际接触后允许短暂滑动与偏航，约 0.95 秒后冻结。事故仍占车道或路口预约，车道与连接线进入代价增加 60 秒，清空旧路线缓存。后车尝试安全变道，出口堵塞时尝试改道。默认 45 秒后镜头外清理，镜头内最多延迟 5 秒。
+- `npc_spawner.gd` 统一玩家和近景交通车的扫掠、相对速度伤害、1.25 秒冷却和最紧迫可见威胁的躲避。AI 通过 32 米行人网格取候选，伤害来源为交通刚体或交通系统，沿用原有目击判定。步行玩家单独判断伤害和击退。保留路人伤害、载具撞伤路人、路人躲避车辆总开关。
+- `VehicleSystem` 的 nearest 入口在驾驶门 3 米内提供抢车，操作时再次检查车速、资格与下车空间。司机显示仍是共享头肩网格，抢车时在安全位置生成完整逃跑路人，预留 7 秒后按自动路人规则管理。无安全位置时保留原车与司机。交接时立即撤销占道、刚体碰撞和批量绘制，采用同一 GLB 和原色，进入既有车队驾驶流程。仅接管的非公交交通车新增一个副驾位置，普通车队仍用原规则。弃车离开近景后冻结，至少保留 120 秒，镜头外才回收。灯光、声音及警车留待后续批次。
+- 串行专项 `traffic_takeover_check`，回归 `traffic_junction_check`、`v0648_npc_vehicle_check`、`v0601_companion_vehicle_check`、`mobile_xray_check --rendering-method mobile`。高档机场帧耗、限制及复核项目见 /workspace/notes/wip/gb202/codex/batchE_summary.md。真机检查车门提示、司机逃跑、伙伴坐姿、斜坡碰撞和密集车流帧耗。
+
 ## 城市交通路口与过街（0.4.243）
 
 - `intersection_manager.gd` 在路网构建或编辑时读连接线冲突表，按入口走向和主路车道数划分两相位。每 0.1 模拟秒仲裁，实际前进前再次检查出口、信号和过街。主绿 24 秒、支绿 18 秒，每相位黄 3 秒、全红 1 秒。停车标志沿用路网编辑器的 stop，停稳约 1 秒。红灯不右转，protected_left 继续禁用。
@@ -145,7 +153,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.243 = vc286）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.244 = vc287）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

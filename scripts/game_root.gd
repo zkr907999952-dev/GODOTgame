@@ -236,6 +236,8 @@ func _ready() -> void:
 	traffic.name = "CityTrafficSystem"
 	add_child(traffic)
 	traffic.setup(self, lane_editor.graph)
+	vehicle_system.traffic = traffic
+	npc_spawner.traffic = traffic
 	traffic.horn_requested.connect(_hud.show_traffic_horn)
 	var atmosphere := preload("res://scripts/dynamic_sky_system.gd").new()
 	atmosphere.name = "DynamicSkySystem"

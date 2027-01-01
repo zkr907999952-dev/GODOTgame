@@ -54,6 +54,23 @@ const CORE_SETTINGS := {
 	"traffic_cache": ["traffic", "路线缓存", true],
 	"traffic_cache_size": ["traffic", "路线缓存条数", 128., 1., 512., 1.],
 	"traffic_paths": ["traffic", "每帧寻路上限", 2., 1., 8., 1.],
+	"traffic_collisions": ["traffic", "交通车与玩家载具碰撞", true],
+	"traffic_peer_hits": ["traffic", "交通车互撞", true],
+	"traffic_player_hits": ["traffic", "交通车撞伤步行玩家", true],
+	"traffic_npc_hits": ["traffic", "交通车撞伤路人", true],
+	"traffic_damage": ["traffic", "交通车撞击伤害倍率", 1., .1, 3., .05],
+	"traffic_spin": ["traffic", "碰撞失控", true],
+	"traffic_impulse": ["traffic", "事故车碰撞冲量倍率", 1., .1, 2., .05],
+	"traffic_accidents": ["traffic", "动态事故", true],
+	"traffic_recover": ["traffic", "自动清理事故车", true],
+	"traffic_accident_time": ["traffic", "事故车保留（秒）", 45., 5., 180., 1.],
+	"traffic_physics_cap": ["traffic", "近处物理车上限", 4., 1., 10., 1.],
+	"traffic_physics_radius": ["traffic", "物理激活距离（米）", 22., 10., 45., 1.],
+	"traffic_enter": ["traffic", "允许进入交通车", true],
+	"traffic_carjack": ["traffic", "允许抢车", true],
+	"traffic_flee": ["traffic", "被抢司机逃跑", true],
+	"traffic_takeover_speed": ["traffic", "抢车最高速度（米/秒）", 2., 0., 8., .1],
+	"traffic_abandon_time": ["traffic", "玩家弃车保留（秒）", 120., 10., 600., 5.],
 	"traffic_drivers": ["traffic", "显示近景司机", true],
 	"traffic_driver_cap": ["traffic", "近景司机上限", 4., 1., 10., 1.],
 	"traffic_lod": ["traffic", "分距离更新车流", true],
@@ -474,6 +491,8 @@ var _core_values := {}
 enum Quality { LOW, MEDIUM, HIGH, ULTRA, CUSTOM }
 const QUALITY_NAMES := ["低", "中", "高", "最高", "自定义"]
 const QUALITY_VALUES := {
+	"traffic_physics_cap": [2., 3., 4., 6.],
+	"traffic_driver_cap": [2., 3., 4., 6.],
 	"traffic_cap": [24., 40., 66., 90.],
 	"traffic_distance": [160., 195., 230., 300.],
 	"render_scale": [.5, .75, 0., 1.],
@@ -862,7 +881,7 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["traffic_cap", "traffic_distance"]:
+		for key in ["traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

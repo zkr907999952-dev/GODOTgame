@@ -45,6 +45,8 @@ var current_map: String = "room"
 var vehicles: Array[Node] = []
 var occupied: Node = null
 var nearest: Node = null
+var traffic: Node
+var _taken := {} # CarController -> seconds unoccupied
 var _seq: int = 0
 var _city_ready: bool = false
 var _room_ready: bool = false
@@ -141,6 +143,8 @@ func _apply_core_setting(key: String) -> void:
 		var body := vehicles[i] as RigidBody3D
 		if not is_instance_valid(body):
 			continue
+		if body is CarController and body.visible:
+			body.set_traffic_contact(peer_collision and current_map == "city")
 		for j in i:
 			_set_peer_exception(body, vehicles[j] as RigidBody3D)
 
@@ -239,6 +243,8 @@ func _sync_visibility() -> void:
 		if v is CollisionObject3D:
 			(v as CollisionObject3D).collision_layer = 1 if on else 0
 			(v as CollisionObject3D).collision_mask = (1 if on else 0) if (v is RigidBody3D or v is VehicleBody3D) else 0
+			if on and v is CarController and current_map == "city":
+				v.set_traffic_contact(peer_collision)
 
 
 func _ensure_city_defaults() -> void:
@@ -1023,6 +1029,14 @@ func _physics_process(delta: float) -> void:
 		ship_population.tick(self)
 	ship_effects.tick(self, delta)
 	wheel_effects.tick(self, delta)
+	if player and player.collision_mask and not occupied:
+		var mask := player.collision_mask & ~CarController.TRAFFIC_LAYER
+		if traffic and traffic.is_processing():
+			mask |= CarController.TRAFFIC_LAYER
+		if mask != player.collision_mask:
+			player.collision_mask = mask
+	if not _taken.is_empty():
+		_tick_taken(delta)
 	_update_nearest()
 	if occupied:
 		_process_occupied(delta)
@@ -1083,8 +1097,32 @@ func _update_nearest() -> void:
 		if d < r * r and d < best_d:
 			best_d = d
 			nearest = v
+	if traffic and traffic.offer(p, best_d):
+		nearest = traffic
 	if prev != nearest:
 		proximity_changed.emit(nearest, false)
+
+
+func _tick_taken(delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	for car in _taken.keys():
+		if not is_instance_valid(car) or car.is_queued_for_deletion():
+			_taken.erase(car)
+			continue
+		if car == occupied:
+			_taken[car] = 0.
+			continue
+		_taken[car] += delta
+		var far: bool = not car.visible or player.global_position.distance_to(car.global_position) > core_options.get("traffic_near", 55.)
+		if far and not car.freeze:
+			car._freeze_parked(true)
+		if not far or _taken[car] < core_options.get("traffic_abandon_time", 120.):
+			continue
+		if car.visible and camera and camera.is_position_in_frustum(car.global_position + Vector3.UP):
+			continue
+		_taken.erase(car)
+		vehicles.erase(car)
+		car.queue_free()
 
 
 func _holster_occupied_weapons() -> void:
@@ -1213,6 +1251,17 @@ func try_enter(climb := false) -> bool:
 			leaving.set("door_target", 0.0)
 	if occupied or nearest == null or player == null:
 		return false
+	if nearest == traffic:
+		var spec: Dictionary = traffic.takeover(player.global_position)
+		if spec.is_empty():
+			return false
+		var xf: Transform3D = spec.pose
+		var car := _spawn_car(xf.origin, xf.basis.get_euler().y, false, "city", false, spec.entry) as CarController
+		car.global_transform = xf
+		car.reset_physics_interpolation()
+		car.linear_velocity = spec.velocity
+		_taken[car] = 0.
+		nearest = car
 	if kind_of(nearest) == "endo_monitor":
 		return use_endo_monitor(nearest) != ""
 	var v := nearest
@@ -2668,7 +2717,7 @@ func default_bed_count() -> int:
 	return n
 
 
-# Only the sports car has a second seat. Keep one reservation through door exit.
+# Cars with a passenger seat keep one reservation through door exit.
 var _passenger: Node
 var _passenger_layer: int
 var _passenger_mask: int

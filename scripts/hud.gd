@@ -1577,6 +1577,8 @@ func _refresh_vehicle_touch() -> void:
 			_btn_enter_exit.text = "离开检查床" if kind == "exam_bed" else "离开载具"
 		elif near and kind == "exam_bed" and clone_patient:
 			_btn_enter_exit.text = "开始手术"
+		elif near and kind == "traffic":
+			_btn_enter_exit.text = "抢车"
 		elif near and kind == "endo_monitor":
 			_btn_enter_exit.text = "打开内窥镜"   # t149u：显示器不能乘坐，按下 = 进内窥镜 / 选插入位置
 		elif near:

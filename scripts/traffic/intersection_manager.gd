@@ -268,6 +268,9 @@ func arbitrate(cars: Array, dt: float, detour: Callable) -> void:
 			if car.s < car.half:
 				continue
 			release(car)
+		if car.crashed:
+			release(car)
+			continue
 		if not cfg.junctions or car.changing or car.path.size() < 2:
 			release(car)
 			continue

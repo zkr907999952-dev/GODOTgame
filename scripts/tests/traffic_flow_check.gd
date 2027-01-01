@@ -139,7 +139,7 @@ func simulate(game: Node) -> void:
 					far += 1
 				types[Traffic.TRAITS[car.personality]] = true
 			var shown: int = t.visuals._drivers[0][0].mesh.visible_instance_count
-			check(shown <= 4, "driver cap")
+			check(shown <= cfg.core_value("traffic_driver_cap"), "driver cap")
 			drivers = maxi(drivers, shown)
 		print("tier ", tier, " peak ", maximum, " allocated ", t.cars.size()+t.pool.size())
 		check(maximum == cap, "reach and respect tier cap %d" % cap)
@@ -148,7 +148,7 @@ func simulate(game: Node) -> void:
 	check(moving > 100 and changes > 0 and overlaps == 0, "moving, changing and separated")
 	check(types.size() == 5 and drivers > 0, "driver assignment and display")
 	check(far > 0 and t.find_children("*", "RayCast3D", true, false).is_empty(), "no traffic rays")
-	check(t.find_children("*", "PhysicsBody3D", true, false).is_empty(), "no physics cars")
+	check(t._physical.size() <= cfg.core_value("traffic_physics_cap"), "bounded near physics")
 	check(t.cars.size() > 0, "traffic active")
 	if t.cars.is_empty():
 		return

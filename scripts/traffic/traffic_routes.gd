@@ -11,6 +11,7 @@ class Track:
 	var limit: float
 	var cars := [] # Increasing longitudinal position, including lane-change reservations.
 	var blocked_spawns := []
+	var accidents := 0
 	var clearance := 0. # Longest vehicle that can continue beyond this lane.
 	var walks := {} # Sidewalk edge -> distance along this track.
 	var junction := -1
@@ -85,7 +86,9 @@ func build(graph: Graph) -> Dictionary:
 
 
 func _compute_cost(from_id: int, to_id: int) -> float:
-	return _cost[Vector2i(from_id, to_id)] + .5 * lanes[from_id].cars.size()
+	var edge := Vector2i(from_id, to_id)
+	var blocked: int = turns[edge].accidents + lanes[to_id].accidents
+	return _cost[edge] + .5 * lanes[from_id].cars.size() + 60. * blocked
 
 
 func _estimate_cost(from_id: int, to_id: int) -> float:

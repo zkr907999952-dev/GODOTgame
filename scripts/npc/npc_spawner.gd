@@ -125,6 +125,7 @@ func _release(agent: Agent) -> void:
 	if index < 0:
 		return
 	social.forget(agent)
+	_drivers.erase(agent)
 	agents.remove_at(index)
 	if index < _cursor:
 		_cursor -= 1
@@ -141,6 +142,9 @@ func _trim() -> int:
 	for i in range(agents.size()-1, -1, -1):
 		var agent := agents[i]
 		if agent.manual or agent.recruited or agent.state == Agent.State.WITHDRAW:
+			continue
+		if _drivers.has(agent) and _drivers[agent] > 0.:
+			count += 1
 			continue
 		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > radius * radius):
 			_release(agent)
@@ -173,6 +177,8 @@ func _physics_process(delta: float) -> void:
 				a.global_position = a.home
 				a.room_return = false
 		return
+	for driver in _drivers:
+		_drivers[driver] -= delta
 	_cooldown -= delta
 	if _cooldown <= 0:
 		_cooldown = .5
@@ -188,6 +194,9 @@ func _physics_process(delta: float) -> void:
 
 
 var vehicle_system: VehicleSystem
+var traffic: Node
+var _dodge_choices := {}
+var _drivers := {}
 var vehicle_hits := true
 var vehicle_dodge := true
 var vehicle_damage_scale := 1.0
@@ -198,63 +207,122 @@ var _last_position := Vector3.ZERO
 
 
 func _sees_car(a: Agent, car: CarController) -> bool:
+	return _sees_vehicle(a, car.global_position, car.get_rid())
+
+
+func _sees_vehicle(a: Agent, pos: Vector3, exclude: RID) -> bool:
 	var space := get_world_3d().direct_space_state
 	var eye := a.global_position + Vector3.UP * 1.5
-	var target := car.global_position + Vector3.UP * .8
+	var target := pos + Vector3.UP * .8
 	if not vision.enabled:
-		# The prediction window already limits the approach distance.
-		var offset := (a.global_position - car.global_position).slide(Vector3.UP)
+		var offset := (a.global_position - pos).slide(Vector3.UP)
 		if a.global_basis.z.dot(offset.normalized()) < -.25:
 			return false
-		return vision.clear_sight(space, eye, target, car.get_rid())
-	return vision.can_see(space, eye, -a.global_basis.z, target, car.get_rid())
+		return vision.clear_sight(space, eye, target, exclude)
+	return vision.can_see(space, eye, -a.global_basis.z, target, exclude)
 
 
 func _vehicle_tick(delta: float, sense: bool) -> void:
+	_dodge_choices.clear()
 	var car := vehicle_system.occupied as CarController if vehicle_system else null
-	if not car or not car.visuals or not (vehicle_hits or vehicle_dodge):
+	if car and car.visuals and (vehicle_hits or vehicle_dodge):
+		var v := car.linear_velocity
+		var pos := car.global_position
+		var travel := pos - _last_position
+		# Don't sweep across a teleport or a change of driver.
+		if car != _last_car or travel.length() > v.length() * delta * 2. + 1.:
+			travel = v * delta
+		_last_car = car
+		_last_position = pos
+		var rig := car.visuals
+		vehicle_sweep(agents, car.global_transform, v, travel, Vector3(rig.half_w, rig.height*.5, rig.half_l),
+				sense, car.get_rid(), vehicle_damage_scale)
+	else:
 		_last_car = null
-		return
-	var v := car.linear_velocity
-	var pos := car.global_position
-	var travel := pos - _last_position
-	# Don't sweep across a teleport or a change of driver.
-	if car != _last_car or travel.length() > v.length() * delta * 2. + 1.:
-		travel = v * delta
-	_last_car = car
-	_last_position = pos
+	if traffic and traffic.is_processing():
+		traffic.sweep_people(delta, sense)
+	for agent: Agent in _dodge_choices:
+		if agent.can_dodge() and not agent.is_dead():
+			agent.dodge_vehicle(_dodge_choices[agent].side)
+
+
+static func swept_hit(bounds: AABB, inverse: Basis, offset: Vector3, travel: Vector3) -> bool:
+	var end := inverse * (offset + Vector3.UP * .88)
+	return bounds.has_point(end) or bounds.intersects_segment(end + inverse * travel, end) != null
+
+
+func vehicle_sweep(people: Array, xf: Transform3D, v: Vector3, travel: Vector3, size: Vector3,
+		sense: bool, exclude: RID, scale: float, ai = null) -> bool:
 	var flat := v.slide(Vector3.UP)
 	var speed := flat.length()
 	if speed < .1 or (not vehicle_hits and not sense):
-		return
+		return false
 	var heading := flat / speed
-	var inverse := car.global_basis.transposed()
-	var visual := car.visuals
-	# Expand the oriented car box by the upright pedestrian capsule.
-	var half := Vector3(visual.half_w + .32, visual.height * .5 + .88, visual.half_l + .32)
-	var bounds := AABB(Vector3.UP * visual.height * .5 - half, half * 2.)
-	for a in agents:
-		if a.is_dead() or a.swimmer or a.lod > Agent.LOD.MID:
+	var inverse := xf.basis.transposed()
+	var half := size + Vector3(.32, .88, .32)
+	var bounds := AABB(Vector3.UP * size.y - half, half * 2.)
+	var hit := false
+	for a: Agent in people:
+		if not is_instance_valid(a) or not a.visible or a.is_dead() or a.swimmer or a.lod > Agent.LOD.MID:
 			continue
-		var offset := a.global_position - pos
-		if vehicle_hits and damage_enabled and a.vehicle_cooldown <= 0.:
-			var end := inverse * (offset + Vector3.UP * .88)
-			var start := end + inverse * travel
-			if bounds.has_point(end) or bounds.intersects_segment(start, end) != null:
-				a.vehicle_hit(v, vehicle_damage_scale, _player)
+		var offset := a.global_position - xf.origin
+		if vehicle_hits and damage_enabled and scale > 0. and a.vehicle_cooldown <= 0.:
+			if swept_hit(bounds, inverse, offset, travel):
+				a.vehicle_hit(v, scale, ai if ai else _player)
+				hit = hit or a.vehicle_cooldown > 0.
 				continue
 		if not sense or not vehicle_dodge or speed <= dodge_min_speed or a.lod != Agent.LOD.NEAR or not a.can_dodge():
 			continue
 		if absf(offset.y) > 1.8:
 			continue
 		offset.y = 0.
-		var along := offset.dot(heading)
-		if along <= 0. or along > speed * dodge_prediction_time:
+		var ttc := offset.dot(heading) / speed
+		if ttc <= 0. or ttc > dodge_prediction_time or (_dodge_choices.has(a) and _dodge_choices[a].ttc <= ttc):
 			continue
 		var side := heading.cross(Vector3.UP)
 		var miss := offset.dot(side)
-		if absf(miss) < 2. and _sees_car(a, car):
-			a.dodge_vehicle(side if miss >= 0. else -side)
+		if absf(miss) < 2. and _sees_vehicle(a, xf.origin, exclude):
+			_dodge_choices[a] = {"ttc": ttc, "side": side if miss >= 0. else -side}
+	return hit
+
+
+# Spawn a full pedestrian only at ejection. Reserve a short grace period even
+# with automatic population disabled, then return to the normal trim rules.
+func eject_driver(xf: Transform3D, width: float, seat_z: float, flee: bool, blocked: Callable) -> bool:
+	if not city_active or graph.positions.is_empty():
+		return false
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _capsule
+	query.collision_mask = 3
+	for side in [-1., 1.]:
+		for z in [0., 1.25, -1.25, 2.5, -2.5]:
+			var p := xf * Vector3(side * (width + .83), 0., seat_z + z)
+			var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP, p - Vector3.UP * 2., 1)
+			var hit := space.intersect_ray(ray)
+			if hit.is_empty() or not hit.collider is StaticBody3D or hit.normal.y < .7:
+				continue
+			p = hit.position + Vector3.UP * .025
+			query.transform.origin = p + Vector3.UP * .97
+			if not space.intersect_shape(query, 1).is_empty() or blocked.call(p) or Agent.too_deep(_ocean, p):
+				continue
+			var id := graph.nearest_node(p, 100.)
+			if id < 0:
+				id = graph.nearest_node(p, 1500.)
+			if id < 0:
+				return false
+			var sex := sample_sex()
+			var look := _factory.build_appearance(rng.randi(), sex, "tourist", graph.zone_at(p))
+			var a := _acquire()
+			a.activate(graph, rng, p, id, sex, "tourist", look, false)
+			a.ocean = _ocean
+			a.update_lod(p.distance_squared_to(_player.global_position))
+			agents.append(a)
+			_drivers[a] = 7.
+			if flee:
+				a.flee(xf.origin, true)
+			return true
+	return false
 
 
 func _tick_agents(delta: float, center: Vector3) -> void:
