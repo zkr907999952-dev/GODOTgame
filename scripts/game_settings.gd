@@ -182,8 +182,19 @@ const CORE_SETTINGS := {
 	"graphics_window_gain_enabled": ["graphics_night", "窗光", true],
 	"graphics_window_gain": ["graphics_night", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
 	"graphics_far_clouds": ["graphics_coast", "远景天空云层", true],
-	"graphics_water_glint": ["graphics_coast", "水面太阳反光", true],
-	"graphics_ocean_swell": ["graphics_coast", "海面涌浪幅度倍率", 1.0, 0.0, 2.0, 0.05],
+	"graphics_water_glint": ["graphics_ocean", "水面太阳反光", true],
+	"graphics_ocean_swell": ["graphics_ocean", "海面涌浪幅度倍率", 1.0, 0.0, 2.0, 0.05],
+	"graphics_ocean_detail": ["graphics_ocean", "海面细节（1 低至 4 最高）", 3.0, 1.0, 4.0, 1.0],
+	"graphics_ocean_weather": ["graphics_ocean", "天气驱动海浪", true],
+	"graphics_ocean_speed": ["graphics_ocean", "海浪速度倍率", 1.0, 0.0, 3.0, 0.05],
+	"graphics_ocean_shallow": ["graphics_ocean", "浅水透底深度（米）", 0.6, 0.1, 2.0, 0.1],
+	"graphics_ocean_deep": ["graphics_ocean", "深水不透明深度（米）", 6.0, 2.5, 20.0, 0.1],
+	"graphics_ocean_refraction": ["graphics_ocean", "水面折射（中档及以上）", true],
+	"graphics_ocean_refraction_strength": ["graphics_ocean", "水面折射强度", 1.0, 0.0, 2.0, 0.05],
+	"graphics_ocean_caustics": ["graphics_ocean", "浅海焦散（中档及以上）", true],
+	"graphics_ocean_caustics_strength": ["graphics_ocean", "浅海焦散强度", 1.0, 0.0, 3.0, 0.05],
+	"graphics_ocean_foam": ["graphics_ocean", "浪花与岸边泡沫", true],
+	"graphics_ocean_foam_amount": ["graphics_ocean", "泡沫量", 1.0, 0.0, 2.0, 0.05],
 	"graphics_underwater": ["graphics_coast", "水下画面效果", true],
 	"graphics_underwater_shafts": ["graphics_coast", "水下光束", true],
 	"graphics_wet_ground": ["graphics_coast", "雨后地面潮湿材质", true],
@@ -579,6 +590,7 @@ const QUALITY_VALUES := {
 	"graphics_mirror": [false, false, true, true],
 	"graphics_water_splashes": [false, true, true, true],
 	"graphics_water_splash_scale": [.5, .75, 1., 1.],
+	"graphics_ocean_detail": [1., 2., 3., 4.],
 	"graphics_water_glint": [false, true, true, true],
 	"graphics_underwater": [true, true, true, true],
 	"graphics_underwater_shafts": [false, false, true, true],
@@ -944,9 +956,9 @@ func load_cfg() -> void:
 	var sm := str(c.get_value("organs", "si_mode", SI_MODE_REALISTIC)).strip_edges().to_lower()
 	si_mode = SI_MODE_CLASSIC if sm in ["classic", "经典", "class"] else SI_MODE_REALISTIC
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
-	# Older preset saves predate ambient traffic. Preserve their selected tier.
+	# Older preset saves predate ambient traffic and ocean detail. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+		for key in ["graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

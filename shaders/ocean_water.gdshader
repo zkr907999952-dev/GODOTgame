@@ -6,17 +6,30 @@ uniform float snell_cos = .661;
 uniform float tir_width = .035;
 uniform float lod_distance = 220.;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
+uniform sampler2D scene_color : hint_screen_texture, filter_linear, repeat_disable;
+uniform float refraction_strength = 1.;
+uniform float clear_depth = .6;
+uniform float opaque_depth = 6.;
+uniform float foam_amount = 1.;
+uniform vec3 air_zenith = vec3(.028,.195,.69);
+uniform int detail = 3;
 varying vec3 pos;
+varying float compression;
 varying float depth_m;
 varying vec2 slope;
 uniform vec4 wave0;
 uniform vec4 wave1;
 uniform vec4 wave2;
+uniform vec4 wave3;
+uniform vec4 wave4;
+uniform int wave_count;
+uniform float wave_time;
+uniform float amplitude;
 uniform float chop_ratio;
 uniform float shore_depth;
 
 void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx, inout vec3 dz) {
-	float phase = dot(wave.xy,p) + wave.z * clock;
+	float phase = dot(wave.xy,p) + wave.z * wave_time;
 	vec2 dir = normalize(wave.xy) * chop_ratio;
 	float h = wave.w * fade_depth * sin(phase);
 	float c = wave.w * fade_depth * cos(phase);
@@ -27,21 +40,32 @@ void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx
 }
 void vertex(){
 	vec2 p = VERTEX.xz;
-	float depth = UV.x + sea_level + tide_offset;
+	float depth = sea_level + tide_offset - VERTEX.y;
 	float swash = .245*sin(.93*clock+.85*depth)*(1.-smoothstep(.25,2.,abs(depth)));
-	float fade_depth = smoothstep(0.,shore_depth,depth)*(1.-smoothstep(1050.,1340.,distance(p,basin_center)));
+	float fade_depth = amplitude * smoothstep(0.,shore_depth,depth)*(1.-smoothstep(1050.,1340.,distance(p,basin_center)));
 	vec3 offset = vec3(0.);
 	vec3 dx = vec3(1.,0.,0.);
 	vec3 dz = vec3(0.,0.,1.);
 	swell(wave0,p,fade_depth,offset,dx,dz);
 	swell(wave1,p,fade_depth,offset,dx,dz);
-	swell(wave2,p,fade_depth,offset,dx,dz);
+	if (wave_count >= 3) swell(wave2,p,fade_depth,offset,dx,dz);
+	if (wave_count >= 4) swell(wave3,p,fade_depth,offset,dx,dz);
+	if (wave_count >= 5) swell(wave4,p,fade_depth,offset,dx,dz);
+	// Horizontal Jacobian shrinks at a breaking crest.
+	compression = 1. - (dx.x * dz.z - dx.z * dz.x);
 	vec3 normal = cross(dz,dx);
 	slope = -normal.xz / normal.y;
 	VERTEX = vec3(p.x,sea_level+tide_offset+swash,p.y) + offset;
 	pos = VERTEX;
-	depth_m = UV.x + pos.y;
+	depth_m = depth + swash + offset.y;
 }
+// Reverse Z. CLIP_SPACE_FAR is 0 on Mobile and -1 on Compatibility.
+float view_depth(vec2 uv, mat4 inv_projection) {
+	float raw = textureLod(scene_depth, uv, 0.).r;
+	vec4 hit = inv_projection * vec4(uv * 2. - 1., mix(CLIP_SPACE_FAR, 1., raw), 1.);
+	return -hit.z / max(hit.w, .00001);
+}
+
 void fragment() {
 	float radius = distance(pos.xz,basin_center);
 	if(radius>=1440.) discard;
@@ -51,12 +75,14 @@ void fragment() {
 	float footprint = length(fwidth(p));
 	float coarse = lod_factor*(1.-smoothstep(.12,.42,footprint));
 	float medium_wave = coarse*(1.-smoothstep(.04,.16,footprint));
-	float detail = medium_wave*(1.-smoothstep(.014,.055,footprint));
+	float detail_mask = medium_wave*(1.-smoothstep(.014,.055,footprint));
 	vec2 drift = coarse*sin(golden*p * 2.3 + clock * 1.7 + sin(p.yx * 1.4 - clock));
-	vec2 chop = medium_wave*sin(p.yx * 6.7 - clock * 3.2 + drift * 1.8);
-	vec2 fine = detail*sin(golden*p * 16. + p.yx * 7. + clock * vec2(4., -5.) + chop);
-	vec2 ripple = drift + .53 * chop + .34 * fine + .15 * detail*(1.-smoothstep(.008,.03,footprint))*sin(p.yx * 37. + fine + clock * 5.);
-	float gale = smoothstep(5.,19.,length(coast_weather.xy));
+	vec2 chop = vec2(0.);
+	vec2 fine = vec2(0.);
+	if (detail >= 2) chop = medium_wave*sin(p.yx * 6.7 - clock * 3.2 + drift * 1.8);
+	if (detail >= 3) fine = detail_mask*sin(golden*p * 16. + p.yx * 7. + clock * vec2(4., -5.) + chop);
+	vec2 ripple = drift + .53 * chop + .34 * fine;
+	if (detail >= 4) ripple += .15 * detail_mask*(1.-smoothstep(.008,.03,footprint))*sin(p.yx * 37. + fine + clock * 5.);
 	vec2 g = slope*lod_factor + ripple*(.033+.004*length(coast_weather.xy));
 	g += coast_weather.xy*.006*medium_wave*chop.x;
 	vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
@@ -64,39 +90,56 @@ void fragment() {
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
-	// Optical path through the column, capped near the horizon.
-	float path = max(depth_m, 0.) / max(.45, mu);
-	float absorption = 1. - exp(-.24 * path);
-	vec3 sea = mix(vec3(.025,.88,.99), vec3(.006,.105,.82), smoothstep(.45, 6., depth_m));
-	float fresnel = .025 + .52 * pow(max(0., 1. - mu), 4.);
-	vec3 sky = vec3(.095,.51,1.);
-
 	vec3 sun = normalize(sun_dir);
-	float shine = max(dot(reflect(-v, n), sun), 0.);
-	float glitter = 5.5 * pow(shine, 640.) + .28 * pow(shine, 48.);
-	float crest = smoothstep(.12, .31, pos.y - sea_level - tide_offset + .55 * length(slope));
-	float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
-	float cells = ripple.x + ripple.y + .35 * fine.x;
-	float lace = 1. - smoothstep(.04, .36, abs(cells));
-	// Include opaque walls and rocks that are absent from the bathymetry.
-	float depth = textureLod(scene_depth, SCREEN_UV, 0.).r;
-	vec3 ndc = vec3(SCREEN_UV * 2. - 1., mix(CLIP_SPACE_FAR, 1., depth));
-	vec4 hit = INV_PROJECTION_MATRIX * vec4(ndc, 1.);
-	float contact = min(abs(depth_m), abs(VERTEX.z - hit.z / hit.w));
-	float surf = sin(contact * 14. - clock * 2.6 + drift.x + .55 * chop.y);
-	float fringe = 1. - smoothstep(.03, 1.25, contact);
-	float foam = fringe * (.14 + .52 * lace + .45 * smoothstep(.38,.95,surf + .28*fine.y))
-		+ crest * (.74 * lace + .65 * smoothstep(.16,1.2,cells));
-	foam += gale*.29*smoothstep(.72,1.42,drift.x+chop.y*.6);
-	foam = foam*medium_wave + fringe*.38*coarse*(.7+.3*sin(clock*2.6-depth_m*9.+drift.y));
-	foam += .24*ring.z;
-	float horizon = smoothstep(45., 310., length(CAMERA_POSITION_WORLD - pos));
-	ALBEDO = water_light*(mix(mix(sea, sky, fresnel), vec3(.035,.25,.76), horizon * .72) + vec3(.045,1.,.73) * scatter + vec3(foam)) + solar*glitter + fresnel*air_glow*pow(max(0.,dot(reflect(-v,n),day_dir)),5.);
-	ALPHA = clamp(.1 + .88 * absorption + .34 * horizon + fresnel + foam + glitter + .19 * scatter, .1, .98);
-	float blend = max(smoothstep(1080.,1410.,radius), smoothstep(65.,350.,dist)*smoothstep(1.,6.,depth_m));
-	ALBEDO = mix(ALBEDO,air_horizon,marine_fog(dist));
-	ALBEDO = mix(ALBEDO,offshore(pos,CAMERA_POSITION_WORLD),blend);
-	ALPHA = mix(ALPHA,1.,blend);
+	vec3 sky = vec3(.095,.51,1.);
+	float crest = smoothstep(.048, .145, compression);
+	if (FRONT_FACING) {
+		// Depth of the first opaque object along this ray, including hulls and piers.
+		float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
+		float path = min(max(0., depth_m) / max(.32, mu), gap * dist / max(.01, -VERTEX.z));
+		float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
+		absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
+		vec3 sea = mix(vec3(.014,.79,.78), vec3(.004,.092,.74), smoothstep(.45, 6., depth_m));
+		vec3 reflected = reflect(-v,n);
+		float fresnel = .025 + .88 * pow(max(0., 1. - mu), 5.);
+		vec3 reflection = mix(air_horizon, air_zenith, sqrt(max(0., reflected.y)));
+		reflection += air_glow * pow(max(0.,dot(reflected,day_dir)),5.);
+		float shine = max(dot(reflected, sun), 0.);
+		float glitter = 4.8 * pow(shine, 560.) + .32 * pow(shine, 48.);
+		float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
+		vec3 color = water_light * (sea + vec3(.045,.65,.48) * scatter);
+		color = mix(color, reflection, fresnel) + solar * glitter;
+		float foam = 0.;
+		if (foam_amount > 0.) {
+			float shore = 1. - smoothstep(.02, .92, abs(depth_m));
+			float contact = 1. - smoothstep(.02, .52, gap);
+			float fringe = max(shore, contact);
+			float wash = sin(depth_m*10. - clock*2.6 + drift.x + .5*chop.y);
+			float cells = ripple.x + ripple.y + .45*fine.x;
+			float lace = 1. - smoothstep(.07, .56, abs(cells));
+			float breaking = crest * (.31 + .48*lace + .21*smoothstep(.1,1.,cells));
+			float edge = fringe * (.35 + .31*lace + .27*smoothstep(-.2,.95,wash));
+			foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
+			color = mix(color, vec3(.91,.99,1.)*water_light, foam);
+		}
+		float opacity = clamp(absorption + fresnel + foam + solar.g*glitter, .04, 1.);
+		if (refraction_strength > 0. && opacity < 1. && lod_factor > 0.) {
+			// One offset tap. Reject foreground silhouettes and fade at screen edges.
+			vec2 edge_uv = min(SCREEN_UV, 1. - SCREEN_UV);
+			float weight = smoothstep(0., .04, min(edge_uv.x,edge_uv.y)) * smoothstep(0., .7, path);
+			vec2 bend = (mat3(VIEW_MATRIX) * vec3(g.x,0.,g.y)).xy;
+			vec2 uv = SCREEN_UV + bend * (.056 * refraction_strength * weight * lod_factor);
+			if (view_depth(uv, INV_PROJECTION_MATRIX) + VERTEX.z > .01) {
+				vec3 bottom = textureLod(scene_color, uv, 0.).rgb;
+				color = mix(bottom, color, opacity);
+				opacity = 1.;
+			}
+		}
+		float blend = max(smoothstep(1080.,1410.,radius), smoothstep(65.,350.,dist)*smoothstep(1.,6.,depth_m));
+		color = mix(color,air_horizon,marine_fog(dist));
+		ALBEDO = mix(color,offshore(pos,CAMERA_POSITION_WORLD),blend);
+		ALPHA = mix(opacity,1.,blend);
+	}
 	if (!FRONT_FACING) {
 		float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
 		vec3 ray = refract(-v,-n,1.333);

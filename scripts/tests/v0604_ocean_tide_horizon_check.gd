@@ -56,12 +56,15 @@ func run():
 			var depth: float = o.SEA+tide-o.get_seabed_height_at(source.x,source.y)
 			var y: float = o.SEA+tide+.245*sin(.93*o.clock+.85*depth)*(1.-smoothstep(.25,2.,absf(depth)))
 			var xz: Vector2 = source
-			for j in 3:
+			var gain: float = o.water.get_shader_parameter("amplitude")
+			var chop: float = o.water.get_shader_parameter("chop_ratio")
+			var wave_time: float = o.water.get_shader_parameter("wave_time")
+			for j in o.water.get_shader_parameter("wave_count"):
 				var wave: Vector4 = o.water.get_shader_parameter("wave%d"%j)
 				var dir := Vector2(wave.x,wave.y)
-				var phase: float = dir.dot(source)+wave.z*o.clock
-				var amp := wave.w*smoothstep(0.,2.4,depth)
-				xz += dir.normalized()*.8*amp*cos(phase)
+				var phase: float = dir.dot(source)+wave.z*wave_time
+				var amp := gain*wave.w*smoothstep(0.,2.4,depth)
+				xz += dir.normalized()*chop*amp*cos(phase)
 				y += amp*sin(phase)
 			error = maxf(error,absf(y-o.get_water_level_at(xz.x,xz.y)))
 	print("tide=",low,"..",high," wash=",wash_min,"..",wash_max," max_error=",error)

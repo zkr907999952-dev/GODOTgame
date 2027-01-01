@@ -10,17 +10,33 @@ var horizon_mat := ShaderMaterial.new()
 var horizon: MeshInstance3D
 var clock := 0.0:
 	set(value):
+		# Integrate speed. Multiplying absolute time by a changing speed jumps phase.
+		var dt := value - clock
 		clock = value
+		if sea_state != weather_target and dt > 0.:
+			sea_state = lerpf(sea_state, weather_target, 1. - exp(-dt * .65))
+			if absf(sea_state - weather_target) < .0001:
+				sea_state = weather_target
+			_sync_swell()
+		elif dt <= 0.:
+			# Explicit clock seeks also resample the current overrides.
+			_sync_swell()
+		wave_time += dt * wave_speed
+		water.set_shader_parameter("wave_time", wave_time)
 		tide_offset = -.275*sin(TAU*clock/64.) + .055*sin(TAU*clock/29.) + .025*sin(.71*clock)
 		var high := SEA + tide_offset
 		for i in 17:
 			high = maxf(high, SEA + tide_offset + _swash(0., clock-i*.5) - i*.012)
 		swash_high_water = high
-		for mat in [water, sand, horizon_mat]:
+		for mat in [water, sand, horizon_mat, basalt]:
+			if not mat:
+				continue
 			mat.set_shader_parameter("clock", clock)
 			mat.set_shader_parameter("tide_offset", tide_offset)
 			mat.set_shader_parameter("sea_level", SEA)
 		sand.set_shader_parameter("swash_high_water", high)
+		if basalt:
+			basalt.set_shader_parameter("swash_high_water", high)
 
 
 func _swash(depth: float, t: float) -> float:
@@ -52,10 +68,25 @@ func is_in_water_bounds(x: float, z: float) -> bool:
 	return get_seabed_height_at(x, z) < get_water_level_at(x, z)
 
 
-# Wave vector, angular frequency and vertical amplitude. Shared with Surface.
-const WAVES := [Vector4(.19,.09,1.3,.205), Vector4(-.12,.31,1.86,.09), Vector4(.43,-.21,2.14,.045)]
+# Gerstner wave vector (rad/m), angular speed (rad/s), amplitude (m).
+const WAVES := [Vector4(.19,.09,1.3,.19), Vector4(-.12,.31,1.86,.085),
+	Vector4(.43,-.21,2.14,.045), Vector4(.32,.52,2.46,.02)]
+const ULTRA_WAVE := Vector4(-.65,.27,2.63,.014)
 const SWELL := .34
 const CHOP := .8
+var waves := WAVES.duplicate()
+var wave_time := 0.
+var wave_speed := 1.
+var amplitude := 1.
+var chop_ratio := CHOP
+var sea_state := 0.
+var weather_target := 0.
+var wind_power := 0.
+var rain_power := 0.
+var foam_amount := 1.
+var detail := 3
+var surface: MeshInstance3D
+var basalt: ShaderMaterial
 const SHORE := 2.4
 signal stroke_entry(actor, side, point)
 
@@ -94,29 +125,45 @@ func _axis(i: int, count: int, start: float, low: float, high: float) -> float:
 	return start + i * STEP
 
 
-# The outer grid spans tens of metres per cell. Its triangle can bridge a
-# trough. Interpolate the same three displaced vertices as the GPU there.
+# The collision bed is fixed. Only the visible grid changes with quality.
+# Cache its undisplaced vertices so physics samples the very same triangles.
+var surface_points := PackedVector3Array()
+var cells := CITY
+var margin := BORDER
+var spacing := STEP
+
+
 func _grid_axis(x: float, count: int, low: float, high: float) -> float:
 	if x < 0.:
-		return x * BORDER / -low
-	if x > count * STEP:
-		return count + (x - count * STEP) * BORDER / (high - count * STEP)
-	return x / STEP
+		return x * margin / -low
+	if x > count * spacing:
+		return count + (x - count * spacing) * margin / (high - count * spacing)
+	return x / spacing
 
 
 func _surface_vertex(cell: Vector2i) -> Vector3:
-	var point := Vector2(_axis(cell.x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
-		_axis(cell.y, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
+	var index := (cell.y + margin) * (cells.x + 2 * margin + 1) + cell.x + margin
+	var point: Vector2
+	var bed_y: float
+	if surface_points.is_empty():
+		# Standalone queries before a render mesh is attached.
+		point = Vector2(_axis(cell.x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
+			_axis(cell.y, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
+		bed_y = heights[index]
+	else:
+		var v := surface_points[index]
+		point = Vector2(v.x, v.z)
+		bed_y = v.y
 	var offset := Vector2.ZERO
-	var depth := SEA + tide_offset - heights[(cell.y+BORDER)*WIDTH + cell.x+BORDER]
+	var depth := SEA + tide_offset - bed_y
 	var y := SEA + tide_offset + _swash(depth,clock)
 	var scale := smoothstep(0., SHORE, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
-	scale *= float(core_options.get("graphics_ocean_swell", 1.))
-	for wave: Vector4 in WAVES:
+	scale *= amplitude
+	for wave: Vector4 in waves:
 		var k := Vector2(wave.x,wave.y)
-		var phase := k.dot(point) + wave.z * clock
+		var phase := k.dot(point) + wave.z * wave_time
 		y += scale * wave.w * sin(phase)
-		offset += k.normalized() * (scale * CHOP * wave.w * cos(phase))
+		offset += k.normalized() * (scale * chop_ratio * wave.w * cos(phase))
 	return Vector3(point.x+offset.x,y,point.y+offset.y)
 
 
@@ -128,14 +175,14 @@ func _mesh_height(point: Vector2) -> float:
 	if point.distance_to(BOUNDS.get_center()) >= 1440.:
 		return SEA + tide_offset
 	var p := point - ORIGIN
-	var grid := Vector2(_grid_axis(p.x,CITY.x,BOUNDS.position.x-ORIGIN.x,BOUNDS.end.x-ORIGIN.x),
-		_grid_axis(p.y,CITY.y,BOUNDS.position.y-ORIGIN.y,BOUNDS.end.y-ORIGIN.y))
-	var cell := Vector2i(grid.floor()).clamp(Vector2i.ONE * -BORDER, CITY+Vector2i.ONE*(BORDER-1))
+	var grid := Vector2(_grid_axis(p.x,cells.x,BOUNDS.position.x-ORIGIN.x,BOUNDS.end.x-ORIGIN.x),
+		_grid_axis(p.y,cells.y,BOUNDS.position.y-ORIGIN.y,BOUNDS.end.y-ORIGIN.y))
+	var cell := Vector2i(grid.floor()).clamp(Vector2i.ONE * -margin, cells+Vector2i.ONE*(margin-1))
 	# Horizontal chop can move the containing triangle across a cell edge.
 	for shift in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN,
 			Vector2i(1,1),Vector2i(-1,1),Vector2i(1,-1),Vector2i(-1,-1)]:
 		var k: Vector2i = cell + shift
-		if k.x < -BORDER or k.y < -BORDER or k.x >= CITY.x+BORDER or k.y >= CITY.y+BORDER:
+		if k.x < -margin or k.y < -margin or k.x >= cells.x+margin or k.y >= cells.y+margin:
 			continue
 		var b := _surface_vertex(k+Vector2i.RIGHT)
 		var c := _surface_vertex(k+Vector2i.DOWN)
@@ -229,6 +276,10 @@ func get_seabed_height_at(x: float, z: float) -> float:
 	var basin := city_pools.at(x,z)
 	if basin:
 		return basin.frame.origin.y-basin.depth
+	return _bed_height(x, z)
+
+
+func _bed_height(x: float, z: float) -> float:
 	var grid := (Vector2(x, z) - ORIGIN) / STEP
 	if grid.x < 0 or grid.y < 0 or grid.x >= CITY.x or grid.y >= CITY.y:
 		return _deep(x, z)
@@ -281,12 +332,14 @@ func _raycast_sea(from: Vector3, to: Vector3) -> Dictionary:
 	var dir := from.direction_to(to)
 	var start := 0.
 	var end := from.distance_to(to)
+	# Include swash even with waves disabled, and storm peaks at maximum gain.
+	var reach := .245 + amplitude * (SWELL + ULTRA_WAVE.w)
 	if absf(dir.y) > .000001:
 		var mid := (SEA + tide_offset - from.y) / dir.y
-		var radius := SWELL / absf(dir.y)
+		var radius := reach / absf(dir.y)
 		start = maxf(start, mid - radius)
 		end = minf(end, mid + radius)
-	elif absf(from.y - SEA - tide_offset) > SWELL:
+	elif absf(from.y - SEA - tide_offset) > reach:
 		return {"hit": false}
 	while start < end:
 		var next := minf(start + .5, end)
@@ -324,7 +377,7 @@ func _mesh(label: String, geometry: Mesh, mat: Material) -> MeshInstance3D:
 
 
 func _build_basin():
-	# One continuous indexed grid. Build collision and visual geometry once.
+	# Build collision and bathymetry once.
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2, 2)
 	plane.subdivide_width = WIDTH - 2
@@ -356,12 +409,9 @@ func _build_basin():
 		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
 	_mesh("Seabed", bed, sand).create_trimesh_collision()
 	water.shader = preload("res://shaders/ocean_water.gdshader")
-	for i in WAVES.size():
-		water.set_shader_parameter("wave%d" % i, WAVES[i])
-	water.set_shader_parameter("chop_ratio", CHOP)
 	water.set_shader_parameter("shore_depth", SHORE)
-	var surface := _mesh("Surface", bed, water)
-	surface.extra_cull_margin = 9
+	surface = _mesh("Surface", null, water)
+	surface.extra_cull_margin = 12.
 	var disc := CylinderMesh.new()
 	disc.top_radius = 23000.
 	disc.bottom_radius = 23000.
@@ -372,7 +422,8 @@ func _build_basin():
 	horizon = _mesh("OceanHorizon",disc,horizon_mat)
 	horizon.extra_cull_margin = 6.
 	clock = 0.
-	var basalt := sand.duplicate() as ShaderMaterial
+	basalt = sand.duplicate() as ShaderMaterial
+	_sync_surface_settings()
 	basalt.set_shader_parameter("sand", Vector3(.13, .16, .14))
 	var rocks := MultiMesh.new()
 	rocks.transform_format = MultiMesh.TRANSFORM_3D
@@ -398,6 +449,46 @@ func _build_basin():
 	var scatter := MultiMeshInstance3D.new()
 	scatter.multimesh = rocks
 	add_child(scatter)
+
+
+func _surface_axis(count: int, start: float, low: float, high: float) -> PackedFloat32Array:
+	var axis := PackedFloat32Array()
+	for i in range(-margin, count + margin + 1):
+		if i < 0:
+			axis.append(lerpf(start, low, -float(i) / margin))
+		elif i > count:
+			axis.append(lerpf(start + count * spacing, high, float(i - count) / margin))
+		else:
+			axis.append(start + i * spacing)
+	return axis
+
+
+func _build_surface_grid() -> void:
+	# The city spans 1520 x 1070 m. All tiers land exactly on its boundary.
+	var density := float(detail + 1) * .25
+	cells = Vector2i(Vector2(CITY) * density)
+	spacing = STEP / density
+	margin = [40, 64, 96, 128][detail - 1]
+	var xs := _surface_axis(cells.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x)
+	var zs := _surface_axis(cells.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y)
+	var plane := PlaneMesh.new()
+	plane.subdivide_width = xs.size() - 2
+	plane.subdivide_depth = zs.size() - 2
+	var arrays := plane.get_mesh_arrays()
+	surface_points = arrays[Mesh.ARRAY_VERTEX]
+	var i := 0
+	for z in zs:
+		for x in xs:
+			surface_points[i] = Vector3(x, _bed_height(x, z), z)
+			i += 1
+	# Retain only the attributes consumed by the surface shader.
+	var mesh := ArrayMesh.new()
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = surface_points
+	data[Mesh.ARRAY_INDEX] = arrays[Mesh.ARRAY_INDEX]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	surface.mesh = mesh
 
 
 func _build_effects():
@@ -542,16 +633,63 @@ var core_options: Dictionary = {}
 func bind_core_settings(settings: Node) -> void:
 	core_options = settings.core_overrides()
 	settings.core_setting_changed.connect(_apply_core_setting)
-	_apply_core_setting("graphics_ocean_swell")
+	_sync_surface_settings()
+
+
+func _sync_surface_settings() -> void:
+	if not surface:
+		return
+	var tier := int(core_options.get("graphics_ocean_detail", 3))
+	if not surface.mesh or tier != detail:
+		detail = tier
+		_build_surface_grid()
+		waves = WAVES.slice(0, detail + 1)
+		if detail == 4:
+			waves.append(ULTRA_WAVE)
+		for i in waves.size():
+			water.set_shader_parameter("wave%d" % i, waves[i])
+		water.set_shader_parameter("wave_count", waves.size())
+		water.set_shader_parameter("detail", detail)
+	water.set_shader_parameter("clear_depth", core_options.get("graphics_ocean_shallow", .6))
+	water.set_shader_parameter("opaque_depth", core_options.get("graphics_ocean_deep", 6.))
+	var refraction: float = core_options.get("graphics_ocean_refraction_strength", 1.)
+	if detail == 1 or not core_options.get("graphics_ocean_refraction", true):
+		refraction = 0.
+	water.set_shader_parameter("refraction_strength", refraction)
+	var caustics: float = core_options.get("graphics_ocean_caustics_strength", 1.)
+	if detail == 1 or not core_options.get("graphics_ocean_caustics", true):
+		caustics = 0.
+	for mat in [sand, basalt]:
+		mat.set_shader_parameter("caustics_strength", caustics)
+		mat.set_shader_parameter("detail", detail)
+	_update_weather_target()
+	if not core_options.get("graphics_ocean_weather", true):
+		sea_state = 0.
+	_sync_swell()
+
+
+func _update_weather_target() -> void:
+	var wind := wind_power if core_options.get("graphics_water_wind", true) else 0.
+	weather_target = minf(1., .68 * wind + .55 * rain_power) if core_options.get("graphics_ocean_weather", true) else 0.
+
+
+func _sync_swell() -> void:
+	amplitude = float(core_options.get("graphics_ocean_swell", 1.)) * (1. + 1.45 * sea_state)
+	wave_speed = float(core_options.get("graphics_ocean_speed", 1.)) * (1. + .45 * sea_state)
+	chop_ratio = CHOP + .48 * sea_state
+	foam_amount = float(core_options.get("graphics_ocean_foam_amount", 1.)) * (1. + .85 * sea_state)
+	if not core_options.get("graphics_ocean_foam", true):
+		foam_amount = 0.
+	water.set_shader_parameter("amplitude", amplitude)
+	water.set_shader_parameter("chop_ratio", chop_ratio)
+	water.set_shader_parameter("foam_amount", foam_amount)
 
 
 func _apply_core_setting(key: String) -> void:
-	if key == "graphics_ocean_swell":
-		var scale: float = core_options.get(key, 1.)
-		for i in WAVES.size():
-			var wave: Vector4 = WAVES[i]
-			wave.w *= scale
-			water.set_shader_parameter("wave%d" % i, wave)
+	if key.begins_with("graphics_ocean_") or key == "graphics_water_wind":
+		_sync_surface_settings()
+	if key == "graphics_water_glint":
+		set_sun(sun_dir, sun_light)
 	if key == "graphics_underwater" and not core_options.get(key, true):
 		_restore()
 	if key == "graphics_underwater_shafts" and not core_options.get(key, true):
@@ -719,10 +857,14 @@ func _track_hands(actor, state: Dictionary):
 
 
 var sun_dir := Vector3(4,7,2).normalized()
+var sun_light := Vector3.ONE
 
 
 func set_sun(direction: Vector3, solar: Vector3):
 	sun_dir = direction
+	sun_light = solar
+	if not core_options.get("graphics_water_glint", true):
+		solar = Vector3.ZERO
 	city_pools.water.set_shader_parameter("sun_dir",direction)
 	city_pools.water.set_shader_parameter("solar",solar)
 	water.set_shader_parameter("sun_dir", direction)
@@ -732,7 +874,11 @@ func set_sun(direction: Vector3, solar: Vector3):
 
 
 func apply_environment(state):
-	set_sun(state.key_dir, state.solar if core_options.get("graphics_water_glint", true) else Vector3.ZERO)
+	set_sun(state.key_dir, state.solar)
+	wind_power = smoothstep(5., 18., state.weather.wind.length() * state.weather.gust)
+	rain_power = state.weather.precipitation * (1. - state.weather.snow_fraction)
+	_update_weather_target()
+	water.set_shader_parameter("air_zenith", state.zenith)
 	for mat in [water,horizon_mat,city_pools.water]:
 		mat.set_shader_parameter("water_light",state.water)
 		mat.set_shader_parameter("air_horizon",state.horizon)

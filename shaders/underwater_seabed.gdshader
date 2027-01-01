@@ -3,6 +3,8 @@ global uniform float city_surface_pbr;
 uniform sampler2D sand_normal : filter_linear_mipmap, repeat_enable;
 uniform sampler2D sand_roughness : filter_linear_mipmap, repeat_enable;
 uniform float clock;
+uniform float caustics_strength = 1.;
+uniform int detail = 3;
 uniform float sea_level = -4.6;
 uniform float tide_offset;
 uniform float swash_high_water = -4.6;
@@ -11,9 +13,6 @@ uniform vec3 sand = vec3(.534,.44,.296);
 void vertex(){p = (MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
 global uniform vec3 coast_water;
 void fragment(){
-	vec2 q = p.xz + .3*sin(p.zx*2.+clock*.7);
-	float bands = sin(q.x*3.+clock)+sin(q.y*3.4-clock*.81)+.6*sin(dot(q,vec2(4.,2.))+clock);
-	float light = 1.-smoothstep(.0,.16,abs(bands));
 	ALBEDO = OUTPUT_IS_SRGB ? sqrt(sand) : sand;
 	float rough = .89;
 	if (city_surface_pbr > .5) {
@@ -27,5 +26,17 @@ void fragment(){
 	ALBEDO *= 1.-.34*wet;
 	ROUGHNESS = mix(rough,.18,wet);
 	SPECULAR = mix(.18,.78,wet);
-	EMISSION = coast_water*smoothstep(-.1,.6,depth) * (vec3(.32,.63,.82)*light + ALBEDO*vec3(.13,.28,.44));
+	float light = 0.;
+	float footprint = length(fwidth(p.xz));
+	float shallows = smoothstep(.03,.45,depth) * (1.-smoothstep(2.,5.8,depth));
+	if (caustics_strength > 0. && shallows > 0. && footprint < .25) {
+		// Warped, intersecting wave fronts projected in world space onto the bed.
+		vec2 q = p.xz + .28*sin(p.zx*2.2+clock*vec2(.61,-.75));
+		if (detail >= 3) q += .105*sin(q.yx*4.6-clock*.91);
+		float bands = sin(q.x*4.+clock)+sin(q.y*4.4-clock*.81)+.65*sin(dot(q,vec2(4.,2.))+clock);
+		if (detail >= 4) bands += .32*sin(dot(q,vec2(-6.,7.))-clock*1.25);
+		light = 1.-smoothstep(.025,.24+footprint,abs(bands));
+		light *= shallows * caustics_strength * (1.-smoothstep(.045,.25,footprint));
+	}
+	EMISSION = coast_water * (vec3(.62,.88,.8)*light + smoothstep(-.1,.6,depth)*ALBEDO*vec3(.13,.28,.44));
 }

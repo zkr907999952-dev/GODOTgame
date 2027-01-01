@@ -1858,6 +1858,7 @@ func _build_time_controls(parent: Control):
 	_clock_control(box,true)
 	_weather_box = box
 	_core_group(box, "天气效果", "weather")
+	_core_group(box, "环境 / 水面", "graphics_ocean")
 	_core_group(box, "交通灯光", "traffic_light")
 	_core_group(box, "交通声音", "traffic_sound")
 
