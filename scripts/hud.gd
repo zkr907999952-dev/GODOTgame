@@ -107,6 +107,7 @@ var _chk_infinite_reserve: CheckButton
 var _chk_no_reload: CheckButton
 var _graphics_buttons: Dictionary[String, CheckButton] = {}
 var _res_option: OptionButton
+var _quality_option: OptionButton
 var _ui_scale_slider: HSlider
 var _ui_scale_value: Label
 var _section_cap_slider: HSlider
@@ -621,7 +622,9 @@ func _refresh_player_hp() -> void:
 	var ratio := 0.0 if mx <= 0.0 else clampf(hp / mx, 0.0, 1.0)
 	if _hp_num:
 		_hp_num.text = str(int(round(hp)))
-		_hp_num.add_theme_color_override("font_color", _hp_color(ratio))
+		var color := _hp_color(ratio)
+		if _hp_num.get_theme_color("font_color") != color:
+			_hp_num.add_theme_color_override("font_color", color)
 	if _hp_bar:
 		_hp_bar.size = Vector2(200.0 * ratio, 14)
 		_hp_bar.color = _hp_color(ratio)
@@ -1855,7 +1858,9 @@ func _build_core_controls(s: Node) -> void:
 
 func _sync_core_control(key: String) -> void:
 	var control: Control = _core_controls[key]
-	var value: Variant = _settings().core_value(key)
+	var settings := _settings()
+	_quality_option.select(settings.quality_preset)
+	var value: Variant = settings.core_value(key)
 	if control is BaseButton:
 		control.set_pressed_no_signal(value)
 	elif not is_equal_approx(control.value, float(value)):
@@ -1905,7 +1910,8 @@ func _weather_controls(box: Control, clock):
 		clock.checkpoint.emit())
 	box.add_child(flash)
 	var settings := _settings()
-	_check(box,"城市夜灯",settings.city_lights_enabled,settings.set_city_lights_enabled).name = "CityLights"
+	var lights := _check(box,"城市夜灯",settings.city_lights_enabled,settings.set_city_lights_enabled)
+	lights.name = "CityLights"
 	var brightness := _slider_row(box,"夜景亮度",0,2,.05,settings.night_brightness,settings.set_night_brightness)
 	brightness[0].name = "NightBrightness"
 	var quality_row := VBoxContainer.new()
@@ -1920,7 +1926,16 @@ func _weather_controls(box: Control, clock):
 	quality.selected = settings.city_light_quality
 	quality.item_selected.connect(settings.set_city_light_quality)
 	quality_row.add_child(quality)
-	_check(box,"霓虹光晕",settings.neon_glow_enabled,settings.set_neon_glow_enabled).name = "NeonGlow"
+	var neon := _check(box,"霓虹光晕",settings.neon_glow_enabled,settings.set_neon_glow_enabled)
+	neon.name = "NeonGlow"
+	settings.changed.connect(func():
+		lights.set_pressed_no_signal(settings.city_lights_enabled)
+		neon.set_pressed_no_signal(settings.neon_glow_enabled)
+		quality.select(settings.city_light_quality))
+	numeric_input.register_control(quality, "夜景画质（0 省电 / 1 标准 / 2 高）",
+		func(): return quality.selected,
+		func(value: float): settings.set_city_light_quality(roundi(value)),
+		func(): return not quality.disabled, caption)
 	var advanced := _menu_group(box, "高级天气参数")
 	var names := ["云量","密度","云底 m","厚度 m","风向 °","风速 m/s","降水","能见度 m"]
 	for i in names.size():
@@ -2011,7 +2026,7 @@ func _build_npc_controls(s: Node) -> void:
 			s.set_npc_ratio(int(male.value), int(female.value))
 			# 两项不能同时为零。
 			spin.set_value_no_signal(s.npc_male_ratio if spin == male else s.npc_female_ratio))
-	var cap := _slider_row(life, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap)
+	var cap := _slider_row(life, "自动人口上限", 0, 60, 1, s.npc_population_cap, s.set_npc_population_cap, "npc_population_cap")
 	var sync_controls := func():
 		heatmap.set_pressed_no_signal(s.npc_heatmap)
 		auto.set_pressed_no_signal(s.npc_auto_spawn)
@@ -2176,6 +2191,19 @@ func _build_settings_panel() -> PanelContainer:
 	_build_time_controls(body)
 
 	v = _menu_group(body, "画面与性能")
+	var preset_label := Label.new()
+	preset_label.text = "画质预设"
+	v.add_child(preset_label)
+	_quality_option = OptionButton.new()
+	_quality_option.name = "QualityPreset"
+	const Settings := preload("res://scripts/game_settings.gd")
+	for title_text in Settings.QUALITY_NAMES:
+		_quality_option.add_item(title_text)
+	_quality_option.set_item_disabled(Settings.Quality.CUSTOM, true)
+	_quality_option.item_selected.connect(func(index: int):
+		if _settings():
+			_settings().apply_quality_preset(index))
+	v.add_child(_quality_option)
 	_core_groups["graphics"] = v
 	_core_group(v, "室内灯光", "graphics_room")
 	_core_group(v, "夜景与天体", "graphics_night")
@@ -3898,7 +3926,7 @@ func _process(_delta: float) -> void:
 	if _player and _btn_fp and _quick_view:
 		var available: bool = bool(_player.call("is_control_mode")) and _player.occupancy == ""
 		_btn_fp.disabled = not available
-		_btn_fp.text = "角色视角切换 · " + ("第三人称" if _player.first_person else "第一人称")
+		_btn_fp.text = "角色视角切换 · 第三人称" if _player.first_person else "角色视角切换 · 第一人称"
 		_quick_view.visible = available and _player.touch_active and _btn_camera.visible
 	if _speech_status and _speech_status.is_visible_in_tree():
 		_refresh_speech()
@@ -3997,6 +4025,7 @@ func _set_graphics_option(on: bool, key: String) -> void:
 func _sync_graphics_options() -> void:
 	var settings := _settings()
 	if settings:
+		_quality_option.select(settings.quality_preset)
 		for key in _graphics_buttons:
 			_graphics_buttons[key].set_pressed_no_signal(settings.get(key))
 
@@ -4035,6 +4064,7 @@ func _bind_settings_changed() -> void:
 
 
 func _on_settings_changed() -> void:
+	_sync_render_scale_ui()
 	_sync_graphics_options()
 	_sync_ui_scale_ui()
 	_sync_section_cap_ui()
@@ -4953,13 +4983,16 @@ func _tick_debug_status(delta: float) -> void:
 		if org:
 			rig = " · OrganRig %.1f ms" % (float(org.get("last_step_usec")) * 0.001)
 		var xray := _btn_xray.button_pressed
-		_debug_status.text = "%d FPS · %.1f ms%s\n%s · %s · 透视%s" % [
+		var status_text := "%d FPS · %.1f ms%s\n%s · %s · 透视%s" % [
 			fps, 1000.0 / maxf(fps, 1.0), rig, _build_version, mode, "开" if xray else "关",
 		]
-		if _settings():
-			var clock = _settings().clock
-			_debug_status.text += "\n第 %d 日 %s · %.1f× · %s" % [clock.day,_hm(int(clock.seconds/60.)),clock.speed,clock.weather.status()]
-		_debug_status.size = Vector2.ZERO
+		var settings := _settings()
+		if settings:
+			var clock = settings.clock
+			status_text += "\n第 %d 日 %s · %.1f× · %s" % [clock.day,_hm(int(clock.seconds/60.)),clock.speed,clock.weather.status()]
+		if _debug_status.text != status_text:
+			_debug_status.text = status_text
+			_debug_status.size = Vector2.ZERO
 	_place_debug_status()
 
 

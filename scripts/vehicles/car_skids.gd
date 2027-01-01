@@ -10,7 +10,13 @@ const SLIP_ON := 3.8  # m/s of lateral slip to start marking
 const FADE_TIME := 6.5
 
 var _tex: Texture2D
-var _trails: Array = []  # {mesh, hist, alphas, verts, cols, uvs, idx, emitting}
+var _trails: Array = []
+# All ribbons have the same topology and UVs. Reuse one upload buffer
+# across wheels, with a separate persistent surface per trail.
+var _vertices := PackedVector3Array()
+var _attributes := PackedByteArray()
+var _stride: int
+var _alpha_offset: int
 
 
 func setup() -> void:
@@ -18,6 +24,7 @@ func setup() -> void:
 	top_level = true
 	global_transform = Transform3D.IDENTITY
 	_tex = _make_tex()
+	_vertices.resize(POINTS * 2)
 	for i in 4:
 		_trails.append(_make_trail("Skid_%d" % i))
 
@@ -58,12 +65,33 @@ func _make_trail(nm: String) -> Dictionary:
 	for i in POINTS - 1:
 		var a := i * 2
 		idx.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _vertices
+	arrays[Mesh.ARRAY_INDEX] = idx
+	arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
+	arrays[Mesh.ARRAY_COLOR].resize(_vertices.size())
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+	arrays[Mesh.ARRAY_TEX_UV].resize(_vertices.size())
+	var ribbon := ArrayMesh.new()
+	ribbon.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+	mi.mesh = ribbon
+	if _attributes.is_empty():
+		var format := ribbon.surface_get_format(0)
+		var count := _vertices.size()
+		_stride = RenderingServer.mesh_surface_get_format_attribute_stride(format, count)
+		_alpha_offset = RenderingServer.mesh_surface_get_format_offset(format, count, Mesh.ARRAY_COLOR) + 3
+		var uv := RenderingServer.mesh_surface_get_format_offset(format, count, Mesh.ARRAY_TEX_UV)
+		_attributes.resize(_stride * count)
+		for i in count:
+			_attributes.encode_u32(i * _stride + _alpha_offset - 3, 0x00ffffff)
+			_attributes.encode_float(i * _stride + uv, float(i % 2))
+			_attributes.encode_float(i * _stride + uv + 4, float(i / 2) / (POINTS - 1))
 	return {
 		"mesh": mi,
 		"hist": [],
 		"sides": [],
 		"alphas": [],
-		"idx": idx,
 		"emitting": false,
 	}
 
@@ -124,10 +152,10 @@ func update(wheels: Array, delta: float) -> void:
 				sides2.remove_at(di)
 			else:
 				di += 1
-		_rebuild(tr)
+		_upload(tr)
 
 
-func _rebuild(tr: Dictionary) -> void:
+func _upload(tr: Dictionary) -> void:
 	var hist: Array = tr["hist"]
 	var sides: Array = tr["sides"]
 	var alphas: Array = tr["alphas"]
@@ -136,37 +164,23 @@ func _rebuild(tr: Dictionary) -> void:
 	mi.visible = h >= 2
 	if h < 2:
 		return
-	var verts := PackedVector3Array()
-	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()
-	verts.resize(POINTS * 2)
-	cols.resize(POINTS * 2)
-	uvs.resize(POINTS * 2)
+	var bounds := AABB(hist[0], Vector3.ZERO)
 	for i in POINTS:
-		var ii := mini(i, h - 1)
-		var p: Vector3 = hist[ii]
-		var side: Vector3 = sides[ii] if ii < sides.size() else Vector3.RIGHT
-		var a: float = float(alphas[ii]) if ii < alphas.size() else 0.0
-		if i >= h:
-			a = 0.0
+		var j := mini(i, h - 1)
+		var point: Vector3 = hist[j]
+		var offset: Vector3 = sides[j] * WIDTH
+		var alpha := roundi(clampf(alphas[i], 0., 1.) * 255.) if i < h else 0
 		var o := i * 2
-		verts[o] = p - side * WIDTH
-		verts[o + 1] = p + side * WIDTH
-		var col := Color(1, 1, 1, clampf(a, 0.0, 1.0))
-		cols[o] = col
-		cols[o + 1] = col
-		var v := float(i) / float(maxi(POINTS - 1, 1))
-		uvs[o] = Vector2(0.0, v)
-		uvs[o + 1] = Vector2(1.0, v)
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_INDEX] = tr["idx"]
-	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	mi.mesh = am
+		_vertices[o] = point - offset
+		_vertices[o + 1] = point + offset
+		_attributes[o * _stride + _alpha_offset] = alpha
+		_attributes[(o + 1) * _stride + _alpha_offset] = alpha
+		if i < h:
+			bounds = bounds.expand(point)
+	var ribbon := mi.mesh as ArrayMesh
+	ribbon.custom_aabb = bounds.grow(WIDTH)
+	ribbon.surface_update_vertex_region(0, 0, _vertices.to_byte_array())
+	ribbon.surface_update_attribute_region(0, 0, _attributes)
 
 
 func active_count() -> int:

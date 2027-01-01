@@ -358,12 +358,12 @@ func _process(delta):
 
 	var xz := Vector2(eye.x,eye.z)
 	cloud_immersion = 0.
-	for k in (ISLANDS if clouds_enabled else 0):
+	for k in (ISLANDS if clouds.visible else 0):
 		var a := anchors[k]
 		var cell := Vector2i(((xz-drift-Vector2(a.x,a.z))/PERIOD).round())
 		if cell != sectors[k]:
 			_place(k,cell)
-	for i in (COUNT if clouds_enabled else 0):
+	for i in (COUNT if clouds.visible else 0):
 		var pos := rest[i]+Vector3(drift.x,0,drift.y)
 		pos.y = w.base+(pos.y-140.)*w.thickness/340.
 		var offset := Vector2(pos.x,pos.z)-xz

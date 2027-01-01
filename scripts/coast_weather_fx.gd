@@ -22,6 +22,7 @@ var settings
 var enhanced := false
 var snow_cover := 0.
 var surface_rain := Vector3.ZERO
+var _rain_initialized := false
 
 
 # x = retained water, y/z = current rain impact on puddles/open water.
@@ -38,7 +39,11 @@ func sync_surface(w, wet: float, snow_depth: float, low: bool) -> void:
 	if low:
 		impact *= .5
 	var water: bool = not settings or settings.core_value("weather_water_rings")
-	surface_rain = Vector3(amount, impact if rings_enabled and amount > 0. else 0., impact if water else 0.)
+	var rain_state := Vector3(amount, impact if rings_enabled and amount > 0. else 0., impact if water else 0.)
+	if _rain_initialized and rain_state == surface_rain:
+		return
+	_rain_initialized = true
+	surface_rain = rain_state
 	RenderingServer.global_shader_parameter_set("coast_rain", surface_rain)
 
 

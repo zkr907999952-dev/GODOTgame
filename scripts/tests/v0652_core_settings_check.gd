@@ -4,6 +4,9 @@ const Settings = preload("res://scripts/game_settings.gd")
 const Agent = preload("res://scripts/npc/npc_agent.gd")
 const PlaneController = preload("res://scripts/vehicles/plane_controller.gd")
 const GROUP_TITLES := {
+	"vehicle_ship": "船舶", "vehicle_fleet": "车队生成与驾驶",
+	"npc_locomotion": "步态与骨骼", "belly_shockwave": "腹部冲击波",
+	"traffic": "城市交通", "city_seams": "城市地图 · 地面接缝",
 	"locomotion": "地面移动与跳跃", "parkour": "跑酷", "swimming": "游泳与潜水",
 	"health": "生命与受击", "secondary": "次级动画参数", "companions": "伙伴与双人互动", "camera": "镜头行为", "interaction": "互动模式与工具",
 	"combat": "开火、近战与特效", "npc_life": "人口与日常行为",
@@ -48,6 +51,7 @@ func put(key: String, value: Variant) -> void:
 func check_controls() -> void:
 	check(hud._core_controls.size() == Settings.CORE_SETTINGS.size(), "all definitions have controls")
 	var panels := {
+		"vehicle_ship": hud._panel_vehicle, "vehicle_fleet": hud._panel_vehicle,
 		"interaction": hud._panel_interact, "camera": hud._panel_camera, "vehicle": hud._panel_vehicle,
 		"xray": hud._panel_camera, "companions": hud._panel_interact,
 		"pair_actions": hud._panel_interact, "companion_detail": hud._panel_interact,

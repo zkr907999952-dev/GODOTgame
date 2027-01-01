@@ -17,6 +17,7 @@ var ocean: Node3D
 var helm: Vector3
 var captain: Node3D
 var deck := StaticBody3D.new()
+var deck_dormant := false
 var exits: Array[Vector3] = []
 var boarding: Array = []
 var outline: Array[PackedVector2Array] = []
@@ -109,7 +110,18 @@ func cockpit_offset() -> Vector3:
 	return _vec(entry.helm.driver_seat) + Vector3.UP * .72
 
 
+func _set_deck_dormant(dormant: bool) -> void:
+	if dormant == deck_dormant:
+		return
+	deck_dormant = dormant
+	# Peer vehicles and placement queries still see the full rigid hull.
+	for shape in deck.get_children():
+		if shape is CollisionShape3D:
+			shape.disabled = dormant
+
+
 func on_enter() -> void:
+	_set_deck_dormant(false)
 	occupied = true
 	if not berth.is_empty():
 		berth = ""
@@ -128,6 +140,10 @@ func set_driver_input(power: float, steer: float, brake: bool) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	# Jolt still invokes this callback on a moving kinematic body. The
+	# anchored height comes from the wave below, never from probe forces.
+	if freeze:
+		return
 	var xf := state.transform
 	var dt := state.step
 	var response: float = profile.wave_response * core_options.get("ship_wave", 1.)
@@ -299,4 +315,12 @@ func remove_captain() -> void:
 
 func _physics_process(_delta: float) -> void:
 	if berth != "" and visible:
+		var system := get_parent() as VehicleSystem
+		if system and system.player:
+			# Include the entire vessel, plus a hysteresis band on the way out.
+			var radius: float = core_options.get("ship_deck_distance", 1000.) + profile.length_m
+			if not deck_dormant:
+				radius += 50.
+			_set_deck_dormant(not captain and not occupied and
+				system.player.global_position.distance_squared_to(global_position) > radius * radius)
 		global_position.y = ocean.get_water_height_at(global_position)

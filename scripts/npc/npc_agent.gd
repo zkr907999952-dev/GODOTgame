@@ -59,6 +59,7 @@ const LABEL_FADE_END := 10.0
 const LIMITS := Vector3(40., 75., 110.)
 static var names: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/npc/npc_names.json"))
 var pedestrian_name := ""
+var _name_label: Label3D
 const LOD_HZ := [30.0, 15.0, 5.0, 5.0]
 static var PALETTES := Palettes.outfits
 
@@ -218,7 +219,9 @@ func _refresh_label_text() -> void:
 
 
 func update_label(distance_squared: float) -> void:
-	var label := $Label as Label3D
+	if not _name_label:
+		_name_label = $Label
+	var label := _name_label
 	var end: float = core_options.get("npc_label_distance", LABEL_FADE_END)
 	var in_range: bool = core_options.get("npc_labels", true) and distance_squared < end * end
 	if not in_range and not label.visible:

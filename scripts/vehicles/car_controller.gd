@@ -235,9 +235,17 @@ func _build_wheels() -> void:
 func _freeze_parked(on: bool) -> void:
 	freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	freeze = on and not occupied
+	if fleet:
+		for ray in _wheels:
+			ray.enabled = not freeze
+			if not freeze:
+				ray.force_raycast_update()
 	if freeze:
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
+		if fleet:
+			_wheel_omega.fill(0.)
+			fleet.track_speed = Vector2.ZERO
 		sleeping = true
 	_restore_wheel_positions()
 
@@ -333,8 +341,13 @@ func set_driver_input(throttle: float, steer: float, brake: float, hb: bool, nt:
 
 
 func _physics_process(delta: float) -> void:
-	_restore_wheel_positions()
 	door += (door_target - door) * (1.0 - exp(-8.0 * delta))
+	if fleet and freeze and not occupied:
+		# Fleet hubs have fixed local mounts. Let bikes finish straightening.
+		if fleet.mode == "bike" and visuals.rotation.z != 0.:
+			visuals.rotation.z = lerpf(visuals.rotation.z, 0., 1. - exp(-8. * delta))
+		return
+	_restore_wheel_positions()
 	if not occupied:
 		throttle_in = 0.0
 		steer_in = 0.0
@@ -415,7 +428,7 @@ func _drive(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
-	if _wheels.is_empty():
+	if _wheels.is_empty() or (fleet and freeze and not occupied):
 		return
 	var dt := state.step
 	if dt <= 0.0:

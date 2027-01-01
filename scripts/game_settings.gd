@@ -158,6 +158,7 @@ const CORE_SETTINGS := {
 	"blink_speed": ["secondary", "单次眨眼速度倍率", 1.0, 0.25, 3.0, 0.05],
 	"corpse_stomp": ["interaction", "走过尸体时施加踩踏冲量", true],
 	"ship_enabled": ["vehicle_ship", "启用船舶系统", true],
+	"ship_deck_distance": ["vehicle_ship", "空船精细甲板碰撞距离（米）", 1000., 850., 5000., 50.],
 	"ship_moor": ["vehicle_ship", "码头空船（进入城市时）", true],
 	"ship_moor_limit": ["vehicle_ship", "每个码头空船上限", 3., 0., 5., 1.],
 	"ship_moor_probability": ["vehicle_ship", "泊位有船概率（%）", 50., 0., 100., 1.],
@@ -413,6 +414,97 @@ const CORE_SETTINGS := {
 }
 
 var _core_values := {}
+
+
+# Columns correspond to QUALITY_NAMES. Zero keeps the platform render scale.
+enum Quality { LOW, MEDIUM, HIGH, ULTRA, CUSTOM }
+const QUALITY_NAMES := ["低", "中", "高", "最高", "自定义"]
+const QUALITY_VALUES := {
+	"render_scale": [.5, .75, 0., 1.],
+	"graphics_key_shadows": [false, false, true, true],
+	"graphics_msaa": [false, false, true, true],
+	"graphics_msaa_samples": [1., 1., 1., 3.],
+	"city_ao_enabled": [false, false, true, true],
+	"volumetric_light_enabled": [false, false, true, true],
+	"night_atmosphere_enabled": [false, true, true, true],
+	"city_bloom_enabled": [false, false, true, true],
+	"terrain_detail_enabled": [false, false, true, true],
+	"surface_pbr_enabled": [false, true, true, true],
+	"city_lights_enabled": [true, true, true, true],
+	"city_light_quality": [0, 0, 1, 2],
+	"neon_glow_enabled": [false, false, true, true],
+	"graphics_clouds": [false, false, true, true],
+	"graphics_far_clouds": [false, true, true, true],
+	"graphics_lens": [false, false, true, true],
+	"graphics_mirror": [false, false, true, true],
+	"graphics_water_splashes": [false, true, true, true],
+	"graphics_water_splash_scale": [.5, .75, 1., 1.],
+	"graphics_water_glint": [false, true, true, true],
+	"graphics_underwater": [true, true, true, true],
+	"graphics_underwater_shafts": [false, false, true, true],
+	"graphics_wet_ground": [false, true, true, true],
+	"graphics_snow_ground": [false, true, true, true],
+	"graphics_foliage_wind": [false, true, true, true],
+	"weather_puddles": [false, true, true, true],
+	"weather_puddle_amount": [.25, .65, 1., 1.],
+	"weather_rings": [false, false, true, true],
+	"weather_water_rings": [false, false, true, true],
+	"weather_ripple_strength": [0., .5, 1., 1.],
+	"fleet_detail": [false, false, true, true],
+	"vehicle_tyre_tracks": [false, true, true, true],
+	"vehicle_wheel_splash": [false, true, true, true],
+	"vehicle_wheel_snow": [false, true, true, true],
+	"ship_deck_distance": [850., 900., 1000., 5000.],
+	"ship_bow": [false, true, true, true],
+	"ship_wake": [false, true, true, true],
+	"ship_wake_limit": [8., 48., 96., 192.],
+	"npc_lod_extended": [false, true, true, true],
+	"npc_lod_near": [25., 30., 40., 80.],
+	"npc_lod_mid": [55., 60., 75., 120.],
+	"npc_lod_far": [80., 90., 110., 160.],
+	"npc_population_cap": [8, 16, 24, 60],
+}
+var quality_preset := Quality.HIGH
+
+
+func apply_quality_preset(index: int) -> void:
+	if index < 0 or index >= Quality.CUSTOM:
+		return
+	# Publish the complete snapshot before notifying listeners. In particular
+	# the three LOD distances must never clamp against the previous tier.
+	var updated: Array[String] = []
+	for key: String in QUALITY_VALUES:
+		var value: Variant = QUALITY_VALUES[key][index]
+		if not CORE_SETTINGS.has(key):
+			set(key, value)
+		elif core_value(key) != value:
+			_core_values[key] = _core_normalize(key, value)
+			updated.append(key)
+	quality_preset = index
+	if is_inside_tree():
+		apply_render_scale()
+	save_cfg(false)
+	for key in updated:
+		core_setting_changed.emit(key)
+	changed.emit()
+
+
+# Old saves keep all overrides. A custom selection stays custom even when
+# a later edit happens to restore the last changed value.
+func _validate_quality() -> void:
+	if quality_preset == Quality.CUSTOM:
+		return
+	for key: String in QUALITY_VALUES:
+		var expected: Variant = QUALITY_VALUES[key][quality_preset]
+		var actual: Variant = core_value(key) if CORE_SETTINGS.has(key) else get(key)
+		if key == "render_scale" and expected == 0.:
+			expected = default_render_scale()
+			actual = effective_render_scale()
+		if actual is float and is_equal_approx(actual, expected):
+			continue
+		if actual != expected:
+			quality_preset = Quality.CUSTOM
+			return
 
 
 # 运行时控制器共享覆盖值；写入统一经过 set_core_value。
@@ -711,9 +803,12 @@ func load_cfg() -> void:
 
 	var sm := str(c.get_value("organs", "si_mode", SI_MODE_REALISTIC)).strip_edges().to_lower()
 	si_mode = SI_MODE_CLASSIC if sm in ["classic", "经典", "class"] else SI_MODE_REALISTIC
+	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
+	_validate_quality()
 
 
 func save_cfg(notify := true) -> void:
+	_validate_quality()
 	var c := ConfigFile.new()
 	c.load(PATH)
 	# Mark new saves even when the run toggle is still at its default.
@@ -778,6 +873,7 @@ func save_cfg(notify := true) -> void:
 	c.set_value("ads", "toggle", ads_toggle)
 	c.set_value("ammo", "infinite_reserve", infinite_reserve)
 	c.set_value("ammo", "no_reload", no_reload)
+	c.set_value("graphics", "quality_preset", quality_preset)
 	c.set_value("graphics", "render_scale", render_scale)
 	c.set_value("graphics", "ui_scale", ui_scale)
 	c.set_value("graphics", "section_cap_scale", section_cap_scale)

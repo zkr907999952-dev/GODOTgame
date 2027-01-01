@@ -4,6 +4,16 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 手机性能优化与画质预设（0.4.241）
+
+- 入口在「设置 → 画面与性能」顶部。各档见 README，完整键表见 GameSettings.QUALITY_VALUES。高档 render_scale 存 0，沿用手机 75% / 电脑 100%。最高请求 8× MSAA，实际支持看设备。低档关闭扩展路人距离，采用原来的 25 / 55 / 80 米。
+- apply_quality_preset 先更新共享的覆盖字典和普通设置，再统一保存、通知变更项和 changed，避免跨档时三个 LOD 距离互相限幅。graphics/quality_preset 保存枚举 0–4。旧档按高档核对，有差异显示自定义，保留手调值。船头水花与尾流上限继续用 ship_bow、ship_wake_limit。船舶分组新增 ship_deck_distance，支持赋值模式。
+- 冻结船跳过浮力积分，仍按波浪高度移动。远处停泊空船只停用甲板子形状，保留刚体船壳。恢复距离为设置值加船长，移出时再加 50 米防反复切换。驾驶、菜单生成船和已离泊船保留完整碰撞。特效池等尾流自然消退后停更。
+- 停车冻结仅对车队关闭轮胎射线及重复姿态写入，进入时重开并立即查地。跑车保留原悬挂和车门，旧漂移印迹改为固定 ArrayMesh 更新顶点及属性缓冲。互动按钮只在字号改变时重设主题。另减少标签查询、无云变换、雨量与白天夜灯重复更新。
+- 行驶复核发现机场油罐车原位与 Airport_Front_MAT_Airport_0 接触、后轮悬空，换回 fa9c7d0 的车辆控制器也复现。保留原车位，专项用同机场叉车验证行驶。
+- 机场默认 120 帧无头均值 50.68 → 12.30 ms，P95 87.87 → 53.71 ms。调试角标刷新仍伴随尖峰。数据与方法见 /workspace/notes/wip/gb206/PROFILE.md。无头不能验证真实绘制和安卓帧率。
+- 串行专项 mobile_perf_presets_check，回归 v0652_core_settings_check、ship_population_check、wheel_weather_check、mobile_xray_check（--rendering-method mobile）。v0652 同步六个原先遗漏的设置分组和两处面板归属，保留逐项断言。沙箱显示服务未能启动，PM 在外部跑 OpenGL fix_check，另看跑车漂移印迹，Android Forward Mobile 上复核各档、角标开关、雨夜行车、进出港与远船接近。没有改版本、着色器、玩家动作或交通图。
+
 ## 城市交通路网与修正（0.4.240，GB-202 A）
 
 - `python3 tools/build_city_traffic.py` 从 city.glb 重烘焙。复用 build_city_population.py 的图集分类、斑马线和 0.5 米栅格。可加 `--preview /workspace/notes/wip/gb202/codex/lanes.png`。MainBridge 单独栅格化，西侧跨 Little Havana 的桥面在抽骨架前截开，再按高处端点接回，匝道与下层街道独立连接。车道和转弯线按不超过 0.12 米的间距复核沥青与高度。若替换地图，先复核 freeway() 的定位点。
@@ -118,7 +128,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.240 = vc283）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.241 = vc284）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

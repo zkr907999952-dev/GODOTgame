@@ -38,6 +38,7 @@ var role_button: Button
 var player_role := "actor"
 var pending := ""
 var captured := false
+var _actions: Array[Button] = []
 
 
 func button(title: String, parent: Control, action: Callable) -> Button:
@@ -59,6 +60,7 @@ func setup(owner_hud: Node) -> void:
 	finish_button = button("结束互动",self,stop)
 	observe_button = button("观察模式",self,func(): hud._player.toggle_pair_observe())
 	control_button = button("互动控制",self,_toggle_control)
+	_actions = [control_button, observe_button, open_button, finish_button, hud._possess_aim_btn, hud._near_companion]
 	add_child(indicator)
 	indicator.size = Vector2(208,284)
 	indicator.hide()
@@ -151,7 +153,7 @@ func _layout_actions() -> void:
 	var viewport := get_viewport_rect().size
 	var right: float = viewport.x-hud._safe.z-16
 	var row: float = indicator.position.y+294 if indicator.visible else maxf(hud._safe.y+64,viewport.y*.28)
-	var buttons := [control_button,observe_button,open_button,finish_button,hud._possess_aim_btn,hud._near_companion]
+	var font_size := 16 if touch else 13
 	# NPC actions occupy the same stack as clone actions.
 	var context: HBoxContainer = hud._npc_context
 	if context and context.visible:
@@ -160,11 +162,13 @@ func _layout_actions() -> void:
 		row += context.size.y + 6.
 	# Pack active actions first, keeping distinct slots even during visibility changes.
 	for shown in [true,false]:
-		for b: Button in buttons:
+		for b in _actions:
 			if (b.visible and b.get_parent().visible) != shown:
 				continue
 			b.clip_text = true
-			b.add_theme_font_size_override("font_size",16 if touch else 13)
+			# Reapplying the same theme override invalidates text layout.
+			if not b.has_theme_font_size_override("font_size") or b.get_theme_font_size("font_size") != font_size:
+				b.add_theme_font_size_override("font_size", font_size)
 			b.custom_minimum_size = extent
 			b.size = extent
 			b.position = Vector2(right-extent.x,roundf(row))

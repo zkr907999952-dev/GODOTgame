@@ -77,6 +77,9 @@ class Pool:
 var spray: Pool
 var foam: Pool
 var tracks := {}
+var _nearby := []
+var _drained := true
+var _water: Node3D
 
 
 func tick(system: Node, dt: float) -> void:
@@ -84,25 +87,31 @@ func tick(system: Node, dt: float) -> void:
 	var active: bool = system.current_map == "city" and options.get("ship_enabled", true)
 	var bow: bool = active and options.get("ship_bow", true)
 	var wake: bool = active and options.get("ship_wake", true)
-	var nearby := []
+	_nearby.clear()
 	if (bow or wake) and system.player:
 		for ship in system.vehicles:
 			if is_instance_valid(ship) and ship is Ship and ship.visible and not ship.freeze and -ship.global_basis.z.dot(ship.linear_velocity) > .6:
 				var d: float = system.player.global_position.distance_squared_to(ship.global_position)
 				if d < 180. * 180.:
-					nearby.append([d, ship])
-	if nearby.is_empty() and not foam:
+					_nearby.append([d, ship])
+	if _nearby.is_empty() and _drained:
 		return
 	if not foam:
 		spray = Pool.new(system, 36, true)
 		foam = Pool.new(system, 192, false)
-	var water := system.get_tree().get_first_node_in_group("ocean_water") as Node3D
-	foam.advance(dt, water, wake and water != null, clampi(int(options.get("ship_wake_limit", 96)), 8, 192))
+	if not is_instance_valid(_water) or not _water.is_inside_tree():
+		_water = system.get_tree().get_first_node_in_group("ocean_water") as Node3D
+	foam.advance(dt, _water, wake and _water != null, clampi(int(options.get("ship_wake_limit", 96)), 8, 192))
 	spray.advance(dt, null, bow, 36)
-	nearby.sort_custom(func(a,b): return a[0] < b[0])
+	if _nearby.is_empty():
+		tracks.clear()
+		_drained = foam.mesh.visible_instance_count == 0 and spray.mesh.visible_instance_count == 0
+		return
+	_drained = false
+	_nearby.sort_custom(func(a,b): return a[0] < b[0])
 	var next := {}
-	for i in mini(3, nearby.size()):
-		var ship: Ship = nearby[i][1]
+	for i in mini(3, _nearby.size()):
+		var ship: Ship = _nearby[i][1]
 		var id := ship.get_instance_id()
 		var state: Dictionary = tracks.get(id, {"credit": 0.})
 		_emit(ship, state, dt, bow, wake)

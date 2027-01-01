@@ -497,7 +497,8 @@ func _update_levels(state) -> void:
 			_late = late
 			_pools.set_shader_parameter("closing", late)
 		_sign_dirty = true
-	_update_windows(minute, power)
+	if power != 0. or _power != 0.:
+		_update_windows(minute, power)
 	_shafts.visible = _settings.volumetric_light_enabled and power * progress > 0.
 	if power == _power and progress == _progress:
 		return
@@ -515,10 +516,12 @@ func _update_levels(state) -> void:
 
 
 func _update_signs() -> void:
+	if not _sign_dirty and _shop_power == 0.:
+		return
 	# Signs use imported StandardMaterial3D textures, so fade their emission on CPU.
 	var camera := get_viewport().get_camera_3d()
 	var eye := to_local(camera.global_position if camera else _player.global_position)
-	if not _sign_dirty and (_shop_power == 0. or eye == _eye):
+	if not _sign_dirty and eye == _eye:
 		return
 	_eye = eye
 	_sign_dirty = false
