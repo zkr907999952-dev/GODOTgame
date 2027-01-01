@@ -126,7 +126,9 @@ func run() -> void:
 	system.occupied = car
 	await physics_frame
 	await physics_frame
+	car.handbrake = true
 	drive(system, car, 0, 50)
+	car.handbrake = false
 	check(fx.tracks and fx.splash, "suspension contacts leave tracks and splash")
 	if fx.tracks and fx.splash:
 		check(fx.tracks.instance_count == fx.TRACKS and fx.tracks.visible_instance_count == fx.TRACKS, "track cap")
@@ -171,6 +173,7 @@ func run() -> void:
 		# Re-enter on dry ground and verify the live switch and map cleanup.
 		fx.ocean = null
 		system.occupied = car
+		car._wheel_slip.fill(5.)
 		drive(system, car, 0, 5)
 		check(fx.tracks.visible_instance_count > 0 and fx.splash.mesh.visible_instance_count == 0, "dry tyres")
 		opts.vehicle_tyre_tracks = false

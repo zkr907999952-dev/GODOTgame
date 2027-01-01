@@ -2789,7 +2789,10 @@ func _apply_fp_mesh_visibility() -> void:
 		var mesh_i := mi as MeshInstance3D
 		if mesh_i == null or mesh_i.name.ends_with("_ShadowProxy"):
 			continue
-		mesh_i.visible = true
+		# Camera changes own layers only. OrganRig may be asleep and cannot
+		# undo a visibility override on pooled decals or route tubes.
+		if mesh_i.is_in_group("skin_bullet_mark"):
+			continue
 		if _fp_should_hide_mesh(mesh_i):
 			mesh_i.layers = FP_HEAD_LAYER
 		elif (mesh_i.layers & (1 << 19)) != 0:

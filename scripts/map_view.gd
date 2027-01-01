@@ -109,6 +109,7 @@ func close() -> void:
 	if not is_open:
 		return
 	is_open = false
+	hide_traffic()
 	_sync_heatmap()
 	_sync_wanted()
 	_drag_on = false
@@ -420,6 +421,80 @@ func _update_cam() -> void:
 	_marker_mi.visible = marker != null and core_options.get("map_destination_pin", true)
 	if marker != null:
 		_marker_mi.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(s, 1.0, s)), (marker as Vector3) + Vector3(0, 1.0, 0))
+
+
+# Single map-only batch, aligned with the road and legible at city zoom.
+const TrafficSettings = preload("res://scripts/game_settings.gd")
+var _traffic_batch: MultiMesh
+var _traffic_height := -1.
+
+
+func _build_traffic() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.no_depth_test = true
+	mat.render_priority = 5
+	mat.vertex_color_use_as_albedo = true
+	# Dark outline, amber body and a short windshield towards the nose (-Z).
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part in [[.55, -1., 1., Color("#192839")], [.40, -.84, .84, Color("#ffca56")],
+			[.32, -.53, -.22, Color("#26374b")]]:
+		var w: float = part[0]
+		var front: float = part[1]
+		var back: float = part[2]
+		surface.set_color(part[3])
+		for p in [Vector3(-w,0,front), Vector3(w,0,front), Vector3(w,0,back),
+				Vector3(-w,0,front), Vector3(w,0,back), Vector3(-w,0,back)]:
+			surface.add_vertex(p)
+	surface.set_material(mat)
+	_traffic_batch = MultiMesh.new()
+	_traffic_batch.transform_format = MultiMesh.TRANSFORM_3D
+	_traffic_batch.mesh = surface.commit()
+	var defs := TrafficSettings.CORE_SETTINGS
+	_traffic_batch.instance_count = int(defs.traffic_far_count[4] + defs.traffic_cap[4])
+	_traffic_batch.visible_instance_count = 0
+	var node := MultiMeshInstance3D.new()
+	node.name = "TrafficMarkers"
+	node.multimesh = _traffic_batch
+	node.custom_aabb = preload("res://scripts/traffic/traffic_visuals.gd").CITY_BOUNDS
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+
+
+func hide_traffic() -> void:
+	_traffic_height = -1.
+	if _traffic_batch:
+		_traffic_batch.visible_instance_count = 0
+
+
+func show_traffic(far: Array, local: Array, center: Vector3, radius: float, moved: bool) -> void:
+	if not is_open or (not moved and _traffic_height == height):
+		return
+	if not _traffic_batch:
+		_build_traffic()
+	_traffic_height = height
+	var scale_factor := maxf(2., height * .005)
+	var used := 0
+	for agent in far:
+		var xf: Transform3D = agent.track.pose(agent.s)
+		if xf.origin.distance_squared_to(center) < radius * radius:
+			continue
+		_put_car(used, xf, scale_factor)
+		used += 1
+	for car in local:
+		var xf: Transform3D = car.display()
+		if xf.origin.distance_squared_to(center) <= radius * radius:
+			_put_car(used, xf, scale_factor)
+			used += 1
+	_traffic_batch.visible_instance_count = used
+
+
+func _put_car(index: int, xf: Transform3D, size: float) -> void:
+	var forward := -xf.basis.z
+	forward.y = 0.
+	var basis := Basis.looking_at(forward).scaled(Vector3.ONE * size)
+	_traffic_batch.set_instance_transform(index, Transform3D(basis, xf.origin + Vector3.UP * 2.))
 
 
 const PopulationGraph = preload("res://scripts/npc/sidewalk_graph.gd")

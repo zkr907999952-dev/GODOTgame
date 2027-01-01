@@ -235,7 +235,7 @@ func _ready() -> void:
 	vehicle_system.call("setup", self, _player)
 	traffic.name = "CityTrafficSystem"
 	add_child(traffic)
-	traffic.setup(self, lane_editor.graph)
+	traffic.setup(self, lane_editor.graph, map_view)
 	vehicle_system.traffic = traffic
 	npc_spawner.traffic = traffic
 	traffic.horn_requested.connect(_hud.show_traffic_horn)
@@ -518,7 +518,7 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 	_city.visible = not in_room
 	city_lights.set_city_active(not in_room)
 	npc_spawner.set_city_active(not in_room and not _overhead_preview)
-	traffic.set_city_active(not in_room and not _overhead_preview)
+	traffic.set_city_active(not in_room and not _overhead_preview, not in_room and _overhead_preview)
 	if not in_room and _city.has_method("ensure_collisions"):
 		_city.call("ensure_collisions")
 	_set_colliders_enabled(_city, not in_room)

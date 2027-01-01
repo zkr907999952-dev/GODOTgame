@@ -622,6 +622,12 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 					state.apply_force(-up * load, xf.basis * _wheels[j].position)
 
 
+# _wheel_slip includes both lateral speed and driven-wheel spin (m/s).
+func wheel_marks_road(i: int, options: Dictionary) -> bool:
+	return options.get("vehicle_skid_tracks", true) and (handbrake or
+		(i < _wheel_slip.size() and _wheel_slip[i] >= options.get("vehicle_mark_slip", CarSkidMarksScript.SLIP_ON)))
+
+
 func grounded_wheel_count() -> int:
 	var n := 0
 	for c in _wheel_in_contact:
@@ -744,6 +750,8 @@ func _apply_visuals(delta: float) -> void:
 		"door": door,
 	}, delta, Time.get_ticks_msec() * 0.001)
 	if _skids:
+		var enabled: bool = core_options.get("vehicle_tyre_tracks", true) and core_options.get("vehicle_skid_tracks", true)
+		_skids.visible = enabled
 		var marks: Array = []
 		for i in _wheels.size():
 			var side := Vector3.RIGHT
@@ -752,6 +760,7 @@ func _apply_visuals(delta: float) -> void:
 			marks.append({
 				"pos": _wheel_hit_pos[i] if i < _wheel_hit_pos.size() else global_position,
 				"normal": _wheel_hit_n[i] if i < _wheel_hit_n.size() else Vector3.UP,
+				"mark": enabled and occupied and wheel_marks_road(i, core_options),
 				"slip": float(_wheel_slip[i]) if i < _wheel_slip.size() else 0.0,
 				"contact": bool(_wheel_in_contact[i]) if i < _wheel_in_contact.size() else false,
 				"side": side,

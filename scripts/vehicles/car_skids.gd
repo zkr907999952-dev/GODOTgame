@@ -110,7 +110,12 @@ func update(wheels: Array, delta: float) -> void:
 			nrm = Vector3.UP
 		else:
 			nrm = nrm.normalized()
-		var emit := contact and slip >= SLIP_ON
+		var emit := contact and bool(w.get("mark", slip >= SLIP_ON))
+		# A new slide must never connect across a stretch of normal driving.
+		if emit and not tr.emitting:
+			tr.hist.clear()
+			tr.sides.clear()
+			tr.alphas.clear()
 		tr["emitting"] = emit
 		if emit:
 			pos += nrm * 0.018
@@ -135,10 +140,6 @@ func update(wheels: Array, delta: float) -> void:
 					hist.pop_back()
 					sides.pop_back()
 					alphas.pop_back()
-			else:
-				hist[0] = pos
-				sides[0] = side
-				alphas[0] = maxf(float(alphas[0]), strength)
 		# Fade all stamps.
 		var alphas2: Array = tr["alphas"]
 		var hist2: Array = tr["hist"]

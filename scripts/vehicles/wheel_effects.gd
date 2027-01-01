@@ -136,6 +136,7 @@ func tick(system: Node, dt: float) -> void:
 
 
 func _sample(parent: Node, car: CarController, mark: bool, water_on: bool, snow_on: bool, gain: float) -> void:
+	var opts: Dictionary = parent.core_options
 	var velocity := car.linear_velocity
 	var emit := spray_delay <= 0. and velocity.length_squared() > 2.25 and (water_on or snow_on)
 	if emit:
@@ -152,16 +153,19 @@ func _sample(parent: Node, car: CarController, mark: bool, water_on: bool, snow_
 			continue
 		var p := ray.get_collision_point()
 		var step := last[i].distance_squared_to(p) >= STEP * STEP
-		if not emit and (not mark or not step):
-			continue
-		var normal := ray.get_collision_normal()
 		var ground: bool = weather and weather.is_ground(ray.get_collider())
 		var snow: bool = ground and weather.snow_cover > .15
+		var stamp: bool = mark and (opts.get("vehicle_snow_tracks", true) if snow else car.wheel_marks_road(i, opts))
+		if not stamp:
+			last[i] = Vector3.INF
+		if not emit and (not stamp or not step):
+			continue
+		var normal := ray.get_collision_normal()
 		var depth := 0.
 		# Only near the tide or inside a pool do we need the displaced surface.
 		if ocean and (p.y < ocean.SEA + 1.5 or ocean.city_pools.at(p.x, p.z)):
 			depth = ocean.get_submersion_depth(p)
-		if not mark or depth > .01:
+		if not stamp or depth > .01:
 			last[i] = Vector3.INF
 		elif not last[i].is_finite():
 			last[i] = p

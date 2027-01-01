@@ -6,6 +6,7 @@ class Track:
 	var lane: int
 	var target: int
 	var points: PackedVector3Array
+	var directions := PackedVector3Array()
 	var distances := PackedFloat32Array([0.])
 	var length := 0.
 	var limit: float
@@ -28,11 +29,24 @@ class Track:
 		for i in range(1, points.size()):
 			length += points[i-1].distance_to(points[i])
 			distances.append(length)
+		for i in points.size():
+			var incoming := points[maxi(0, i-1)].direction_to(points[i])
+			var outgoing := points[i].direction_to(points[mini(i+1, points.size()-1)])
+			directions.append((incoming + outgoing).normalized())
 
+	# Cubic Hermite in baked distance coordinates. Keep the original stop
+	# lines and lane occupancy distances, with a shared tangent at each knot.
 	func pose(s: float) -> Transform3D:
 		var i := clampi(distances.bsearch(s), 1, points.size()-1)
-		var tangent := (points[i] - points[i-1]).normalized()
-		return Transform3D(Basis.looking_at(tangent), points[i-1] + tangent * (s - distances[i-1]))
+		var span := distances[i] - distances[i-1]
+		var u := clampf((s - distances[i-1]) / span, 0., 1.)
+		var chord := points[i] - points[i-1]
+		var a := directions[i-1] * span
+		var b := 3. * chord - 2. * a - directions[i] * span
+		var c := a + directions[i] * span - 2. * chord
+		var p := points[i-1] + u * (a + u * (b + u * c))
+		var tangent := a + u * (2. * b + 3. * u * c)
+		return Transform3D(Basis.looking_at(tangent), p)
 
 
 var lanes: Array[Track] = []
@@ -71,6 +85,8 @@ func build(graph: Graph) -> Dictionary:
 		var speed := minf(lanes[key.x].limit, lanes[key.y].limit)
 		speed = minf(speed, sqrt(2.5 / maxf(.001, curve.curvature)))
 		var turn := Track.new(key.x, key.y, curve.points, speed)
+		turn.directions[0] = lanes[key.x].directions[-1]
+		turn.directions[-1] = lanes[key.y].directions[0]
 		turns[key] = turn
 		connect_points(key.x, key.y, false)
 		var penalty := 0. if curve.turn == "straight" else 1.5

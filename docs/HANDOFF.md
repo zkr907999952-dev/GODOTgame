@@ -4,6 +4,15 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 房间贴图修复、打滑胎印、平滑转弯与全城车流（0.4.248）
+
+- `PlayerController._apply_fp_mesh_visibility()` 只管理相机图层。不可遍历 Body 后对每个网格强制显示。骨架下还有 16 个预热弹孔和两种路线管，空闲暂停会跳过摆放和显隐刷新。退出座位的 `_end_seat`、`_finish_exit` 都会刷新视角。透视关闭时 OrganRig 立即同步路线，保留原有内脏模式和内窥镜条件。
+- 载具总开关 `vehicle_tyre_tracks` 下增加 `vehicle_skid_tracks`、`vehicle_snow_tracks` 和 `vehicle_mark_slip`（默认 3.8 米/秒）。胎印池和跑车烧胎带共用 `wheel_marks_road`，按轮检查手刹或横纵滑移，结束打滑后断开轨迹。雪辙允许正常直行。
+- 路网按原里程采样三次 Hermite 曲线，连接线两端接相邻车道切线。局部车流继续按 LOD 频率推进，绘制时跨路段插值里程、平滑车头方向，转速上限 135°/秒。车身、车灯、接管及近处碰撞使用同一显示位姿。
+- `traffic_local_density` 与原日间、时段倍率相乘，仍受原车辆上限约束。低到最高为 0.75 / 0.8 / 0.85 / 0.9，`traffic_far_count` 为 96 / 200 / 360 / 600，旧档按画质补齐。城市交通的 `traffic_map_markers` 控制地图标记。新增数值复用 CORE_SETTINGS、赋值模式和存档。
+- `far_traffic.gd` 按可持续通行车道总长度均匀投放，独立随机源，4 Hz 沿车道与连接线推进。只在俯视图用一个固定容量 MultiMesh 画标记，附近半径内替换成实际交通车。远车不参与寻路、路口仲裁、碰撞、射线、司机或抢车。房间预览不启用本地车流物理。路网编辑会重新分布远车。
+- 专项 `gb208_batch1_check`。实测与复验记录见 `/workspace/notes/wip/gb208/codex/batch1_summary.md`。Android 真机复核切视角、抢车退出、低频过弯、缩放地图与胎印。
+
 ## 车辆闪烁、抓地、船只操控与器官性能修复（0.4.247）
 
 - 车流各批次统一剔除范围，关闭动态槽位的重复插值，减少车身消失、司机和灯块飞跳。转向灯缩小并贴近车角，「交通灯光」可调尺寸（默认 9 厘米）。
@@ -43,9 +52,9 @@
 
 ## 城市基础车流（0.4.242）
 
-- game_root.traffic 仅在城市激活，房间预览地图时不生成。与 lane_editor 共用 RoadGraph，修正后重建索引，清除经过改动车道的缓存。traffic_routes.gd 用 AStar3D 规划短途可达目标，边代价含车道与连接线耗时、转向和车流。默认每帧最多 2 次寻路，缓存 128 条。
+- 本地实体车流仅在城市激活，房间预览地图只显示虚拟远车。与 lane_editor 共用 RoadGraph，修正后重建索引，清除经过改动车道的缓存。traffic_routes.gd 用 AStar3D 规划短途可达目标，边代价含车道与连接线耗时、转向和车流。默认每帧最多 2 次寻路，缓存 128 条。
 - city_traffic_system.gd 按烘焙方向靠右行驶。车道及连接线分别按里程排序，IDM 跟车，关闭跟车仍限制单步前进距离。MOBIL 变道约 2.4 秒，期间同时占用两条车道。司机权重影响新车，出租车偏向职业司机。路口优先权、信号与过街见上方 D 批。
-- 默认正午，时段倍率按 0.25 / 0.55 / 1.25 / 0.85 / 1.30 / 0.90 / 0.50 平滑切换，以日间 0.85 归一化。高档日间目标 66，深夜 19。生成要求车道两端、过街点有余量且在镜头外，默认 45 米以外。驾驶时向速度方向预取。大缺口每帧最多补一辆，平时每秒补 3 辆。车辆离开后到下次补车前，瞬时数量可低于目标。测试分别检查目标、峰值和末帧，并逐帧核对在用与池内总数。正常回收保护近车与交互车，降上限时从最远的非交互车开始裁减。停用和切图清空车流及路线，保留隐藏的共享绘制资源供下次使用。
+- 默认正午，时段倍率按 0.25 / 0.55 / 1.25 / 0.85 / 1.30 / 0.90 / 0.50 平滑切换，以日间 0.85 归一化。GB-208 加入附近倍率后，高档日间目标 56，深夜 17，上限 66。生成要求车道两端、过街点有余量且在镜头外，默认 45 米以外。驾驶时向速度方向预取。大缺口每帧最多补一辆，平时每秒补 3 辆。车辆离开后到下次补车前，瞬时数量可低于目标。测试分别检查目标、峰值和末帧，并逐帧核对在用与池内总数。正常回收保护近车与交互车，降上限时从最远的非交互车开始裁减。停用和切图清空车流及路线，保留隐藏的共享绘制资源供下次使用。
 - GameSettings.CORE_SETTINGS 的 traffic 组沿用赋值模式。QUALITY_VALUES 控制 traffic_cap 和 traffic_distance，低 / 中 / 高 / 最高为 24 / 40 / 66 / 90 辆和 160 / 195 / 230 / 300 米。旧预设缺失这两项时按原档补齐。近中分界 55 / 120 米，向外滞后 5 米。近中远默认 20 / 10 / 3 Hz，绘制帧插值。
 - traffic_visuals.gd 首次启用时合并七款车队 GLB 的静态部件，MultiMesh 批量提交，无动态投影、刚体、射线或完整 NPC。近景司机用共享头肩网格，默认最多四名，其余为深色窗。车轮静态。PM 在沙箱外跑 OpenGL fix_check，真机复核车窗、坐姿、桥坡贴地、快速穿城、批量绘制开销和切档帧耗。
 - 专项 traffic_flow_check，回归 traffic_graph_check、mobile_perf_presets_check、vehicles_check、mobile_xray_check（--rendering-method mobile）。机场代理数据及限制见 /workspace/notes/wip/gb202/codex/batchC_summary.md。
@@ -174,7 +183,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.247 = vc290）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.248 = vc291）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图

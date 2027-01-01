@@ -104,7 +104,7 @@ func simulate(game: Node) -> void:
 	var drivers := 0
 	for tier in [0, 1, 3, 2]:
 		cfg.apply_quality_preset(tier)
-		var cap: int = [24, 40, 66, 90][tier]
+		var cap := roundi([24, 40, 66, 90][tier] * cfg.core_value("traffic_local_density"))
 		var maximum := 0
 		var camera := root.get_camera_3d()
 		check(cfg.core_value("traffic_distance") == [160., 195., 230., 300.][tier], "range")
@@ -142,7 +142,7 @@ func simulate(game: Node) -> void:
 			check(shown <= cfg.core_value("traffic_driver_cap"), "driver cap")
 			drivers = maxi(drivers, shown)
 		print("tier ", tier, " peak ", maximum, " allocated ", t.cars.size()+t.pool.size())
-		check(maximum == cap, "reach and respect tier cap %d" % cap)
+		check(maximum == cap, "reach adjusted day target %d" % cap)
 		check(t.cars.size()+t.pool.size() <= 90, "bounded pool")
 	print("overlaps ", overlaps, " changes ", changes, " drivers ", drivers, " styles ", types)
 	check(moving > 100 and changes > 0 and overlaps == 0, "moving, changing and separated")
@@ -179,7 +179,7 @@ func simulate(game: Node) -> void:
 			departure = frame
 	print("night target ", t._target, " peak ", peak, " final ", t.cars.size(), " pool ", t.pool.size(),
 			" allocated ", pool_total, " last departure frame ", departure)
-	check(t._target == 19 and peak == 19, "overnight density")
+	check(t._target == 17 and peak == 17, "overnight density")
 	if t.cars.size() < t._target:
 		check(departure >= 0, "night deficit follows a departure")
 		var count := t.cars.size()

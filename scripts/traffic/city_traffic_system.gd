@@ -64,10 +64,29 @@ class Car:
 	var previous := Transform3D.IDENTITY
 	var pose := Transform3D.IDENTITY
 
+	var from_track: Track
+	var from_s := 0.
+	var rendered := Transform3D.IDENTITY
+
 	func display() -> Transform3D:
-		if crashed or interval <= 0.:
-			return pose
-		return previous.interpolate_with(pose, minf(1., elapsed/interval))
+		return pose if crashed or parked or interval <= 0. else rendered
+
+	func interpolate(dt: float) -> void:
+		var weight := minf(1., elapsed / interval)
+		var sample: Transform3D
+		if not from_track: # Lane change spans two parallel tracks.
+			sample = previous.interpolate_with(pose, weight)
+		elif from_track == track:
+			sample = track.pose(lerpf(from_s, s, weight))
+		else:
+			# Interpolate distance through the seam even on a 2 Hz tick.
+			var offset := lerpf(from_s - from_track.length, s, weight)
+			sample = track.pose(offset) if offset >= 0. else from_track.pose(from_track.length + offset)
+		var turn := rendered.basis.z.angle_to(sample.basis.z)
+		if turn > .0001:
+			var blend := minf(1. - exp(-18. * dt), deg_to_rad(135.) * dt / turn)
+			sample.basis = rendered.basis.slerp(sample.basis, blend)
+		rendered = sample
 
 	func at(t: Track) -> float:
 		return s if t == track else s * t.length / track.length
@@ -77,6 +96,10 @@ var cars: Array[Car] = []
 var pool: Array[Car] = []
 var police := preload("traffic_police.gd").new()
 var routes := Routes.new()
+var far := preload("far_traffic.gd").new()
+var _preview := false
+var _map_view: Node
+var _local_dirty := true
 var junctions := Intersections.new()
 var _control_elapsed := 0.
 var _ped_cells := {}
@@ -107,7 +130,8 @@ var _taxi_weights := PackedFloat32Array()
 var _exits := {}
 
 
-func setup(game: Node, roads: Graph) -> void:
+func setup(game: Node, roads: Graph, map_view: Node = null) -> void:
+	_map_view = map_view
 	_game = game
 	police.setup(self, game.npc_spawner.police)
 	process_physics_priority = -1 # Refresh the near list before NPC sweeps.
@@ -134,29 +158,36 @@ func _setting(key: String) -> void:
 	_taxi_weights[4] *= 12.
 	_refresh = 0.
 	_sample_center = Vector3.INF
-	set_city_active(_city)
+	set_city_active(_city, _preview)
 	police.configure(key)
 
 
-func set_city_active(active: bool) -> void:
+func set_city_active(active: bool, preview := false) -> void:
+	_preview = preview
 	_city = active
 	if not _game:
 		return
 	var enabled: bool = active and _cfg.enabled
-	set_process(enabled)
+	var preview_only: bool = preview and _cfg.enabled and _cfg.map_markers and _cfg.far_count > 0.
+	set_process(enabled or preview_only)
 	set_physics_process(enabled)
 	visible = enabled
 	if not enabled:
 		_clear()
-		return
+		if not preview_only:
+			return
 	if graph.lanes.is_empty() and not graph.load_graph():
 		set_process(false)
 		set_physics_process(false)
 		return
-	_game.npc_spawner.graph.crossing_gate = junctions.request
+	if enabled:
+		_game.npc_spawner.graph.crossing_gate = junctions.request
 	if not graph.rebuilt.is_connected(_rebuild):
 		graph.rebuilt.connect(_rebuild)
 		_rebuild()
+	elif enabled and _local_dirty:
+		_rebuild()
+	if enabled and visuals.models.is_empty():
 		visuals.build_police(int(_game.settings.CORE_SETTINGS.traffic_cap[4]))
 		visuals.build(int(_game.settings.CORE_SETTINGS.traffic_cap[4]),
 				int(_game.settings.CORE_SETTINGS.traffic_driver_cap[4]))
@@ -167,9 +198,6 @@ func _rebuild() -> void:
 	_sample_center = Vector3.INF
 	_candidates.clear()
 	var edited := routes.build(graph)
-	junctions.build(graph, routes, _cfg)
-	lights.build(graph, routes, junctions, int(_game.settings.CORE_SETTINGS.traffic_cap[4]))
-	_control_elapsed = .1
 	# Prune dead ends recursively so a random destination always has a way out.
 	_exits.clear()
 	for lane in graph.lanes:
@@ -183,6 +211,13 @@ func _rebuild() -> void:
 					exits.remove_at(i)
 					changed = true
 
+	far.reset()
+	_local_dirty = not _city
+	if _local_dirty:
+		return
+	junctions.build(graph, routes, _cfg)
+	lights.build(graph, routes, junctions, int(_game.settings.CORE_SETTINGS.traffic_cap[4]))
+	_control_elapsed = .1
 	# Propagate bottleneck lengths backwards. Never send a bus into a
 	# pocket whose only onward connection cannot hold the whole bus.
 	for t in routes.lanes:
@@ -233,6 +268,9 @@ func _exit_tree() -> void:
 
 
 func _clear() -> void:
+	far.reset()
+	if is_instance_valid(_map_view):
+		_map_view.hide_traffic()
 	police.clear()
 	if is_instance_valid(_game) and is_instance_valid(_game.npc_spawner):
 		_game.npc_spawner.graph.crossing_gate = Callable()
@@ -287,6 +325,7 @@ func _release(car: Car) -> void:
 	car.track.cars.erase(car)
 	if car.changing:
 		car.changing.cars.erase(car)
+	car.from_track = null
 	car.track = null
 	car.changing = null
 	car.path = PackedInt64Array()
@@ -307,7 +346,7 @@ static func density(hour: float) -> float:
 func _population() -> void:
 	var cap := int(_cfg.cap)
 	var factor := density(_game.settings.clock.seconds / 3600.) / .85 if _cfg.time else 1.
-	_target = mini(cap, roundi(cap * _cfg.density * factor))
+	_target = mini(cap, roundi(cap * _cfg.density * _cfg.local_density * factor))
 	var reducing := cars.size() > _target
 	var farthest: Array[Car] = []
 	for car in cars:
@@ -405,6 +444,7 @@ func _place_car(t: Track, s: float, model: int) -> Car:
 	car.cooldown = 0.
 	car.pose = t.pose(s)
 	car.previous = car.pose
+	car.rendered = car.pose
 	car.elapsed = 0.
 	car.interval = 0.
 	var distance := car.pose.origin.distance_to(_center)
@@ -694,6 +734,8 @@ func _advance(car: Car, dt: float) -> void:
 	if not car.braking and deceleration >= 5. and previous_speed > 4.:
 		sounds.effect("squeal", car.pose.origin)
 	car.braking = deceleration > .65 or car.speed < .15
+	car.from_s = car.s
+	car.from_track = null if car.changing else t
 	car.s += car.speed * dt
 	if car.changing:
 		car.destination = INF
@@ -731,6 +773,15 @@ func _advance(car: Car, dt: float) -> void:
 
 func _process(delta: float) -> void:
 	if _game._busy:
+		return
+	var count := int(_cfg.far_count) if _cfg.spawn else 0
+	var moved := far.tick(minf(delta, .1), routes, _exits, count, _cfg.speed_scale)
+	if _map_view and _map_view.is_open:
+		if _cfg.map_markers:
+			_map_view.show_traffic(far.agents, cars, _center, 0. if _preview else _cfg.distance, moved)
+		else:
+			_map_view.hide_traffic()
+	if _preview:
 		return
 	var occupied: Node3D = _game.vehicle_system.occupied
 	_center = occupied.global_position if occupied else _game._player.global_position
@@ -778,6 +829,7 @@ func _process(delta: float) -> void:
 			car.elapsed -= car.interval
 			car.interval = 1. / hz
 			_advance(car, car.interval)
+		car.interpolate(dt)
 	_draw_cars()
 
 

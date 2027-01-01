@@ -12,6 +12,9 @@ const CORE_SETTINGS := {
 	"traffic_spawn": ["traffic", "自动生成", true],
 	"traffic_recycle": ["traffic", "自动回收", true],
 	"traffic_time": ["traffic", "随时段调整密度", true],
+	"traffic_local_density": ["traffic", "附近车流倍率", .85, 0., 1.5, .05],
+	"traffic_far_count": ["traffic", "全城远景车辆数（0 关闭）", 360., 0., 1000., 1.],
+	"traffic_map_markers": ["traffic", "俯视地图车辆标记", true],
 	"traffic_density": ["traffic", "日间密度倍率", 1., 0., 2., .05],
 	"traffic_cap": ["traffic", "交通车辆上限", 66., 1., 120., 1.],
 	"traffic_min": ["traffic", "最小生成距离（米）", 45., 15., 110., 1.],
@@ -407,6 +410,9 @@ const CORE_SETTINGS := {
 	"weapon_shells": ["combat", "抛出弹壳", true],
 	"weapon_recoil_scale": ["combat", "枪械镜头后坐倍率", 1.0, 0.0, 2.0, 0.05],
 	"vehicle_tyre_tracks": ["vehicle", "轮胎印与雪地车辙", true],
+	"vehicle_skid_tracks": ["vehicle", "打滑与手刹轮胎印", true],
+	"vehicle_snow_tracks": ["vehicle", "雪地车辙", true],
+	"vehicle_mark_slip": ["vehicle", "留印滑移速度（米/秒）", 3.8, .5, 12., .1],
 	"vehicle_track_life": ["vehicle", "轮胎印消退时间（秒）", 6., 1., 20., .5],
 	"vehicle_wheel_splash": ["vehicle", "车轮水花", true],
 	"vehicle_wheel_snow": ["vehicle", "车轮扬雪", true],
@@ -541,6 +547,8 @@ const QUALITY_VALUES := {
 	"traffic_patch_cap": [0., 2., 4., 6.],
 	"traffic_loop_cap": [2., 4., 6., 8.],
 	"traffic_driver_cap": [2., 3., 4., 6.],
+	"traffic_local_density": [.75, .8, .85, .9],
+	"traffic_far_count": [96., 200., 360., 600.],
 	"traffic_cap": [24., 40., 66., 90.],
 	"traffic_distance": [160., 195., 230., 300.],
 	"render_scale": [.5, .75, 0., 1.],
@@ -929,7 +937,7 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+		for key in ["traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

@@ -6746,6 +6746,9 @@ func set_xray_amount(v: float) -> void:
 
 func _notify_xray_changed() -> void:
 	refresh_clone_sleep()
+	# A brief on/off within one idle frame may have no full step in between.
+	if not gut_route_should_show():
+		_tick_gut_route()
 	if not _all_mats.is_empty():
 		_push_uniforms()
 	var surg := _surgery()
