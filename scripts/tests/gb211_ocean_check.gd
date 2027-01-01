@@ -106,21 +106,93 @@ func weather_check() -> void:
 		and param("solar") == Vector3.ZERO and ocean.horizon_mat.get_shader_parameter("solar") == Vector3.ZERO, "features off")
 
 
+func underwater_check(cam: Camera3D) -> void:
+	var sky := SkyState.new()
+	var weather := Weather.new()
+	sky.weather = weather.current
+	sky.evaluate(1,43200.)
+	ocean.apply_environment(sky)
+	var base := Environment.new()
+	cam.environment = base
+	var level := ocean.get_water_level_at(500,100)
+	cam.position = Vector3(500,level-.5,100)
+	ocean._process(.016)
+	check(ocean.fade > 0. and ocean.fade < 1. and cam.environment != base, "entry fade")
+	ocean._process(.25)
+	var near_density := cam.environment.fog_density
+	var near_blue := cam.environment.fog_light_color.b
+	var near_tint: Vector3 = ocean.overlay.material.get_shader_parameter("transmission")
+	cam.position.y -= 4.
+	ocean._process(0.)
+	var dense := cam.environment.fog_density
+	var tint: Vector3 = ocean.overlay.material.get_shader_parameter("transmission")
+	check(dense > near_density and cam.environment.fog_light_color.b < near_blue and tint.x < near_tint.x,
+		"deeper water is darker, red attenuates")
+	check(is_equal_approx(param("underwater_density"), dense), "underside fog matches environment")
+	settings.set_core_value(30., "graphics_underwater_visibility")
+	ocean._process(0.)
+	check(is_equal_approx(cam.environment.fog_density, 2.*dense), "half visibility")
+	settings.set_core_value(.5, "graphics_underwater_fog_density")
+	ocean._process(0.)
+	check(is_equal_approx(cam.environment.fog_density, dense), "half density")
+	var light := ocean.light_pass
+	var strength: float = light.get_shader_parameter("shaft_strength")
+	settings.set_core_value(.5, "graphics_underwater_shaft_strength")
+	ocean._process(0.)
+	check(strength > 0. and is_equal_approx(light.get_shader_parameter("shaft_strength"), .5*strength),
+		"shaft intensity")
+	var noon := cam.environment.fog_light_color.b
+	sky.evaluate(1,0.)
+	ocean.apply_environment(sky)
+	ocean._process(0.)
+	check(cam.environment.fog_light_color.b < noon and not ocean.shafts.visible, "night attenuation")
+	weather.select(4,true)
+	sky.evaluate(1,43200.)
+	ocean.apply_environment(sky)
+	ocean._process(0.)
+	check(cam.environment.fog_density > dense, "storm attenuation")
+	weather.select(0,true)
+	sky.evaluate(1,43200.)
+	ocean.apply_environment(sky)
+	settings.set_core_value(false, "graphics_underwater_shafts")
+	ocean._process(0.)
+	check(light.get_shader_parameter("shaft_strength") == 0. and light.get_shader_parameter("caustics_strength") > 0.,
+		"caustics independent of shafts")
+	settings.set_core_value(false, "graphics_underwater_caustics")
+	settings.set_core_value(false, "graphics_underwater_refraction")
+	ocean._process(0.)
+	check(not ocean.shafts.visible and not param("refract_below") and param("refraction_strength") > 0.
+		and ocean.sand.get_shader_parameter("caustics_strength") == 0., "underwater toggles")
+	cam.position.y += 10.
+	ocean._process(.05)
+	check(ocean.fade > 0. and ocean.fade < 1., "exit fade")
+	ocean._process(.25)
+	check(cam.environment == base and not ocean.overlay.visible and param("underwater_density") == 0.
+		and ocean.sand.get_shader_parameter("caustics_strength") > 0., "restore air and bed")
+
+
 func roundtrip(hud: HUD) -> void:
 	settings.set_numeric_input_mode(true)
-	var values := {"detail": 3., "swell": 1.25, "speed": 1.4, "shallow": .9, "deep": 8.2,
-		"foam_amount": .65, "caustics_strength": .75, "refraction_strength": .55}
-	for suffix in values:
-		var key: String = "graphics_ocean_" + suffix
+	var values := {
+		"graphics_ocean_detail": 3., "graphics_ocean_swell": 1.25, "graphics_ocean_speed": 1.4,
+		"graphics_ocean_shallow": .9, "graphics_ocean_deep": 8.2, "graphics_ocean_foam_amount": .65,
+		"graphics_ocean_caustics_strength": .75, "graphics_ocean_refraction_strength": .55,
+		"graphics_underwater_visibility": 48., "graphics_underwater_fog_density": 1.25,
+		"graphics_underwater_shaft_strength": .65,
+	}
+	for key in values:
 		var slider: HSlider = hud._core_controls[key]
 		check(slider.get_meta("numeric_setting").key == key and slider.get_node("NumericInputTap").visible,
 			"numeric input " + key)
-		hud.numeric_input._apply_range(values[suffix], slider)
+		hud.numeric_input._apply_range(values[key], slider)
 	var saved := Settings.new()
 	saved.load_cfg()
 	check(saved.numeric_input_mode, "numeric mode saved")
-	for suffix in values:
-		check(is_equal_approx(saved.core_value("graphics_ocean_" + suffix),values[suffix]), "saved " + suffix)
+	for key in values:
+		check(is_equal_approx(saved.core_value(key),values[key]), "saved " + key)
+	for suffix in ["shafts","caustics","refraction"]:
+		var key: String = "graphics_underwater_" + suffix
+		check(hud._core_controls.has(key) and not saved.core_value(key), "saved " + key)
 	for key in ["graphics_ocean_weather", "graphics_ocean_refraction", "graphics_ocean_caustics", "graphics_ocean_foam", "graphics_water_glint"]:
 		check(not saved.core_value(key), "saved " + key)
 		settings.set_core_value(true, key)
@@ -152,8 +224,12 @@ func run() -> void:
 	var hud := HUD.new()
 	main.add_child(hud)
 	hud.setup(null)
-	for mat in [ocean.water, ocean.sand]:
+	var cam := Camera3D.new()
+	main.add_child(cam)
+	cam.make_current()
+	for mat in [ocean.water, ocean.sand, ocean.overlay.material, ocean.light_pass]:
 		check(mat.shader != null and not mat.shader.get_shader_uniform_list().is_empty(), "shader uniforms")
+	check((ocean.shafts.layers | ocean.surface.layers) & (1 << 19) == 0, "exclude organ layer")
 	var count := 0
 	for tier in 4:
 		settings.apply_quality_preset(tier)
@@ -161,9 +237,26 @@ func run() -> void:
 		check(param("wave_count") == tier + 2 and param("detail") == tier + 1, "wave and foam detail")
 		check(ocean.surface_points.size() > count, "increasing density")
 		count = ocean.surface_points.size()
+		if tier == 0:
+			# 0.4.250 shared the seabed grid, (608 + 65) x (428 + 65).
+			check(ocean.surface.mesh.surface_get_array_len(0) <= 673 * 493, "0.4.250 vertex budget")
+		cam.position = Vector3(500,Ocean.SEA-2.,100)
+		ocean._process(.2)
+		check(param("refract_below") == (tier > 0)
+			and (ocean.light_pass.get_shader_parameter("shaft_strength") > 0.) == (tier >= 2)
+			and (ocean.light_pass.get_shader_parameter("caustics_strength") > 0.) == (tier >= 2)
+			and (ocean.sand.get_shader_parameter("caustics_strength") > 0.) == (tier == 1),
+			"underwater tier " + str(tier))
+		if tier < 2:
+			settings.set_core_value(true, "graphics_underwater_shafts")
+			ocean._process(0.)
+			check(ocean.shafts.visible == (tier == 1), "manual shaft override")
+		cam.position.y = 2.
+		ocean._process(.2)
 		check((param("refraction_strength") > 0.) == (tier > 0)
 			and (ocean.sand.get_shader_parameter("caustics_strength") > 0.) == (tier > 0), "low gates")
 		parity()
+	underwater_check(cam)
 	weather_check()
 	roundtrip(hud)
 	main.free()
@@ -171,5 +264,5 @@ func run() -> void:
 		original.save(Settings.PATH)
 	else:
 		DirAccess.remove_absolute(Settings.PATH)
-	print("gb211_ocean_check: fails=", fails)
+	print(get_script().resource_path.get_file().get_basename(), ": fails=", fails)
 	quit(int(fails > 0))

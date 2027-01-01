@@ -8,6 +8,9 @@ uniform float lod_distance = 220.;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform sampler2D scene_color : hint_screen_texture, filter_linear, repeat_disable;
 uniform float refraction_strength = 1.;
+uniform bool refract_below = true;
+uniform float underwater_density;
+uniform vec3 underwater_blue;
 uniform float clear_depth = .6;
 uniform float opaque_depth = 6.;
 uniform float foam_amount = 1.;
@@ -91,12 +94,12 @@ void fragment() {
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
 	float mu = abs(dot(n, v));
 	vec3 sun = normalize(sun_dir);
-	vec3 sky = vec3(.095,.51,1.);
 	float crest = smoothstep(.048, .145, compression);
 	if (FRONT_FACING) {
 		// Depth of the first opaque object along this ray, including hulls and piers.
 		float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
-		float path = min(max(0., depth_m) / max(.32, mu), gap * dist / max(.01, -VERTEX.z));
+		float clearance = gap * dist / max(.01, -VERTEX.z);
+		float path = min(max(0., depth_m) / max(.32, mu), clearance);
 		float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
 		absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
 		vec3 sea = mix(vec3(.014,.79,.78), vec3(.004,.092,.74), smoothstep(.45, 6., depth_m));
@@ -112,13 +115,15 @@ void fragment() {
 		float foam = 0.;
 		if (foam_amount > 0.) {
 			float shore = 1. - smoothstep(.02, .92, abs(depth_m));
-			float contact = 1. - smoothstep(.02, .52, gap);
+			// Narrow bright rim at the hull or limb, broken fringe farther out.
+			float contact = 1. - smoothstep(.045, .36 + .07*drift.x, clearance);
 			float fringe = max(shore, contact);
 			float wash = sin(depth_m*10. - clock*2.6 + drift.x + .5*chop.y);
 			float cells = ripple.x + ripple.y + .45*fine.x;
 			float lace = 1. - smoothstep(.07, .56, abs(cells));
 			float breaking = crest * (.31 + .48*lace + .21*smoothstep(.1,1.,cells));
 			float edge = fringe * (.35 + .31*lace + .27*smoothstep(-.2,.95,wash));
+			edge = max(edge,.68*contact*contact);
 			foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
 			color = mix(color, vec3(.91,.99,1.)*water_light, foam);
 		}
@@ -142,15 +147,28 @@ void fragment() {
 	}
 	if (!FRONT_FACING) {
 		float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
-		vec3 ray = refract(-v,-n,1.333);
-		float r = length(ray-sun);
-		float cloud = smoothstep(.4,1.8,sin(ray.x*13.+clock*.08)+sin(ray.z*9.));
-		vec3 air = mix(air_horizon,sky*water_light,sqrt(max(0.,ray.y))) + .18*cloud*water_light;
-		air += solar*(3.*exp(-900.*r*r)+.65*exp(-3500.*pow(abs(r-.065),2.)));
+		vec3 ray = refract_below ? refract(-v,-n,1.333) : -v;
+		vec3 air = mix(air_horizon,air_zenith,sqrt(max(0.,ray.y)));
+		air += water_light * vec3(.09,.29,.38);
+		if (refract_below && window > 0. && lod_factor > 0.) {
+			// Pull sky and silhouettes towards the centre of Snell's window.
+			// Reject offsets onto a nearer submerged object or outside the frame.
+			vec2 bend = (mat3(VIEW_MATRIX)*(ray+v)).xy;
+			vec2 edge = min(SCREEN_UV,1.-SCREEN_UV);
+			vec2 uv = SCREEN_UV + bend*.29*smoothstep(0.,.15,min(edge.x,edge.y))*lod_factor;
+			if (view_depth(uv,INV_PROJECTION_MATRIX)+VERTEX.z > .01) {
+				air = mix(air,textureLod(scene_color,uv,0.).rgb,.48);
+			}
+		}
+		float alignment = max(0.,dot(ray,sun));
+		air += solar*(3.5*pow(alignment,460.)+.74*pow(alignment,10.));
 		float glint = pow(max(0.,dot(reflect(-v,n),-sun)),36.);
-		vec3 tir = mix(vec3(.006,.085,.31),vec3(.04,.48,.68),.25+.65*crest);
-		tir += vec3(.59,.94,1.)*(glint+.14*abs(ripple.x)*crest);
-		ALBEDO = mix(tir*water_light,air,window);
-		ALPHA = mix(.97,.49,window);
+		float rim = 4.*window*(1.-window);
+		vec3 tir = mix(vec3(.004,.061,.28),vec3(.045,.47,.82),.18+.52*crest+.24*abs(ripple.x));
+		tir += vec3(.51,.91,1.)*(glint+.41*rim);
+		vec3 underside = mix(tir*water_light,air,window);
+		float transmission = exp(-dist*underwater_density);
+		ALBEDO = mix(underwater_blue,underside,transmission);
+		ALPHA = 1. - .08*window*transmission;
 	}
 }

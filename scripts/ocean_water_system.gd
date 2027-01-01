@@ -48,6 +48,11 @@ var camera: Camera3D
 var original: Environment
 var submerged := false
 var fade := 0.0
+var water_light := Vector3.ONE
+var daylight := 1.
+var surface_caustics := 0.
+var underwater_caustics := 0.
+var light_pass := ShaderMaterial.new()
 var tracks := {}
 var pool: Array[Node3D] = []
 var active_splash_count := 0
@@ -502,12 +507,15 @@ func _build_effects():
 	overlay.material = ShaderMaterial.new()
 	overlay.material.shader = preload("res://shaders/underwater_screen.gdshader")
 	overlay.hide()
+	# One additive depth pass for sunlight and projected caustics.
 	shafts.name = "LightShafts"
 	var card := QuadMesh.new()
-	card.size = Vector2(23, 8)
+	card.size = Vector2(2, 2)
 	shafts.mesh = card
-	shafts.material_override = ShaderMaterial.new()
-	shafts.material_override.shader = preload("res://shaders/underwater_shafts.gdshader")
+	light_pass.shader = preload("res://shaders/underwater_shafts.gdshader")
+	light_pass.render_priority = 1
+	shafts.material_override = light_pass
+	shafts.ignore_occlusion_culling = true
 	shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(shafts)
 	shafts.hide()
@@ -520,6 +528,8 @@ func _restore():
 	original = null
 	submerged = false
 	fade = 0.
+	_set_bed_caustics(surface_caustics)
+	water.set_shader_parameter("underwater_density", 0.)
 	overlay.hide()
 	shafts.hide()
 
@@ -563,8 +573,9 @@ func _process(delta):
 		var env := base.duplicate() as Environment if base else Environment.new()
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color(.035, .31, .93)
-		env.fog_sky_affect = .62
+		env.volumetric_fog_enabled = false
+		env.fog_height_density = 0.
+		env.fog_aerial_perspective = 0.
 		cam.environment = env
 		overlay.show()
 	if camera:
@@ -572,14 +583,53 @@ func _process(delta):
 		if not submerged and fade <= 0:
 			_restore()
 			return
-		cam.environment.fog_density = fade * (.023 + .003 * minf(depth, 8.))
-		overlay.material.set_shader_parameter("strength", fade)
-		var forward := -cam.global_basis.z
-		forward.y = 0
-		shafts.visible = core_options.get("graphics_underwater_shafts", true) and forward.length_squared() > .01
-		shafts.position = p + forward.normalized() * 7.
-		shafts.position.y = get_water_height_at(p) - 4. if city_pools.at(p.x,p.z) else SEA - 4.
-		shafts.rotation.y = atan2(forward.x, forward.z)
+		_update_underwater(cam, depth)
+
+
+func _set_bed_caustics(strength: float) -> void:
+	for mat in [sand, basalt]:
+		if mat:
+			mat.set_shader_parameter("caustics_strength", strength)
+
+
+func _update_underwater(cam: Camera3D, depth: float) -> void:
+	var p := cam.global_position
+	var deep := smoothstep(0., 9., depth)
+	var murk := clampf(.38 * wind_power + .75 * rain_power, 0., 1.)
+	var visibility: float = core_options.get("graphics_underwater_visibility", 60.)
+	visibility /= 1. + .9 * deep + 1.35 * murk
+	# Visibility is the clear-water distance at which about 10% remains.
+	var density := 2.303 * float(core_options.get("graphics_underwater_fog_density", 1.)) / visibility
+	var blue := Vector3(.008,.225,.79).lerp(Vector3(.002,.044,.24), deep) * water_light
+	var fog := Color(blue.x, blue.y, blue.z).linear_to_srgb()
+	var base := original if original else get_world_3d().environment
+	var env := cam.environment
+	env.fog_light_color = base.fog_light_color.lerp(fog, fade) if base else fog
+	env.fog_density = fade * density
+	env.fog_sky_affect = fade * .72
+	water.set_shader_parameter("underwater_density", env.fog_density)
+	water.set_shader_parameter("underwater_blue", blue)
+	var tint := Vector3(.81,.97,1.).lerp(Vector3(.38,.73,.94), deep)
+	overlay.material.set_shader_parameter("transmission", Vector3.ONE.lerp(tint, fade))
+
+	var sun := daylight * clampf(sun_light.x, 0., 1.) * (1. - .65 * murk)
+	var rays := 0.
+	if detail > 1 and core_options.get("graphics_underwater_shafts", true):
+		rays = fade * sun * float(core_options.get("graphics_underwater_shaft_strength", 1.))
+	var caustics := underwater_caustics * sun
+	# Crossfade to the same pattern on all depth-writing surfaces at high detail.
+	var projected := caustics if detail >= 3 else 0.
+	_set_bed_caustics(lerpf(surface_caustics, caustics - projected, fade))
+	shafts.visible = rays > .0001 or projected * fade > .0001
+	light_pass.set_shader_parameter("shaft_strength", rays)
+	light_pass.set_shader_parameter("caustics_strength", projected * fade)
+	if shafts.visible:
+		shafts.global_position = p - cam.global_basis.z
+		var level := get_water_height_at(p) if city_pools.at(p.x,p.z) else SEA + tide_offset
+		light_pass.set_shader_parameter("surface_y", level)
+		light_pass.set_shader_parameter("to_sun", sun_dir)
+		light_pass.set_shader_parameter("clock", clock)
+		light_pass.set_shader_parameter("detail", detail)
 
 
 const SPRITES := {
@@ -656,11 +706,14 @@ func _sync_surface_settings() -> void:
 	if detail == 1 or not core_options.get("graphics_ocean_refraction", true):
 		refraction = 0.
 	water.set_shader_parameter("refraction_strength", refraction)
-	var caustics: float = core_options.get("graphics_ocean_caustics_strength", 1.)
-	if detail == 1 or not core_options.get("graphics_ocean_caustics", true):
-		caustics = 0.
+	var strength: float = core_options.get("graphics_ocean_caustics_strength", 1.) if detail > 1 else 0.
+	surface_caustics = strength if core_options.get("graphics_ocean_caustics", true) else 0.
+	underwater_caustics = strength if core_options.get("graphics_underwater_caustics", true) else 0.
+	var refract_below := detail > 1 and bool(core_options.get("graphics_underwater_refraction", true))
+	water.set_shader_parameter("refract_below", refract_below and core_options.get("graphics_underwater", true))
+	if not camera:
+		_set_bed_caustics(surface_caustics)
 	for mat in [sand, basalt]:
-		mat.set_shader_parameter("caustics_strength", caustics)
 		mat.set_shader_parameter("detail", detail)
 	_update_weather_target()
 	if not core_options.get("graphics_ocean_weather", true):
@@ -686,14 +739,12 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
-	if key.begins_with("graphics_ocean_") or key == "graphics_water_wind":
+	if key.begins_with("graphics_ocean_") or key.begins_with("graphics_underwater") or key == "graphics_water_wind":
 		_sync_surface_settings()
 	if key == "graphics_water_glint":
 		set_sun(sun_dir, sun_light)
 	if key == "graphics_underwater" and not core_options.get(key, true):
 		_restore()
-	if key == "graphics_underwater_shafts" and not core_options.get(key, true):
-		shafts.hide()
 	if key == "graphics_water_splashes" and not core_options.get(key, true):
 		for fx in pool:
 			fx.hide()
@@ -875,6 +926,8 @@ func set_sun(direction: Vector3, solar: Vector3):
 
 func apply_environment(state):
 	set_sun(state.key_dir, state.solar)
+	water_light = state.water
+	daylight = state.daylight
 	wind_power = smoothstep(5., 18., state.weather.wind.length() * state.weather.gust)
 	rain_power = state.weather.precipitation * (1. - state.weather.snow_fraction)
 	_update_weather_target()
@@ -884,6 +937,3 @@ func apply_environment(state):
 		mat.set_shader_parameter("air_horizon",state.horizon)
 		mat.set_shader_parameter("air_glow",state.glow)
 		mat.set_shader_parameter("day_dir",state.sun_dir)
-	if is_instance_valid(camera) and camera.environment and camera.environment != original:
-		var tint := Color(state.water.x,state.water.y,state.water.z).linear_to_srgb()
-		camera.environment.fog_light_color = Color(.035,.31,.93)*tint
