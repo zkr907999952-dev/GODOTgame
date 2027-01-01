@@ -473,6 +473,14 @@ func _sync_gain(key: String) -> void:
 		_pools.set_shader_parameter("pool_gain", _settings.night_value("lamp_gain"))
 
 
+func traffic_light_level() -> float:
+	var state = _sky.state
+	var minute: float = _settings.clock.seconds / 60.
+	var night := 1. - smoothstep(300., 340., minute) + smoothstep(1110., 1140., minute)
+	return maxf(night, maxf(smoothstep(.25, .75, state.weather.precipitation),
+			1. - smoothstep(60., 160., state.visibility)))
+
+
 func _update_levels(state) -> void:
 	_last_time = _settings.clock.seconds
 	var minute := _last_time / 60.

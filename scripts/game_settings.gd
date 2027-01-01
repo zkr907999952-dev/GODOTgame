@@ -30,7 +30,31 @@ const CORE_SETTINGS := {
 	"traffic_horn_wait": ["traffic", "鸣笛等待（秒）", 3., .5, 10., .5],
 	"traffic_detour_wait": ["traffic", "挡路改道等待（秒）", 8., 2., 30., .5],
 	"traffic_junctions": ["traffic", "路口管制", true],
-	"traffic_signals": ["traffic", "红绿灯", true],
+	"traffic_signals": ["traffic_light", "红绿灯显示与管制", true],
+	"traffic_auto_lights": ["traffic_light", "夜间与恶劣天气自动开灯", true],
+	"traffic_day_lights": ["traffic_light", "日行灯", false],
+	"traffic_heads": ["traffic_light", "前灯", true],
+	"traffic_tails": ["traffic_light", "尾灯", true],
+	"traffic_stops": ["traffic_light", "刹车灯", true],
+	"traffic_indicators": ["traffic_light", "转向灯与事故双闪", true],
+	"traffic_reverse_lights": ["traffic_light", "倒车灯", true],
+	"traffic_patches": ["traffic_light", "前灯地面光斑", true],
+	"traffic_head_gain": ["traffic_light", "前灯亮度", 1., 0., 3., .1],
+	"traffic_tail_gain": ["traffic_light", "尾灯亮度", 1., 0., 3., .1],
+	"traffic_stop_gain": ["traffic_light", "刹车亮度倍率", 2.5, 1., 5., .1],
+	"traffic_patch_length": ["traffic_light", "光斑长度（米）", 12., 4., 14., .5],
+	"traffic_patch_cap": ["traffic_light", "光斑车辆上限", 4., 0., 8., 1.],
+	"traffic_blink": ["traffic_light", "转向周期（秒）", .8, .2, 2., .1],
+	"traffic_sound": ["traffic_sound", "交通音效", true],
+	"traffic_loop_cap": ["traffic_sound", "发动机循环上限", 6., 0., 12., 1.],
+	"traffic_engine": ["traffic_sound", "发动机声", true],
+	"traffic_engine_gain": ["traffic_sound", "发动机音量", 1., 0., 2., .05],
+	"traffic_honk": ["traffic_sound", "鸣笛声", true],
+	"traffic_honk_gain": ["traffic_sound", "鸣笛音量", 1., 0., 2., .05],
+	"traffic_squeal": ["traffic_sound", "急刹声", true],
+	"traffic_squeal_gain": ["traffic_sound", "急刹音量", 1., 0., 2., .05],
+	"traffic_impact": ["traffic_sound", "碰撞声", true],
+	"traffic_impact_gain": ["traffic_sound", "碰撞音量", 1., 0., 2., .05],
 	"traffic_main_green": ["traffic", "主路绿灯（秒）", 24., 5., 90., 1.],
 	"traffic_side_green": ["traffic", "支路绿灯（秒）", 18., 5., 90., 1.],
 	"traffic_yellow": ["traffic", "黄灯（秒）", 3., 1., 8., .5],
@@ -492,6 +516,8 @@ enum Quality { LOW, MEDIUM, HIGH, ULTRA, CUSTOM }
 const QUALITY_NAMES := ["低", "中", "高", "最高", "自定义"]
 const QUALITY_VALUES := {
 	"traffic_physics_cap": [2., 3., 4., 6.],
+	"traffic_patch_cap": [0., 2., 4., 6.],
+	"traffic_loop_cap": [2., 4., 6., 8.],
 	"traffic_driver_cap": [2., 3., 4., 6.],
 	"traffic_cap": [24., 40., 66., 90.],
 	"traffic_distance": [160., 195., 230., 300.],
@@ -881,7 +907,7 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap"]:
+		for key in ["traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

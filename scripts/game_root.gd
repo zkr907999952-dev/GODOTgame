@@ -250,6 +250,7 @@ func _ready() -> void:
 	city_lights.name = "CityLightSystem"
 	_city.add_child(city_lights)
 	city_lights.setup(_city.get_node("Model"), _player, settings, atmosphere)
+	traffic.light_level = city_lights.traffic_light_level
 	var surfaces := preload("res://scripts/city_surface_system.gd").new()
 	surfaces.name = "CitySurfaceSystem"
 	_city.add_child(surfaces)

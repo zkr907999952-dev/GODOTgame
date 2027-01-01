@@ -35,6 +35,7 @@ class Car:
 	var interacted := false
 	var body: Body
 	var risk := 0.
+	var braking := false
 	var crashed := false
 	var crash_time := 0.
 	var last_sweep := Vector3.INF
@@ -74,6 +75,9 @@ var _ped_cells := {}
 var _velocity := Vector3.ZERO
 var _player_radius := .4
 var visuals := Visuals.new()
+var light_level: Callable
+var lights := preload("traffic_lights.gd").new()
+var sounds := preload("traffic_sound.gd").new()
 var rng := RandomNumberGenerator.new()
 var graph: Graph
 var _game: Node
@@ -100,6 +104,10 @@ func setup(game: Node, roads: Graph) -> void:
 	process_physics_priority = -1 # Refresh the near list before NPC sweeps.
 	graph = roads
 	add_child(visuals)
+	add_child(lights)
+	add_child(sounds)
+	sounds.cfg = _cfg
+	horn_requested.connect(sounds.horn)
 	game.settings.core_setting_changed.connect(_setting)
 	_setting("traffic_enabled")
 
@@ -148,6 +156,7 @@ func _rebuild() -> void:
 	_candidates.clear()
 	var edited := routes.build(graph)
 	junctions.build(graph, routes, _cfg)
+	lights.build(graph, routes, junctions, int(_game.settings.CORE_SETTINGS.traffic_cap[4]))
 	_control_elapsed = .1
 	# Prune dead ends recursively so a random destination always has a way out.
 	_exits.clear()
@@ -232,6 +241,8 @@ func _clear() -> void:
 	_target = 0
 	_refresh = 0.
 	visuals.flush()
+	sounds.clear()
+	lights.clear()
 
 
 func _release(car: Car) -> void:
@@ -243,6 +254,7 @@ func _release(car: Car) -> void:
 		car.track.accidents -= 1
 		routes.cache.clear()
 	car.crashed = false
+	car.braking = false
 	car.interacted = false
 	car.last_sweep = Vector3.INF
 	car.obstacle_wait = 0.
@@ -642,7 +654,12 @@ func _advance(car: Car, dt: float) -> void:
 		accel = -_cfg.emergency
 	# Even at 2 Hz, never take a step through the leader's current rear bumper.
 	var speed := maxf(0., car.speed + maxf(-_cfg.emergency, accel) * dt)
+	var previous_speed := car.speed
 	car.speed = minf(speed, maxf(0., gap - .3) / dt)
+	var deceleration := (previous_speed - car.speed) / dt
+	if not car.braking and deceleration >= 5. and previous_speed > 4.:
+		sounds.effect("squeal", car.pose.origin)
+	car.braking = deceleration > .65 or car.speed < .15
 	car.s += car.speed * dt
 	if car.changing:
 		car.lateral = minf(1., car.lateral + dt / CHANGE_TIME)
@@ -729,18 +746,28 @@ func _process(delta: float) -> void:
 
 
 func _draw_cars() -> void:
-	var drivers := []
-	if _cfg.drivers:
-		for car in cars:
-			if car.pose.origin.distance_squared_to(_center) < _cfg.near * _cfg.near:
-				drivers.append(car)
-		if drivers.size() > int(_cfg.driver_cap):
-			drivers.sort_custom(func(a, b): return a.pose.origin.distance_squared_to(_center) < b.pose.origin.distance_squared_to(_center))
-			drivers.resize(int(_cfg.driver_cap))
+	var near := []
+	var level: float = light_level.call() if _cfg.auto_lights and light_level.is_valid() else 0.
+	lights.begin(level)
 	for car in cars:
-		if car.pose.origin.distance_squared_to(_center) <= _cfg.distance * _cfg.distance:
-			visuals.submit(car.model, car.display(), car in drivers)
+		var distance := car.pose.origin.distance_squared_to(_center)
+		if distance <= _cfg.distance * _cfg.distance:
+			if distance < _cfg.near * _cfg.near:
+				near.append(car)
+			else:
+				_submit(car, false)
+	near.sort_custom(func(a, b): return a.pose.origin.distance_squared_to(_center) < b.pose.origin.distance_squared_to(_center))
+	for i in near.size():
+		_submit(near[i], _cfg.drivers and i < _cfg.driver_cap)
+	lights.finish(near, _game.vehicle_system.occupied)
+	sounds.update(near)
 	visuals.flush()
+
+
+func _submit(car: Car, driver: bool) -> void:
+	var xf := car.display()
+	visuals.submit(car.model, xf, driver)
+	lights.submit(car, xf, visuals.models[car.model].dimensions_m.width)
 
 
 func _drop_body(car: Car) -> void:
@@ -783,6 +810,7 @@ func _physics_process(delta: float) -> void:
 		var body := car.body
 		if body.impact:
 			body.impact = false
+			sounds.effect("impact", car.pose.origin)
 			_crash(car)
 		if car.crashed and not body.freeze:
 			# Shift the blocking distance with the sliding wreck. Preserve

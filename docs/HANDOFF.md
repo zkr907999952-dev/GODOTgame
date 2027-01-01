@@ -4,6 +4,13 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 交通灯光与声音（0.4.245）
+
+- `city_light_system.gd` 读取城市时钟、降水和能见度。交通系统按距离排序近车，司机、光斑和发动机共享这份列表。`traffic_lights.gd` 只在初始化时建车灯和光斑网格。车灯用 `traffic_lamps.gdshader` 读取 MultiMesh 实例数据，光斑用 `traffic_patch.gdshader` 渐变叠加，默认 12 米。沿车道姿态低频探测墙和路面落差，不加动态灯。接管后由驾驶中的车队车辆提供制动输入和倒车速度。
+- 每条信号入口按 D 批次的 `main_phase` 和 `IntersectionManager.light()` 更新灯色。原 `traffic_signals` 移到夜景照明下的交通灯光，关闭会同时取消车辆和行人的相位限制，保留优先级和冲突预约。
+- `traffic_sound.gd` 复用本地生成的单声道 WAV 与空间播放器。引擎循环上限按档为 2/4/6/8，光斑为 0/2/4/6。三类短音各一条通道并带冷却。交通声音开关不影响鸣笛字幕。两个设置组共用 CORE_SETTINGS、赋值模式和存档，旧预设缺项按档补齐。
+- 专项测试 `traffic_lighting_check`。待 Android Mobile 真机确认七款车灯位置、坡桥和墙角光斑、夜间信号可读性、空间音量及密集车流帧耗。性能与串行检查见 /workspace/notes/wip/gb202/codex/batchF_summary.md。
+
 ## 城市交通碰撞与接管（0.4.244）
 
 - `city_traffic_system.gd` 保留单一 Car 记录和 MultiMesh 显示。物理帧按未来 0.5 秒最近接近距离排序，在近景内且不超过物理激活距离（默认 22 米）时挂接 `traffic_body.gd`。按车队尺寸和质量建立无轮射线的刚体，启用 CCD，正常行驶跟随车道高度。物理车和近景司机两项上限分别随低 / 中 / 高 / 最高切为 2 / 3 / 4 / 6，均可自定义。
@@ -153,7 +160,7 @@ CORE_SETTINGS 的 weather 组含 weather_puddles、weather_puddle_amount、weath
 
 - **是什么**：Godot 4.7.2 的 3D 沙盒《蒂法的玉腹沙盒》（包名 `com.zkr907999952.rouchang`），由网页原型 rouchangmoniqi3 移植而来。主角蒂法（蒙皮角色），房间 + 城市大地图，核心玩法是**腹部透视 / 体内脏器 / 手术（开腹、扯肠、扯子宫）/ 阴道互动（球杆、扩张器、检查床）/ 肠道消化路线**，另有载具、武器、弹道、布娃娃。
 - **平台**：Android（arm64，默认走 **Mobile 渲染器**）和 PC（Forward+）。手机端渲染问题与桌面不同，见第 7 节。
-- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.244 = vc287）。
+- **当前版本**：看 export_presets.cfg 的 version/name 和 version/code（0.4.245 = vc288）。
 - **主要系统**：角色与动画（`soft_loco` / `soft_secondary`）、手术（`surgery/`）、器官（`organs/`）、消化道路线与分节、透视四态、相机（观察 / 第一人称）、设置（`game_settings.gd` + `hud.gd`）、HUD、触屏（`ui/`）、载具、武器。
 
 ## 2. 目录与关键文件地图
