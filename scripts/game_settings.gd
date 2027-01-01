@@ -8,6 +8,42 @@ signal core_setting_changed(key: String)
 
 # 分组、中文标签、默认值，以及数值设置的最小值、最大值、步长。
 const CORE_SETTINGS := {
+	"traffic_enabled": ["traffic", "城市车流", true],
+	"traffic_spawn": ["traffic", "自动生成", true],
+	"traffic_recycle": ["traffic", "自动回收", true],
+	"traffic_time": ["traffic", "随时段调整密度", true],
+	"traffic_density": ["traffic", "日间密度倍率", 1., 0., 2., .05],
+	"traffic_cap": ["traffic", "交通车辆上限", 66., 1., 120., 1.],
+	"traffic_min": ["traffic", "最小生成距离（米）", 45., 15., 110., 1.],
+	"traffic_distance": ["traffic", "模拟与显示距离（米）", 230., 130., 400., 1.],
+	"traffic_spawn_rate": ["traffic", "常规补车速度（辆/秒）", 3., 1., 30., 1.],
+	"traffic_follow": ["traffic", "智能跟车", true],
+	"traffic_speed_scale": ["traffic", "目标车速倍率", 1., .3, 2., .05],
+	"traffic_headway": ["traffic", "跟车时间（秒）", 1.4, .5, 4., .1],
+	"traffic_gap": ["traffic", "停车间距（米）", 2., .5, 6., .1],
+	"traffic_accel": ["traffic", "加速度（米/秒²）", 2., .5, 5., .1],
+	"traffic_brake": ["traffic", "舒适减速度（米/秒²）", 2.5, 1., 5., .1],
+	"traffic_emergency": ["traffic", "紧急减速度（米/秒²）", 7.5, 5., 12., .1],
+	"traffic_ttc": ["traffic", "紧急制动预警（秒）", 1.5, .5, 4., .1],
+	"traffic_change": ["traffic", "自动变道超车", true],
+	"traffic_cooldown": ["traffic", "变道冷却（秒）", 5., 1., 20., .5],
+	"traffic_personality": ["traffic", "司机个性（生成时）", true],
+	"traffic_normal": ["traffic", "普通司机权重", 50., 0., 100., 1.],
+	"traffic_aggressive": ["traffic", "激进司机权重", 15., 0., 100., 1.],
+	"traffic_cautious": ["traffic", "谨慎司机权重", 15., 0., 100., 1.],
+	"traffic_novice": ["traffic", "新手司机权重", 10., 0., 100., 1.],
+	"traffic_pro": ["traffic", "职业司机权重", 10., 0., 100., 1.],
+	"traffic_cache": ["traffic", "路线缓存", true],
+	"traffic_cache_size": ["traffic", "路线缓存条数", 128., 1., 512., 1.],
+	"traffic_paths": ["traffic", "每帧寻路上限", 2., 1., 8., 1.],
+	"traffic_drivers": ["traffic", "显示近景司机", true],
+	"traffic_driver_cap": ["traffic", "近景司机上限", 4., 1., 10., 1.],
+	"traffic_lod": ["traffic", "分距离更新车流", true],
+	"traffic_near": ["traffic", "近景距离（米）", 55., 10., 70., 1.],
+	"traffic_mid": ["traffic", "中景距离（米）", 120., 75., 125., 1.],
+	"traffic_near_hz": ["traffic", "近景更新频率（Hz）", 20., 10., 60., 1.],
+	"traffic_mid_hz": ["traffic", "中景更新频率（Hz）", 10., 5., 20., 1.],
+	"traffic_far_hz": ["traffic", "远景更新频率（Hz）", 3., 2., 10., 1.],
 	"traffic_debug": ["traffic", "显示附近路网", false],
 	"traffic_edit": ["traffic", "路网修正模式（点选车道）", false],
 	"traffic_radius": ["traffic", "调试绘制距离（米）", 80., 20., 240., 1.],
@@ -420,6 +456,8 @@ var _core_values := {}
 enum Quality { LOW, MEDIUM, HIGH, ULTRA, CUSTOM }
 const QUALITY_NAMES := ["低", "中", "高", "最高", "自定义"]
 const QUALITY_VALUES := {
+	"traffic_cap": [24., 40., 66., 90.],
+	"traffic_distance": [160., 195., 230., 300.],
 	"render_scale": [.5, .75, 0., 1.],
 	"graphics_key_shadows": [false, false, true, true],
 	"graphics_msaa": [false, false, true, true],
@@ -804,6 +842,11 @@ func load_cfg() -> void:
 	var sm := str(c.get_value("organs", "si_mode", SI_MODE_REALISTIC)).strip_edges().to_lower()
 	si_mode = SI_MODE_CLASSIC if sm in ["classic", "经典", "class"] else SI_MODE_REALISTIC
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
+	# Older preset saves predate ambient traffic. Preserve their selected tier.
+	if quality_preset != Quality.CUSTOM:
+		for key in ["traffic_cap", "traffic_distance"]:
+			if not c.has_section_key("core", key):
+				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()
 
 

@@ -64,6 +64,7 @@ const KEYMAP := {
 
 var current_map: String = "room"
 var map_view: Node3D
+var traffic := preload("res://scripts/traffic/city_traffic_system.gd").new()
 var lane_editor := preload("res://scripts/traffic/lane_editor.gd").new()
 var _overhead_preview: bool = false
 var _busy: bool = false
@@ -232,6 +233,9 @@ func _ready() -> void:
 	vehicle_system.process_priority = 20
 	vehicle_system.process_physics_priority = 20
 	vehicle_system.call("setup", self, _player)
+	traffic.name = "CityTrafficSystem"
+	add_child(traffic)
+	traffic.setup(self, lane_editor.graph)
 	var atmosphere := preload("res://scripts/dynamic_sky_system.gd").new()
 	atmosphere.name = "DynamicSkySystem"
 	add_child(atmosphere)
@@ -510,6 +514,7 @@ func _apply_map_visibility(id: String, notify_vehicles: bool = true) -> void:
 	_city.visible = not in_room
 	city_lights.set_city_active(not in_room)
 	npc_spawner.set_city_active(not in_room and not _overhead_preview)
+	traffic.set_city_active(not in_room and not _overhead_preview)
 	if not in_room and _city.has_method("ensure_collisions"):
 		_city.call("ensure_collisions")
 	_set_colliders_enabled(_city, not in_room)

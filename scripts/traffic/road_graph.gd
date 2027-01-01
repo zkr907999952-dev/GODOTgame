@@ -7,6 +7,8 @@ const LOCAL := "user://city_traffic_edits.json"
 const EXPORT := "user://city_traffic_overrides.json"
 const CELL := 32.0
 
+signal rebuilt
+
 var lanes := []
 var junctions := {}
 var signals := {}
@@ -261,6 +263,7 @@ func _rebuild() -> void:
 		lanes[key.x].next.append(key.y)
 		connectors[key] = curve
 	spawn_points = _base.spawn_points.filter(func(p): return _open(int(p.lane)) and not lanes[int(p.lane)].next.is_empty())
+	rebuilt.emit()
 
 
 func _write(path: String, edits: Array) -> bool:
