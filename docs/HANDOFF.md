@@ -4,6 +4,12 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## GB-209（未升版）
+
+- 交通信号按来车方向共用路边悬臂。损坏只影响显示，IntersectionManager 继续执行原有相位、通行预约和行人过街判断。路网重建时回收旧信号灯碎片。
+- game_root 挂载 traffic/light_breakage.gd。16 米网格筛选附近灯杆，按汽车和近场物理交通车的车身范围扫掠。light_pole.gd 记录 MultiMesh 原变换和模型碰撞层，控制灯杆、灯头、光斑和光柱，city_light_system 另行撤销近灯分配。碎片共用盒网格，每组三个阻尼刚体，只检测第 1 层。关闭功能或离开城市即恢复。
+- 交通灯光设置 traffic_break_lights / speed / delay / cap（后面三项同用 traffic_break_ 前缀），默认开启、5 米/秒、45 秒、10 组。专项 gb209_lights_check。沙箱外补跑 OpenGL fix_check，真机确认夜间熄灯、恢复和满池帧耗。
+
 ## GB-208 第二批（未升版）
 
 - `VehicleSystem._tick_flooding` 只在城市检查 CarController 和 PlaneController，包括车队与抢来的车。水深至少 0.8 米，车身或机腹探针入水后由 `vehicle_flooding.gd` 接管刚体积分，关闭动力、抑制水平速度、跟随波面，再逐渐低头下沉。进水期间可直接离开，进水满时自动脱离，海床或稳定接触处冻结。切图暂停，停车计时器不会冻结下沉中的载具。入水起屏蔽附近提示、旧提示和直接登车。关闭开关不修复已报废的车。

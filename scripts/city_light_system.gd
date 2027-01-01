@@ -1,5 +1,7 @@
 extends Node3D
 
+const Pole = preload("traffic/light_pole.gd")
+var streets_by_index: Array[Pole] = []
 const LAMP_SHADER := preload("res://shaders/city_lamps.gdshader")
 const DATA := "res://assets/maps/city_lights.json"
 const GROUPS := 8
@@ -265,12 +267,28 @@ func _build(model: Node3D) -> void:
 		for entry in chunk:
 			if entry.type == "sign":
 				signs.append(entry)
+	var models := {}
+	for node in model.find_children("LightPole*", "Node3D", true, false):
+		if not node is MeshInstance3D:
+			models[(node.global_position * 10.).round()] = node
 	for chunk in data.chunks.values():
 		var streets := []
 		var poles := []
 		for entry in chunk:
 			if entry.type == "sign":
 				continue
+			var pole := Pole.new(_point(entry.pos), _point(entry.head))
+			if not entry.get("procedural", false):
+				pole.model = models.get((pole.base * 10.).round())
+				# JSON millimetre rounding can cross a spatial bucket boundary.
+				if not pole.model:
+					for candidate in models.values():
+						if pole.base.distance_to(candidate.global_position) < .01:
+							pole.model = candidate
+							break
+			pole.changed = _street_changed.bind(streets_by_index.size())
+			entry.pole = pole
+			streets_by_index.append(pole)
 			streets.append(entry)
 			_positions.append(_point(entry.head))
 			heights.append(_point(entry.head).y - _point(entry.ground).y)
@@ -325,7 +343,7 @@ func _build_shafts(heights: PackedFloat32Array) -> void:
 		var index := chosen[i]
 		var height := heights[index]
 		var center := _positions[index] - Vector3.UP * height * .5
-		batch.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1., height, 1.)), center))
+		streets_by_index[index].put(batch, i, Transform3D(Basis.from_scale(Vector3(1., height, 1.)), center))
 		var cool := .75 if index % 5 == 0 else .0
 		batch.set_instance_custom_data(i, Color(float(_groups[index]) / (GROUPS - 1), cool, 0., 1.))
 	_shafts.name = "VolumetricShafts"
@@ -355,7 +373,7 @@ func _batch(entries: Array, mesh: Mesh, key: String, parent: Node3D, signs := []
 				basis = Basis(Vector3.UP, -atan2(arm.z, arm.x))
 		elif key == "pos":
 			pos.y += 2.7
-		batch.set_instance_transform(i, Transform3D(basis, pos))
+		entry.pole.put(batch, i, Transform3D(basis, pos))
 		if batch.use_custom_data:
 			var custom := Color(float(entry.group)/(GROUPS-1), 0., 0., 0.)
 			# Bake nearest sign influence once. Alpha marks shops closing at midnight.
@@ -548,6 +566,18 @@ func _update_signs() -> void:
 				_halos[i].set_shader_parameter("energy", energy)
 
 
+func _street_changed(broken: bool, index: int) -> void:
+	if broken:
+		_wanted.erase(index)
+		var slot := _assigned.find(index)
+		if slot >= 0:
+			_lights[slot].light_energy = 0.
+			_lights[slot].hide()
+			_assigned[slot] = -1
+	else:
+		_select_nearest()
+
+
 func _select_nearest() -> void:
 	_wanted.clear()
 	if _lights.is_empty() or not _glow.visible or not visible:
@@ -555,7 +585,7 @@ func _select_nearest() -> void:
 	var eye := to_local(_player.global_position)
 	var scores: Array[float] = []
 	for i in _positions.size():
-		if _levels[_groups[i]] <= 0.:
+		if streets_by_index[i].broken or _levels[_groups[i]] <= 0.:
 			continue
 		var score := eye.distance_squared_to(_positions[i])
 		if i in _assigned:

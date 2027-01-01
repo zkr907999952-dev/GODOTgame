@@ -22,6 +22,7 @@ var cfg: Dictionary
 var _graph: Graph
 var _routes: Routes
 var _axes := {}
+var _supports := {}
 var _scan := 0.
 
 
@@ -30,6 +31,15 @@ func build(graph: Graph, routes: Routes, settings: Dictionary) -> void:
 	_routes = routes
 	cfg = settings
 	grants.clear()
+	_supports.clear()
+	# Closed lanes lose their graph links, but still occupy asphalt.
+	for lane in graph.lanes:
+		var key := Vector2i(lane.road, lane.junction)
+		var outer: int = _supports.get_or_add(key, lane.id)
+		var track := routes.lanes[outer]
+		var curb := track.pose(track.length)
+		if (lane.points[-1] - curb.origin).dot(curb.basis.x) > .1:
+			_supports[key] = lane.id
 	var previous := active_walks
 	walks.clear()
 	active_walks = {}
@@ -107,6 +117,13 @@ func _map_track(w: Walk, edge: Vector2i, t: Track, a: Vector3, b: Vector3) -> vo
 			var s := t.distances[i-1] + t.points[i-1].distance_to(pair[0])
 			t.walks[edge] = s
 			w.tracks[t] = s
+
+
+# Physical damage never changes the virtual phases used by reservations,
+# pedestrians and permits. Group even across a closed outer lane.
+func signal_support(lane: int) -> int:
+	var data: Dictionary = _graph.lanes[lane]
+	return _supports[Vector2i(data.road, data.junction)]
 
 
 func light(main: bool) -> Light:

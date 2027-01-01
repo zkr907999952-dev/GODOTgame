@@ -70,6 +70,7 @@ var _overhead_preview: bool = false
 var _busy: bool = false
 var _clones_root: Node3D
 var collision_debug: Node
+var light_breakage := preload("res://scripts/traffic/light_breakage.gd").new()
 var city_lights := preload("res://scripts/city_light_system.gd").new()
 var npc_spawner := preload("res://scripts/npc/npc_spawner.gd").new()
 var settings: Node
@@ -250,6 +251,8 @@ func _ready() -> void:
 	city_lights.name = "CityLightSystem"
 	_city.add_child(city_lights)
 	city_lights.setup(_city.get_node("Model"), _player, settings, atmosphere)
+	add_child(light_breakage)
+	light_breakage.setup(self)
 	traffic.light_level = city_lights.traffic_light_level
 	var surfaces := preload("res://scripts/city_surface_system.gd").new()
 	surfaces.name = "CitySurfaceSystem"

@@ -11,6 +11,9 @@ var patches: MultiMesh
 var signs: Node3D
 var lenses: MultiMesh
 var approaches := {}
+const Pole = preload("light_pole.gd")
+var supports := {}
+signal supports_changed
 var _phase := Vector2i(-1,-1)
 var _graph: Graph
 var _controller: Manager
@@ -92,7 +95,11 @@ func build(graph: Graph, routes: Routes, controller: Manager, cap: int) -> void:
 	var dark := StandardMaterial3D.new()
 	dark.vertex_color_use_as_albedo = true
 	housing.material = dark
-	var poles := _batch(housing, approaches.size()*3, signs)
+	supports.clear()
+	var groups := {}
+	for lane in approaches:
+		groups.get_or_add(controller.signal_support(lane), []).append(lane)
+	var poles := _batch(housing, groups.size()*2 + approaches.size(), signs)
 	var bulb := SphereMesh.new()
 	bulb.radial_segments = 8
 	bulb.rings = 4
@@ -101,18 +108,40 @@ func build(graph: Graph, routes: Routes, controller: Manager, cap: int) -> void:
 	bulb.material = bright
 	lenses = _batch(bulb, approaches.size()*3, signs)
 	var index := 0
-	for lane in approaches:
-		var track := routes.lanes[lane]
+	for outer in groups:
+		var track := routes.lanes[outer]
 		var xf := track.pose(track.length)
-		for part in [[Vector3(1.55,2.35,0),Vector3(.09,4.7,.09)],
-				[Vector3(.78,4.65,0),Vector3(1.56,.09,.09)],
-				[Vector3(0,4.48,0),Vector3(.42,1.05,.23)]]:
-			poles.set_instance_transform(index, xf * Transform3D(Basis.from_scale(part[1]),part[0]))
-			poles.set_instance_color(index, Color("30333a"))
-			lenses.set_instance_transform(index, xf * Transform3D(Basis.from_scale(Vector3(.26,.13,.12)),Vector3(0,4.8-.32*(index%3),.12)))
+		xf.basis = Basis.looking_at(-xf.basis.z.slide(Vector3.UP))
+		var base: Vector3 = xf.origin + xf.basis.x * (graph.lanes[outer].width * .5 + .65)
+		var reach := 0.
+		for lane in groups[outer]:
+			reach = maxf(reach, (base - routes.lanes[lane].points[-1]).dot(xf.basis.x))
+		var pole := Pole.new(base, base + Vector3.UP * 5.1 - xf.basis.x * reach)
+		pole.lanes = groups[outer]
+		supports[outer] = pole
+		for part in [[base + Vector3.UP * 2.55, Vector3(.16,5.1,.16)],
+				[pole.tip + xf.basis.x * reach * .5, Vector3(reach+.16,.14,.14)]]:
+			pole.put(poles, index, Transform3D(xf.basis.scaled_local(part[1]), part[0]))
+			poles.set_instance_color(index, Color("535961"))
 			index += 1
+	var lens := 0
+	for lane in approaches:
+		var outer := controller.signal_support(lane)
+		var pole: Pole = supports[outer]
+		var track := routes.lanes[outer]
+		var xf := track.pose(track.length)
+		xf.basis = Basis.looking_at(-xf.basis.z.slide(Vector3.UP))
+		# Project onto the arm even where adjacent stop lines are staggered.
+		xf.origin = pole.base + xf.basis.x * (routes.lanes[lane].points[-1] - pole.base).dot(xf.basis.x)
+		pole.put(poles, index, xf * Transform3D(Basis.from_scale(Vector3(.46,1.08,.25)), Vector3.UP * 4.56))
+		poles.set_instance_color(index, Color("30333a"))
+		index += 1
+		for i in 3:
+			pole.put(lenses, lens, xf * Transform3D(Basis.from_scale(Vector3(.26,.13,.12)),Vector3(0,4.88-.32*i,.13)))
+			lens += 1
 	poles.visible_instance_count = index
-	lenses.visible_instance_count = index
+	lenses.visible_instance_count = lens
+	supports_changed.emit()
 
 
 func begin(level: float) -> void:
