@@ -475,6 +475,19 @@ func _blocked(id: int) -> bool:
 	return r.is_empty() or bool(r["ruptured"])
 
 
+# Empty segments may still be recovering from pressure, damage or a shock.
+func can_pause_empty() -> bool:
+	if not ok or not balloons.is_empty() or cavity_gas_ml > 0. or cavity_fluid_ml > 0. or gut_breached_ever:
+		return false
+	for id in segments.segs.size():
+		var r: Dictionary = segments.segs[id]
+		if (r.gas_ml > 0. or r.fluid_ml > 0. or r.hp < HP_MAX or r.ruptured or r.perforated
+				or r.pressure > 0. or r.get("spasm", 0.) > 0. or r.get("shock_boost", 0.) > 0.
+				or _fatigue[id] > 0. or _relax[id] > 1e-6 or absf(_strain_rate[id]) > 1e-6):
+			return false
+	return true
+
+
 ## 固定步长推进。dt 可累加；返回本轮执行的子步数。
 func step(dt: float) -> int:
 	if not ok or dt <= 0.0:

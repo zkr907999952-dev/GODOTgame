@@ -5375,11 +5375,9 @@ var clone_sleeping := false
 var _scope_present := false
 
 
-func refresh_clone_sleep() -> void:
-	if not clone_surgery:
-		return
-	var sleep: bool = not (xray_enabled or viscera_only or _xray_sphere_r > 0.0 or has_meta("xray_session")
-		or clone_paired or clone_surgery.is_active() or abdomen_has_incision() or has_prolapse()
+func _needs_organ_updates(surgery: Node) -> bool:
+	return (xray_enabled or viscera_only or _xray_sphere_r > 0.0 or has_meta("xray_session")
+		or clone_paired or (surgery and surgery.is_active()) or abdomen_has_incision() or has_prolapse()
 		or _scope_present or _scope_vag_on or _paired_fist or tools.fist_enabled or tools.blade_enabled
 		or _drag_active or _drag_off.length_squared() > 1e-8 or not _waves.is_empty()
 		or interact_mode == "navel" or navel_live > 0.0 or anus_mix > 0.0 or _dilate_p.x > 0.0
@@ -5387,6 +5385,12 @@ func refresh_clone_sleep() -> void:
 		or not tools.wounds.is_empty() or not _ball_ch.is_empty() or belly_test_ratio > 0.0
 		or _rod_mix_s > 0.0001 or not _gut_pull_state.is_empty() or not gut_anchors.is_empty()
 		or belly_volume_ml() > 0.0 or belly_ratio > 0.0 or not skin_marks.marks.is_empty())
+
+
+func refresh_clone_sleep() -> void:
+	if not clone_surgery:
+		return
+	var sleep := not _needs_organ_updates(clone_surgery)
 	if clone_sleeping == sleep:
 		return
 	clone_sleeping = sleep
@@ -7717,13 +7721,33 @@ func debug_snapshot() -> Dictionary:
 
 
 # ------------------------------------------------------------------ frame
+# Finish one full frame after effects end so their last uniforms and props clear.
+var _idle_ready := false
+
+
+func _can_pause_organs() -> bool:
+	if clone_surgery or _warm_stage < 3 or not _strike_setting("organ_idle_pause", true):
+		return false
+	if _needs_organ_updates(_surgery()) or _pair_pose_active or _pair_pose_dirty or _sphere_dirty:
+		return false
+	if is_jello_active() or not _stomp_dent.is_empty() or _drag_off != Vector3.ZERO or _drag_vel != Vector3.ZERO \
+			or _drag_cue > .0001 or _tool_grab or tools.fist_arousal > .001 or navel_blush > .001 \
+			or _canal_stretch_on > 0. or _uterus_phys_on > 0. or _uter_belly_over_s > .00001:
+		return false
+	if not belly_leak.holes.is_empty() or belly_leak.surgery_open or belly_leak.leak_weight > 0. \
+			or belly_hernia.armed or not _gut_tears.is_empty() or _spasm_pushed or gut_deform_active():
+		return false
+	return (_gut_physics != null and _gut_physics.ok and _gut_phys_rev == _gut_physics.segments.revision
+		and _gut_physics.can_pause_empty())
+
+
 func _process(delta: float) -> void:
 	refresh_clone_sleep()
 	if clone_sleeping:
 		# 交互命中仍需要最新腹部坐标系。
 		_update_frame()
 		return
-	step(delta)
+	step(delta, true)
 
 
 func _physics_process(_delta: float) -> void:
@@ -7736,7 +7760,7 @@ func _physics_process(_delta: float) -> void:
 		PerfMetrics.finish_timing("organ_rig", perf_start)
 
 
-func step(delta: float) -> void:
+func step(delta: float, allow_pause := false) -> void:
 	var perf_start := Time.get_ticks_usec() if PerfMetrics.enabled else -1
 	var t0 := Time.get_ticks_usec()
 	if not ready_ok:
@@ -7752,6 +7776,7 @@ func step(delta: float) -> void:
 		_tick_anus(dt)
 	sync_cervix_canal()
 	if frozen:
+		_idle_ready = false
 		_apply_organ_visibility()
 		_update_frame()
 		_update_fx()
@@ -7787,6 +7812,17 @@ func step(delta: float) -> void:
 	var s_eff := clampf(gut_speed * (1.0 + _gut_exc * 0.3), 0.0, 1.0)
 	# t206u：电击后全局蠕动时钟加快（×(1 + 1.2·最强电击增强)，指数衰减回 1）
 	_peri_clock += Vector3(0.03 + s_eff * 0.2, 0.45 + s_eff * 0.9, 0.25 + s_eff * 0.5) * dt * (1.0 + 1.2 * _shock_peri_boost())
+	# Keep the hit frame, clocks and sensation live even when hidden.
+	var idle := allow_pause and _can_pause_organs()
+	var pause := idle and _idle_ready
+	_idle_ready = idle
+	if pause:
+		_update_frame()
+		sensation.step(delta, self)
+		last_step_usec = int(Time.get_ticks_usec() - t0)
+		if perf_start >= 0:
+			PerfMetrics.finish_timing("organ_rig", perf_start)
+		return
 	_step_gut_physics(dt)
 	_push_gut_spasm(dt)
 	_step_belly_leak(dt)

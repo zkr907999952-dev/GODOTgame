@@ -20,6 +20,56 @@ func _frames(count: int) -> void:
 		await physics_frame
 
 
+# Isolate longitudinal handling from waves, harbor boundaries and other hulls.
+func _handling(ship: Ship) -> void:
+	const DT := 1. / 60.
+	var id: String = ship.entry.id
+	var top: float = ship.profile.max_speed_mps
+	var bounds := Vector2(3., 6.)
+	if ship.profile.length_m >= 70.:
+		bounds = Vector2(10., 15.)
+	elif ship.profile.length_m >= 15.:
+		bounds = Vector2(6., 10.)
+	ship.set_driver_input(1., 0., false)
+	var v := 0.
+	var ticks := 0
+	while v < .9 * top and ticks < 960:
+		v = ship._drive_speed(v, DT, 1., 1., 1.)
+		ticks += 1
+	var elapsed := ticks * DT
+	_check(elapsed >= bounds.x and elapsed <= bounds.y, id + " time to 90%")
+	ship.set_driver_input(-1., 0., false)
+	ticks = 0
+	while v > 0. and ticks < 960:
+		var prev := v
+		v = ship._drive_speed(v, DT, 1., 1., 1.)
+		ticks += 1
+		if v >= prev or ship.throttle != 0.:
+			break
+	print(id, " t90=", elapsed, " stop=", ticks * DT)
+	_check(v == 0. and ticks * DT <= bounds.y and ticks * DT >= .5 * bounds.x, id + " brake before reverse")
+	for i in 75:
+		v = ship._drive_speed(v, DT, 1., 1., 1.)
+	_check(v < 0., id + " reverse")
+	ship.set_driver_input(0., 0., true)
+	v = top
+	for i in 300:
+		v = ship._drive_speed(v, DT, 1., 1., 1.)
+	_check(v == 0., id + " service brake holds")
+	ship.set_driver_input(1., 0., false)
+	var dock := ship._water_factor(-.1)
+	ship._stroke = 0.
+	var deep := ship._drive_speed(0., DT, 1., 1., 1.)
+	ship.throttle = 0.
+	ship._stroke = 0.
+	var start := ship._drive_speed(0., DT, dock, 1., 1.)
+	_check(deep > 0. and start >= .59 * deep and dock < 1., id + " shallow thrust")
+	_check(ship._drive_speed(top, DT, dock, 1., 1.) >= .59 * top, id + " shallow speed")
+	ship.throttle = 0.
+	ship._stroke = 0.
+	ship.set_driver_input(0., 0., false)
+
+
 func _run() -> void:
 	var game: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
@@ -53,6 +103,7 @@ func _run() -> void:
 		if not ship:
 			continue
 		ships[entry.id] = ship
+		_handling(ship)
 		var p := ship.global_position
 		if entry.id == "motor_cruiser":
 			_check(p.distance_to(target) < .1, "aimed harbor")
@@ -68,10 +119,8 @@ func _run() -> void:
 		_check(absf(ship.global_position.y - water.SEA - water.tide_offset) < .12 and ship.global_basis.y.y > .99, ship.entry.id + " float " + str(ship.global_transform))
 	water.core_options = original_options
 	water.set_process(true)
-	if ships.has("motor_cruiser") and ships.has("feeder_container_ship"):
+	if ships.has("motor_cruiser"):
 		var boat: Ship = ships.motor_cruiser
-		var large: Ship = ships.feeder_container_ship
-		_check(boat.mass < large.mass and boat.profile.max_speed_mps > large.profile.max_speed_mps, "handling")
 		player.global_position = boat.to_global(boat.helm)
 		vs._update_nearest()
 		_check(vs.nearest == boat and vs.try_enter() and vs.is_drive_occupied(), "helm entry")

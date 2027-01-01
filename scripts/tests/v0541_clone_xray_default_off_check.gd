@@ -55,8 +55,24 @@ func _run() -> void:
 	player = main.get_node("Player")
 	pz = main.get("possession")
 	var pp := (player as Node3D).global_position
+	# 关闭透视后，空腹不再推进压力模拟，打开透视立即恢复。
+	main.call("apply_xray_enabled", false)
+	await _frames(6)
+	var rig := _org(player)
+	var revision: int = rig.gut_segments().revision
+	await _frames(6)
+	_ok(rig.gut_segments().revision == revision, "hidden idle pressure simulation paused")
+	rig.belly_test_ratio = .1
+	rig._process(1. / 60.)
+	_ok(rig.belly_ratio > 0., "belly effect wakes hidden rig immediately")
+	rig.belly_test_ratio = 0.
+	rig._step_belly(0.)
+	await _frames(6)
+	revision = rig.gut_segments().revision
 	# 主角开启透视，并放一个旧分身（旧分身沿用原有的跟随行为）
 	main.call("apply_xray_enabled", true)
+	await _frames(6)
+	_ok(rig.gut_segments().revision > revision, "x-ray resumes pressure simulation")
 	main.call("spawn_clone", pp + Vector3(-1.5, 0, 0))
 	await _frames(20)
 	var old_clone: Node = main.call("get_clones")[0]

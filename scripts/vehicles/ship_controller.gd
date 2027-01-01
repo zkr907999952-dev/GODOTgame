@@ -176,7 +176,46 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			break
 		depth = minf(depth, ocean.get_water_height_at(p) - ocean.get_seabed_height_at(p.x, p.z))
 	var clearance: float = depth - profile.draft_m - .2
-	_drive(state, smoothstep(0., 1., clearance), drag)
+	_drive(state, _water_factor(clearance) if depth > 0. else 0., drag)
+
+
+func _water_factor(clearance: float) -> float:
+	var floor_factor := float(core_options.get("ship_shallow_floor", .6)) if core_options.get("ship_arcade", true) else 0.
+	return lerpf(floor_factor, 1., smoothstep(0., 1., clearance))
+
+
+func _drive_speed(speed: float, dt: float, shallow: float, drag: float, immersion: float) -> float:
+	var arcade := bool(core_options.get("ship_arcade", true))
+	var scale := float(core_options.get("ship_speed", 1.))
+	var top: float = profile.max_speed_mps
+	var length_m: float = profile.length_m
+	# Small craft, harbor vessels, then ocean ships with a gentler slope.
+	var seconds := minf(14., 3.6 + .18 * minf(length_m, 26.) + .035 * maxf(0., length_m - 26.))
+	if arcade and (_brake or speed * _input.x < 0.):
+		throttle = 0.
+		var strength := float(core_options.get("ship_brake", 1.))
+		var decel := top * scale * strength / seconds
+		# End this step at rest before admitting opposite thrust.
+		return move_toward(speed, 0., dt * maxf(decel, absf(speed) * strength if _brake else 0.))
+	throttle = move_toward(throttle, 0. if _brake else _input.x, dt * (4. if arcade else 1.4))
+	var drive: float = throttle * (profile.thrust_n if throttle >= 0. else profile.reverse_thrust_n)
+	if profile.human_powered:
+		_stroke = fmod(_stroke + dt * TAU * .8, TAU)
+		var pulse := PI * maxf(0., sin(_stroke))
+		drive *= lerpf(1., pulse, .5) if arcade else pulse
+	else:
+		drive *= immersion
+	var normalized := speed / scale
+	var resistance: float = (profile.forward_linear_drag_ns_m + profile.forward_quadratic_drag_ns2_m2 * absf(normalized)) * normalized * drag
+	var power: float = drive * shallow * core_options.get("ship_thrust", 1.)
+	if _brake:
+		power = -speed * mass * .65
+	var accel := (power - resistance) / mass
+	if arcade and throttle != 0.:
+		# Integral to 90% for the catalog drag curve (20% linear, 80% quadratic).
+		# Scale net acceleration to preserve thrust/drag equilibrium.
+		accel *= 1.58 * top / (seconds * profile.initial_acceleration_mps2) * core_options.get("ship_accel", 1.)
+	return clampf(speed + accel * dt, -profile.reverse_speed_knots * .514444 * scale * shallow, top * scale * shallow)
 
 
 func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> void:
@@ -186,34 +225,21 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 	var speed := state.linear_velocity.dot(forward)
 	var slip := state.linear_velocity.dot(side)
 	var dt := state.step
-	throttle = move_toward(throttle, 0. if _brake else _input.x, dt * 1.4)
 	var steering := float(core_options.get("ship_steering", 1.))
 	rudder = move_toward(rudder, clampf(_input.y * steering, -1., 1.) * 35., dt * 60. * steering)
-	var drive: float = throttle * (profile.thrust_n if throttle >= 0. else profile.reverse_thrust_n)
-	if profile.human_powered:
-		_stroke = fmod(_stroke + dt * TAU * .8, TAU)
-		drive *= PI * maxf(0., sin(_stroke))
-	else:
-		var immersion := 0.
+	var immersion := 0.
+	if not profile.human_powered:
 		for prop in propellers:
 			var point := xf * prop
 			immersion += clampf((ocean.get_water_height_at(point) - point.y) / maxf(.05, -prop.y), 0., 1.)
-		drive *= immersion / propellers.size()
-	var scale := float(core_options.get("ship_speed", 1.))
-	var limit: float = (profile.max_speed_mps if speed >= 0. else profile.reverse_speed_knots * .514444) * scale * shallow
-	# Evaluate the drag curve at normalized speed so its equilibrium scales too.
-	var normalized := speed / scale
-	var resistance: float = (profile.forward_linear_drag_ns_m + profile.forward_quadratic_drag_ns2_m2 * absf(normalized)) * normalized * drag
-	var lateral: float = (profile.lateral_linear_drag_ns_m + profile.lateral_quadratic_drag_ns2_m2 * absf(slip)) * slip * drag
-	var power: float = drive * shallow * core_options.get("ship_thrust", 1.)
-	if _brake:
-		power = -speed * mass * .65
+		immersion /= propellers.size()
+	speed = _drive_speed(speed, dt, shallow, drag, immersion)
 	if shallow <= 0.:
 		speed = 0.
 		slip = 0.
 	else:
-		state.apply_central_force(forward * (power - resistance) - side * lateral)
-	speed = clampf(speed, -limit, limit)
+		var lateral: float = (profile.lateral_linear_drag_ns_m + profile.lateral_quadratic_drag_ns2_m2 * absf(slip)) * slip * drag
+		state.apply_central_force(-side * lateral)
 	state.linear_velocity = forward * speed + side * slip + Vector3.UP * state.linear_velocity.y
 
 	# Rudder flow sets a signed target yaw. Azimuth thrusters also work at rest.
