@@ -283,6 +283,13 @@ const CORE_SETTINGS := {
 	"ship_moor_probability": ["vehicle_ship", "泊位有船概率（%）", 50., 0., 100., 1.],
 	"ship_zone": ["vehicle_ship", "分区空船（进入城市时）", true],
 	"ship_zone_count": ["vehicle_ship", "分区空船数量", 8., 0., 10., 1.],
+	"ship_routes": ["vehicle_ship", "有人航线船", true],
+	"ship_route_dock": ["vehicle_ship", "航线船靠港停留", true],
+	"ship_route_steal": ["vehicle_ship", "允许夺取航线船", true],
+	"ship_route_count": ["vehicle_ship", "航线船总数", 6., 0., 8., 1.],
+	"ship_route_speed": ["vehicle_ship", "航线船航速倍率", 1., .25, 1.5, .05],
+	"ship_route_distance": ["vehicle_ship", "航线船物理切换距离（米）", 120., 40., 400., 5.],
+	"ship_route_avoid": ["vehicle_ship", "航线船避让半径倍率", 1., .75, 2., .05],
 	"ship_bow": ["vehicle_ship", "船头水花", true],
 	"ship_bow_strength": ["vehicle_ship", "船头水花强度", 1., 0., 3., .05],
 	"ship_wake": ["vehicle_ship", "船尾尾流", true],
@@ -612,6 +619,7 @@ const QUALITY_VALUES := {
 	"vehicle_wheel_splash": [false, true, true, true],
 	"vehicle_wheel_snow": [false, true, true, true],
 	"ship_deck_distance": [850., 900., 1000., 5000.],
+	"ship_route_count": [2., 4., 6., 8.],
 	"ship_bow": [false, true, true, true],
 	"ship_wake": [false, true, true, true],
 	"ship_wake_limit": [8., 48., 96., 192.],
@@ -963,7 +971,7 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic and ocean detail. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
-		for key in ["graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+		for key in ["ship_route_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

@@ -6,9 +6,12 @@ var started := false
 var pending := []
 var counts := {}
 var catalog := {}
+var moorings := []
+var routes := preload("ship_routes.gd").new()
 
 
 func reset(system: Node) -> void:
+	routes.reset(system)
 	started = false
 	pending.clear()
 	counts.clear()
@@ -20,6 +23,7 @@ func plan(options: Dictionary) -> void:
 	for entry in Catalog.load_entries():
 		catalog[entry.id] = entry
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/vehicles/ships/navigation/placements.json"))
+	moorings = data.moorings
 	if options.get("ship_moor", true):
 		data.moorings.shuffle()
 		for point in data.moorings:
@@ -49,10 +53,11 @@ func plan(options: Dictionary) -> void:
 				pending.append(groups[id])
 
 
-func tick(system: Node) -> void:
+func tick(system: Node, dt: float) -> void:
 	if not started:
 		plan(system.core_options)
 	if pending.is_empty():
+		routes.tick(system, dt, catalog, moorings)
 		return
 	var water := system.get_tree().get_first_node_in_group("ocean_water") as Node3D
 	if not water:

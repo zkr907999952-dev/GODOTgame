@@ -16,6 +16,8 @@ var profile: Dictionary
 var ocean: Node3D
 var helm: Vector3
 var captain: Node3D
+const Pilot := preload("ship_pilot.gd")
+var pilot: Pilot
 var deck := StaticBody3D.new()
 var deck_dormant := false
 var exits: Array[Vector3] = []
@@ -225,6 +227,17 @@ func _drive(state: PhysicsDirectBodyState3D, shallow: float, drag: float) -> voi
 	var speed := state.linear_velocity.dot(forward)
 	var slip := state.linear_velocity.dot(side)
 	var dt := state.step
+	if pilot:
+		# Pilot controls propulsion and yaw only. Keep probe lift, wave motion,
+		# righting torque and physical contacts on the same body as player drive.
+		state.linear_velocity = forward * pilot.speed * shallow + Vector3.UP * state.linear_velocity.y
+		var spin := state.angular_velocity
+		spin.y = pilot.yaw_rate
+		state.angular_velocity = spin
+		var restoring := xf.basis.y.cross(Vector3.UP) * xf.basis * 12. - (spin * xf.basis) * 4. * drag
+		restoring.y = 0.
+		state.apply_torque(xf.basis * (restoring * inertia))
+		return
 	var steering := float(core_options.get("ship_steering", 1.))
 	rudder = move_toward(rudder, clampf(_input.y * steering, -1., 1.) * 35., dt * 60. * steering)
 	var immersion := 0.

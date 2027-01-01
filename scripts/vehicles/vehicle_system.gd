@@ -38,6 +38,7 @@ const LANDMARK_AIRPORT := "^(AirPort_Track|Airport_Front|AirPort)$"
 
 signal proximity_changed(vehicle: Node, occupying: bool)
 signal occupancy_changed(vehicle: Node)
+signal ship_stolen(position: Vector3, weight: int)
 
 var player: CharacterBody3D
 var game: Node
@@ -123,6 +124,8 @@ func _apply_core_setting(key: String) -> void:
 			if is_instance_valid(v) and v is CarController and v.visuals is CarController.FleetVisuals:
 				v.visuals.detail.apply(core_options)
 		return
+	if key == "ship_routes" or key == "ship_route_count":
+		ship_population.routes.suppressed = false
 	if key == "ship_enabled":
 		if occupied is Ship and not core_options.get(key, true):
 			_finish_exit(player.global_position, true)
@@ -167,6 +170,7 @@ func _set_peer_exception(body: RigidBody3D, peer: RigidBody3D) -> void:
 
 func setup(g: Node, p: CharacterBody3D) -> void:
 	game = g
+	ship_stolen.connect(game.npc_spawner.police.report)
 	player = p
 	var settings := g.get_node_or_null("GameSettings")
 	if settings:
@@ -244,12 +248,14 @@ func _sync_visibility() -> void:
 			v.freeze = current_map != "city" or v.immersion.settled
 		if v is Ship:
 			on = on and core_options.get("ship_enabled", true)
-			v.freeze = not on or not v.berth.is_empty()
+			v.freeze = not on or not v.berth.is_empty() or (v.pilot != null and v.pilot.far)
 			v.deck.collision_layer = 1 if on else 0
 		v.visible = on
 		if v is CollisionObject3D:
 			(v as CollisionObject3D).collision_layer = 1 if on else 0
 			(v as CollisionObject3D).collision_mask = (1 if on else 0) if (v is RigidBody3D or v is VehicleBody3D) else 0
+			if v is Ship and v.pilot and v.pilot.far:
+				v.collision_mask = 0
 			if on and v is CarController and current_map == "city":
 				v.set_traffic_contact(peer_collision)
 
@@ -1068,7 +1074,7 @@ func _tick_flooding(dt: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if current_map == "city" and core_options.get("ship_enabled", true):
-		ship_population.tick(self)
+		ship_population.tick(self, delta)
 	_tick_flooding(delta)
 	ship_effects.tick(self, delta)
 	wheel_effects.tick(self, delta)
@@ -1131,6 +1137,8 @@ func _update_nearest() -> void:
 					continue
 				dp = Vector3(v.boarding_distance(local), 0, 0)
 			else:
+				if v.pilot and not core_options.get("ship_route_steal", true):
+					continue
 				dp = p - v.to_global(v.helm)
 		if v is CarController and v.fleet:
 			var local: Vector3 = v.to_local(p)
@@ -1310,6 +1318,8 @@ func try_enter(climb := false) -> bool:
 	var v := nearest
 	if kind_of(v) == "exam_bed" and not core_options.get("prop_bed_access", true):
 		return false
+	if v is Ship and v.pilot and not climb and not core_options.get("ship_route_steal", true):
+		return false
 	if v is Ship and player.is_swimming():
 		_update_nearest()
 		if nearest != v:
@@ -1350,7 +1360,11 @@ func try_enter(climb := false) -> bool:
 		player.reset_swim()
 		player.parkour.roof.leave(player, false)
 		if not climb:
-			v.remove_captain()
+			if v.pilot:
+				v.pilot.relinquish(v)
+				ship_stolen.emit(v.global_position, 1)
+			else:
+				v.remove_captain()
 	if v.has_method("on_enter"):
 		# 检查床接收乘客参数；汽车/飞机的 on_enter 无参，不能硬传。
 		if v.get_method_argument_count("on_enter") >= 1:
@@ -2724,6 +2738,7 @@ func reset_defaults() -> void:
 
 
 func clear_all() -> int:
+	ship_population.routes.suppressed = true
 	ship_population.pending.clear()
 	ship_population.started = true
 	return _free_matching(func(v: Node) -> bool:

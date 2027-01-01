@@ -26,6 +26,7 @@ func _run() -> void:
 	await _frames(6)
 	var vs: Node = game.vehicle_system
 	vs.core_options = vs.core_options.duplicate()
+	vs.core_options.ship_routes = false
 	vs.core_options.ship_moor_probability = 100.
 	vs.core_options.ship_moor_limit = 2.
 	vs.core_options.ship_zone_count = 10.
