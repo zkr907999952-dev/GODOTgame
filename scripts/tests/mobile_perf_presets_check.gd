@@ -54,7 +54,7 @@ func presets(game: Node) -> void:
 	for i in [0, 3, 1, 2]:
 		picker.item_selected.emit(i)
 		check(s.quality_preset == i and picker.selected == i, "tier %d" % i)
-		check(lights.selected == [0, 0, 1, 2][i] and game.npc_spawner.population_cap == [8,16,24,60][i], "live city and cap")
+		check(lights.selected == [0, 0, 1, 2][i] and game.npc_spawner.population_cap == [5,8,14,22][i], "live city and cap")
 		check(root.msaa_3d == [0,0,1,3][i] and is_equal_approx(root.scaling_3d_scale, [.5,.75,s.default_render_scale(),1.][i]), "viewport")
 		for key: String in Settings.QUALITY_VALUES:
 			var expected: Variant = defaults[key] if i == 2 else Settings.QUALITY_VALUES[key][i]

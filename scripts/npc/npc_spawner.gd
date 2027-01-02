@@ -15,7 +15,10 @@ var rng := RandomNumberGenerator.new()
 var agents: Array[Agent] = []
 var damage_enabled := true
 var auto_enabled := true
-var population_cap := 24
+var population_cap := 14
+var _spawn_credit := 0.
+var _spawn_areas := {}
+var _area_counts := {}
 var male_probability := 1.0/9.0
 var tendencies := PackedFloat32Array([1, 1, 1, 1, 1, 1])
 var _player: Node3D
@@ -125,6 +128,7 @@ func _release(agent: Agent) -> void:
 	if index < 0:
 		return
 	social.forget(agent)
+	_spawn_areas.erase(agent)
 	_drivers.erase(agent)
 	agents.remove_at(index)
 	if index < _cursor:
@@ -136,7 +140,47 @@ func _release(agent: Agent) -> void:
 		agent.queue_free()
 
 
+# XZ footprints measured from city.glb AirPort_Track and Airport_Front.
+# The baked graph labels both surfaces "open" across multiple districts.
+const AIRSIDE := [Vector2(-1132,202), Vector2(-1061,131), Vector2(-863,329),
+	Vector2(-742,469), Vector2(-803,530), Vector2(-897,509), Vector2(-1085,321)]
+const TERMINAL := [Vector2(-775,379), Vector2(-864,327), Vector2(-810,273), Vector2(-740,344)]
+const DENSITIES := {"apron": .04, "terminal": .7, "street": .8, "commercial": 1.3,
+	"residential": .65, "beach": 1.5, "industrial": .4, "wilderness": .08}
+
+
+func _airside(pos: Vector3) -> bool:
+	return pos.x < -740 and pos.z > 130 and Geometry2D.is_point_in_polygon(Vector2(pos.x,pos.z), AIRSIDE)
+
+
+func _area(pos: Vector3, zone: Dictionary) -> String:
+	if _airside(pos):
+		return "apron"
+	if pos.x < -739 and pos.z > 272 and Geometry2D.is_point_in_polygon(Vector2(pos.x,pos.z), TERMINAL):
+		return "terminal"
+	var district := str(zone.id).get_slice("_", 0)
+	return "street" if district == "normal" else district
+
+
+func _density(area: String) -> float:
+	var value: float = DENSITIES[area] * core_options.get("npc_density_" + area, 1.)
+	if not vision.clock or not core_options.get("npc_density_time", true):
+		return value
+	var hour := vision.clock.seconds / 3600.
+	var evening := area in ["commercial", "street", "residential", "terminal"]
+	var sunset := 21. if evening else 17.
+	var day := smoothstep(5., 9., hour) * (1. - smoothstep(sunset, sunset + 3., hour))
+	return value * lerpf(.08 if area == "beach" else .2, 1., day)
+
+
+func _area_limit(area: String) -> int:
+	# A small custom global cap can still fill in a busy district.
+	var limit := ceili(maxi(14, population_cap) * _density(area) / MAX_DENSITY)
+	return mini(population_cap, mini(limit, 2) if area == "apron" else limit)
+
+
 func _trim() -> int:
+	_area_counts.clear()
 	var radius := maxf(110., Agent.lod_limits(core_options).z)
 	var count := 0
 	for i in range(agents.size()-1, -1, -1):
@@ -148,8 +192,19 @@ func _trim() -> int:
 			continue
 		if not auto_enabled or count >= population_cap or (not agent.reinforcement and agent.global_position.distance_squared_to(_player.global_position) > radius * radius):
 			_release(agent)
-		else:
-			count += 1
+			continue
+		# Track ambient cohorts only. Leave mission police and ejected drivers alone.
+		if _spawn_areas.has(agent) and not agent.reinforcement and not (agent.on_duty and police.severity > 0):
+			var area: String = _spawn_areas[agent]
+			var inside := _airside(agent.global_position)
+			if inside:
+				area = "apron"
+			var used: int = _area_counts.get(area, 0)
+			if (inside and agent.category != "worker") or used >= _area_limit(area):
+				_release(agent)
+				continue
+			_area_counts[area] = used + 1
+		count += 1
 	return count
 
 
@@ -186,8 +241,11 @@ func _physics_process(delta: float) -> void:
 			_ocean = get_tree().get_first_node_in_group("ocean_water")
 		var count := _trim()
 		if auto_enabled and population_cap > 0 and tendencies.count(0.0) < tendencies.size():
-			if (not core_options.get("npc_swim", true) or not _try_swimmer(count)) and count < population_cap:
-				_try_auto()
+			_spawn_credit += .5 * float(core_options.get("npc_spawn_rate", 1.))
+			if _spawn_credit >= .99999:
+				_spawn_credit = maxf(0., _spawn_credit - 1.)
+				if (not core_options.get("npc_swim", true) or not _try_swimmer(count)) and count < population_cap:
+					_try_auto()
 		if core_options.get("npc_chat", true):
 			_try_chat()
 	_tick_agents(delta, _player.global_position)
@@ -383,12 +441,17 @@ func _try_auto() -> void:
 		if distance < 25 or distance > 80:
 			continue
 		var zone := graph.zone_at(pos)
-		if zone.is_empty() or rng.randf()*MAX_DENSITY > zone.density:
+		if zone.is_empty():
 			continue
-		var kind := sample_category(zone)
+		var area := _area(pos, zone)
+		if _area_counts.get(area, 0) >= _area_limit(area) or rng.randf()*MAX_DENSITY >= _density(area):
+			continue
+		var kind := "worker" if area == "apron" else sample_category(zone)
+		if area == "apron" and tendencies[graph.categories.find("worker")] <= 0:
+			continue
 		if kind.is_empty():
 			continue
-		var candidate := [pos, b, kind]
+		var candidate := [pos, b, kind, area]
 		if camera and camera.is_position_in_frustum(pos + Vector3.UP):
 			candidates.append(candidate)
 		else:
@@ -396,6 +459,7 @@ func _try_auto() -> void:
 	for i in mini(8, candidates.size()):
 		var c: Array = candidates[i]
 		if _place(sample_sex(), c[0], c[1], c[2], false).ok:
+			_spawn_areas[agents.back()] = c[3]
 			return
 
 
@@ -417,6 +481,9 @@ func spawn_manual(sex: String, hit_pos: Vector3) -> Dictionary:
 		var walk := graph.nearest_walk(hit_pos, 14.)
 		if walk.is_empty():
 			return _fail("距离步行路线太远")
+		# Keep the same vertical reach as the ground ray before snapping to a path.
+		if absf(hit_pos.y - walk.point.y) > 1.:
+			return _fail("没有可站立的地面")
 		hit_pos = walk.point
 		id = walk.node
 	if id < 0:
@@ -495,7 +562,7 @@ func _try_chat() -> void:
 
 
 func _try_swimmer(count: int) -> bool:
-	if not is_instance_valid(_ocean):
+	if not is_instance_valid(_ocean) or _area_counts.get("beach", 0) >= _area_limit("beach"):
 		return false
 	var center := _player.global_position
 	var swimmers := 0
@@ -539,6 +606,7 @@ func _try_swimmer(count: int) -> bool:
 		var agent := _acquire()
 		agent.activate(graph,rng,pos,id,sex,kind,appearance,false)
 		agent.start_swimming(_ocean)
+		_spawn_areas[agent] = "beach"
 		agents.append(agent)
 		return true
 	return false
@@ -561,6 +629,12 @@ func _sync_dodge_option() -> void:
 
 func _apply_core_setting(key: String) -> void:
 	if not key.begins_with("npc_") and not key.begins_with("police_"):
+		return
+	if key.begins_with("npc_density_"):
+		_trim()
+		return
+	if key == "npc_spawn_rate":
+		_spawn_credit = 0.
 		return
 	police.apply_core_setting(key)
 	if key == "npc_swim" and not core_options.get(key, true):

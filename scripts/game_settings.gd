@@ -583,6 +583,16 @@ const CORE_SETTINGS := {
 	"npc_chat": ["npc_life", "路人聊天", true],
 	"npc_rest": ["npc_life", "路人沙滩休息", true],
 	"npc_idle_actions": ["npc_life", "路人站姿闲置动作", true],
+	"npc_density_apron": ["npc_life", "机场停机坪 / 跑道人口倍率", 1.0, 0., 2., .05],
+	"npc_density_terminal": ["npc_life", "航站楼人口倍率", 1.0, 0., 2., .05],
+	"npc_density_street": ["npc_life", "街道人口倍率", 1.0, 0., 2., .05],
+	"npc_density_commercial": ["npc_life", "广场 / 商业区人口倍率", 1.0, 0., 2., .05],
+	"npc_density_residential": ["npc_life", "住宅区人口倍率", 1.0, 0., 2., .05],
+	"npc_density_beach": ["npc_life", "海滩人口倍率", 1.0, 0., 2., .05],
+	"npc_density_industrial": ["npc_life", "工业区人口倍率", 1.0, 0., 2., .05],
+	"npc_density_wilderness": ["npc_life", "荒野人口倍率", 1.0, 0., 2., .05],
+	"npc_spawn_rate": ["npc_life", "自动生成频率（次/秒）", 1.0, 0., 2., .05],
+	"npc_density_time": ["npc_life", "人口随游戏时间变化", true],
 	"npc_swim": ["npc_life", "路人下水游泳", true],
 	"traffic_patrol": ["npc_police", "警车巡逻", true],
 	"traffic_pursue": ["npc_wanted", "警车追捕", true],
@@ -726,7 +736,16 @@ const QUALITY_VALUES := {
 	"npc_lod_near": [25., 30., 40., 80.],
 	"npc_lod_mid": [55., 60., 75., 120.],
 	"npc_lod_far": [80., 90., 110., 160.],
-	"npc_population_cap": [8, 16, 24, 60],
+	"npc_density_apron": [.6, .8, 1., 1.2],
+	"npc_density_terminal": [.6, .8, 1., 1.2],
+	"npc_density_street": [.6, .8, 1., 1.2],
+	"npc_density_commercial": [.6, .8, 1., 1.2],
+	"npc_density_residential": [.6, .8, 1., 1.2],
+	"npc_density_beach": [.6, .8, 1., 1.2],
+	"npc_density_industrial": [.6, .8, 1., 1.2],
+	"npc_density_wilderness": [.6, .8, 1., 1.2],
+	"npc_spawn_rate": [.5, .75, 1., 1.5],
+	"npc_population_cap": [5, 8, 14, 22],
 }
 var quality_preset := Quality.HIGH
 
@@ -871,7 +890,7 @@ var npc_damage := true
 var npc_heatmap := false
 var npc_male_ratio := 1
 var npc_female_ratio := 8
-var npc_population_cap := 24
+var npc_population_cap := 14
 var city_ao_enabled := true
 var volumetric_light_enabled := true
 var night_atmosphere_enabled := true
@@ -1030,7 +1049,7 @@ func load_cfg() -> void:
 	if npc_male_ratio + npc_female_ratio == 0:
 		npc_male_ratio = 1
 		npc_female_ratio = 8
-	npc_population_cap = clampi(int(c.get_value("npc", "population_cap", 24)), 0, 60)
+	npc_population_cap = clampi(int(c.get_value("npc", "population_cap", 14)), 0, 60)
 	city_light_quality = clampi(int(c.get_value("graphics", "city_light_quality", 1)), 0, 2)
 	neon_glow_enabled = bool(c.get_value("graphics", "neon_glow_enabled", true))
 	city_ao_enabled = bool(c.get_value("graphics", "city_ao_enabled", true))
@@ -1087,6 +1106,13 @@ func load_cfg() -> void:
 	quality_preset = clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), Quality.LOW, Quality.CUSTOM)
 	# Older preset saves predate ambient traffic and ocean detail. Preserve their selected tier.
 	if quality_preset != Quality.CUSTOM:
+		# Only migrate the old tier's exact cap. Preserve custom limits, including zero.
+		if not c.has_section_key("graphics", "npc_density_216"):
+			if not c.has_section_key("npc", "population_cap") or npc_population_cap == [8, 16, 24, 60][quality_preset]:
+				npc_population_cap = QUALITY_VALUES.npc_population_cap[quality_preset]
+			for key: String in QUALITY_VALUES:
+				if (key.begins_with("npc_density_") or key == "npc_spawn_rate") and not c.has_section_key("core", key):
+					_core_values[key] = QUALITY_VALUES[key][quality_preset]
 		# The previous low preset disabled both legacy particle effects.
 		# It now keeps the two shader effects and gates particles separately.
 		if quality_preset == Quality.LOW and not c.has_section_key("core", "ship_wake_count"):
@@ -1178,6 +1204,7 @@ func save_cfg(notify := true) -> void:
 	c.set_value("ammo", "infinite_reserve", infinite_reserve)
 	c.set_value("ammo", "no_reload", no_reload)
 	c.set_value("graphics", "traffic_defaults_213", true)
+	c.set_value("graphics", "npc_density_216", true)
 	c.set_value("graphics", "quality_preset", quality_preset)
 	c.set_value("graphics", "render_scale", render_scale)
 	c.set_value("graphics", "ui_scale", ui_scale)
