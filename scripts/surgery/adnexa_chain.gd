@@ -8,6 +8,7 @@ const DAMP := 0.88
 var open_chain: bool = true
 var hold_index: int = -1
 var hold_pos: Vector3 = Vector3.ZERO
+var suspension := preload("res://scripts/surgery/water_suspension.gd").new()
 var gravity: Vector3 = Vector3(0, -9.8, 0)
 var floor_y: float = -1e9
 var radius: float = 0.0034
@@ -196,6 +197,7 @@ func step(dt: float) -> void:
 			PerfMetrics.finish_timing("adnexa_chain", perf_start)
 		return
 	dt = minf(maxf(dt, 0.0), 1.0 / 30.0)
+	suspension.sample(self, _head, dt)
 	var n := _p.size()
 	# 第 0 点钉在宫角（已由 pin_head 写入 _head）
 	_p[0] = _head
@@ -207,7 +209,7 @@ func step(dt: float) -> void:
 			continue
 		var cur := _p[i]
 		var v := (cur - _q[i]) * DAMP
-		v += gravity * dt * dt
+		v = v * suspension.retention + suspension.drift + gravity * suspension.gravity_scale * dt * dt
 		_q[i] = cur
 		_p[i] = cur + v
 		if _p[i].y < floor_y + 0.006:

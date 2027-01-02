@@ -81,7 +81,32 @@ func run():
 		check(params==w.reef.materials[0].get_shader_parameter("reef_optics") and (params.z>0.)==(tier==1),"reef caustics")
 		check((w.light_pass.get_shader_parameter("caustics_strength")>0.)==(tier>=2),"projection")
 		check(not w.fish.pos.is_empty() and not w.reef.anchors.coral.is_empty(),"fish hosts")
+		if tier >= 2:
+			check(w.light_pass.get_shader_parameter("layers")==tier,"shaft layers")
+			check(is_equal_approx(w.light_pass.get_shader_parameter("surface_y"),w.live_sea_level),"shaft tide")
 	optics(w,cam)
+	var fluid := preload("res://scripts/surgery/water_suspension.gd").new()
+	var city := game.get_node("City") as Node3D
+	var was_visible := city.visible
+	city.show()
+	var anchor := Vector3(1100,w.live_sea_level-.5,1100)
+	check(w.is_visible_in_tree() and w.get_water_height_at(anchor)>anchor.y,"active ocean")
+	fluid.sample(w,anchor,1./60.)
+	check(fluid.immersion>0. and fluid.immersion<.2,"smooth entry")
+	for i in 90:
+		fluid.sample(w,anchor,1./60.)
+	check(fluid.gravity_scale<.02 and fluid.retention<.95 and fluid.drift.length()>0.,"suspension")
+	cfg.set_core_value(false,"organ_water_suspension")
+	for i in 120:
+		fluid.sample(w,anchor,1./60.)
+	check(fluid.gravity_scale==1. and fluid.retention==1. and fluid.drift==Vector3.ZERO,"dry recovery")
+	cfg.set_core_value(true,"organ_water_suspension")
+	fluid.sample(w,anchor,1./60.)
+	for i in 120:
+		fluid.sample(w,anchor+Vector3.UP,1./60.)
+	check(fluid.immersion==0.,"exit water")
+	city.visible = was_visible
+	w._process(.25)
 	for point in [Vector2(1100,1100),Vector2(-1550,1200),Vector2(-1600,-1250),Vector2(1100,-1200)]:
 		var depth := Ocean.SEA-w._bed_height(point.x,point.y)
 		print("far depth ",point," = ",depth)
@@ -108,7 +133,7 @@ func run():
 	w._process(.25)
 	check(other.environment==null and w.particles.visible,"restore sea")
 	cfg.set_numeric_input_mode(true)
-	var edits := {"graphics_marine_snow_count":37.,"graphics_marine_bubble_count":9.,"graphics_underwater_depth_tint":.65,"graphics_ocean_deep":8.2}
+	var edits := {"organ_water_drag":7.5,"organ_water_buoyancy":.96,"graphics_underwater_shaft_quality":2.,"graphics_marine_snow_count":37.,"graphics_marine_bubble_count":9.,"graphics_underwater_depth_tint":.65,"graphics_ocean_deep":8.2}
 	for key in edits:
 		var control: Control = game._hud._core_controls[key]
 		check(control.get_meta("numeric_setting",{}).get("key")==key and control.get_node("NumericInputTap").visible,"赋值 "+key)

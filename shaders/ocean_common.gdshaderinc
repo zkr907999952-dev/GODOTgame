@@ -49,7 +49,7 @@ uniform bool submerged;
 const vec3 OFFSHORE_BLUE = vec3(.003,.026,.125);
 
 vec3 water_column(float depth) {
-	vec3 shelf = mix(vec3(.012,.69,.64),vec3(.005,.255,.53),smoothstep(2.,15.,depth));
+	vec3 shelf = mix(vec3(.009,.54,.56),vec3(.005,.255,.53),smoothstep(2.,15.,depth));
 	vec3 drop = mix(shelf,vec3(.004,.085,.32),smoothstep(15.,40.,depth));
 	return mix(drop,OFFSHORE_BLUE,smoothstep(40.,160.,depth));
 }

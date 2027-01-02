@@ -41,6 +41,7 @@ var params: Resource
 var descent: float = 0.0
 var state: String = STATE_NONE
 var grade: int = 0
+var suspension := preload("res://scripts/surgery/water_suspension.gd").new()
 var gravity: Vector3 = GRAVITY
 var floor_y: float = -1e9
 var last_step_usec: int = 0
@@ -1127,6 +1128,7 @@ func _apply_collision_to(i: int, new_p: Vector3, stiff: float = -1.0) -> void:
 	_apply_collision_corr(i, new_p - _x[i], stiff)
 
 func _simulate(dt: float) -> void:
+	suspension.sample(self, _O, dt)
 	var k60 := dt * 60.0
 	var air := pow(float(params.air_damp), k60)
 	var vmax := float(params.max_speed) * dt
@@ -1151,7 +1153,7 @@ func _simulate(dt: float) -> void:
 		var v := (cur - _q[i]) * air
 		if v.length() > vmax:
 			v = v.normalized() * vmax
-		v += gravity * dt * dt
+		v = v * suspension.retention + suspension.drift + gravity * suspension.gravity_scale * dt * dt
 		_q[i] = cur
 		_x[i] = cur + v
 	var k := 0

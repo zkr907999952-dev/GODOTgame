@@ -76,6 +76,7 @@ var fed_len: float = 0.06
 var max_len: float = 0.9
 var floor_y: float = -1e9
 ## 0.4.08：载具里随载体转动的重力（在载具局部坐标系里积分，见 carry）。
+var suspension := preload("res://scripts/surgery/water_suspension.gd").new()
 var gravity: Vector3 = GRAVITY
 var _asleep := false
 var _prev_anchor_a := Vector3.ZERO
@@ -562,6 +563,7 @@ func step(dt: float) -> void:
 			PerfMetrics.finish_timing("gut_rope", perf_start)
 		return
 	dt = minf(dt, 1.0 / 30.0)
+	suspension.sample(self, (exit_a+exit_b)*.5, dt)
 	if not _inited:
 		_init_chain()
 	fed_len = minf(fed_len, max_len)
@@ -582,7 +584,7 @@ func step(dt: float) -> void:
 		var anchor_moved := anchor_a.distance_squared_to(_prev_anchor_a) > 4e-10 or anchor_b.distance_squared_to(_prev_anchor_b) > 4e-10
 		_prev_anchor_a = anchor_a
 		_prev_anchor_b = anchor_b
-		if not anchor_moved and max_v2 < 4e-10:
+		if suspension.immersion == 0. and not anchor_moved and max_v2 < 4e-10:
 			if _asleep:
 				_update_tissue_visual(dt)
 				if perf_start >= 0:
@@ -613,7 +615,7 @@ func step(dt: float) -> void:
 		var vmax := MAX_SPEED * dt
 		if v.length_squared() > vmax * vmax:
 			v = v.normalized() * vmax
-		v += gravity * dt * dt
+		v = v * suspension.retention + suspension.drift + gravity * suspension.gravity_scale * dt * dt
 		var gap := mini(i, n - 1 - i) - k_in
 		if not open_chain and gap >= 1 and gap <= 2 and i != hold_index:
 			# 左邻点已经积分，用 _q 取步初位置。

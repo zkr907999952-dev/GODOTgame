@@ -72,6 +72,7 @@ var kind: String = "uterus"
 var extract_charge: float = 0.0
 var retracting: bool = false
 var organ_active: bool = false
+var suspension := preload("res://scripts/surgery/water_suspension.gd").new()
 var gravity: Vector3 = GRAVITY
 var floor_y: float = -1e9
 var capsules: Array = []
@@ -1414,7 +1415,7 @@ func _step_tube(side: int, dt: float, kinematic: bool) -> void:
 		var out := st[k] == 1
 		var v := (cur - q[k]) * (pow(TUBE_AIR_DAMP, k60) if out else DAMP)
 		if out:
-			v += gravity * dt * dt
+			v = v * suspension.retention + suspension.drift + gravity * suspension.gravity_scale * dt * dt
 		q[k] = cur
 		p[k] = cur + v
 		if spring > 0.0:
@@ -2041,6 +2042,7 @@ func step(dt: float, frame: Transform3D, wound: Vector3, out_dir: Vector3) -> vo
 		return
 	var t0 := Time.get_ticks_usec()
 	dt = minf(maxf(dt, 0.0), 1.0 / 30.0)
+	suspension.sample(self, wound, dt)
 	var vis_carry := false
 	if _has_prev_frame:
 		var xf := frame * _prev_frame.affine_inverse()
@@ -2108,7 +2110,7 @@ func step(dt: float, frame: Transform3D, wound: Vector3, out_dir: Vector3) -> vo
 		return
 	# 已取出但已收敛：跳过约束迭代；骨架随腹部坐标系搬运后只在需要时重画网格。
 	# 0.4.17：钢球引导对齐时不休眠（目标在变）。
-	if guided and not driven:
+	if (guided or suspension.immersion > 0.) and not driven:
 		_asleep = false
 		_sleep_vis_ok = false
 		_quiet_frames = 0
@@ -2157,7 +2159,7 @@ func step(dt: float, frame: Transform3D, wound: Vector3, out_dir: Vector3) -> vo
 		if sp > MAX_SPEED * dt:
 			v *= (MAX_SPEED * dt) / maxf(sp, 1e-8)
 		if out:
-			v += gravity * dt * dt
+			v = v * suspension.retention + suspension.drift + gravity * suspension.gravity_scale * dt * dt
 		_xq[i] = cur
 		var np := cur + v
 		if not out:
@@ -2712,6 +2714,7 @@ func step_external(dt: float, frame: Transform3D, nodes: PackedVector3Array, por
 		return
 	var t0 := Time.get_ticks_usec()
 	dt = minf(maxf(dt, 0.0), 1.0 / 30.0)
+	suspension.sample(self, portal, dt)
 	if _has_prev_frame:
 		var xf := frame * _prev_frame.affine_inverse()
 		if xf.origin.length_squared() > 1e-16 or not xf.basis.is_equal_approx(Basis.IDENTITY):

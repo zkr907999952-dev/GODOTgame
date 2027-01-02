@@ -46,11 +46,20 @@ func behavior(o: Oct, water, sk: Skeleton3D):
 		var v: Vector3 = o.contacts[key].point
 		check(key in ["L_Forearm_a","R_Forearm_a","L_Foreleg_a","R_Foreleg_a","C_Spine_b","C_Spine_c","C_Head_a"],"allowed")
 		check((v.y<.5 or v.y>1.075) and v.distance_to(Vector3(0,1.06,.114))>.115 and (v.y<1.48 or v.z<.02),"excluded "+key)
-		var neighbor: Vector3 = o.contacts[key].neighbor.point
-		check((neighbor.y<.5 or neighbor.y>1.075) and neighbor.distance_to(Vector3(0,1.06,.114))>.115,"neighbor "+key)
 		var f := o.surface(sk,key)
+		a.anchor = key
 		o.grip(a,f)
-		check(tip(a).distance_to(f.origin-f.basis.x*.003)<.001,"exterior "+key)
+		if "Fore" in key:
+			var r := o.radius(key)
+			for j in range(3,8):
+				var xf := f.affine_inverse()*a.rig.global_transform*a.rig.get_bone_global_pose(a.joints[j])
+				var mid := xf*Vector3(0,.025,0)
+				var radial := Vector3(mid.x-r,mid.y,0)
+				check(absf(radial.length()-r-(.04-.005*j))<.006,"coil radius "+key)
+				check(radial.dot(xf.basis.z)>0.,"suckers inward")
+			check((f.affine_inverse()*a.rig.global_transform*a.rig.get_bone_global_pose(a.joints[6])).origin.x>r,"wrapped past side")
+	a.anchor = ""
+	a.mode = Oct.Mode.JET
 	check(o.threshold(giant)>o.threshold(a) and giant.size==8.,"giant")
 	if o.contacts.has("C_Spine_c"):
 		var key := "C_Spine_c"
@@ -65,25 +74,50 @@ func behavior(o: Oct, water, sk: Skeleton3D):
 		check(a.mode==Oct.Mode.HOLD,"attach")
 		if a.mode==Oct.Mode.HOLD:
 			var second := a.rig.global_transform*a.rig.get_bone_global_pose(a.joints[15])*Vector3(0,.05,0)
-			check(a.paired and second.distance_to(o.surface(sk,a.anchor,true).origin)<.005,"second grip")
+			check(second.distance_to(tip(a))>.08,"second grip")
 			check(o.clear_pose(a,sk),"free arms clear")
 			var idx := sk.find_bone(a.anchor)
 			var before := tip(a)
 			var pose := sk.get_bone_pose_position(idx)
 			sk.set_bone_pose_position(idx,pose+Vector3.UP*.03)
 			o.advance(a,water,sk,.016,0,0.)
-			check(tip(a).distance_to(before)>.009 and tip(a).distance_to(o.surface(sk,a.anchor).origin)<.005,"follow")
+			check(tip(a).distance_to(before)>.009,"follow")
 			sk.set_bone_pose_position(idx,pose)
-			giant.anchor = a.anchor
-			giant.mode = Oct.Mode.HOLD
-			giant.node.global_position = a.node.global_position
-			for i in ceili(o.threshold(a)):
-				o.advance(a,water,sk,.016,1,0.)
-				o.advance(giant,water,sk,.016,1,0.)
-			check(a.mode==Oct.Mode.FLEE and giant.mode==Oct.Mode.HOLD,"shake")
-			giant.age = 31.
-			o.advance(giant,water,sk,.016,0,0.)
-			check(giant.mode==Oct.Mode.FLEE,"timeout")
+			sk.global_position += Vector3.UP*50.
+			var eye := o.camera.global_position
+			o.camera.global_position = sk.global_position+Vector3.BACK*2.
+			o.tick(water,o.camera,.1)
+			o.camera.global_position = eye
+			check(a.mode==Oct.Mode.HOLD and a.dry>.09 and tip(a).y>before.y+49.,"carry")
+			a.dry = 59.95
+			o.advance(a,water,sk,.1,0,0.,false)
+			check(a.mode==Oct.Mode.DROP,"dry timeout")
+			a.age = 2.5
+			o.advance(a,water,sk,.1,0,0.,false)
+			check(not a.placed,"despawn")
+	sk.global_position = Vector3(-1550,-15,1200)
+	o.place(giant,water,sk.global_position,6)
+	check(giant.placed and o.offshore(water,giant.home),"far spawn")
+	var flank := o.surface(sk,"C_Spine_b")
+	giant.node.global_position = flank.origin-flank.basis.x*18.
+	o.advance(giant,water,sk,.016,0,0.)
+	check(giant.mode==Oct.Mode.APPROACH,"long pursuit")
+	for i in 600:
+		o.advance(giant,water,sk,1./60.,0,0.)
+		if giant.mode==Oct.Mode.HOLD:
+			break
+	check(giant.mode==Oct.Mode.HOLD,"giant wrap")
+	var hp: float = o.swimmer.get_hp()
+	for i in 40:
+		o.advance(giant,water,sk,1./60.,0,0.)
+	check(o.clear_pose(giant,sk),"giant clear")
+	check(o.swimmer.get_hp()<hp and giant.cooldown>1.,"blunt damage")
+	check(o.swimmer.get_health().last_damage.get("hit",Vector3.ZERO).distance_to(flank.origin)<.001,"surface hit")
+	hp = o.swimmer.get_hp()
+	o.advance(giant,water,sk,.1,0,0.)
+	check(o.swimmer.get_hp()==hp,"cooldown")
+	o.advance(giant,water,sk,.016,100,0.)
+	check(giant.mode==Oct.Mode.FLEE,"shake")
 	sk.global_position = old
 
 
@@ -107,8 +141,11 @@ func run():
 	for tier in 4:
 		cfg.apply_quality_preset(tier)
 		o.tick(water,cam,.016)
-		check(o.animals.size()==[1,3,5,8][tier] and o.animals.all(func(a): return a.placed),"population %d"%tier)
+		check(o.animals.size()==[1,3,5,8][tier] and o.animals.all(func(a): return a.placed if a.size==1. else not a.placed),"population %d"%tier)
 		check(o.animals.filter(func(a): return a.size>1.).size()==[0,1,1,2][tier],"giants")
+	for texture in [o.material.albedo_texture,o.material.normal_texture,o.material.roughness_texture]:
+		check(texture.get_size()==Vector2(512,512),"texture size")
+	check(o.material.ao_texture==o.material.roughness_texture,"packed AO")
 	if o.animals.size()==8:
 		behavior(o,water,game._player.get_skeleton())
 	cam.global_position = Vector3(-1550,-158,1200)
@@ -121,7 +158,7 @@ func run():
 		o.tick(water,cam,.016)
 		check(not deep.node.visible and deep.age==2.,"deep cull without respawn")
 	cfg.set_numeric_input_mode(true)
-	var edits := {count=3.,giants=1.,range=9.,strength=1.5,duration=12.,difficulty=6.,quality=2.}
+	var edits := {dry=45.,damage=11.,cooldown=3.5,pursuit=29.,count=3.,giants=1.,range=9.,strength=1.5,duration=12.,difficulty=6.,quality=2.}
 	for name in edits:
 		var key: String = "graphics_octopus_"+name
 		var control: Control = game._hud._core_controls.get(key)

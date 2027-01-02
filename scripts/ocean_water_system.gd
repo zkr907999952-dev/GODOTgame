@@ -129,6 +129,20 @@ var runup_height := 1.5 * GRADE
 signal stroke_entry(actor, side, point)
 
 
+# Slow horizontal transport from the prevailing swell and its orbital motion.
+func surface_current(point: Vector3) -> Vector3:
+	if city_pools.at(point.x,point.z):
+		return Vector3.ZERO
+	var velocity := Vector2.ZERO
+	for i in 2:
+		var w: Vector4 = waves[i]
+		var k := Vector2(w.x,w.y)
+		var phase := k.dot(Vector2(point.x,point.z)) + w.z*wave_time
+		velocity -= k.normalized()*w.w*(.24+.13*sin(phase))
+	velocity *= minf(2.,amplitude*wave_speed)
+	return Vector3(velocity.x,0.,velocity.y)
+
+
 func get_water_height_at(point: Vector3) -> float:
 	return get_water_level_at(point.x, point.z)
 
@@ -222,8 +236,9 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 		bed_y = v.y
 	var offset := Vector2.ZERO
 	var depth := SEA + tide_offset - bed_y
-	var y := SEA + tide_offset + _swash(depth,clock)
-	var scale := smoothstep(0., shore_depth, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
+	var edge := 1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center()))
+	var y := live_sea_level + edge * _swash(depth,clock)
+	var scale := smoothstep(0., shore_depth, depth) * edge
 	scale *= amplitude
 	for wave: Vector4 in waves:
 		var k := Vector2(wave.x,wave.y)
@@ -747,9 +762,13 @@ func _build_effects():
 	shafts.name = "LightShafts"
 	var card := QuadMesh.new()
 	card.size = Vector2(2, 2)
+	# Evaluate the volume at ~5k vertices, keep depth clipping per pixel.
+	card.subdivide_width = 95
+	card.subdivide_depth = 53
 	shafts.mesh = card
 	light_pass.shader = preload("res://shaders/underwater_shafts.gdshader")
 	light_pass.set_shader_parameter("caustic_tex", CAUSTIC)
+	light_pass.set_shader_parameter("wave_k", Vector4(WAVES[0].x,WAVES[0].y,WAVES[1].x,WAVES[1].y))
 	light_pass.render_priority = 1
 	shafts.material_override = light_pass
 	shafts.ignore_occlusion_culling = true
@@ -924,6 +943,9 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 		light_pass.set_shader_parameter("pool_view",pool_view)
 		light_pass.set_shader_parameter("surface_y", level)
 		light_pass.set_shader_parameter("to_sun", sun_dir)
+		light_pass.set_shader_parameter("layers", clampi(int(core_options.get("graphics_underwater_shaft_quality", 2)),1,3))
+		light_pass.set_shader_parameter("wave_phase", Vector2(waves[0].z,waves[1].z)*wave_time)
+		light_pass.set_shader_parameter("swell_gain", .25 if pool_view else minf(amplitude,2.))
 		light_pass.set_shader_parameter("clock", clock)
 		light_pass.set_shader_parameter("detail", detail)
 

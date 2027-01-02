@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, unshaded, fog_disabled;
+render_mode depth_draw_always, cull_disabled, unshaded, fog_disabled;
 #include "res://shaders/coast_rain.gdshaderinc"
 #include "res://shaders/ocean_common.gdshaderinc"
 uniform float snell_cos = .661;
@@ -45,8 +45,9 @@ void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx
 void vertex(){
 	vec2 p = VERTEX.xz;
 	highp float depth = sea_level + tide_offset - VERTEX.y;
-	float swash = runup_height*sin(.93*clock+.85*depth)*(1.-smoothstep(runup_height,shore_depth,abs(depth)));
-	float fade_depth = amplitude * smoothstep(0.,shore_depth,depth)*(1.-smoothstep(1050.,1340.,distance(p,basin_center)));
+	float edge_gain = 1.-smoothstep(1050.,1340.,distance(p,basin_center));
+	float swash = edge_gain*runup_height*sin(.93*clock+.85*depth)*(1.-smoothstep(runup_height,shore_depth,abs(depth)));
+	float fade_depth = amplitude * smoothstep(0.,shore_depth,depth)*edge_gain;
 	vec3 offset = vec3(0.);
 	vec3 dx = vec3(1.,0.,0.);
 	vec3 dz = vec3(0.,0.,1.);
@@ -230,9 +231,10 @@ void fragment() {
 				float bands = smoothstep(.6,.99,sin(phase));
 				if (detail >= 2) bands = max(bands,.67*smoothstep(.74,.99,sin(2.*phase+eddy)));
 				if (detail >= 4) bands = max(bands,.43*smoothstep(.82,1.,sin(3.*phase+froth.b)));
-				edge += zone*bands*(.19+.56*lace+.16*wash);
+				edge += .68*zone*bands*(.19+.56*lace+.16*wash);
+				edge *= 1.-smoothstep(12.,85.,dist);
 				float lip = smoothstep(.043,.117,compression+.026*eddy);
-				float breaking = lip*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
+				float breaking = lip*(1.-.75*smoothstep(18.,110.,dist))*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
 				foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
 				color = mix(color, vec3(.91,.99,1.)*water_light, foam);
 			}
@@ -254,7 +256,7 @@ void fragment() {
 			color = mix(color,air_horizon,marine_fog(dist));
 			if (blend > 0.) color = mix(color,offshore(pos,CAMERA_POSITION_WORLD,far_depth,footprint),blend);
 			ALBEDO = color;
-			ALPHA = mix(opacity,1.,blend);
+			ALPHA = mix(opacity,1.,max(blend,smoothstep(35.,100.,dist)));
 		}
 		if (!FRONT_FACING) {
 			float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
