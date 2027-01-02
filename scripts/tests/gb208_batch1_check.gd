@@ -39,11 +39,11 @@ func settings() -> void:
 	var hud: Node = game._hud
 	for tier in [0, 1, 3, 2]:
 		cfg.apply_quality_preset(tier)
-		check(traffic._cfg.far_count == [96,200,360,600][tier], "far preset %d" % tier)
-		check(is_equal_approx(traffic._cfg.local_density, [.75,.8,.85,.9][tier]), "local preset %d" % tier)
+		check(traffic._cfg.far_count == [40,100,180,300][tier], "far preset %d" % tier)
+		check(is_equal_approx(traffic._cfg.local_density, [.45,.55,.65,.75][tier]), "local preset %d" % tier)
 	cfg.set_numeric_input_mode(true)
 	hud._btn_settings.pressed.emit()
-	var edits := {"traffic_local_density": .65, "traffic_far_count": 283., "vehicle_mark_slip": 2.7}
+	var edits := {"traffic_local_density": .7, "traffic_far_count": 283., "vehicle_mark_slip": 2.7}
 	for key in edits:
 		var group: String = Settings.CORE_SETTINGS[key][0]
 		if group == "vehicle":
@@ -190,7 +190,7 @@ func map_check(preview: bool) -> void:
 	await frames(4)
 	var map: Node = game.map_view
 	var agents := traffic.far.agents
-	check(agents.size() == 360, "high city-wide population")
+	check(agents.size() == 180, "high city-wide population")
 	if not agents.is_empty():
 		var cells := {}
 		for agent in agents:
@@ -199,7 +199,7 @@ func map_check(preview: bool) -> void:
 		print("map regions=", cells.size(), " preview=", preview)
 		check(cells.size() >= 10, "distant regions")
 		var batch: MultiMesh = map._traffic_batch
-		check(batch and batch.visible_instance_count > 200, "map markers")
+		check(batch and batch.visible_instance_count > agents.size() * .55, "map markers")
 		if batch:
 			var first := batch.get_instance_transform(0)
 			var pos: Vector3 = agents[0].track.pose(agents[0].s).origin
@@ -279,7 +279,7 @@ func exercise() -> void:
 	await frames(12)
 	game.settings.set_core_value(false, "traffic_time")
 	traffic._population()
-	check(traffic._target == 56, "high local target")
+	check(traffic._target == 26, "high local target")
 	await map_check(false)
 	corner_check()
 	await boarding()

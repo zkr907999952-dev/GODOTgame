@@ -60,7 +60,7 @@ func settings_check(game: Node) -> void:
 	check(legacy.save(Settings.PATH) == OK, "save legacy preset")
 	var migrated := Settings.new()
 	migrated.load_cfg()
-	check(migrated.quality_preset == 0 and migrated.core_value("traffic_cap") == 24.
+	check(migrated.quality_preset == 0 and migrated.core_value("traffic_cap") == 14.
 			and migrated.core_value("traffic_distance") == 160., "migrate low preset")
 	migrated.clock.free()
 	migrated.free()
@@ -104,7 +104,7 @@ func simulate(game: Node) -> void:
 	var drivers := 0
 	for tier in [0, 1, 3, 2]:
 		cfg.apply_quality_preset(tier)
-		var cap := roundi([24, 40, 66, 90][tier] * cfg.core_value("traffic_local_density"))
+		var cap := roundi([14, 26, 40, 56][tier] * cfg.core_value("traffic_local_density"))
 		var maximum := 0
 		var camera := root.get_camera_3d()
 		check(cfg.core_value("traffic_distance") == [160., 195., 230., 300.][tier], "range")
@@ -138,7 +138,7 @@ func simulate(game: Node) -> void:
 				if car.lod == 2:
 					far += 1
 				types[Traffic.TRAITS[car.personality]] = true
-			var shown: int = t.visuals._drivers[0][0].mesh.visible_instance_count
+			var shown: int = t.visuals.driver_count()
 			check(shown <= cfg.core_value("traffic_driver_cap"), "driver cap")
 			drivers = maxi(drivers, shown)
 		print("tier ", tier, " peak ", maximum, " allocated ", t.cars.size()+t.pool.size())
@@ -179,7 +179,7 @@ func simulate(game: Node) -> void:
 			departure = frame
 	print("night target ", t._target, " peak ", peak, " final ", t.cars.size(), " pool ", t.pool.size(),
 			" allocated ", pool_total, " last departure frame ", departure)
-	check(t._target == 17 and peak == 17, "overnight density")
+	check(t._target == 8 and peak == 8, "overnight density")
 	if t.cars.size() < t._target:
 		check(departure >= 0, "night deficit follows a departure")
 		var count := t.cars.size()
@@ -194,7 +194,7 @@ func simulate(game: Node) -> void:
 	for frame in 480:
 		t._process(1./60.)
 		check(t.pool.size() + t.cars.size() == pool_total, "rush hour pool reuse")
-	check(t.cars.size() <= 66 and t.cars.size() > 55, "rush hour capped")
+	check(t.cars.size() <= 40 and t.cars.size() > 35, "rush hour capped")
 	if not t.cars.is_empty():
 		var near_car := t.cars[0]
 		game._player.global_position = near_car.pose.origin

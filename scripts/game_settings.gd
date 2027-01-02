@@ -12,11 +12,11 @@ const CORE_SETTINGS := {
 	"traffic_spawn": ["traffic", "自动生成", true],
 	"traffic_recycle": ["traffic", "自动回收", true],
 	"traffic_time": ["traffic", "随时段调整密度", true],
-	"traffic_local_density": ["traffic", "附近车流倍率", .85, 0., 1.5, .05],
-	"traffic_far_count": ["traffic", "全城远景车辆数（0 关闭）", 360., 0., 1000., 1.],
+	"traffic_local_density": ["traffic", "附近车流倍率", .65, 0., 1.5, .05],
+	"traffic_far_count": ["traffic", "全城远景车辆数（0 关闭）", 180., 0., 1000., 1.],
 	"traffic_map_markers": ["traffic", "俯视地图车辆标记", true],
 	"traffic_density": ["traffic", "日间密度倍率", 1., 0., 2., .05],
-	"traffic_cap": ["traffic", "交通车辆上限", 66., 1., 120., 1.],
+	"traffic_cap": ["traffic", "交通车辆上限", 40., 1., 120., 1.],
 	"traffic_min": ["traffic", "最小生成距离（米）", 45., 15., 110., 1.],
 	"traffic_distance": ["traffic", "模拟与显示距离（米）", 230., 130., 400., 1.],
 	"traffic_spawn_rate": ["traffic", "常规补车速度（辆/秒）", 3., 1., 30., 1.],
@@ -103,8 +103,10 @@ const CORE_SETTINGS := {
 	"traffic_flee": ["traffic", "被抢司机逃跑", true],
 	"traffic_takeover_speed": ["traffic", "抢车最高速度（米/秒）", 2., 0., 8., .1],
 	"traffic_abandon_time": ["traffic", "玩家弃车保留（秒）", 120., 10., 600., 5.],
-	"traffic_drivers": ["traffic", "显示近景司机", true],
-	"traffic_driver_cap": ["traffic", "近景司机上限", 4., 1., 10., 1.],
+	"traffic_npc_drivers": ["traffic", "中近景 NPC 司机", true],
+	"traffic_wheel_rotation": ["traffic", "中近景车轮滚动与转向", true],
+	"traffic_drivers": ["traffic", "显示交通司机", true],
+	"traffic_driver_cap": ["traffic", "交通司机上限", 4., 1., 10., 1.],
 	"traffic_lod": ["traffic", "分距离更新车流", true],
 	"traffic_near": ["traffic", "近景距离（米）", 55., 10., 70., 1.],
 	"traffic_mid": ["traffic", "中景距离（米）", 120., 75., 125., 1.],
@@ -630,9 +632,9 @@ const QUALITY_VALUES := {
 	"traffic_patch_cap": [0., 2., 4., 6.],
 	"traffic_loop_cap": [2., 4., 6., 8.],
 	"traffic_driver_cap": [2., 3., 4., 6.],
-	"traffic_local_density": [.75, .8, .85, .9],
-	"traffic_far_count": [96., 200., 360., 600.],
-	"traffic_cap": [24., 40., 66., 90.],
+	"traffic_local_density": [.45, .55, .65, .75],
+	"traffic_far_count": [40., 100., 180., 300.],
+	"traffic_cap": [14., 26., 40., 56.],
 	"traffic_distance": [160., 195., 230., 300.],
 	"render_scale": [.5, .75, 0., 1.],
 	"graphics_key_shadows": [false, false, true, true],
@@ -912,6 +914,13 @@ func _apply_core_graphics(key: String) -> void:
 		get_viewport().msaa_3d = levels[int(core_value("graphics_msaa_samples"))] if core_value("graphics_msaa") else Viewport.MSAA_DISABLED
 
 
+const LEGACY_TRAFFIC := {
+	"traffic_local_density": [.75, .8, .85, .9],
+	"traffic_far_count": [96., 200., 360., 600.],
+	"traffic_cap": [24., 40., 66., 90.],
+}
+
+
 func _load_core(c: ConfigFile) -> void:
 	for key: String in CORE_SETTINGS:
 		if c.has_section_key("core", key):
@@ -919,6 +928,16 @@ func _load_core(c: ConfigFile) -> void:
 			if key == "npc_flee_speed" and not c.has_section_key("core", "npc_flee_run_anim") and (saved is float or saved is int) and saved == 4.4:
 				saved = CORE_SETTINGS[key][2]
 			_core_values[key] = _core_normalize(key, saved)
+	# CUSTOM saves lost their original tier. Match each legacy value independently.
+	if not c.has_section_key("graphics", "traffic_defaults_213"):
+		var tier := clampi(int(c.get_value("graphics", "quality_preset", Quality.HIGH)), 0, Quality.CUSTOM)
+		for key in LEGACY_TRAFFIC:
+			if not c.has_section_key("core", key):
+				continue
+			for i in 4:
+				if (tier == i or tier == Quality.CUSTOM) and is_equal_approx(core_value(key), LEGACY_TRAFFIC[key][i]):
+					_core_values[key] = QUALITY_VALUES[key][i]
+					break
 	if core_value("npc_lod_mid") <= core_value("npc_lod_near"):
 		_core_values["npc_lod_mid"] = core_value("npc_lod_near") + 1.
 	if core_value("npc_lod_far") <= core_value("npc_lod_mid"):
@@ -1111,6 +1130,7 @@ func save_cfg(notify := true) -> void:
 	c.set_value("ads", "toggle", ads_toggle)
 	c.set_value("ammo", "infinite_reserve", infinite_reserve)
 	c.set_value("ammo", "no_reload", no_reload)
+	c.set_value("graphics", "traffic_defaults_213", true)
 	c.set_value("graphics", "quality_preset", quality_preset)
 	c.set_value("graphics", "render_scale", render_scale)
 	c.set_value("graphics", "ui_scale", ui_scale)

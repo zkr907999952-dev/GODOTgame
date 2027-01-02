@@ -25,6 +25,24 @@ class Batch:
 		used += 1
 
 
+const Driver = preload("seated_driver.gd")
+
+class Wheel:
+	var batch: Batch
+	var center: Vector3
+	var front: bool
+
+	func pose(travel: float, steer: float) -> Transform3D:
+		# Ground-relative axle height equals tyre radius in the fleet catalog.
+		var spin := Basis(Vector3.RIGHT, -travel / maxf(.05, center.y))
+		if front:
+			spin = Basis(Vector3.UP, steer) * spin
+		return Transform3D(spin, center)
+
+
+var _wheels := []
+var _fixed_wheels: Array[Batch] = []
+var _seated: Array[Batch] = []
 var models: Array[Dictionary] = []
 var lengths := PackedFloat32Array()
 var _body: Array[Batch] = []
@@ -44,6 +62,7 @@ func _batch(source: Mesh, limit: int, material: Material = null) -> Batch:
 	var node := MultiMeshInstance3D.new()
 	# display() already interpolates and distance sorting can reassign slots.
 	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	node.layers = 1
 	node.custom_aabb = CITY_BOUNDS
 	node.multimesh = batch.mesh
 	node.material_override = material
@@ -53,7 +72,7 @@ func _batch(source: Mesh, limit: int, material: Material = null) -> Batch:
 	return batch
 
 
-func build(cap: int, drivers: int) -> void:
+func build(cap: int, drivers: int, factory: Driver.Factory) -> void:
 	if not _body.is_empty():
 		return
 	var entries := {}
@@ -79,17 +98,37 @@ func build(cap: int, drivers: int) -> void:
 		var scene: Node3D = load(entry.model).instantiate()
 		var parts := [SurfaceTool.new(), SurfaceTool.new()]
 		var offsets := [0, 0]
+		var wheels: Array[Wheel] = []
+		var slots := {}
 		for part in parts:
 			part.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for instance in Common.mesh_instances(scene):
 			var xf := instance.transform
+			var wheel_node: Node3D = instance
+			while wheel_node and String(wheel_node.name) not in entry.wheel_nodes:
+				wheel_node = wheel_node.get_parent() as Node3D
 			var parent := instance.get_parent() as Node3D
 			while parent:
 				xf = parent.transform * xf
 				parent = parent.get_parent() as Node3D
+			if wheel_node and not slots.has(wheel_node):
+				var wheel := Wheel.new()
+				var pivot := wheel_node.transform
+				var ancestor := wheel_node.get_parent() as Node3D
+				while ancestor:
+					pivot = ancestor.transform * pivot
+					ancestor = ancestor.get_parent() as Node3D
+				wheel.center = pivot.origin
+				wheel.front = wheel_node.name.begins_with("Wheel_F")
+				wheels.append(wheel)
+				slots[wheel_node] = parts.size()
+				var tool := SurfaceTool.new()
+				tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+				parts.append(tool)
+				offsets.append(0)
 			for i in instance.mesh.get_surface_count():
 				var mat := instance.get_active_material(i) as StandardMaterial3D
-				var slot := int(mat.resource_name == "Glass")
+				var slot: int = slots.get(wheel_node, int(mat.resource_name == "Glass"))
 				var part: SurfaceTool = parts[slot]
 				var arrays := instance.mesh.surface_get_arrays(i)
 				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -103,16 +142,25 @@ func build(cap: int, drivers: int) -> void:
 						color *= colors[j]
 					part.set_color(color)
 					part.set_normal((xf.basis * normals[j]).normalized())
-					part.add_vertex(xf * vertices[j])
+					part.add_vertex(xf * vertices[j] - (wheels[slot-2].center if slot >= 2 else Vector3.ZERO))
 				for index in arrays[Mesh.ARRAY_INDEX]:
 					part.add_index(base + index)
 		scene.free()
+		_wheels.append(wheels)
+		var fixed := SurfaceTool.new()
+		for i in wheels.size():
+			var mesh: Mesh = parts[i+2].commit()
+			wheels[i].batch = _batch(mesh, cap, paint)
+			fixed.append_from(mesh, 0, Transform3D(Basis.IDENTITY, wheels[i].center))
+		_fixed_wheels.append(null if wheels.is_empty() else _batch(fixed.commit(), cap, paint))
 		var glass: Mesh = parts[1].commit()
 		_body.append(_batch(parts[0].commit(), cap, paint))
 		_tinted.append(_batch(glass, cap, dark))
 		_glass.append(_batch(glass, drivers, clear))
 		_eyes.append(EYES[id])
 		lengths.append(entry.dimensions_m.length)
+	for key in ["male_office_mid", "female_tourist_mid"]:
+		_seated.append(_batch(Driver.bake(factory, key), drivers))
 	# A seated bust with shoulders, face and hair. No skeleton, physics or NPC ticks.
 	for spec in [[Vector3(0,-.34,0), Vector3(.48,.58,.29), "384961"],
 			[Vector3.ZERO, Vector3(.20,.26,.22), "daa883"],
@@ -125,13 +173,29 @@ func build(cap: int, drivers: int) -> void:
 		_drivers.append([_batch(sphere, drivers, mat), Transform3D(Basis.from_scale(spec[1]), spec[0])])
 
 
-func submit(model: int, xf: Transform3D, driver: bool) -> void:
+func driver_count() -> int:
+	var total := _drivers[0][0].mesh.visible_instance_count as int
+	for batch in _seated:
+		total += batch.mesh.visible_instance_count
+	return total
+
+
+func submit(model: int, xf: Transform3D, driver: bool, variant: int, rolling: bool,
+		travel: float, steer: float) -> void:
 	_body[model].put(xf)
+	if rolling:
+		for wheel: Wheel in _wheels[model]:
+			wheel.batch.put(xf * wheel.pose(travel, steer))
+	elif _fixed_wheels[model]:
+		_fixed_wheels[model].put(xf)
 	if driver:
 		_glass[model].put(xf)
 		var seat := xf.translated_local(_eyes[model])
-		for part in _drivers:
-			part[0].put(seat * part[1])
+		if variant >= 0:
+			_seated[variant % _seated.size()].put(seat.rotated_local(Vector3.UP, PI))
+		else:
+			for part in _drivers:
+				part[0].put(seat * part[1])
 	else:
 		_tinted[model].put(xf)
 

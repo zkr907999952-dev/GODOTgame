@@ -4,6 +4,12 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## GB-213 · 城市车流（未升版）
+
+- 四档附近上限 / 平峰目标 / 全城远景分别为 14/6/40、26/14/100、40/26/180、56/42/300。旧档只迁移三项交通默认值，保存时写入 graphics/traffic_defaults_213。自定义档没有原档位，逐项匹配四档旧值，恰好与旧值相同的手调值也会迁移一次。
+- traffic_npc_drivers、traffic_wheel_rotation 默认开，共用 traffic_mid。traffic_drivers 和 traffic_driver_cap 控制可见司机总数。关闭 NPC 造型会回退到球形司机。traffic_visuals 通过路人 NPC 工厂加载两种 mid 外观，seated_driver 在绑定空间按骨骼权重烘焙坐姿，丢弃骨骼和蒙皮。抢车仍由 eject_driver 独立生成逃跑 NPC，外观可能不同。
+- 车轮按车队目录节点拆分，轴高近似半径，前轮按航向变化估算转角。远景与关闭开关时合批显示静态车轮。所有批次容量固定。PM 在沙箱外跑 OpenGL fix_check，并检查七款车型的座位、玻璃、轮心及中景切换，Mobile 性能待真机确认。
+
 ## 0.4.254（297）· GB-212 B 昼夜街景
 
 - 晴夜湿润只影响近处柏油路，沿用湿地总开关、水洼开关和覆盖倍率，不写回天气、车轮或雨滴状态。霓虹与车灯反光复用现有光池和车灯投影。路灯暖色同步已有灯头、光池和近灯。未增加灯源，未改灯杆破坏逻辑、角色和渲染器。

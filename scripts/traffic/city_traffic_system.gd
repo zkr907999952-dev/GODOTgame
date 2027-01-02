@@ -27,6 +27,8 @@ class Car:
 	var cooldown := 0.
 	var path := PackedInt64Array()
 	var s := 0.
+	var wheel_travel := 0.
+	var steer := 0.
 	var speed := 0.
 	var half := 0.
 	var model := 0
@@ -67,6 +69,14 @@ class Car:
 	var from_track: Track
 	var from_s := 0.
 	var rendered := Transform3D.IDENTITY
+
+	var distance_sq := 0.
+
+	func roll(dt: float) -> void:
+		wheel_travel += speed * dt
+		var yaw := previous.basis.z.signed_angle_to(pose.basis.z, Vector3.UP)
+		var curvature := yaw / maxf(.05, speed * interval)
+		steer = clampf(atan(curvature * half * 1.25), -.6, .6) if speed > .1 else 0.
 
 	func display() -> Transform3D:
 		return pose if crashed or parked or interval <= 0. else rendered
@@ -190,7 +200,7 @@ func set_city_active(active: bool, preview := false) -> void:
 	if enabled and visuals.models.is_empty():
 		visuals.build_police(int(_game.settings.CORE_SETTINGS.traffic_cap[4]))
 		visuals.build(int(_game.settings.CORE_SETTINGS.traffic_cap[4]),
-				int(_game.settings.CORE_SETTINGS.traffic_driver_cap[4]))
+				int(_game.settings.CORE_SETTINGS.traffic_driver_cap[4]), _game.npc_spawner._factory)
 
 
 func _rebuild() -> void:
@@ -433,6 +443,8 @@ func _spawn(center: Vector3, dispatch := false) -> bool:
 
 func _place_car(t: Track, s: float, model: int) -> Car:
 	var car: Car = Car.new() if pool.is_empty() else pool.pop_back()
+	car.wheel_travel = 0.
+	car.steer = 0.
 	car.model = model
 	car.half = visuals.lengths[model] * .5
 	car.track = t
@@ -829,24 +841,33 @@ func _process(delta: float) -> void:
 			car.elapsed -= car.interval
 			car.interval = 1. / hz
 			_advance(car, car.interval)
+		if _cfg.wheel_rotation and car.lod <= 1:
+			car.roll(dt)
 		car.interpolate(dt)
 	_draw_cars()
 
 
 func _draw_cars() -> void:
 	var near := []
+	var others := []
 	var level: float = light_level.call() if _cfg.auto_lights and light_level.is_valid() else 0.
 	lights.begin(level)
 	for car in cars:
-		var distance := car.pose.origin.distance_squared_to(_center)
-		if distance <= _cfg.distance * _cfg.distance:
-			if distance < _cfg.near * _cfg.near:
+		car.distance_sq = car.display().origin.distance_squared_to(_center)
+		if car.distance_sq <= _cfg.distance * _cfg.distance:
+			if car.distance_sq < _cfg.near * _cfg.near:
 				near.append(car)
 			else:
-				_submit(car, false)
-	near.sort_custom(func(a, b): return a.pose.origin.distance_squared_to(_center) < b.pose.origin.distance_squared_to(_center))
+				others.append(car)
+	near.sort_custom(func(a, b): return a.distance_sq < b.distance_sq)
 	for i in near.size():
 		_submit(near[i], _cfg.drivers and i < _cfg.driver_cap)
+	# Fill spare driver slots in distance order without expanding the audio/light list.
+	var spare := int(_cfg.driver_cap) - near.size() if _cfg.drivers else 0
+	if spare > 0:
+		others.sort_custom(func(a, b): return a.distance_sq < b.distance_sq)
+	for i in others.size():
+		_submit(others[i], i < spare)
 	lights.finish(near, _game.vehicle_system.occupied)
 	sounds.update(near)
 	visuals.flush()
@@ -854,7 +875,10 @@ func _draw_cars() -> void:
 
 func _submit(car: Car, driver: bool) -> void:
 	var xf := car.display()
-	visuals.submit(car.model, xf, driver and not car.parked)
+	var detailed: bool = car.distance_sq <= _cfg.mid * _cfg.mid
+	var variant := (car.get_instance_id() & 1) if detailed and _cfg.npc_drivers else -1
+	visuals.submit(car.model, xf, driver and not car.parked, variant,
+			detailed and _cfg.wheel_rotation, car.wheel_travel, car.steer)
 	if car.cruiser:
 		visuals.police_car(xf, visuals.models[car.model].dimensions_m.height,
 			_cfg.beacons and (car.pursuing or car.parked), junctions.time, car.barrier_width)

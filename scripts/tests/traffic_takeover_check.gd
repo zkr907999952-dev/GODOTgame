@@ -154,7 +154,7 @@ func walking() -> void:
 	t._center = p.global_position
 	t._physics_process(DT)
 	t._draw_cars()
-	check(t._physical.size() == 4 and t.visuals._drivers[0][0].mesh.visible_instance_count == 4, "high preset limits")
+	check(t._physical.size() == 4 and t.visuals.driver_count() == 4, "high preset limits")
 	p.global_position += Vector3.RIGHT * 50.
 	t._physics_process(DT)
 	check(t._physical.is_empty(), "drop distant bodies")
@@ -170,7 +170,7 @@ func boarding() -> void:
 		t._center = p.global_position
 		t._physics_process(DT)
 		t._draw_cars()
-		check(t.visuals._drivers[0][0].mesh.visible_instance_count == 1, "visible driver")
+		check(t.visuals.driver_count() == 1, "visible driver")
 		vs._update_nearest()
 		check(vs.nearest != t, "reject speeding car")
 		c.speed = 2. if i == 0 else 0.
@@ -190,7 +190,7 @@ func boarding() -> void:
 		check(v.global_position.is_equal_approx(pos) and is_equal_approx(v.linear_velocity.length(), speed), "pose and speed")
 		check(v.passenger_seat_count() == (0 if i == 6 else 1), "passenger capacity")
 		check(vs.vehicles.size() == count+1 and t.cars.is_empty() and not c.body and t._physical.is_empty(), "single owner")
-		check(t.visuals._body[i].mesh.visible_instance_count == 0 and t.visuals._drivers[0][0].mesh.visible_instance_count == 0, "no ghost batch")
+		check(t.visuals._body[i].mesh.visible_instance_count == 0 and t.visuals.driver_count() == 0, "no ghost batch")
 		check(sp.agents.size() == 1 and sp.agents[0].state == Agent.State.FLEE, "ejected pedestrian")
 		check(vs.try_exit(), "exit")
 		vs._update_nearest()
