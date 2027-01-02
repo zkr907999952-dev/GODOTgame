@@ -102,8 +102,11 @@ func _trace(spec: Array, moorings: Array, water: Node3D, catalog: Dictionary) ->
 				safe = false
 				break
 		if not safe:
-			if start >= 0:
+			if start >= 0 and end - start >= 30:
 				break
+			# A rising tide can open a short pocket before the full channel.
+			start = -1
+			end = -1
 			continue
 		if start < 0:
 			start = distance + maxi(6,radius)

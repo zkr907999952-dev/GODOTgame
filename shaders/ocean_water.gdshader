@@ -28,6 +28,9 @@ uniform float wave_time;
 uniform float amplitude;
 uniform float chop_ratio;
 uniform float shore_depth;
+uniform float runup_height;
+uniform bool contact_foam = true;
+uniform float foam_width = .45;
 
 void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx, inout vec3 dz) {
 	float phase = dot(wave.xy,p) + wave.z * wave_time;
@@ -42,7 +45,7 @@ void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx
 void vertex(){
 	vec2 p = VERTEX.xz;
 	highp float depth = sea_level + tide_offset - VERTEX.y;
-	float swash = .245*sin(.93*clock+.85*depth)*(1.-smoothstep(.25,2.,abs(depth)));
+	float swash = runup_height*sin(.93*clock+.85*depth)*(1.-smoothstep(runup_height,shore_depth,abs(depth)));
 	float fade_depth = amplitude * smoothstep(0.,shore_depth,depth)*(1.-smoothstep(1050.,1340.,distance(p,basin_center)));
 	vec3 offset = vec3(0.);
 	vec3 dx = vec3(1.,0.,0.);
@@ -176,7 +179,7 @@ void fragment() {
 		g += ring.xy;
 		float wake = 0.;
 		vec3 froth = vec3(0.,.5,0.);
-		if (FRONT_FACING && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
+		if (FRONT_FACING && !submerged && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
 			froth = froth_pattern(pos.xz,footprint,ripple);
 			if (wake_count > 0) {
 				wake = ship_foam(pos.xz+.29*ripple,froth.g-.5);
@@ -210,16 +213,24 @@ void fragment() {
 			vec3 color = water_light * (sea + vec3(.045,.65,.48) * scatter);
 			color = mix(color, reflection, fresnel) + solar * glitter;
 			float foam = 0.;
-			if (foam_amount > 0.) {
+			if (!submerged && foam_amount > 0. && lod_factor > 0.) {
 				float eddy = froth.g-.5;
 				// Depth is measured vertically, clearance along the view ray.
-				// Keep both masks narrow so contact cannot fill the lace holes.
+				// Reuse the unperturbed absorption tap before refraction.
 				float shore = 1.-smoothstep(.006,.16+.13*eddy,abs(depth_m));
-				float contact = 1.-smoothstep(.012,.14+.09*eddy,clearance);
+				float contact = contact_foam ? 1.-smoothstep(.01,foam_width*(1.+.45*eddy),clearance) : 0.;
 				float fringe = max(shore,contact);
 				float lace = smoothstep(.18,.83,.78*froth.r+.22*froth.b);
 				float wash = smoothstep(.39,.79,froth.g+.12*fringe);
 				float edge = fringe*(.035+.82*lace+.09*wash)*(.56+.44*wash);
+				edge = max(edge, contact*(.52+.38*lace));
+				// Phase travels toward shallower water with the swash.
+				float zone = 1.-smoothstep(.58,1.,abs(depth_m)/shore_depth);
+				float phase = .93*clock+.85*depth_m+.35*eddy;
+				float bands = smoothstep(.6,.99,sin(phase));
+				if (detail >= 2) bands = max(bands,.67*smoothstep(.74,.99,sin(2.*phase+eddy)));
+				if (detail >= 4) bands = max(bands,.43*smoothstep(.82,1.,sin(3.*phase+froth.b)));
+				edge += zone*bands*(.19+.56*lace+.16*wash);
 				float lip = smoothstep(.043,.117,compression+.026*eddy);
 				float breaking = lip*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
 				foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);

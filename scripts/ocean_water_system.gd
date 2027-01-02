@@ -5,7 +5,13 @@ const CAUSTIC := preload("res://assets/textures/coast/caustic.png")
 const RIPPLE := preload("res://assets/textures/coast/ripples.png")
 const FOAM := preload("res://assets/textures/coast/foam.png")
 const SEA := -4.6
+const DREDGE_MIN_DEPTH := 2.4
 const BOUNDS := Rect2(-1769, -1471, 3000, 3000)
+const TIDE_HOURS := 12.42
+var game_clock: Node
+var live_sea_level: float:
+	get:
+		return SEA + tide_offset
 var tide_offset := 0.0
 var swash_high_water := SEA
 var sand := ShaderMaterial.new()
@@ -26,24 +32,35 @@ var clock := 0.0:
 			_sync_swell()
 		wave_time += dt * wave_speed
 		water.set_shader_parameter("wave_time", wave_time)
-		tide_offset = -.275*sin(TAU*clock/64.) + .055*sin(TAU*clock/29.) + .025*sin(.71*clock)
-		var high := SEA + tide_offset
-		for i in 17:
-			high = maxf(high, SEA + tide_offset + _swash(0., clock-i*.5) - i*.012)
-		swash_high_water = high
-		for mat in [water, sand, horizon_mat, basalt]:
-			if not mat:
-				continue
-			mat.set_shader_parameter("clock", clock)
-			mat.set_shader_parameter("tide_offset", tide_offset)
-			mat.set_shader_parameter("sea_level", SEA)
-		sand.set_shader_parameter("swash_high_water", high)
-		if basalt:
-			basalt.set_shader_parameter("swash_high_water", high)
+		_sync_tide()
+
+
+func _sync_tide() -> void:
+	tide_offset = 0.
+	if core_options.get("graphics_ocean_tide", true):
+		if core_options.get("graphics_ocean_tide_manual", false):
+			tide_offset = core_options.get("graphics_ocean_tide_level", 0.)
+		elif game_clock:
+			var hours: float = (game_clock.day - 1) * 24. + game_clock.seconds / 3600.
+			var cycles: float = hours * core_options.get("graphics_ocean_tide_speed", 1.) / TIDE_HOURS
+			tide_offset = core_options.get("graphics_ocean_tide_range", .55) * .5 * (1. - cos(TAU * cycles))
+	var high := SEA + tide_offset
+	for i in 17:
+		high = maxf(high, SEA + tide_offset + _swash(0., clock-i*.5) - i*.012)
+	swash_high_water = high
+	for mat in [water, sand, horizon_mat, basalt]:
+		if not mat:
+			continue
+		mat.set_shader_parameter("clock", clock)
+		mat.set_shader_parameter("tide_offset", tide_offset)
+		mat.set_shader_parameter("sea_level", SEA)
+	sand.set_shader_parameter("swash_high_water", high)
+	if basalt:
+		basalt.set_shader_parameter("swash_high_water", high)
 
 
 func _swash(depth: float, t: float) -> float:
-	return .245 * sin(.93*t + .85*depth) * (1.-smoothstep(.25,2.,absf(depth)))
+	return runup_height * sin(.93*t + .85*depth) * (1.-smoothstep(runup_height,shore_depth,absf(depth)))
 var water := ShaderMaterial.new()
 var overlay := ColorRect.new()
 var shafts := MeshInstance3D.new()
@@ -105,7 +122,8 @@ var foam_amount := 1.
 var detail := 3
 var surface: MeshInstance3D
 var basalt: ShaderMaterial
-const SHORE := 2.4
+var shore_depth := 12. * GRADE
+var runup_height := 1.5 * GRADE
 signal stroke_entry(actor, side, point)
 
 
@@ -203,7 +221,7 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 	var offset := Vector2.ZERO
 	var depth := SEA + tide_offset - bed_y
 	var y := SEA + tide_offset + _swash(depth,clock)
-	var scale := smoothstep(0., SHORE, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
+	var scale := smoothstep(0., shore_depth, depth) * (1.-smoothstep(1050.,1340.,point.distance_to(BOUNDS.get_center())))
 	scale *= amplitude
 	for wave: Vector4 in waves:
 		var k := Vector2(wave.x,wave.y)
@@ -375,7 +393,7 @@ func _dredge() -> void:
 			for x in range(xs.bsearch(center.x-reach), xs.bsearch(center.x+reach)):
 				var k := z*WIDTH+x
 				var old := SEA - heights[k]
-				if old >= depth or old <= SHORE:
+				if old >= depth or old <= DREDGE_MIN_DEPTH:
 					continue
 				var local := Vector2(xs[x],zs[z]) - center
 				var gap := (local.rotated(point.yaw_rad).abs() - half).max(Vector2.ZERO).length()
@@ -447,7 +465,7 @@ func _raycast_sea(from: Vector3, to: Vector3) -> Dictionary:
 	var start := 0.
 	var end := from.distance_to(to)
 	# Include swash even with waves disabled, and storm peaks at maximum gain.
-	var reach := .245 + amplitude * (SWELL + ULTRA_WAVE.w)
+	var reach := runup_height + amplitude * (SWELL + ULTRA_WAVE.w)
 	if absf(dir.y) > .000001:
 		var mid := (SEA + tide_offset - from.y) / dir.y
 		var radius := reach / absf(dir.y)
@@ -606,9 +624,8 @@ func _build_basin():
 	_bed_apron(points)
 	water.shader = preload("res://shaders/ocean_water.gdshader")
 	water.set_shader_parameter("foam_tex", FOAM)
-	water.set_shader_parameter("shore_depth", SHORE)
 	surface = _mesh("Surface", null, water)
-	surface.custom_aabb = AABB(Vector3(BOUNDS.position.x-3., SEA-3., BOUNDS.position.y-3.), Vector3(3006.,6.,3006.))
+	surface.custom_aabb = AABB(Vector3(BOUNDS.position.x-3., SEA-3., BOUNDS.position.y-3.), Vector3(3006.,9.,3006.))
 	var disc := CylinderMesh.new()
 	disc.top_radius = 23000.
 	disc.bottom_radius = 23000.
@@ -800,6 +817,7 @@ func _update_view(delta):
 	var depth := get_submersion_depth(p)
 	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y >= get_seabed_height_at(p.x,p.z)-.05 and p.y < get_water_height_at(p) + .015)
 	if not core_options.get("graphics_underwater", true):
+		water.set_shader_parameter("submerged", submerged and not city_pools.at(p.x,p.z))
 		return
 	if submerged and not camera:
 		camera = cam
@@ -955,6 +973,7 @@ var core_options: Dictionary = {}
 
 
 func bind_core_settings(settings: Node) -> void:
+	game_clock = settings.clock
 	core_options = settings.core_overrides()
 	settings.core_setting_changed.connect(_apply_core_setting)
 	if deep_bed and reef.is_inside_tree():
@@ -966,6 +985,14 @@ func bind_core_settings(settings: Node) -> void:
 func _sync_surface_settings() -> void:
 	if not surface:
 		return
+	# Convert nominal horizontal distances using the same grade as the bank grid.
+	shore_depth = GRADE * core_options.get("graphics_ocean_surf_width", 12.)
+	runup_height = GRADE * core_options.get("graphics_ocean_runup", 1.5)
+	water.set_shader_parameter("shore_depth", shore_depth)
+	water.set_shader_parameter("runup_height", runup_height)
+	water.set_shader_parameter("contact_foam", core_options.get("graphics_ocean_contact_foam", true))
+	water.set_shader_parameter("foam_width", core_options.get("graphics_ocean_foam_width", .45))
+	_sync_tide()
 	var tier := int(core_options.get("graphics_ocean_detail", 3))
 	if not surface.mesh or tier != detail:
 		detail = tier

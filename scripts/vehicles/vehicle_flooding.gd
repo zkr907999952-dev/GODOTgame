@@ -56,7 +56,7 @@ func tick(body: RigidBody3D, ocean: Node3D, dt: float, fx: bool, ship := false) 
 		return
 	var pos := body.global_position
 	# Anchored vessels and ordinary wave motion must never trigger flooding.
-	if ship and not active and (body.freeze or pos.y > ocean.SEA - 2.):
+	if ship and not active and (body.freeze or pos.y > ocean.live_sea_level - 2.):
 		return
 	# Stagger parked spawns. Moving bodies always sample, even after early exit.
 	if not active and body.freeze and (Engine.get_physics_frames() + body.get_instance_id()) % 12 != 0:

@@ -31,7 +31,7 @@ func displaced(v: Vector3) -> Vector3:
 	var p := Vector2(v.x, v.z)
 	var gain: float = param("amplitude") * smoothstep(0., param("shore_depth"), depth)
 	gain *= 1. - smoothstep(1050.,1340.,p.distance_to(Vector2(-269,29)))
-	v.y = mean + .245 * sin(.93 * param("clock") + .85 * depth) * (1. - smoothstep(.25,2.,absf(depth)))
+	v.y = mean + param("runup_height") * sin(.93 * param("clock") + .85 * depth) * (1. - smoothstep(param("runup_height"),param("shore_depth"),absf(depth)))
 	for i in int(param("wave_count")):
 		var wave: Vector4 = param("wave%d" % i)
 		var k := Vector2(wave.x, wave.y)

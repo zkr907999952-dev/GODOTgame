@@ -24,9 +24,9 @@ func _init(route: Dictionary, next: int) -> void:
 
 
 static func navigable(water: Node3D, point: Vector3, depth: float) -> bool:
-	# Plan against mean sea level with a low-tide reserve, independent of crests.
+	# Plan against the live tide with a wave reserve, independent of crests.
 	return Spawn.zone_at(point) != 0 and not water.city_pools.at(point.x, point.z) and (
-		water.SEA - water.get_seabed_height_at(point.x, point.z) >= depth + Spawn.RESERVE)
+		water.live_sea_level - water.get_seabed_height_at(point.x, point.z) >= depth + Spawn.RESERVE)
 
 
 func board_captain(ship: Node3D, factory: RefCounted, slot: int) -> void:

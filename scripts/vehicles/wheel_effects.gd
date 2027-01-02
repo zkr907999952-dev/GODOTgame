@@ -163,7 +163,7 @@ func _sample(parent: Node, car: CarController, mark: bool, water_on: bool, snow_
 		var normal := ray.get_collision_normal()
 		var depth := 0.
 		# Only near the tide or inside a pool do we need the displaced surface.
-		if ocean and (p.y < ocean.SEA + 1.5 or ocean.city_pools.at(p.x, p.z)):
+		if ocean and (p.y < ocean.live_sea_level + 1.5 or ocean.city_pools.at(p.x, p.z)):
 			depth = ocean.get_submersion_depth(p)
 		if not stamp or depth > .01:
 			last[i] = Vector3.INF

@@ -3,9 +3,10 @@ extends RefCounted
 # GB-201 ocean-connected raster, excluding bridges. Rows encode [zone, run length].
 const ORIGIN := Vector2(-1769, -1471)
 const STEP := 5.0
-# Static lane depth includes the .9 m spawn margin, worst tide, full
-# storm at 2x swell (sum .354), swash and .5 m residual keel clearance.
-const RESERVE := .355 + .354 * 2. * 2.45 + .245 + .5 - .9
+# Preserve the original navigation margin. Swash fades as swell gains
+# strength, so their separate maxima cannot coincide. The hull profile
+# already includes .9 m above draft. Keep .5 m residual keel clearance.
+const RESERVE := .354 * 2. * 2.45 + .6 + .5 - .9
 const ZONES := ["", "harbor", "near_shore", "shallow_sea", "far_sea"]
 static var cells := PackedByteArray()
 static var runs: Array[Vector3i] = []
@@ -36,7 +37,7 @@ static func zone_at(p: Vector3) -> int:
 
 static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: float, exact := false, dock := false) -> Variant:
 	load_grid()
-	if not ocean.deep_bed and profile.minimum_spawn_depth_m + RESERVE > 7.45:
+	if not ocean.deep_bed and profile.minimum_spawn_depth_m + RESERVE > 7.45 + ocean.tide_offset:
 		return null
 	var zone := ZONES.find(profile.spawn_zone)
 	var box := BoxShape3D.new()
@@ -94,7 +95,7 @@ static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: fl
 
 static func _fits(ocean: Node3D, ph: Dictionary, p: Vector3, samples: Array[Vector3], query: PhysicsShapeQueryParameters3D, zone: int) -> bool:
 	# Reject shallow candidates before checking a large ocean hull.
-	if ocean.SEA - ocean.get_seabed_height_at(p.x,p.z) < ph.minimum_spawn_depth_m + RESERVE:
+	if ocean.live_sea_level - ocean.get_seabed_height_at(p.x,p.z) < ph.minimum_spawn_depth_m + RESERVE:
 		return false
 	for offset in samples:
 		var cell := zone_at(p + offset)
@@ -103,7 +104,7 @@ static func _fits(ocean: Node3D, ph: Dictionary, p: Vector3, samples: Array[Vect
 	for offset in samples:
 		var q := p + offset
 		var bed: float = ocean.get_seabed_height_at(q.x, q.z)
-		if ocean.city_pools.at(q.x, q.z) or ocean.SEA - bed < ph.minimum_spawn_depth_m + RESERVE or ocean.get_water_height_at(q) - bed < ph.minimum_spawn_depth_m:
+		if ocean.city_pools.at(q.x, q.z) or ocean.live_sea_level - bed < ph.minimum_spawn_depth_m + RESERVE or ocean.get_water_height_at(q) - bed < ph.minimum_spawn_depth_m:
 			return false
 	p.y = ocean.get_water_height_at(p) + query.shape.size.y*.5 - ph.draft_m
 	query.transform = Transform3D(query.transform.basis, p)

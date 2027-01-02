@@ -27,7 +27,8 @@ func run():
 	await physics_frame
 	var o = get_first_node_in_group("ocean_water")
 	o.set_process(false)
-	var low := 1.
+	o.game_clock.day = 1
+	var low := INF
 	var high := -1.
 	var wash_min := 1.
 	var wash_max := -1.
@@ -41,6 +42,7 @@ func run():
 	var cell: Vector2i = Vector2i(k%o.WIDTH,floori(float(k)/o.WIDTH))-Vector2i.ONE*o.BORDER
 	var sand = o.get_node("Seabed").material_override
 	for i in 129:
+		o.game_clock.seconds = i * o.TIDE_HOURS * 3600. / 128.
 		o.clock = i*.5
 		var tide: float = o.water.get_shader_parameter("tide_offset")
 		low = minf(low,tide)
@@ -54,7 +56,9 @@ func run():
 			and sand.get_shader_parameter("clock")==o.clock,"wet sand")
 		for source in [o.ORIGIN+Vector2(cell)*o.STEP,Vector2(500,100)]:
 			var depth: float = o.SEA+tide-o.get_seabed_height_at(source.x,source.y)
-			var y: float = o.SEA+tide+.245*sin(.93*o.clock+.85*depth)*(1.-smoothstep(.25,2.,absf(depth)))
+			var runup: float = o.water.get_shader_parameter("runup_height")
+			var shore: float = o.water.get_shader_parameter("shore_depth")
+			var y: float = o.SEA+tide+runup*sin(.93*o.clock+.85*depth)*(1.-smoothstep(runup,shore,absf(depth)))
 			var xz: Vector2 = source
 			var gain: float = o.water.get_shader_parameter("amplitude")
 			var chop: float = o.water.get_shader_parameter("chop_ratio")
@@ -63,7 +67,7 @@ func run():
 				var wave: Vector4 = o.water.get_shader_parameter("wave%d"%j)
 				var dir := Vector2(wave.x,wave.y)
 				var phase: float = dir.dot(source)+wave.z*wave_time
-				var amp := gain*wave.w*smoothstep(0.,2.4,depth)
+				var amp := gain*wave.w*smoothstep(0.,shore,depth)
 				xz += dir.normalized()*chop*amp*cos(phase)
 				y += amp*sin(phase)
 			error = maxf(error,absf(y-o.get_water_level_at(xz.x,xz.y)))

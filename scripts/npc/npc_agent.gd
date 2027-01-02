@@ -899,7 +899,7 @@ static func too_deep(water: Node, p: Vector3) -> bool:
 	if not is_instance_valid(water):
 		return false
 	# Avoid wave interpolation for the city above high tide.
-	if p.y > water.SEA + 1.5 and not water.city_pools.at(p.x,p.z):
+	if p.y > water.live_sea_level + 1.5 and not water.city_pools.at(p.x,p.z):
 		return false
 	if not water.is_in_water_bounds(p.x,p.z):
 		return false

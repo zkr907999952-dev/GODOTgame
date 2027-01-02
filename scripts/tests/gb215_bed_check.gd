@@ -109,14 +109,14 @@ func lane(ph: Dictionary, p: Vector3, heading: Vector3, length_m: float) -> floa
 			var q := p + heading*(i - float(ph.length_m)*.5) + side*((float(j)/width-.5)*float(ph.beam_m))
 			if Ship.Spawn.zone_at(q) == 0 or ocean.city_pools.at(q.x,q.z):
 				return 0.
-			depth = minf(depth, Ocean.SEA-ocean._bed_height(q.x,q.z))
+			depth = minf(depth, ocean.live_sea_level-ocean._bed_height(q.x,q.z))
 	return depth
 
 
 func navigation(pop):
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/vehicles/ships/navigation/placements.json"))
 	Ship.Spawn.load_grid()
-	ocean.tide_offset = -.355
+	ocean.tide_offset = 0. # SEA is now low tide.
 	var minima := {}
 	var passages := {}
 	for point in data.spawns + data.moorings:

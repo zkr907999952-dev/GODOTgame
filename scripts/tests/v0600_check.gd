@@ -17,7 +17,7 @@ func _initialize():
 			ocean.clock = frame / 60.
 			# Keep the fixture depth relative to the moving sea and isolate Gerstner motion.
 			var mean := Ocean.SEA + ocean.tide_offset
-			var swash := .245*sin(.93*ocean.clock+.85*depth)*(1.-smoothstep(.25,2.,depth))
+			var swash := ocean._swash(depth, ocean.clock)
 			var p := Vector2(360, 100)
 			var grid := Vector2i((p-Ocean.ORIGIN)/Ocean.STEP)+Vector2i.ONE*Ocean.BORDER
 			var index := grid.y*Ocean.WIDTH+grid.x
@@ -29,7 +29,7 @@ func _initialize():
 			for wave: Vector4 in Ocean.WAVES:
 				var k := Vector2(wave.x, wave.y)
 				var phase := k.dot(p) + wave.z * ocean.clock
-				var amplitude := wave.w * smoothstep(0., Ocean.SHORE, depth)
+				var amplitude := wave.w * smoothstep(0., ocean.shore_depth, depth)
 				displaced += k.normalized() * (Ocean.CHOP * amplitude * cos(phase))
 				rise += amplitude * sin(phase)
 			var sampled := ocean.get_water_level_at(displaced.x, displaced.y) - mean - swash

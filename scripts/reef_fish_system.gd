@@ -272,7 +272,7 @@ func _relocate(water: Node3D, eye: Vector3, forward: Vector3, above: bool, delta
 			var direction := forward.rotated(Vector3.UP,attempt*1.57)
 			var center := eye+direction*reach+side*float(LATERAL[g.slot])
 			var low: float = water._bed_height(center.x,center.z)+1.6
-			var high: float = water.SEA+water.tide_offset-2.
+			var high: float = water.live_sea_level-2.
 			if low > high:
 				continue
 			center.y = clampf(center.y,low,high)
@@ -290,7 +290,7 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 	if sleep_time > 0.:
 		return
 	var eye := cam.global_position
-	if eye.y > water.SEA+60. or water.city_pools.at(eye.x,eye.z) or water._bed_height(eye.x,eye.z) >= water.SEA:
+	if eye.y > water.live_sea_level+60. or water.city_pools.at(eye.x,eye.z) or water._bed_height(eye.x,eye.z) >= water.live_sea_level:
 		sleep_time = .5
 		hide()
 		return
@@ -526,7 +526,7 @@ func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: floa
 			if v.dot(normal) < 0.:
 				v = v.bounce(normal)
 	var bottom: float = water._bed_height(q.x,q.z)+.19+margin
-	if q.y > surface-1.5 or q.y > water.SEA-2.8:
+	if q.y > surface-1.5 or q.y > water.live_sea_level-2.8:
 		surface = water.get_water_height_at(q)
 	var top := surface-.4-margin
 	if bottom > top:
