@@ -10,6 +10,7 @@ var berth := ""
 var bows: Array[Vector3] = []
 var stern := Vector3.ZERO
 var occupied := false
+var immersion := preload("vehicle_flooding.gd").new()
 var core_options: Dictionary
 var entry: Dictionary
 var profile: Dictionary
@@ -70,6 +71,7 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 	var moments := _vec(profile.moment_of_inertia)
 	inertia = Vector3(moments.z, moments.y, moments.x)
 	can_sleep = false
+	max_contacts_reported = 8
 	linear_damp_mode = DAMP_MODE_REPLACE
 	angular_damp_mode = DAMP_MODE_REPLACE
 	linear_damp = 0.
@@ -98,7 +100,10 @@ func setup(data: Dictionary, water: Node3D, options: Dictionary) -> void:
 		else:
 			var points := PackedVector3Array()
 			for point in part.points:
-				points.append(_vec(point))
+				var vertex := _vec(point)
+				if vertex.y < 0.:
+					vertex.y *= profile.draft_m / profile.model_submerged_depth_m
+				points.append(vertex)
 			var shape := ConvexPolygonShape3D.new()
 			shape.points = points
 			node.shape = shape
@@ -125,6 +130,8 @@ func _set_deck_dormant(dormant: bool) -> void:
 
 
 func on_enter() -> void:
+	if immersion.active:
+		return
 	_set_deck_dormant(false)
 	occupied = true
 	if not berth.is_empty():
@@ -147,6 +154,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Jolt still invokes this callback on a moving kinematic body. The
 	# anchored height comes from the wave below, never from probe forces.
 	if freeze:
+		return
+	if immersion.active:
+		immersion.integrate(state)
 		return
 	var xf := state.transform
 	var dt := state.step
@@ -180,7 +190,27 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			break
 		depth = minf(depth, ocean.get_water_height_at(p) - ocean.get_seabed_height_at(p.x, p.z))
 	var clearance: float = depth - profile.draft_m - .2
-	_drive(state, _water_factor(clearance) if depth > 0. else 0., drag)
+	var factor := _water_factor(clearance) if depth > 0. else 0.
+	if occupied and not core_options.get("ship_arcade", true):
+		# Check the leading end in the requested direction. A grounded bow
+		# should not lock out low-speed reverse into clear water.
+		var direction := -xf.basis.z if _input.x >= 0. else xf.basis.z
+		var speed := maxf(0., state.linear_velocity.dot(direction))
+		var reach := 3. + speed * speed / 4.
+		var safe := true
+		for step in range(0, ceili(reach)+1, 2):
+			var end: Vector3 = xf.origin + direction*(profile.length_m*.5+step)
+			for side in [-.5,0.,.5]:
+				if not Pilot.navigable(ocean, end+xf.basis.x*profile.beam_m*side, profile.minimum_spawn_depth_m):
+					safe = false
+					break
+			if not safe:
+				break
+		if safe and _input.x < 0.:
+			factor = maxf(.2, factor)
+		elif not safe:
+			factor = 0.
+	_drive(state, factor, drag)
 
 
 func _water_factor(clearance: float) -> float:

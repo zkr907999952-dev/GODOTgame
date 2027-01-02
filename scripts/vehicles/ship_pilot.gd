@@ -26,7 +26,7 @@ func _init(route: Dictionary, next: int) -> void:
 static func navigable(water: Node3D, point: Vector3, depth: float) -> bool:
 	# Plan against mean sea level with a low-tide reserve, independent of crests.
 	return Spawn.zone_at(point) != 0 and not water.city_pools.at(point.x, point.z) and (
-		water.SEA - water.get_seabed_height_at(point.x, point.z) >= depth + .85)
+		water.SEA - water.get_seabed_height_at(point.x, point.z) >= depth + Spawn.RESERVE)
 
 
 func board_captain(ship: Node3D, factory: RefCounted, slot: int) -> void:
@@ -152,11 +152,13 @@ func _plan(ship: Node3D, system: Node) -> void:
 	var ahead := -ship.global_basis.z.slide(Vector3.UP).normalized()
 	var reach: float = ship.profile.length_m * .5 + 3. + speed * speed / 8.
 	for heading in [_desired, ahead]:
-		for step in range(3, ceili(reach) + 4, 3):
-			if not navigable(ship.ocean, p + heading * step, ship.profile.minimum_spawn_depth_m):
-				_cruise = 0.
-				_desired = delta.normalized()
-				return
+		var side: Vector3 = heading.cross(Vector3.UP) * ship.profile.beam_m * .5
+		for step in range(1, ceili(reach) + 1):
+			for offset in [Vector3.ZERO, side, -side]:
+				if not navigable(ship.ocean, p + heading * step + offset, ship.profile.minimum_spawn_depth_m):
+					_cruise = 0.
+					_desired = delta.normalized()
+					return
 
 
 func _avoid(ship: Node3D, system: Node, p: Vector3) -> void:

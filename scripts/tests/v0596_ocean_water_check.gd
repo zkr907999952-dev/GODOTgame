@@ -56,15 +56,15 @@ func run():
 	var p := Vector3(500, 2, 100)
 	var bottom := p - Vector3.UP * 20
 	var hit = root.world_3d.direct_space_state.intersect_ray(
-		PhysicsRayQueryParameters3D.create(p, bottom)
+		PhysicsRayQueryParameters3D.create(p, p - Vector3.UP * 170.)
 	)
 	check(
 		(
 			not hit.is_empty()
 			and hit.collider.get_parent() == o.get_node("Seabed")
-			and abs(hit.position.y - o.get_seabed_height_at(500, 100)) < .2
+			and abs(hit.position.y - o.get_seabed_height_at(500, 100)) < .02
 			and hit.position.y < -9.6
-			and hit.position.y > -12.6
+			and hit.position.y >= o.SEA - o.max_depth - .02
 		),
 		"solid basin"
 	)

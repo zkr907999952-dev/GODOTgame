@@ -92,12 +92,13 @@ func _trace(spec: Array, moorings: Array, water: Node3D, catalog: Dictionary) ->
 				clearance = (catalog[berth.ship].physics_profile.length_m + profile.length_m) * .5 + 4.
 	var start := -1
 	var end := -1
-	var side: Vector3 = direction.cross(Vector3.UP) * (profile.length_m * .5 + 2.)
-	for distance in range(maxi(8, ceili(clearance) - 6), spec[3] + 1, 3):
+	var side := direction.cross(Vector3.UP)
+	var radius := ceili(profile.length_m * .5 + 2.)
+	for distance in range(maxi(8, ceili(clearance) - 6), spec[3] + 1):
 		var p := origin + direction * distance
 		var safe := true
-		for offset in [Vector3.ZERO, side, -side]:
-			if not Pilot.navigable(water, p + offset, profile.minimum_spawn_depth_m):
+		for offset in range(-radius, radius+1):
+			if not Pilot.navigable(water, p + side*offset, profile.minimum_spawn_depth_m):
 				safe = false
 				break
 		if not safe:
@@ -105,9 +106,9 @@ func _trace(spec: Array, moorings: Array, water: Node3D, catalog: Dictionary) ->
 				break
 			continue
 		if start < 0:
-			start = distance + 6
-		if Spawn.zone_at(p) == spec[2]:
-			end = distance
+			start = distance + maxi(6,radius)
+		if Spawn.zone_at(p - direction * radius) == spec[2]:
+			end = distance - radius
 	if end - start < 30 or start < 0:
 		push_error("No navigable lane for %s bearing %d" % [spec[0], spec[1]])
 		return {}

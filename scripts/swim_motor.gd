@@ -10,6 +10,8 @@ var floor_y := 0.0
 var descend := false
 var climbing := false
 var camera_lift := 0.
+const BOUNDS := preload("res://scripts/ocean_water_system.gd").BOUNDS
+var last_safe := Vector2.ZERO
 
 
 func reset(loco) -> void:
@@ -29,6 +31,17 @@ func probe(actor, game) -> bool:
 	var p: Vector3 = actor.global_position
 	if not ocean or not ocean.is_visible_in_tree() or not ocean.is_in_water_bounds(p.x, p.z):
 		return false
+	# The horizon disc has no collision. Recover a swimmer pushed past
+	# the final row of bed triangles by a vehicle or a teleport.
+	var xz := Vector2(p.x,p.z)
+	if BOUNDS.has_point(xz):
+		last_safe = xz
+	else:
+		if not active:
+			last_safe = xz.clamp(BOUNDS.position+Vector2.ONE, BOUNDS.end-Vector2.ONE)
+		p.x = last_safe.x
+		p.z = last_safe.y
+		actor.global_position = p
 	surface = ocean.get_water_level_at(p.x, p.z) - float(options.get("swim_surface_draft", DRAFT))
 	floor_y = ocean.get_seabed_height_at(p.x, p.z)
 	var entry_depth: float = options.get("swim_entry_depth", 1.05)
@@ -51,6 +64,11 @@ func steer(body: CharacterBody3D, loco, wish: Vector3, fast: bool, delta: float)
 		clip = "swimFreestyle" if fast and not diving else "swimBreast"
 	var target := wish * float(options.get("swim_fast_speed", 3.3) if fast and not diving else options.get("swim_speed", 2.05))
 	var p := body.global_position
+	var inner := BOUNDS.grow(-20.)
+	var edge := Vector2(p.x,p.z)
+	var inward := (edge.clamp(inner.position,inner.end)-edge)/20.
+	target.x = target.x*(1.-absf(inward.x)) + inward.x
+	target.z = target.z*(1.-absf(inward.y)) + inward.y
 	if not diving:
 		target.y = clampf((surface - p.y) * float(options.get("swim_buoyancy", 9.)), -2., 2.)
 	elif descend:

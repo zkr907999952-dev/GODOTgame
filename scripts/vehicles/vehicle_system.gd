@@ -248,7 +248,7 @@ func _sync_visibility() -> void:
 			v.freeze = current_map != "city" or v.immersion.settled
 		if v is Ship:
 			on = on and core_options.get("ship_enabled", true)
-			v.freeze = not on or not v.berth.is_empty() or (v.pilot != null and v.pilot.far)
+			v.freeze = not on or v.immersion.settled or not v.berth.is_empty() or (v.pilot != null and v.pilot.far)
 			v.deck.collision_layer = 1 if on else 0
 		v.visible = on
 		if v is CollisionObject3D:
@@ -1038,12 +1038,13 @@ func can_toggle() -> bool:
 
 
 func _immersed(v: Node) -> bool:
-	return (v is CarController or v is PlaneController) and v.immersion.active
+	return (v is CarController or v is PlaneController or v is Ship) and v.immersion.active
 
 
 func _water_exit(v: Node3D, side := -1.) -> Vector3:
 	var right := Basis(Vector3.UP, v.rotation.y).x
-	var dest: Vector3 = v.global_position + side * right * (v.visuals.half_w + 1.)
+	var width: float = v.profile.beam_m*.5 if v is Ship else v.visuals.half_w
+	var dest: Vector3 = v.global_position + side * right * (width + 1.)
 	dest.y = v.immersion.surface - float(core_options.get("swim_surface_draft", 1.18))
 	return dest
 
@@ -1056,20 +1057,31 @@ func _tick_flooding(dt: float) -> void:
 		_bubble_tail -= dt
 	if not ocean:
 		return
+	var recycle := []
+	var camera := get_viewport().get_camera_3d()
 	for v in vehicles:
-		if not is_instance_valid(v) or not v.visible or not (v is CarController or v is PlaneController):
+		if not is_instance_valid(v) or not v.visible or not (v is CarController or v is PlaneController or v is Ship):
 			continue
 		var wet = v.immersion
-		wet.tick(v, ocean, dt, fx)
+		wet.tick(v, ocean, dt, fx, v is Ship)
 		if not wet.active:
 			continue
 		if v == occupied and (wet.wrecked or _board_phase < 0):
 			_finish_exit(_water_exit(v), true)
-		if fx and not wet.settled:
+		if wet.settled and v != occupied and not v.occupied and player:
+			var eye: Vector3 = camera.global_position if camera else player.global_position
+			var radius: float = v.profile.length_m*.5 if v is Ship else v.visuals.half_l
+			if wet.recyclable(core_options, v.global_position, player.global_position, eye, radius):
+				recycle.append(v)
+		if fx and not wet.settled and wet.surface - v.global_position.y <= 35.:
 			if not _bubbles:
 				_bubbles = WaterPool.new(self, 64, true)
 			wet.emit_bubbles(v, _bubbles)
 			_bubble_tail = 3.1
+	if not recycle.is_empty():
+		if nearest in recycle:
+			nearest = null
+		_free_matching(func(body): return body in recycle)
 
 
 func _physics_process(delta: float) -> void:

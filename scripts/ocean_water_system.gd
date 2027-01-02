@@ -117,7 +117,7 @@ func _sea_level(x: float,z: float) -> float:
 const STEP := 2.5
 const ORIGIN := Vector2(-1000, -560)
 const CITY := Vector2i(608, 428)
-const BORDER := 32
+const BORDER := 76
 const WIDTH := CITY.x + BORDER * 2 + 1
 const ROWS := CITY.y + BORDER * 2 + 1
 const GRADE := .36
@@ -125,12 +125,40 @@ var heights := PackedFloat32Array()
 var banks := {}
 
 
+# City cells remain 2.5 m. The outer 100/200 m bands use 5/10 m,
+# then divide the remaining distance into equal cells no wider than 20 m.
+func _outer_distance(i: int, extent: float) -> float:
+	if i <= 20:
+		return i * 5.
+	if i <= 40:
+		return 100. + (i - 20) * 10.
+	return 300. + (i - 40) * (extent - 300.) / (BORDER - 40)
+
+
+func _outer_index(d: float, extent: float) -> float:
+	if d <= 100.:
+		return d / 5.
+	if d <= 300.:
+		return 20. + (d - 100.) / 10.
+	return 40. + (d - 300.) * (BORDER - 40) / (extent - 300.)
+
+
 func _axis(i: int, count: int, start: float, low: float, high: float) -> float:
+	var last := start + count * STEP
 	if i < 0:
-		return lerpf(start, low, -float(i) / BORDER)
+		return start - _outer_distance(-i, start - low)
 	if i > count:
-		return lerpf(start + count * STEP, high, float(i - count) / BORDER)
+		return last + _outer_distance(i - count, high - last)
 	return start + i * STEP
+
+
+func _index(x: float, count: int, start: float, low: float, high: float) -> float:
+	var last := start + count * STEP
+	if x < start:
+		return BORDER - _outer_index(start - maxf(low, x), start - low)
+	if x > last:
+		return BORDER + count + _outer_index(minf(high, x) - last, high - last)
+	return BORDER + (x - start) / STEP
 
 
 # The collision bed is fixed. Only the visible grid changes with quality.
@@ -157,7 +185,7 @@ func _surface_vertex(cell: Vector2i) -> Vector3:
 		# Standalone queries before a render mesh is attached.
 		point = Vector2(_axis(cell.x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
 			_axis(cell.y, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
-		bed_y = heights[index]
+		bed_y = _bed_height(point.x, point.y)
 	else:
 		var v := surface_points[index]
 		point = Vector2(v.x, v.z)
@@ -245,6 +273,11 @@ func _build_banks():
 				continue
 			var up := absf((b - a).cross(c - a).normalized().y)
 			if up < .01:
+				# Give vertical waterfronts a submerged toe, never a ramp.
+				if low <= SEA:
+					for edge in [[a,b],[b,c],[c,a]]:
+						_seed_edge(Vector3(edge[0].x, SEA-6.65, edge[0].z),
+							Vector3(edge[1].x, SEA-6.65, edge[1].z))
 				continue
 			if low > SEA:
 				if up < .82:
@@ -269,15 +302,73 @@ func _build_banks():
 		var c := Vector3(bounds.end.x,-2.7,bounds.end.z)
 		_seed_triangle(a,Vector3(c.x,a.y,a.z),c)
 		_seed_triangle(a,Vector3(a.x,a.y,c.z),c)
-	# Two chamfer passes join corners and limit both partial derivatives.
-	# Worst triangle grade is sqrt(2) * GRADE, below 28 degrees.
+	# Propagate bank heights without the old deep floor as a cutoff.
+	# Below sea level the height deficit / grade estimates distance from shore.
 	for step in [1, -1]:
 		var row: int = WIDTH * step
-		for j in range(WIDTH + 1, heights.size() - WIDTH - 1):
-			var k := j if step == 1 else heights.size() - 1 - j
-			var axial := maxf(heights[k - step], heights[k - row]) - STEP * GRADE
-			var diagonal := maxf(heights[k - row - 1], heights[k - row + 1]) - STEP * GRADE * sqrt(2.)
-			heights[k] = maxf(heights[k], maxf(axial, diagonal))
+		for j in range(1, ROWS):
+			var z := j if step == 1 else ROWS - 1 - j
+			var dz := absf(zs[z] - zs[z-step]) * GRADE
+			for i in WIDTH:
+				var x := i if step == 1 else WIDTH - 1 - i
+				var k := z * WIDTH + x
+				var h := maxf(heights[k], heights[k-row] - dz)
+				if i > 0:
+					var dx := absf(xs[x] - xs[x-step]) * GRADE
+					h = maxf(h, heights[k-step] - dx)
+					h = maxf(h, heights[k-row-step] - sqrt(dx*dx + dz*dz))
+				if i < WIDTH-1:
+					var dx := absf(xs[x] - xs[x+step]) * GRADE
+					h = maxf(h, heights[k-row+step] - sqrt(dx*dx + dz*dz))
+				heights[k] = h
+
+
+var xs := PackedFloat32Array()
+var zs := PackedFloat32Array()
+var deep_bed := true
+var max_depth := 160.
+
+
+func _profile(d: float, x: float, z: float) -> float:
+	if d <= 12.:
+		return minf(3., d * GRADE)
+	if d < 96.:
+		var t := (d - 12.) / 84.
+		var ripple := .4*sin(TAU*x/14.) + .8*cos(TAU*z/37.)
+		return 3. + 12.*t*t*(2.-t) + ripple*sin(PI*t)*sin(PI*t)
+	if d < 144.:
+		var t := (d - 96.) / 48.
+		return 15. + t * (7. + t * (51.4 - 33.4*t))
+	var t := clampf((d - 144.) / 600., 0., 1.)
+	return 40. + (max_depth - 40.) * t + 4.*sin(PI*t)*sin(.018*x+.012*z)
+
+
+# Swept berth and approach corridors only. Preserve the swash and the
+# walkable bank envelope even when the requested clearance cannot fit.
+func _dredge() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/vehicles/ships/navigation/placements.json"))
+	var profiles := {}
+	for entry in preload("res://scripts/vehicles/ship_catalog.gd").load_entries():
+		profiles[entry.id] = entry.physics_profile
+	for point in data.spawns + data.moorings:
+		var ph: Dictionary = profiles[point.ship]
+		var center := Vector2(point.position[0], point.position[2])
+		var half := Vector2(ph.beam_m*.5 + 5., ph.length_m*.5 + 65.)
+		var reach := half.length() + 10.
+		var depth: float = ph.draft_m + 3.2
+		for z in range(zs.bsearch(center.y-reach), zs.bsearch(center.y+reach)):
+			for x in range(xs.bsearch(center.x-reach), xs.bsearch(center.x+reach)):
+				var k := z*WIDTH+x
+				var old := SEA - heights[k]
+				if old >= depth or old <= SHORE:
+					continue
+				var local := Vector2(xs[x],zs[z]) - center
+				var gap := (local.rotated(point.yaw_rad).abs() - half).max(Vector2.ZERO).length()
+				var weight := 1.-smoothstep(0.,10.,gap)
+				heights[k] = SEA - lerpf(old, minf(depth, bank_limit[k]), weight)
+
+
+var bank_limit := PackedFloat32Array()
 
 
 func get_seabed_height_at(x: float, z: float) -> float:
@@ -288,11 +379,11 @@ func get_seabed_height_at(x: float, z: float) -> float:
 
 
 func _bed_height(x: float, z: float) -> float:
-	var grid := (Vector2(x, z) - ORIGIN) / STEP
-	if grid.x < 0 or grid.y < 0 or grid.x >= CITY.x or grid.y >= CITY.y:
-		return _deep(x, z)
-	var k := (floori(grid.y) + BORDER) * WIDTH + floori(grid.x) + BORDER
-	var f := grid - grid.floor()
+	var grid := Vector2(_index(x, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x),
+		_index(z, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
+	var cell := Vector2i(grid).clamp(Vector2i.ZERO, Vector2i(WIDTH-2, ROWS-2))
+	var k := cell.y * WIDTH + cell.x
+	var f := grid - Vector2(cell)
 	# PlaneMesh splits each cell from top right to bottom left.
 	var right := heights[k + 1]
 	var down := heights[k + WIDTH]
@@ -384,6 +475,29 @@ func _mesh(label: String, geometry: Mesh, mat: Material) -> MeshInstance3D:
 	return node
 
 
+func _chunk_collision(parent: Node3D, points: PackedVector3Array, indices: PackedInt32Array) -> void:
+	# Use the render indices verbatim, including partial blocks along the rim.
+	const CHUNK := 32
+	const GROUP := CHUNK * 4
+	for gz in range(0, ROWS-1, GROUP):
+		for gx in range(0, WIDTH-1, GROUP):
+			var body := StaticBody3D.new()
+			parent.add_child(body)
+			for z in range(gz, mini(gz+GROUP, ROWS-1), CHUNK):
+				for x in range(gx, mini(gx+GROUP, WIDTH-1), CHUNK):
+					var faces := PackedVector3Array()
+					var width := mini(CHUNK, WIDTH-1-x)*6
+					for row in range(z, mini(z+CHUNK, ROWS-1)):
+						var first := (row*(WIDTH-1)+x)*6
+						for i in range(first,first+width):
+							faces.append(points[indices[i]])
+					var shape := ConcavePolygonShape3D.new()
+					shape.set_faces(faces)
+					var collider := CollisionShape3D.new()
+					collider.shape = shape
+					body.add_child(collider)
+
+
 func _build_basin():
 	# Build collision and bathymetry once.
 	var plane := PlaneMesh.new()
@@ -394,19 +508,35 @@ func _build_basin():
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	for x in WIDTH:
+		xs.append(_axis(x - BORDER, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x))
+	for z in ROWS:
+		zs.append(_axis(z - BORDER, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y))
 	heights.resize(points.size())
-	for i in points.size():
-		var x := _axis(i % WIDTH - BORDER, CITY.x, ORIGIN.x, BOUNDS.position.x, BOUNDS.end.x)
-		var z := _axis(floori(float(i) / WIDTH) - BORDER, CITY.y, ORIGIN.y, BOUNDS.position.y, BOUNDS.end.y)
-		heights[i] = _deep(x, z)
-		points[i] = Vector3(x, 0, z)
+	heights.fill(-1000.)
 	_build_banks()
+	deep_bed = core_options.get("graphics_ocean_deep_bed", true)
+	max_depth = core_options.get("graphics_ocean_max_depth", 160.)
+	bank_limit = heights.duplicate()
 	for i in points.size():
-		points[i].y = heights[i]
+		var x := xs[i % WIDTH]
+		var z := zs[floori(float(i) / WIDTH)]
+		bank_limit[i] = SEA - heights[i]
+		if deep_bed:
+			heights[i] = SEA - _profile(bank_limit[i]/GRADE, x, z)
+		else:
+			heights[i] = maxf(heights[i], _deep(x,z))
+	if deep_bed:
+		_dredge()
+	bank_limit.clear()
+	for i in points.size():
+		var x := i % WIDTH
+		var z := floori(float(i) / WIDTH)
+		points[i] = Vector3(xs[x], heights[i], zs[z])
 		uv[i] = Vector2(-heights[i], 0)
-		if i >= WIDTH and i < points.size() - WIDTH and i % WIDTH > 0 and i % WIDTH < WIDTH-1:
-			normals[i] = Vector3(heights[i-1] - heights[i+1], 2 * STEP,
-				heights[i-WIDTH] - heights[i+WIDTH]).normalized()
+		if z > 0 and z < ROWS-1 and x > 0 and x < WIDTH-1:
+			normals[i] = Vector3((heights[i-1] - heights[i+1])/(xs[x+1]-xs[x-1]), 1.,
+				(heights[i-WIDTH] - heights[i+WIDTH])/(zs[z+1]-zs[z-1])).normalized()
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_VERTEX] = points
 	arrays[Mesh.ARRAY_TEX_UV] = uv
@@ -416,12 +546,12 @@ func _build_basin():
 	sand.set_shader_parameter("caustic_tex", CAUSTIC)
 	for channel in ["normal", "roughness"]:
 		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
-	_mesh("Seabed", bed, sand).create_trimesh_collision()
+	_chunk_collision(_mesh("Seabed", bed, sand), points, arrays[Mesh.ARRAY_INDEX])
 	water.shader = preload("res://shaders/ocean_water.gdshader")
 	water.set_shader_parameter("foam_tex", FOAM)
 	water.set_shader_parameter("shore_depth", SHORE)
 	surface = _mesh("Surface", null, water)
-	surface.extra_cull_margin = 12.
+	surface.custom_aabb = AABB(Vector3(BOUNDS.position.x-3., SEA-3., BOUNDS.position.y-3.), Vector3(3006.,6.,3006.))
 	var disc := CylinderMesh.new()
 	disc.top_radius = 23000.
 	disc.bottom_radius = 23000.

@@ -69,7 +69,7 @@
         "length_m": 92.0,
         "beam_m": 14.0,
         "height_m": 27.0,
-        "draft_m": 3.2,
+        "draft_m": 6.0,
         "model_submerged_depth_m": 2.0,
         "max_speed_knots": 16,
         "max_speed_mps": 8.231,
@@ -90,7 +90,7 @@
         "spawn_zone": "far_sea",
         "center_of_mass": [
           0,
-          -1.12,
+          -2.1,
           0
         ],
         "moment_of_inertia": [
@@ -98,7 +98,7 @@
           3031000000.0,
           2965984000.0
         ],
-        "minimum_spawn_depth_m": 4.1,
+        "minimum_spawn_depth_m": 6.9,
         "human_powered": false
       },
       "buoyancy_probe_count": 12,
@@ -166,7 +166,7 @@
         "length_m": 19.369,
         "beam_m": 4.084,
         "height_m": 2.759,
-        "draft_m": 0.6,
+        "draft_m": 1.0,
         "model_submerged_depth_m": 0.5,
         "max_speed_knots": 8,
         "max_speed_mps": 4.116,
@@ -187,7 +187,7 @@
         "spawn_zone": "harbor",
         "center_of_mass": [
           0,
-          -0.21,
+          -0.35,
           0
         ],
         "moment_of_inertia": [
@@ -195,7 +195,7 @@
           979592.07,
           940394.43
         ],
-        "minimum_spawn_depth_m": 1.5,
+        "minimum_spawn_depth_m": 1.9,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,
@@ -273,7 +273,7 @@
         "length_m": 26.03,
         "beam_m": 7.155,
         "height_m": 9.0,
-        "draft_m": 1.05,
+        "draft_m": 1.4,
         "model_submerged_depth_m": 0.4,
         "max_speed_knots": 12,
         "max_speed_mps": 6.173,
@@ -294,7 +294,7 @@
         "spawn_zone": "harbor",
         "center_of_mass": [
           0,
-          -0.367,
+          -0.49,
           0
         ],
         "moment_of_inertia": [
@@ -302,7 +302,7 @@
           7287611.63,
           6786633.36
         ],
-        "minimum_spawn_depth_m": 1.95,
+        "minimum_spawn_depth_m": 2.3,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,
@@ -375,7 +375,7 @@
         "length_m": 9.095,
         "beam_m": 3.09,
         "height_m": 3.32,
-        "draft_m": 0.7,
+        "draft_m": 0.8,
         "model_submerged_depth_m": 0.33,
         "max_speed_knots": 28,
         "max_speed_mps": 14.404,
@@ -396,7 +396,7 @@
         "spawn_zone": "harbor",
         "center_of_mass": [
           0,
-          -0.245,
+          -0.28,
           0
         ],
         "moment_of_inertia": [
@@ -404,7 +404,7 @@
           46133.56,
           41859.51
         ],
-        "minimum_spawn_depth_m": 1.6,
+        "minimum_spawn_depth_m": 1.7,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,
@@ -482,7 +482,7 @@
         "length_m": 25.199,
         "beam_m": 11.886,
         "height_m": 16.25,
-        "draft_m": 3.0,
+        "draft_m": 3.6,
         "model_submerged_depth_m": 3.23,
         "max_speed_knots": 12.5,
         "max_speed_mps": 6.431,
@@ -503,7 +503,7 @@
         "spawn_zone": "harbor",
         "center_of_mass": [
           0,
-          -1.05,
+          -1.26,
           0
         ],
         "moment_of_inertia": [
@@ -511,7 +511,7 @@
           22640771.94,
           18782874.95
         ],
-        "minimum_spawn_depth_m": 3.9,
+        "minimum_spawn_depth_m": 4.5,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,
@@ -579,7 +579,7 @@
         "length_m": 3.647,
         "beam_m": 1.44,
         "height_m": 0.982,
-        "draft_m": 0.27,
+        "draft_m": 0.25,
         "model_submerged_depth_m": 0.27,
         "max_speed_knots": 3.0,
         "max_speed_mps": 1.543,
@@ -600,7 +600,7 @@
         "spawn_zone": "near_shore",
         "center_of_mass": [
           0,
-          -0.095,
+          -0.0875,
           0
         ],
         "moment_of_inertia": [
@@ -608,7 +608,7 @@
           288.3,
           268.19
         ],
-        "minimum_spawn_depth_m": 1.17,
+        "minimum_spawn_depth_m": 1.15,
         "human_powered": true
       },
       "buoyancy_probe_count": 6,
@@ -676,7 +676,7 @@
         "length_m": 8.11,
         "beam_m": 2.399,
         "height_m": 2.68,
-        "draft_m": 0.55,
+        "draft_m": 0.5,
         "model_submerged_depth_m": 0.32,
         "max_speed_knots": 16,
         "max_speed_mps": 8.231,
@@ -697,7 +697,7 @@
         "spawn_zone": "harbor",
         "center_of_mass": [
           0,
-          -0.193,
+          -0.175,
           0
         ],
         "moment_of_inertia": [
@@ -705,7 +705,7 @@
           11919.73,
           11127.47
         ],
-        "minimum_spawn_depth_m": 1.45,
+        "minimum_spawn_depth_m": 1.4,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,
@@ -773,7 +773,7 @@
         "length_m": 6.789,
         "beam_m": 2.4,
         "height_m": 2.8,
-        "draft_m": 0.4,
+        "draft_m": 0.35,
         "model_submerged_depth_m": 0.2,
         "max_speed_knots": 4.5,
         "max_speed_mps": 2.315,
@@ -794,7 +794,7 @@
         "spawn_zone": "near_shore",
         "center_of_mass": [
           0,
-          -0.14,
+          -0.1225,
           0
         ],
         "moment_of_inertia": [
@@ -802,7 +802,7 @@
           6481.6,
           5886.6
         ],
-        "minimum_spawn_depth_m": 1.3,
+        "minimum_spawn_depth_m": 1.25,
         "human_powered": true
       },
       "buoyancy_probe_count": 10,
@@ -880,7 +880,7 @@
         "length_m": 193.28,
         "beam_m": 19.723,
         "height_m": 47.902,
-        "draft_m": 4.2,
+        "draft_m": 6.2,
         "model_submerged_depth_m": 2.5,
         "max_speed_knots": 30,
         "max_speed_mps": 15.433,
@@ -901,7 +901,7 @@
         "spawn_zone": "shallow_sea",
         "center_of_mass": [
           0,
-          -1.47,
+          -2.17,
           0
         ],
         "moment_of_inertia": [
@@ -909,7 +909,7 @@
           36173413554.89,
           35817514681.12
         ],
-        "minimum_spawn_depth_m": 5.1,
+        "minimum_spawn_depth_m": 7.1,
         "human_powered": false
       },
       "buoyancy_probe_count": 12,
@@ -987,7 +987,7 @@
         "length_m": 78.0,
         "beam_m": 12.3,
         "height_m": 22.504,
-        "draft_m": 3.5,
+        "draft_m": 4.6,
         "model_submerged_depth_m": 1.5,
         "max_speed_knots": 22,
         "max_speed_mps": 11.318,
@@ -1008,7 +1008,7 @@
         "spawn_zone": "far_sea",
         "center_of_mass": [
           0,
-          -1.225,
+          -1.61,
           0
         ],
         "moment_of_inertia": [
@@ -1016,7 +1016,7 @@
           1662744001.25,
           1625666666.67
         ],
-        "minimum_spawn_depth_m": 4.4,
+        "minimum_spawn_depth_m": 5.5,
         "human_powered": false
       },
       "buoyancy_probe_count": 10,

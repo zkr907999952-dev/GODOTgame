@@ -180,6 +180,15 @@ func _apply_npc_settings() -> void:
 	map_view.set_npc_heatmap(npc_spawner.graph, settings.npc_heatmap)
 
 
+func _enter_tree() -> void:
+	# The city builds its static collision before the root receives _ready.
+	settings = GameSettingsScript.new()
+	var cfg := ConfigFile.new()
+	if cfg.load(GameSettingsScript.PATH) == OK:
+		settings._load_core(cfg)
+	$City/OceanWaterSystem.core_options = settings.core_overrides()
+
+
 func _ready() -> void:
 	map_view = MapViewScript.new()
 	map_view.name = "MapView"
@@ -196,7 +205,6 @@ func _ready() -> void:
 		_player_col_layer = _player.collision_layer
 		_player_col_mask = _player.collision_mask
 	_place_player(ROOM_SPAWN, ROOM_SPAWN_YAW)
-	settings = GameSettingsScript.new()
 	settings.name = "GameSettings"
 	add_child(settings)
 	settings.changed.connect(_apply_npc_settings)

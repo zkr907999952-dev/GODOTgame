@@ -155,6 +155,7 @@ var _zoom_value: Label
 var _chk_autorot: CheckButton
 var _preset_buttons: Array = []
 var _root_ui: Control
+var _depth_readout := Label.new()
 var _ui_hidden: bool = false
 var _btn_map: Button
 var _btn_vehicle: Button
@@ -301,6 +302,15 @@ func _ready() -> void:
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
+	_depth_readout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_depth_readout.add_theme_constant_override("outline_size", 5)
+	_depth_readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_root_ui.add_child(_depth_readout)
+	_depth_readout.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_depth_readout.offset_left = -100.
+	_depth_readout.offset_right = 100.
+	_depth_readout.position.y = 48.
+	_depth_readout.hide()
 	_close_all_panels()
 	# Late bind if game_root wired after add_child
 	call_deferred("_try_auto_bind")
@@ -3955,6 +3965,13 @@ func _draw_reticle() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _player and _player.is_swimming() and _player.swim.options.get("player_depth_readout", false):
+		# Depth at the swimmer's neck, independent of third-person camera lift.
+		var depth: float = _player.swim.surface + _player.swim.options.get("swim_surface_draft", 1.18) - _player.global_position.y - 1.22
+		_depth_readout.visible = depth > .05
+		_depth_readout.text = "水深 %.1f 米" % depth
+	else:
+		_depth_readout.hide()
 	if _player and _btn_fp and _quick_view:
 		var available: bool = bool(_player.call("is_control_mode")) and _player.occupancy == ""
 		_btn_fp.disabled = not available

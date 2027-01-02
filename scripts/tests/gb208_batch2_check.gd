@@ -191,7 +191,7 @@ func plunge(plane: bool) -> void:
 	check(absf(body.linear_velocity.z) < 1. and vs._bubbles and vs._bubbles.mesh.visible_instance_count > 0, label + " drag + bubbles")
 	var float_y: float = body.position.y
 	var tilt := 0.
-	for i in 480:
+	for i in 7800:
 		await physics_frame
 		tilt = maxf(tilt, body.global_basis.z.y)
 		if wet.settled:

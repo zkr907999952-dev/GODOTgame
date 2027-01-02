@@ -407,7 +407,7 @@
     "length_m": 19.369,
     "beam_m": 4.084,
     "height_m": 2.759,
-    "draft_m": 0.6,
+    "draft_m": 1.0,
     "model_submerged_depth_m": 0.5,
     "max_speed_knots": 8,
     "max_speed_mps": 4.116,
@@ -428,7 +428,7 @@
     "spawn_zone": "harbor",
     "center_of_mass": [
       0,
-      -0.21,
+      -0.35,
       0
     ],
     "moment_of_inertia": [
@@ -436,7 +436,7 @@
       979592.07,
       940394.43
     ],
-    "minimum_spawn_depth_m": 1.5,
+    "minimum_spawn_depth_m": 1.9,
     "human_powered": false
   }
 }

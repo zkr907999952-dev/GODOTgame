@@ -3,6 +3,9 @@ extends RefCounted
 # GB-201 ocean-connected raster, excluding bridges. Rows encode [zone, run length].
 const ORIGIN := Vector2(-1769, -1471)
 const STEP := 5.0
+# Static lane depth includes the .9 m spawn margin, worst tide, full
+# storm at 2x swell (sum .354), swash and .5 m residual keel clearance.
+const RESERVE := .355 + .354 * 2. * 2.45 + .245 + .5 - .9
 const ZONES := ["", "harbor", "near_shore", "shallow_sea", "far_sea"]
 static var cells := PackedByteArray()
 static var runs: Array[Vector3i] = []
@@ -33,16 +36,18 @@ static func zone_at(p: Vector3) -> int:
 
 static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: float, exact := false, dock := false) -> Variant:
 	load_grid()
+	if not ocean.deep_bed and profile.minimum_spawn_depth_m + RESERVE > 7.45:
+		return null
 	var zone := ZONES.find(profile.spawn_zone)
 	var box := BoxShape3D.new()
-	box.size = Vector3(profile.beam_m, profile.height_m, profile.length_m)
+	box.size = Vector3(profile.beam_m, profile.height_m - profile.model_submerged_depth_m + profile.draft_m, profile.length_m)
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = box
 	query.collision_mask = 1
 	var basis := Basis(Vector3.UP, yaw)
 	var samples: Array[Vector3] = [Vector3.ZERO]
-	var nx := ceili(profile.beam_m / 4.)
-	var nz := ceili(profile.length_m / 4.)
+	var nx := ceili(profile.beam_m / 1.25)
+	var nz := ceili(profile.length_m / 1.25)
 	for x in nx + 1:
 		for z in nz + 1:
 			var offset := Vector3((float(x)/nx-.5)*profile.beam_m, 0, (float(z)/nz-.5)*profile.length_m)
@@ -88,14 +93,18 @@ static func find_spawn(ocean: Node3D, profile: Dictionary, aim: Vector3, yaw: fl
 
 
 static func _fits(ocean: Node3D, ph: Dictionary, p: Vector3, samples: Array[Vector3], query: PhysicsShapeQueryParameters3D, zone: int) -> bool:
+	# Reject shallow candidates before checking a large ocean hull.
+	if ocean.SEA - ocean.get_seabed_height_at(p.x,p.z) < ph.minimum_spawn_depth_m + RESERVE:
+		return false
 	for offset in samples:
 		var cell := zone_at(p + offset)
 		if cell == 0 or (zone != -1 and cell != zone):
 			return false
 	for offset in samples:
 		var q := p + offset
-		if ocean.city_pools.at(q.x, q.z) or ocean.get_water_height_at(q) - ocean.get_seabed_height_at(q.x, q.z) < ph.minimum_spawn_depth_m:
+		var bed: float = ocean.get_seabed_height_at(q.x, q.z)
+		if ocean.city_pools.at(q.x, q.z) or ocean.SEA - bed < ph.minimum_spawn_depth_m + RESERVE or ocean.get_water_height_at(q) - bed < ph.minimum_spawn_depth_m:
 			return false
-	p.y = ocean.get_water_height_at(p) + ph.height_m*.5 - ph.draft_m
+	p.y = ocean.get_water_height_at(p) + query.shape.size.y*.5 - ph.draft_m
 	query.transform = Transform3D(query.transform.basis, p)
 	return ocean.get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
