@@ -43,6 +43,7 @@ vec3 deep_light(vec3 normal) {
 	return OUTPUT_IS_SRGB ? vec3(.018,.114,.21)+tint*1.6 : tint;
 }
 
+const vec3 OFFSHORE_BLUE = vec3(.005,.075,.255);
 vec3 offshore(vec3 p, vec3 eye) {
 	vec3 d = normalize(p-eye);
 	vec2 swell = sea_slope(p.xz/184.+clock*vec2(.002,-.003),length(fwidth(p.xz))/184.);
@@ -50,7 +51,7 @@ vec3 offshore(vec3 p, vec3 eye) {
 	vec3 n = normalize(vec3(.12*swell.x,1.,.12*swell.y));
 	vec3 ray = reflect(d,n);
 	float shine = clamp(dot(ray,sun_dir),0.,1.);
-	vec3 blue = water_light*(vec3(.005,.075,.255)+deep_light(n));
+	vec3 blue = water_light*(OFFSHORE_BLUE+deep_light(n));
 	blue = mix(blue,sea_sky(ray),.025+.72*pow(max(0.,1.-abs(dot(d,n))),5.));
 	blue += solar*(.38*pow(shine,96.)+1.3*pow(shine,760.));
 	// Match dynamic_sky's downward rays, including the flight-altitude dip.

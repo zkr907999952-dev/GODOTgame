@@ -8,6 +8,7 @@ uniform float surface_y;
 uniform float clock;
 uniform vec3 to_sun;
 uniform int detail;
+uniform bool pool_view;
 
 void vertex(){
 	POSITION = vec4(VERTEX.xy,1.,1.);
@@ -24,7 +25,7 @@ void fragment(){
 	float footprint = length(fwidth(hit.xz));
 	vec3 light = vec3(0.);
 	if (caustics_strength > 0. && dist < 30.) {
-		float band = caustic_light(hit.xz,surface_y-hit.y,footprint,clock,caustics_strength,detail);
+		float band = caustic_light(hit.xz,surface_y-hit.y,footprint,clock,caustics_strength,detail,pool_view);
 		light += vec3(.48,.82,.93) * band * (1.-smoothstep(6.,30.,dist));
 	}
 	if (shaft_strength > 0.) {
@@ -37,6 +38,7 @@ void fragment(){
 		float beams = textureLod(caustic_tex,uv,2.6).r;
 		if(detail >= 3) beams += .54*textureLod(caustic_tex,uv.yx*.62-clock*.008,1.8).r;
 		if(detail >= 4) beams += .23*textureLod(caustic_tex,uv*1.31,1.).r;
+		if (!pool_view) beams = smoothstep(.22,.68,beams);
 		float alignment = smoothstep(-.24,.98,dot(axis,dir));
 		float path = min(dist,max(0.,surface_y-CAMERA_POSITION_WORLD.y)/max(.01,dir.y));
 		float scatter = smoothstep(0.,4.,path) * (1.-smoothstep(.1,.75,-dir.y));

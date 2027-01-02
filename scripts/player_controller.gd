@@ -4041,7 +4041,7 @@ func _update_fp_eye(delta: float, moving: bool, sprinting: bool, airborne: bool)
 	var err := _fp_eye_smooth.distance_to(want)
 	var k := 1.0 - exp(-(22.0 if (err > 0.28 or is_stance_blending()) else 12.0) * delta)
 	_fp_eye_smooth = _fp_eye_smooth.lerp(want, k)
-	_fp_eye_smooth += _fp_neck_clear_push(_fp_eye_smooth)
+	_fp_eye_smooth += _fp_neck_clear_push(global_position - Vector3.UP * _step_smooth + _fp_eye_smooth)
 
 
 ## 0.4.08：奔跑 / 跳跃时动画把脖子往前带，眼点必须始终在脖子（C_Neck_a）前方 FP_NECK_CLEAR，
@@ -4052,7 +4052,7 @@ var fp_neck_push: float = 0.0
 var _fp_body_off := Vector3.ZERO
 
 
-func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
+func _fp_neck_clear_push(eye_w: Vector3) -> Vector3:
 	var skel := get_skeleton()
 	if skel == null:
 		return Vector3.ZERO
@@ -4065,8 +4065,6 @@ func _fp_neck_clear_push(eye_local: Vector3) -> Vector3:
 	if fwd.length_squared() < 1e-6:
 		return Vector3.ZERO
 	fwd = fwd.normalized()
-	var base := global_position - Vector3(0.0, _step_smooth, 0.0)
-	var eye_w := base + eye_local
 	var neck := skel.global_transform * skel.get_bone_global_pose(ni).origin
 	var need := FP_NECK_CLEAR - (eye_w - neck).dot(fwd)
 	if hi >= 0:
@@ -4097,6 +4095,11 @@ func _clear_fp_neck_frustum() -> void:
 		var lift := swim.eye_lift(_camera, get_tree().get_first_node_in_group("ocean_water"))
 		if lift > 0.:
 			_pivot_off.y += lift
+			_sync_pivot()
+		# Wave lift can move the eye toward the head after the physics check.
+		var correction := _fp_neck_clear_push(_camera.global_position)
+		if not correction.is_zero_approx():
+			_pivot_off += correction
 			_sync_pivot()
 	_clear_camera(_camera.global_position)
 

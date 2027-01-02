@@ -1,8 +1,8 @@
 uniform sampler2D caustic_tex : filter_linear_mipmap, repeat_enable;
 
 // Match bed and depth projections in world metres, including mip selection.
-float caustic_light(vec2 p, float depth, float footprint, float clock, float caustics_strength, int detail) {
-	float shallows = smoothstep(.03,.45,depth) * (1.-smoothstep(2.,10.,depth));
+float caustic_light(vec2 p, float depth, float footprint, float clock, float caustics_strength, int detail, bool pool_view) {
+	float shallows = smoothstep(.03,.45,depth) * (1.-(pool_view ? smoothstep(2.,10.,depth) : smoothstep(4.,24.,depth)));
 	if(caustics_strength <= 0. || shallows <= 0. || footprint >= .25) return 0.;
 	vec2 uv = p/5.4;
 	float lod = log2(max(1.,95.*footprint));

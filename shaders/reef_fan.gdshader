@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://shaders/reef_light.gdshaderinc"
 uniform sampler2D atlas : source_color, filter_linear_mipmap;
 uniform float sway;
 void vertex() {
@@ -14,4 +15,5 @@ void fragment() {
 	ALBEDO = vec3(max(.52,fan.r),.032,.019);
 	EMISSION = ALBEDO*.12;
 	ROUGHNESS = .84;
+	reef_light((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz,length(VERTEX),ALBEDO,EMISSION);
 }

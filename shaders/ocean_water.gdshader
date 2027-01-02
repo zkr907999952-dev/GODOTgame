@@ -12,13 +12,13 @@ uniform bool refract_below = true;
 uniform float underwater_density;
 uniform vec3 underwater_blue;
 uniform float clear_depth = .6;
-uniform float opaque_depth = 6.;
+uniform float opaque_depth = 12.;
 uniform float foam_amount = 1.;
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 uniform int detail = 3;
 varying vec3 pos;
 varying float compression;
-varying float depth_m;
+varying highp float depth_m;
 varying vec2 slope;
 uniform vec4 wave0;
 uniform vec4 wave1;
@@ -43,7 +43,7 @@ void swell(vec4 wave, vec2 p, float fade_depth, inout vec3 offset, inout vec3 dx
 }
 void vertex(){
 	vec2 p = VERTEX.xz;
-	float depth = sea_level + tide_offset - VERTEX.y;
+	highp float depth = sea_level + tide_offset - VERTEX.y;
 	float swash = .245*sin(.93*clock+.85*depth)*(1.-smoothstep(.25,2.,abs(depth)));
 	float fade_depth = amplitude * smoothstep(0.,shore_depth,depth)*(1.-smoothstep(1050.,1340.,distance(p,basin_center)));
 	vec3 offset = vec3(0.);
@@ -64,8 +64,8 @@ void vertex(){
 }
 // Reverse Z. CLIP_SPACE_FAR is 0 on Mobile and -1 on Compatibility.
 float view_depth(vec2 uv, mat4 inv_projection) {
-	float raw = textureLod(scene_depth, uv, 0.).r;
-	vec4 hit = inv_projection * vec4(uv * 2. - 1., mix(CLIP_SPACE_FAR, 1., raw), 1.);
+	highp float raw = textureLod(scene_depth, uv, 0.).r;
+	highp vec4 hit = inv_projection * vec4(uv * 2. - 1., mix(CLIP_SPACE_FAR, 1., raw), 1.);
 	return -hit.z / max(hit.w, .00001);
 }
 
@@ -145,7 +145,7 @@ vec3 froth_pattern(vec2 p, float footprint, vec2 ripple) {
 void fragment() {
 	float radius = distance(pos.xz,basin_center);
 	if(radius>=1440.) discard;
-	float dist = distance(pos,CAMERA_POSITION_WORLD);
+	highp float dist = distance(pos,CAMERA_POSITION_WORLD);
 	float lod_factor = 1.-smoothstep(20.,lod_distance,max(dist,abs(CAMERA_POSITION_WORLD.y)*1.6));
 	float footprint = length(fwidth(pos.xz));
 	vec2 ripple = vec2(0.);
@@ -181,12 +181,13 @@ void fragment() {
 	float crest = smoothstep(.048, .145, compression);
 	if (FRONT_FACING) {
 		// Depth of the first opaque object along this ray, including hulls and piers.
-		float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
-		float clearance = gap * dist / max(.01, -VERTEX.z);
-		float path = min(max(0., depth_m) / max(.32, mu), clearance);
-		float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
+		highp float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
+		highp float clearance = gap * dist / max(.01, -VERTEX.z);
+		highp float path = min(max(0., depth_m) / max(.32, mu), clearance);
+		highp float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
 		absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
-		vec3 sea = mix(vec3(.012,.69,.64), vec3(.004,.071,.26), 1.-exp(-.49*max(0.,path-.6)));
+		highp vec3 sea = mix(vec3(.012,.69,.64), vec3(.006,.24,.46), smoothstep(1.5,14.,path));
+		sea = mix(sea,OFFSHORE_BLUE,1.-exp(-.105*max(0.,path-10.)));
 		sea += deep_light(n)*smoothstep(1.,5.,path);
 		vec3 reflected = reflect(-v,n);
 		float fresnel = .025 + .88 * pow(max(0., 1. - mu), 5.);

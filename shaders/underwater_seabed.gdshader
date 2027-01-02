@@ -55,6 +55,6 @@ void fragment(){
 	ALBEDO *= 1.-.34*wet;
 	ROUGHNESS = mix(mix(rough,.18+.17*exposed,wet),.92,mud*(1.-rock));
 	SPECULAR = mix(.18,.78-.47*exposed,wet);
-	float light = caustic_light(p.xz,depth,length(fwidth(p.xz)),clock,caustics_strength,detail);
+	float light = caustic_light(p.xz,depth,length(fwidth(p.xz)),clock,caustics_strength,detail,false);
 	EMISSION = coast_water * (vec3(.62,.88,.8)*light + smoothstep(-.1,.6,depth)*ALBEDO*vec3(.13,.28,.44));
 }

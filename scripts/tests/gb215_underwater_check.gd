@@ -1,0 +1,138 @@
+extends SceneTree
+
+const Settings := preload("res://scripts/game_settings.gd")
+const Ocean := preload("res://scripts/ocean_water_system.gd")
+var fails := 0
+
+
+func _initialize():
+	run.call_deferred()
+
+
+func check(ok: bool, label: String):
+	if not ok:
+		fails += 1
+		print("FAIL ",label)
+
+
+func optics(w: Ocean, cam: Camera3D):
+	var prev := 0.
+	var depths := [0.,3.,10.,12.,40.,80.,100.,160.]
+	var ranges := [60.,57.408,48.,47.745185,28.,18.,17.0625,12.]
+	for i in depths.size():
+		w.fade = 1.
+		w._update_underwater(cam,depths[i])
+		var density := cam.environment.fog_density
+		check(is_equal_approx(density,2.303/ranges[i]) and density>prev,"fog "+str(depths[i]))
+		check(is_equal_approx(w.water.get_shader_parameter("underwater_density"),density),"underside")
+		check((w.light_pass.get_shader_parameter("shaft_strength")>0.)==(depths[i]<80.),"shaft cutoff")
+		prev = density
+	var tint: Vector3 = w.overlay.material.get_shader_parameter("transmission")
+	check(tint.is_equal_approx(Vector3(.30,.52,.74)),"deep tint")
+	w.daylight = 0.
+	w._process(.25)
+	check(not w.shafts.visible,"night")
+	w.daylight = 1.
+
+
+func run():
+	var backup := ConfigFile.new()
+	var saved := backup.load(Settings.PATH)==OK
+	var old := ConfigFile.new()
+	old.set_value("graphics","quality_preset",Settings.Quality.LOW)
+	old.set_value("core","graphics_ocean_deep",6.)
+	old.save(Settings.PATH)
+	var game = load("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	for i in 18:
+		await physics_frame
+	var w: Ocean = game.get_node("City/OceanWaterSystem")
+	var cfg: Node = game.settings
+	check(not cfg.core_value("graphics_marine_particles") and cfg.core_value("graphics_marine_snow_count")==0.,"old low")
+	check(w.water.get_shader_parameter("opaque_depth")==6.,"old threshold")
+	check(Settings.CORE_SETTINGS.graphics_ocean_deep[2]==12.,"new threshold")
+	var surface := w.water.shader.code
+	check("smoothstep(clear_depth, opaque_depth, path)" in surface and "smoothstep(1.5,14.,path)" in surface,"independent absorption")
+	for mat in [w.particle_mat,w.fish.material,w.reef.materials[0],w.reef.materials[3],w.light_pass,w.water,w.sand]:
+		check(not mat.shader.get_shader_uniform_list().is_empty(),"shader "+mat.shader.resource_path)
+	var cam := Camera3D.new()
+	game.add_child(cam)
+	cam.make_current()
+	cam.global_position = Vector3(-160,-8,344)
+	var base := Environment.new()
+	cam.environment = base
+	w.daylight = 1.
+	w.set_sun(Vector3.UP,Vector3.ONE)
+	w.wind_power = 0.
+	w.rain_power = 0.
+	var mm := w.particles.multimesh
+	check(w.particles.layers==1 and w.particles.cast_shadow==0,"particle layer")
+	for tier in 4:
+		cfg.apply_quality_preset(tier)
+		w._process(.25)
+		check(mm==w.particles.multimesh and mm.visible_instance_count==[0,60,136,240][tier],"pool reuse")
+		check(w.particles.visible==(tier>0),"particle visibility")
+		if tier>0:
+			check(w.particle_mat.get_shader_parameter("snow_count")==[0,48,112,192][tier],"snow")
+		var params: Vector4 = w.fish.material.get_shader_parameter("reef_optics")
+		check(params==w.reef.materials[0].get_shader_parameter("reef_optics") and (params.z>0.)==(tier==1),"reef caustics")
+		check((w.light_pass.get_shader_parameter("caustics_strength")>0.)==(tier>=2),"projection")
+		check(not w.fish.pos.is_empty() and not w.reef.anchors.coral.is_empty(),"fish hosts")
+	optics(w,cam)
+	var other := Camera3D.new()
+	game.add_child(other)
+	other.make_current()
+	other.global_position = w.city_pools.basins[0].frame.origin - Vector3.UP*.4
+	w._process(.25)
+	check(cam.environment==base and w.camera==other and not w.particles.visible,"switch to pool")
+	check(w.light_pass.get_shader_parameter("pool_view")==true and is_equal_approx(other.environment.fog_density,2.303*(1.+.9*smoothstep(0.,9.,.4))/60.),"pool optics")
+	cam.make_current()
+	w._process(.25)
+	check(other.environment==null and w.particles.visible,"restore sea")
+	cfg.set_numeric_input_mode(true)
+	var edits := {"graphics_marine_snow_count":37.,"graphics_marine_bubble_count":9.,"graphics_underwater_depth_tint":.65,"graphics_ocean_deep":8.2}
+	for key in edits:
+		var control: Control = game._hud._core_controls[key]
+		check(control.get_meta("numeric_setting",{}).get("key")==key and control.get_node("NumericInputTap").visible,"赋值 "+key)
+		game._hud.numeric_input._apply_range(edits[key],control)
+		check(cfg._core_normalize(key,500.)==Settings.CORE_SETTINGS[key][4],"upper bound")
+	w._process(.25)
+	check(mm.visible_instance_count==46,"manual counts")
+	cfg.load_cfg()
+	for key in edits:
+		check(is_equal_approx(cfg.core_value(key),edits[key]),"reload "+key)
+	check(cfg.quality_preset==Settings.Quality.CUSTOM,"custom")
+	cfg.set_core_value(false,"graphics_marine_particles")
+	w._process(.25)
+	check(mm.visible_instance_count==0 and not w.particles.visible,"toggle")
+	cfg.apply_quality_preset(2)
+	w._process(.25)
+	check(mm.visible_instance_count==136,"preset reset")
+	cam.global_position.y = 2.
+	w._process(.25)
+	check(mm.visible_instance_count==0 and cam.environment==base and w.camera==null,"air cleanup")
+	game.free()
+	old.set_value("graphics","quality_preset",Settings.Quality.CUSTOM)
+	old.set_value("core","graphics_ocean_deep_bed",false)
+	old.set_value("core","graphics_ocean_deep",8.2)
+	old.save(Settings.PATH)
+	game = load("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	for i in 18:
+		await physics_frame
+	w = game.get_node("City/OceanWaterSystem")
+	check(not w.deep_bed and w.reef.materials.is_empty() and w.fish.pos.is_empty(),"legacy bed")
+	check(game.settings.core_value("graphics_marine_snow_count")==112. and is_equal_approx(w.water.get_shader_parameter("opaque_depth"),8.2),"old custom")
+	cam = Camera3D.new()
+	game.add_child(cam)
+	cam.global_position = Vector3(500,-6,100)
+	cam.make_current()
+	w._process(.25)
+	check(w.particles.visible and w.overlay.visible,"legacy optics")
+	game.free()
+	if saved:
+		backup.save(Settings.PATH)
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.PATH))
+	print("gb215_underwater_check: fails=",fails)
+	quit(int(fails>0))

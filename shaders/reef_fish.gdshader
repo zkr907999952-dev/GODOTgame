@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://shaders/reef_light.gdshaderinc"
 uniform float swim_time;
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
 
@@ -20,4 +21,6 @@ void fragment() {
 	ALPHA = scales.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.45;
 	ROUGHNESS = 0.52;
+	EMISSION = vec3(0.);
+	reef_light((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz,length(VERTEX),ALBEDO,EMISSION);
 }

@@ -144,6 +144,7 @@ func _build(water: Node3D) -> void:
 		else:
 			mat.shader = preload("res://shaders/reef_fan.gdshader") if kind == 3 else preload("res://shaders/reef_flora.gdshader")
 			mat.set_shader_parameter("atlas",preload("res://assets/ocean/reef/atlas.png"))
+			mat.set_shader_parameter("caustic_tex",water.CAUSTIC)
 			if kind != 3:
 				mat.set_shader_parameter("arms",preload("res://assets/ocean/reef/arms.png"))
 				mat.set_shader_parameter("kind",kind)

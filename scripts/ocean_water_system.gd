@@ -72,6 +72,7 @@ func _ready():
 	add_child(reef)
 	add_child(fish)
 	if deep_bed:
+		fish.material.set_shader_parameter("caustic_tex",CAUSTIC)
 		reef.configure(self, core_options)
 		fish.dirty = true
 	_build_effects()
@@ -622,7 +623,54 @@ func _build_surface_grid() -> void:
 	surface.mesh = mesh
 
 
+var particles := MultiMeshInstance3D.new()
+var particle_mat := ShaderMaterial.new()
+
+
+func _build_particles() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = QuadMesh.new()
+	mm.mesh.size = Vector2.ONE
+	mm.instance_count = 240
+	mm.visible_instance_count = 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 215
+	for i in mm.instance_count:
+		var seed_pos := Vector3(rng.randf(),rng.randf(),rng.randf()) * 16.
+		mm.set_instance_transform(i,Transform3D(Basis.IDENTITY,seed_pos))
+		mm.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),0.,1.))
+	particle_mat.shader = preload("res://shaders/reef_particles.gdshader")
+	particles.multimesh = mm
+	particles.material_override = particle_mat
+	particles.custom_aabb = AABB(-Vector3.ONE*9.,Vector3.ONE*18.)
+	particles.layers = 1
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	particles.hide()
+	add_child(particles)
+
+
+func _sync_particles(active: bool, eye := Vector3.ZERO) -> void:
+	var mm := particles.multimesh
+	if not mm:
+		return
+	var enabled := active and bool(core_options.get("graphics_marine_particles",true))
+	var snow := int(core_options.get("graphics_marine_snow_count",112)) if enabled else 0
+	var bubbles := int(core_options.get("graphics_marine_bubble_count",24)) if enabled else 0
+	if mm.visible_instance_count != snow + bubbles:
+		mm.visible_instance_count = snow + bubbles
+	particles.visible = snow + bubbles > 0
+	if particles.visible:
+		particles.global_position = eye
+		particle_mat.set_shader_parameter("snow_count",snow)
+		particle_mat.set_shader_parameter("clock",clock)
+		particle_mat.set_shader_parameter("surface_y",SEA+tide_offset)
+		particle_mat.set_shader_parameter("water_light",water_light)
+
+
 func _build_effects():
+	_build_particles()
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
@@ -649,6 +697,7 @@ func _build_effects():
 
 
 func _restore():
+	_sync_particles(false)
 	if is_instance_valid(camera):
 		camera.environment = original
 	camera = null
@@ -678,6 +727,16 @@ func _visibility():
 
 
 func _process(delta):
+	_update_view(delta)
+	if deep_bed:
+		var optics := Vector4(clock,SEA+tide_offset,bed_strength,detail)
+		fish.material.set_shader_parameter("reef_optics",optics)
+		for mat in reef.materials:
+			if mat != basalt:
+				mat.set_shader_parameter("reef_optics",optics)
+
+
+func _update_view(delta):
 	clock += delta
 	_update_splashes(delta)
 	var cam := get_viewport().get_camera_3d()
@@ -716,21 +775,51 @@ func _process(delta):
 		_update_underwater(cam, depth)
 
 
+var bed_strength := -1.
+
+
 func _set_bed_caustics(strength: float) -> void:
+	if bed_strength == strength:
+		return
+	bed_strength = strength
 	for mat in [sand, basalt]:
 		if mat:
 			mat.set_shader_parameter("caustics_strength", strength)
 
 
+const DEPTH_STOPS := [0.,10.,40.,80.,160.]
+const CLEAR_RANGE := [60.,48.,28.,18.,12.]
+const FOG_RGB := [Vector3(.004,.195,.48),Vector3(.003,.125,.36),Vector3(.002,.045,.175),
+	Vector3(.001,.018,.075),Vector3(.001,.006,.026)]
+const NEAR_RGB := [Vector3(.94,.99,1.),Vector3(.88,.96,1.),Vector3(.60,.82,.96),
+	Vector3(.42,.68,.88),Vector3(.30,.52,.74)]
+
+
 func _update_underwater(cam: Camera3D, depth: float) -> void:
 	var p := cam.global_position
-	var deep := smoothstep(0., 9., depth)
+	var pool_view := city_pools.at(p.x,p.z) != null
+	_sync_particles(submerged and not pool_view,p)
 	var murk := clampf(.38 * wind_power + .75 * rain_power, 0., 1.)
 	var visibility: float = core_options.get("graphics_underwater_visibility", 60.)
-	visibility /= 1. + .9 * deep + 1.35 * murk
+	var blue: Vector3
+	var tint: Vector3
+	if pool_view:
+		var deep := smoothstep(0.,9.,depth)
+		visibility /= 1. + .9 * deep + 1.35 * murk
+		blue = Vector3(.004,.195,.48).lerp(Vector3(.001,.032,.145),deep)
+		tint = Vector3(.81,.97,1.).lerp(Vector3(.38,.73,.94),deep)
+	else:
+		var i := 0
+		while i < DEPTH_STOPS.size()-2 and depth > DEPTH_STOPS[i+1]:
+			i += 1
+		var t := smoothstep(DEPTH_STOPS[i],DEPTH_STOPS[i+1],depth)
+		visibility *= lerpf(CLEAR_RANGE[i],CLEAR_RANGE[i+1],t) / (60. * (1. + 1.35 * murk))
+		blue = FOG_RGB[i].lerp(FOG_RGB[i+1],t)
+		var amount: float = core_options.get("graphics_underwater_depth_tint",1.)
+		tint = Vector3.ONE.lerp(NEAR_RGB[i].lerp(NEAR_RGB[i+1],t),amount).max(Vector3.ZERO)
+	blue *= water_light
 	# Visibility is the clear-water distance at which about 10% remains.
 	var density := 2.303 * float(core_options.get("graphics_underwater_fog_density", 1.)) / visibility
-	var blue := Vector3(.004,.195,.48).lerp(Vector3(.001,.032,.145), deep) * water_light
 	var fog := Color(blue.x, blue.y, blue.z).linear_to_srgb()
 	var base := original if original else get_world_3d().environment
 	var env := cam.environment
@@ -739,13 +828,14 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	env.fog_sky_affect = fade * .72
 	water.set_shader_parameter("underwater_density", env.fog_density)
 	water.set_shader_parameter("underwater_blue", blue)
-	var tint := Vector3(.81,.97,1.).lerp(Vector3(.38,.73,.94), deep)
 	overlay.material.set_shader_parameter("transmission", Vector3.ONE.lerp(tint, fade))
 
 	var sun := daylight * clampf(sun_light.x, 0., 1.) * (1. - .65 * murk)
 	var rays := 0.
 	if detail > 1 and core_options.get("graphics_underwater_shafts", true):
 		rays = fade * sun * exp(-depth * .07) * float(core_options.get("graphics_underwater_shaft_strength", 1.))
+		if not pool_view:
+			rays *= 1. - smoothstep(60.,80.,depth)
 	var caustics := underwater_caustics * sun
 	# Crossfade to the same pattern on all depth-writing surfaces at high detail.
 	var projected := caustics if detail >= 3 else 0.
@@ -755,7 +845,8 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	light_pass.set_shader_parameter("caustics_strength", projected * fade)
 	if shafts.visible:
 		shafts.global_position = p - cam.global_basis.z
-		var level := get_water_height_at(p) if city_pools.at(p.x,p.z) else SEA + tide_offset
+		var level := get_water_height_at(p) if pool_view else SEA + tide_offset
+		light_pass.set_shader_parameter("pool_view",pool_view)
 		light_pass.set_shader_parameter("surface_y", level)
 		light_pass.set_shader_parameter("to_sun", sun_dir)
 		light_pass.set_shader_parameter("clock", clock)
@@ -838,7 +929,7 @@ func _sync_surface_settings() -> void:
 		mat.set_shader_parameter("sky_depth", sky_depth)
 		mat.set_shader_parameter("normal_strength", core_options.get("graphics_ocean_normal_strength", 1.))
 	water.set_shader_parameter("clear_depth", core_options.get("graphics_ocean_shallow", .6))
-	water.set_shader_parameter("opaque_depth", core_options.get("graphics_ocean_deep", 6.))
+	water.set_shader_parameter("opaque_depth", core_options.get("graphics_ocean_deep", 12.))
 	var refraction: float = core_options.get("graphics_ocean_refraction_strength", 1.)
 	if detail == 1 or not core_options.get("graphics_ocean_refraction", true):
 		refraction = 0.
@@ -876,6 +967,8 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "graphics_underwater_depth_tint":
+		return # Sampled in the next view update.
 	if key in ["graphics_reef_fish", "graphics_reef_fish_count", "graphics_school_count", "graphics_fish_range"]:
 		fish.dirty = true
 	if deep_bed and reef.is_inside_tree() and key in ["graphics_reef_enabled", "graphics_reef_count", "graphics_reef_sway", "graphics_ocean_detail"]:
