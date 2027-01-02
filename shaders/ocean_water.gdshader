@@ -153,7 +153,7 @@ void fragment() {
 	float edge_mix = smoothstep(1340.,1430.,radius);
 	float far_depth = mix(depth_m,160.,edge_mix);
 	float blend = max(edge_mix,smoothstep(65.,350.,dist)*smoothstep(1.,max(6.,opaque_depth),depth_m));
-	if (edge_mix >= 1. && (submerged || !FRONT_FACING || CAMERA_POSITION_WORLD.y < sea_level+tide_offset)) {
+	if (edge_mix >= 1. && !FRONT_FACING) {
 		ALBEDO = outer_below(pos,CAMERA_POSITION_WORLD);
 		ALPHA = 1.;
 	} else if (FRONT_FACING && blend >= 1.) {
@@ -180,7 +180,7 @@ void fragment() {
 		g += ring.xy;
 		float wake = 0.;
 		vec3 froth = vec3(0.,.5,0.);
-		if (FRONT_FACING && !submerged && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
+		if (FRONT_FACING && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
 			froth = froth_pattern(pos.xz,footprint,ripple);
 			if (wake_count > 0) {
 				wake = ship_foam(pos.xz+.29*ripple,froth.g-.5);

@@ -28,13 +28,14 @@ func optics(w: Ocean, cam: Camera3D):
 		check(is_equal_approx(cam.environment.fog_sky_affect,1.),"full sky fog")
 		check(w.horizon_mat.get_shader_parameter("submerged") and is_equal_approx(w.horizon_mat.get_shader_parameter("underwater_density"),density)
 			and w.horizon_mat.get_shader_parameter("underwater_blue")==w.water.get_shader_parameter("underwater_blue"),"horizon transmission")
-		check((w.light_pass.get_shader_parameter("shaft_strength")>0.)==(depths[i]<80.),"shaft cutoff")
+		check((w.beam_mat.get_shader_parameter("shaft_strength")>0.)==(depths[i]<80.),"shaft cutoff")
+		check(w.beams.visible==(depths[i]<80.),"beam visibility")
 		prev = density
 	var tint: Vector3 = w.overlay.material.get_shader_parameter("transmission")
 	check(tint.is_equal_approx(Vector3(.30,.52,.74)),"deep tint")
 	w.daylight = 0.
 	w._process(.25)
-	check(not w.shafts.visible,"night")
+	check(not w.shafts.visible and not w.beams.visible,"night")
 	w.daylight = 1.
 
 
@@ -52,11 +53,14 @@ func run():
 	var w: Ocean = game.get_node("City/OceanWaterSystem")
 	var cfg: Node = game.settings
 	check(not cfg.core_value("graphics_marine_particles") and cfg.core_value("graphics_marine_snow_count")==0.,"old low")
+	check(cfg.core_value("graphics_ocean_waterline") and cfg.core_value("graphics_ocean_meniscus")==1., "legacy waterline defaults")
+	check(Settings.CORE_SETTINGS.graphics_ocean_meniscus.slice(2)==[1.,0.,2.,.05], "meniscus range")
+	check(w.get_node("Waterline")==w.waterline and w.waterline.mesh is QuadMesh and w.waterline.material_override==w.split_mat, "split quad")
 	check(w.water.get_shader_parameter("opaque_depth")==6.,"old threshold")
 	check(Settings.CORE_SETTINGS.graphics_ocean_deep[2]==12.,"new threshold")
 	var surface := w.water.shader.code
 	check("smoothstep(clear_depth, opaque_depth, path)" in surface and "water_column(min(depth_m,path))" in surface,"independent absorption")
-	for mat in [w.particle_mat,w.fish.material,w.reef.materials[0],w.reef.materials[3],w.light_pass,w.water,w.horizon_mat,w.sand]:
+	for mat in [w.split_mat,w.particle_mat,w.fish.material,w.reef.materials[0],w.reef.materials[3],w.light_pass,w.beam_mat,w.water,w.horizon_mat,w.sand]:
 		check(not mat.shader.get_shader_uniform_list().is_empty(),"shader "+mat.shader.resource_path)
 	var cam := Camera3D.new()
 	game.add_child(cam)
@@ -70,6 +74,10 @@ func run():
 	w.rain_power = 0.
 	var mm := w.particles.multimesh
 	check(w.particles.layers==1 and w.particles.cast_shadow==0,"particle layer")
+	var rays := w.beams.multimesh
+	var ribbon := rays.mesh
+	check(w.get_node("GodRays")==w.beams and ribbon is QuadMesh and rays.instance_count==81,"beam batch")
+	check(w.shafts.mesh.subdivide_width==0 and w.shafts.mesh.subdivide_depth==0,"projection quad")
 	for tier in 4:
 		cfg.apply_quality_preset(tier)
 		w._process(.25)
@@ -81,10 +89,33 @@ func run():
 		check(params==w.reef.materials[0].get_shader_parameter("reef_optics") and (params.z>0.)==(tier==1),"reef caustics")
 		check((w.light_pass.get_shader_parameter("caustics_strength")>0.)==(tier>=2),"projection")
 		check(not w.fish.pos.is_empty() and not w.reef.anchors.coral.is_empty(),"fish hosts")
-		if tier >= 2:
-			check(w.light_pass.get_shader_parameter("layers")==tier,"shaft layers")
-			check(is_equal_approx(w.light_pass.get_shader_parameter("surface_y"),w.live_sea_level),"shaft tide")
+		check(w.shafts.visible==(tier>=2) and w.beams.visible==(tier>=2),"preset visibility")
+		check(w.beams.multimesh==rays and rays.visible_instance_count==[25,25,49,81][tier],"beam budget")
+	var tide := w.tide_offset
+	w.tide_offset += .37
+	cam.global_position.x += 3.1
+	w._update_underwater(cam,8.)
+	check(is_equal_approx(w.beam_mat.get_shader_parameter("surface_y"),w.live_sea_level),"beam tide")
+	check(is_equal_approx(w.light_pass.get_shader_parameter("surface_y"),w.live_sea_level),"projection tide")
+	check(w.beams.multimesh==rays and rays.mesh==ribbon,"reuse after movement")
+	cam.global_position.x -= 3.1
+	w.tide_offset = tide
 	optics(w,cam)
+	check(not w.waterline.visible,"deep split hidden")
+	var local_y := w.get_water_height_at(cam.global_position)
+	for offset in [.2, -.2, -.02, 0., .02]:
+		cam.global_position.y = local_y + offset
+		w._update_view(0.)
+		check(w.waterline.visible,"near split "+str(offset))
+		if offset == 0.:
+			check(w.submerged and w.fade==0. and not w.overlay.visible and cam.environment.fog_density==0., "split hysteresis and clear air")
+	check(not w.submerged,"surfaced")
+	cfg.set_core_value(false,"graphics_ocean_waterline")
+	w._update_view(0.)
+	check(not w.waterline.visible,"disable split")
+	cfg.set_core_value(true,"graphics_ocean_waterline")
+	cam.global_position.y = -8.
+	w._process(.25)
 	var fluid := preload("res://scripts/surgery/water_suspension.gd").new()
 	var city := game.get_node("City") as Node3D
 	var was_visible := city.visible
@@ -127,19 +158,20 @@ func run():
 	other.make_current()
 	other.global_position = w.city_pools.basins[0].frame.origin - Vector3.UP*.4
 	w._process(.25)
-	check(cam.environment==base and w.camera==other and not w.particles.visible,"switch to pool")
+	check(not w.waterline.visible and cam.environment==base and w.camera==other and not w.particles.visible,"switch to pool")
 	check(w.light_pass.get_shader_parameter("pool_view")==true and is_equal_approx(other.environment.fog_density,2.303*(1.+.9*smoothstep(0.,9.,.4))/60.),"pool optics")
 	cam.make_current()
 	w._process(.25)
 	check(other.environment==null and w.particles.visible,"restore sea")
 	cfg.set_numeric_input_mode(true)
-	var edits := {"organ_water_drag":7.5,"organ_water_buoyancy":.96,"graphics_underwater_shaft_quality":2.,"graphics_marine_snow_count":37.,"graphics_marine_bubble_count":9.,"graphics_underwater_depth_tint":.65,"graphics_ocean_deep":8.2}
+	var edits := {"graphics_ocean_meniscus":1.35,"organ_water_drag":7.5,"organ_water_buoyancy":.96,"graphics_underwater_shaft_quality":2.,"graphics_marine_snow_count":37.,"graphics_marine_bubble_count":9.,"graphics_underwater_depth_tint":.65,"graphics_ocean_deep":8.2}
 	for key in edits:
 		var control: Control = game._hud._core_controls[key]
 		check(control.get_meta("numeric_setting",{}).get("key")==key and control.get_node("NumericInputTap").visible,"赋值 "+key)
 		game._hud.numeric_input._apply_range(edits[key],control)
 		check(cfg._core_normalize(key,500.)==Settings.CORE_SETTINGS[key][4],"upper bound")
 	w._process(.25)
+	check(is_equal_approx(w.split_mat.get_shader_parameter("meniscus_strength"),1.35),"meniscus uniform")
 	check(mm.visible_instance_count==46,"manual counts")
 	cfg.load_cfg()
 	for key in edits:
@@ -154,7 +186,7 @@ func run():
 	cam.global_position.y = 2.
 	w._process(.25)
 	check(not w.horizon_mat.get_shader_parameter("submerged"),"air horizon")
-	check(mm.visible_instance_count==0 and cam.environment==base and w.camera==null,"air cleanup")
+	check(not w.waterline.visible and mm.visible_instance_count==0 and cam.environment==base and w.camera==null,"air cleanup")
 	game.free()
 	old.set_value("graphics","quality_preset",Settings.Quality.CUSTOM)
 	old.set_value("core","graphics_ocean_deep_bed",false)

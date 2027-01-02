@@ -62,7 +62,11 @@ func _sync_tide() -> void:
 func _swash(depth: float, t: float) -> float:
 	return runup_height * sin(.93*t + .85*depth) * (1.-smoothstep(runup_height,shore_depth,absf(depth)))
 var water := ShaderMaterial.new()
+var waterline := MeshInstance3D.new()
+var split_mat := ShaderMaterial.new()
 var overlay := ColorRect.new()
+var beams := MultiMeshInstance3D.new()
+var beam_mat := ShaderMaterial.new()
 var shafts := MeshInstance3D.new()
 var camera: Camera3D
 var original: Environment
@@ -758,23 +762,45 @@ func _build_effects():
 	overlay.material = ShaderMaterial.new()
 	overlay.material.shader = preload("res://shaders/underwater_screen.gdshader")
 	overlay.hide()
-	# One additive depth pass for sunlight and projected caustics.
+	# Only projected caustics need the full-screen depth pass.
 	shafts.name = "LightShafts"
 	var card := QuadMesh.new()
 	card.size = Vector2(2, 2)
-	# Evaluate the volume at ~5k vertices, keep depth clipping per pixel.
-	card.subdivide_width = 95
-	card.subdivide_depth = 53
+	waterline.name = "Waterline"
+	waterline.mesh = card
+	split_mat.shader = preload("res://shaders/waterline_split.gdshader")
+	split_mat.render_priority = 100
+	waterline.material_override = split_mat
+	waterline.ignore_occlusion_culling = true
+	waterline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	waterline.hide()
+	add_child(waterline)
 	shafts.mesh = card
 	light_pass.shader = preload("res://shaders/underwater_shafts.gdshader")
 	light_pass.set_shader_parameter("caustic_tex", CAUSTIC)
-	light_pass.set_shader_parameter("wave_k", Vector4(WAVES[0].x,WAVES[0].y,WAVES[1].x,WAVES[1].y))
 	light_pass.render_priority = 1
 	shafts.material_override = light_pass
 	shafts.ignore_occlusion_culling = true
 	shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(shafts)
 	shafts.hide()
+	beams.hide()
+
+	beams.name = "GodRays"
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = QuadMesh.new()
+	mm.instance_count = 81
+	# Vertex shader places the ribbons relative to the eye, including at 80 m depth.
+	mm.custom_aabb = AABB(Vector3(-64,-64,-64), Vector3(128,160,128))
+	beams.multimesh = mm
+	beam_mat.shader = preload("res://shaders/underwater_beams.gdshader")
+	beam_mat.set_shader_parameter("wave_k", Vector4(WAVES[0].x,WAVES[0].y,WAVES[1].x,WAVES[1].y))
+	beam_mat.render_priority = 1
+	beams.material_override = beam_mat
+	beams.ignore_occlusion_culling = true
+	beams.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(beams)
 
 
 func _restore():
@@ -791,7 +817,9 @@ func _restore():
 	horizon_mat.set_shader_parameter("submerged", false)
 	water.set_shader_parameter("submerged", false)
 	overlay.hide()
+	waterline.hide()
 	shafts.hide()
+	beams.hide()
 
 
 func _exit_tree():
@@ -820,13 +848,31 @@ func _process(delta):
 				mat.set_shader_parameter("reef_optics",optics)
 
 
+# Sample the displaced triangles with the same swell, chop, tide and swash
+# as Surface. Interpolate across the tiny near plane instead of evaluating
+# five analytic waves per fragment (which also misses mesh discretization).
+func _split_fade(cam: Camera3D) -> float:
+	var size := cam.get_viewport().get_visible_rect().size
+	var levels := Vector4.ZERO
+	var clearance := INF
+	for i in 4:
+		var point := cam.project_position(size * Vector2(i % 2, i / 2), cam.near)
+		levels[i] = get_water_height_at(point)
+		clearance = minf(clearance, levels[i] - point.y)
+	waterline.global_position = cam.global_position - cam.global_basis.z
+	split_mat.set_shader_parameter("corner_levels", levels)
+	split_mat.set_shader_parameter("clock", clock)
+	return smoothstep(0., .16, clearance)
+
+
 func _update_view(delta):
 	clock += delta
 	_update_splashes(delta)
 	var cam := get_viewport().get_camera_3d()
-	if (camera != cam or not is_instance_valid(camera)) and overlay.visible:
+	if (camera != cam or not is_instance_valid(camera)) and camera != null:
 		_restore()
 	if not cam:
+		waterline.hide()
 		fish.hide()
 		octopus.hide()
 		return
@@ -837,12 +883,22 @@ func _update_view(delta):
 	horizon.global_position = Vector3(p.x,0,p.z)
 	if cam.far >= 1000. and cam.far < 25000. and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
 		cam.far = 25000.
-	var depth := get_submersion_depth(p)
-	submerged = depth > .015 or (submerged and is_in_water_bounds(p.x,p.z) and p.y >= get_seabed_height_at(p.x,p.z)-.05 and p.y < get_water_height_at(p) + .015)
+	var basin := city_pools.at(p.x,p.z)
+	var level := get_water_height_at(p)
+	var bed := get_seabed_height_at(p.x,p.z)
+	var wet := bed < level and (not basin or p.y >= bed-.05)
+	var immersion := level - p.y
+	var depth := maxf(0., immersion) if wet else 0.
+	submerged = wet and immersion > (-.015 if submerged else .015)
 	if not core_options.get("graphics_underwater", true):
-		water.set_shader_parameter("submerged", submerged and not city_pools.at(p.x,p.z))
+		water.set_shader_parameter("submerged", submerged and not basin)
 		return
-	if submerged and not camera:
+	waterline.visible = wet and not basin and absf(immersion) <= .6 and core_options.get("graphics_ocean_waterline", true)
+	if waterline.visible:
+		fade = _split_fade(cam)
+	else:
+		fade = move_toward(fade, clampf(depth * 5., 0., 1.), delta * 6.)
+	if (submerged or fade > 0.) and not camera:
 		camera = cam
 		original = cam.environment
 		var base := original if original else get_world_3d().environment
@@ -853,12 +909,12 @@ func _update_view(delta):
 		env.fog_height_density = 0.
 		env.fog_aerial_perspective = 0.
 		cam.environment = env
-		overlay.show()
-	if camera:
-		fade = move_toward(fade, clampf(depth * 5., 0., 1.), delta * 6.)
-		if not submerged and fade <= 0:
-			_restore()
-			return
+	if camera and not submerged and fade <= 0.:
+		var split := waterline.visible
+		_restore()
+		waterline.visible = split
+	overlay.visible = fade > 0.
+	if camera or waterline.visible:
 		_update_underwater(cam, depth)
 
 
@@ -907,6 +963,13 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	blue *= water_light
 	# Visibility is the clear-water distance at which about 10% remains.
 	var density := 2.303 * float(core_options.get("graphics_underwater_fog_density", 1.)) / visibility
+	if waterline.visible:
+		split_mat.set_shader_parameter("underwater_blue", blue)
+		split_mat.set_shader_parameter("density", density)
+		split_mat.set_shader_parameter("global_fade", fade)
+		split_mat.set_shader_parameter("depth_tint", core_options.get("graphics_underwater_depth_tint", 1.))
+	if not camera:
+		return
 	var fog := Color(blue.x, blue.y, blue.z).linear_to_srgb()
 	var base := original if original else get_world_3d().environment
 	var env := cam.environment
@@ -925,27 +988,35 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 
 	var sun := daylight * clampf(sun_light.x, 0., 1.) * (1. - .65 * murk)
 	var rays := 0.
-	if detail > 1 and core_options.get("graphics_underwater_shafts", true):
+	if not pool_view and detail > 1 and core_options.get("graphics_underwater_shafts", true):
 		rays = fade * sun * exp(-depth * .07) * float(core_options.get("graphics_underwater_shaft_strength", 1.))
-		if not pool_view:
-			rays *= 1. - smoothstep(60.,80.,depth)
+		rays *= 1. - smoothstep(60.,80.,depth)
 	var caustics := underwater_caustics * sun
 	# Crossfade to the same pattern on all depth-writing surfaces at high detail.
 	# The projection ends at 30 m and the lit layer ends at 24 m.
 	var projected := caustics if detail >= 3 and (pool_view or SEA+tide_offset-p.y < 54.) else 0.
 	_set_bed_caustics(lerpf(surface_caustics, caustics - projected, fade))
-	shafts.visible = rays > .0001 or projected * fade > .0001
-	light_pass.set_shader_parameter("shaft_strength", rays)
+	var quality := clampi(int(core_options.get("graphics_underwater_shaft_quality", 2)),1,3)
+	var side := 3 + 2 * quality
+	if beams.multimesh.visible_instance_count != side * side:
+		beams.multimesh.visible_instance_count = side * side
+		beam_mat.set_shader_parameter("grid_side", side)
+	beams.visible = rays > .0001
+	beam_mat.set_shader_parameter("shaft_strength", rays)
+	if beams.visible:
+		beams.global_position = p
+		beam_mat.set_shader_parameter("surface_y", SEA + tide_offset)
+		beam_mat.set_shader_parameter("to_sun", sun_dir)
+		beam_mat.set_shader_parameter("wave_phase", Vector2(waves[0].z,waves[1].z)*wave_time)
+		beam_mat.set_shader_parameter("swell_gain", minf(amplitude,2.))
+		beam_mat.set_shader_parameter("clock", clock)
+	shafts.visible = projected * fade > .0001
 	light_pass.set_shader_parameter("caustics_strength", projected * fade)
 	if shafts.visible:
 		shafts.global_position = p - cam.global_basis.z
 		var level := get_water_height_at(p) if pool_view else SEA + tide_offset
 		light_pass.set_shader_parameter("pool_view",pool_view)
 		light_pass.set_shader_parameter("surface_y", level)
-		light_pass.set_shader_parameter("to_sun", sun_dir)
-		light_pass.set_shader_parameter("layers", clampi(int(core_options.get("graphics_underwater_shaft_quality", 2)),1,3))
-		light_pass.set_shader_parameter("wave_phase", Vector2(waves[0].z,waves[1].z)*wave_time)
-		light_pass.set_shader_parameter("swell_gain", .25 if pool_view else minf(amplitude,2.))
 		light_pass.set_shader_parameter("clock", clock)
 		light_pass.set_shader_parameter("detail", detail)
 
@@ -1011,6 +1082,7 @@ func bind_core_settings(settings: Node) -> void:
 func _sync_surface_settings() -> void:
 	if not surface:
 		return
+	split_mat.set_shader_parameter("meniscus_strength", core_options.get("graphics_ocean_meniscus", 1.))
 	# Convert nominal horizontal distances using the same grade as the bank grid.
 	shore_depth = GRADE * core_options.get("graphics_ocean_surf_width", 12.)
 	runup_height = GRADE * core_options.get("graphics_ocean_runup", 1.5)
@@ -1073,6 +1145,9 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
+	if key == "graphics_ocean_meniscus":
+		split_mat.set_shader_parameter("meniscus_strength", core_options[key])
+		return
 	if key == "graphics_underwater_depth_tint":
 		return # Sampled in the next view update.
 	if key in ["graphics_reef_fish", "graphics_reef_fish_count", "graphics_school_count", "graphics_fish_range"]:

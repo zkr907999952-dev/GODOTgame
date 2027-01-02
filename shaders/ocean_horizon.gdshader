@@ -12,7 +12,7 @@ void fragment(){
 	// Surface is flat and fully offshore-shaded from 1430 to 1440 m.
 	float footprint = length(fwidth(pos.xz));
 	if(distance(pos.xz,basin_center)<1432.) discard;
-	if (submerged || !FRONT_FACING || CAMERA_POSITION_WORLD.y < sea_level+tide_offset) {
+	if (!FRONT_FACING) {
 		ALBEDO = outer_below(pos,CAMERA_POSITION_WORLD);
 	} else {
 		ALBEDO = offshore(pos,CAMERA_POSITION_WORLD,160.,footprint);

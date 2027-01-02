@@ -136,16 +136,16 @@ func underwater_check(cam: Camera3D) -> void:
 	ocean._process(0.)
 	check(is_equal_approx(cam.environment.fog_density, dense), "half density")
 	var light := ocean.light_pass
-	var strength: float = light.get_shader_parameter("shaft_strength")
+	var strength: float = ocean.beam_mat.get_shader_parameter("shaft_strength")
 	settings.set_core_value(.5, "graphics_underwater_shaft_strength")
 	ocean._process(0.)
-	check(strength > 0. and is_equal_approx(light.get_shader_parameter("shaft_strength"), .5*strength),
+	check(strength > 0. and is_equal_approx(ocean.beam_mat.get_shader_parameter("shaft_strength"), .5*strength),
 		"shaft intensity")
 	var noon := cam.environment.fog_light_color.b
 	sky.evaluate(1,0.)
 	ocean.apply_environment(sky)
 	ocean._process(0.)
-	check(cam.environment.fog_light_color.b < noon and not ocean.shafts.visible, "night attenuation")
+	check(cam.environment.fog_light_color.b < noon and not ocean.shafts.visible and not ocean.beams.visible, "night attenuation")
 	weather.select(4,true)
 	sky.evaluate(1,43200.)
 	ocean.apply_environment(sky)
@@ -156,7 +156,7 @@ func underwater_check(cam: Camera3D) -> void:
 	ocean.apply_environment(sky)
 	settings.set_core_value(false, "graphics_underwater_shafts")
 	ocean._process(0.)
-	check(light.get_shader_parameter("shaft_strength") == 0. and light.get_shader_parameter("caustics_strength") > 0.,
+	check(ocean.beam_mat.get_shader_parameter("shaft_strength") == 0. and light.get_shader_parameter("caustics_strength") > 0.,
 		"caustics independent of shafts")
 	settings.set_core_value(false, "graphics_underwater_caustics")
 	settings.set_core_value(false, "graphics_underwater_refraction")
@@ -243,14 +243,14 @@ func run() -> void:
 		cam.position = Vector3(500,Ocean.SEA-2.,100)
 		ocean._process(.2)
 		check(param("refract_below") == (tier > 0)
-			and (ocean.light_pass.get_shader_parameter("shaft_strength") > 0.) == (tier >= 2)
+			and (ocean.beam_mat.get_shader_parameter("shaft_strength") > 0.) == (tier >= 2)
 			and (ocean.light_pass.get_shader_parameter("caustics_strength") > 0.) == (tier >= 2)
 			and (ocean.sand.get_shader_parameter("caustics_strength") > 0.) == (tier == 1),
 			"underwater tier " + str(tier))
 		if tier < 2:
 			settings.set_core_value(true, "graphics_underwater_shafts")
 			ocean._process(0.)
-			check(ocean.shafts.visible == (tier == 1), "manual shaft override")
+			check(ocean.beams.visible == (tier == 1) and not ocean.shafts.visible, "manual shaft override")
 		cam.position.y = 2.
 		ocean._process(.2)
 		check((param("refraction_strength") > 0.) == (tier > 0)

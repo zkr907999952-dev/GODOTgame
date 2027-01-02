@@ -144,12 +144,12 @@ func run() -> void:
 		and is_equal_approx(ocean.basalt.get_shader_parameter("caustics_strength"),.8), "foam and caustics")
 	camera.position = Vector3(500,ocean.get_water_level_at(500,100)-1.,100)
 	ocean._process(.25)
-	check(ocean.light_pass.get_shader_parameter("shaft_strength") > 0.
+	check(ocean.beam_mat.get_shader_parameter("shaft_strength") > 0.
 		and ocean.light_pass.get_shader_parameter("caustics_strength") > 0., "projected underwater lighting")
 	settings.set_core_value(false,"graphics_underwater_refraction")
 	settings.set_core_value(false,"graphics_underwater_shafts")
 	ocean._process(.1)
-	check(not ocean.water.get_shader_parameter("refract_below") and ocean.light_pass.get_shader_parameter("shaft_strength") == 0.
+	check(not ocean.water.get_shader_parameter("refract_below") and ocean.beam_mat.get_shader_parameter("shaft_strength") == 0.
 		and ocean.surface.mesh == mesh, "underwater toggles without remeshing")
 	check(FileAccess.get_sha256("res://shaders/organ.gdshader") == ORGAN_HASH,"organ shader hash")
 	city.free()
