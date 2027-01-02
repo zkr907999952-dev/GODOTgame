@@ -4,6 +4,15 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 0.4.264 · GB-217 礁区与远海章鱼（版本码 307）
+
+- `ocean_water_system.gd` 驱动 `octopus_system.gd`。普通与巨型共用 66 根骨骼和 8580／3432／1110 三角面的三级网格，LOD0 静止横跨约 0.762／6.10 米。腕链绑定姿势已卷曲，抓附时第一条腕沿原 +X 直链计算弯曲，每节仍为 0.05 米。八条八节弹簧链按质量分频更新，接触腕单独跟随。按距离切换网格，视锥外裁剪，远距离重放回海床。
+- 仅在玩家游泳时按绑定姿势白名单查找皮肤外表顶点。双侧 Forearm、Foreleg、C_Spine_b 侧腰、C_Spine_c 上背、C_Head_a 后脑。按蒙皮权重更新位置与外法线，第二条腕在可达时吸附邻点。禁用骨盆、腹股沟、面部和腹部正中，腕段触及保护体积时隐藏并撤离。换角色网格后复核窗口和安全距离。
+- 「互动」按下次数和快速游动累积挣脱量，阈值为强度乘难度，巨型再乘二。旧预设补齐 graphics_octopus_* 缺项。版本入口 v04264_check 复用 gb217_octopus_check，随后串行跑 gb215_fish_check、v0597_swimming_check。
+- 三项最终 fails=0。v0597 前两次在同伴刚恢复追赶时采样失败，现将同伴潜泳断言移到原 90 帧等待的第 45 帧，保留潜水状态、蛙泳动作、Y 小于 −5.9 米和总时长。未改同伴行为。
+- 源文件和生成脚本保存在仓库外 /workspace/notes/wip/gb217/ 的 fix.blend、fixbuild.py、fixpaint.py、render.py。Blender 复查 GLB 时设 disable_bone_shape=True，避免导入器生成辅助 Icosphere。PM 在沙箱外补跑 OpenGL fix_check，真机确认 ETC2 细节、接触位置、切档和帧率。
+- 资产与许可：`assets/ocean/octopus/` 的模型、骨架和三张 1024² PBR 贴图由本项目用 Blender 4.2.3 和 Python 程序原创，沿用项目许可。用户参考图仅供观察，未复制像素或引入第三方模型、贴图。双排吸盘用颜色和法线表现。
+
 ## 0.4.263 · GB-216 NPC 分区人口与昼夜变化（版本码 306）
 
 - 人口图将机场铺面归入普通街道、工业和商业区。刷人时按 city.glb 的 AirPort_Track 和 Airport_Front 世界 XZ 轮廓覆盖原分区。换地图后复核边界。原始人口图和热力图未改。

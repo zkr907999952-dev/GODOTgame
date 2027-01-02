@@ -3154,6 +3154,7 @@ var touch_sprint: bool = false
 var _observe_fire_from: Vector2 = Vector2(-999, -999)
 var _observe_fire_moved: bool = false
 var touch_jump_req: bool = false
+var interact_presses := 0
 var _touch_interact: bool = false
 ## 手机划屏使用独立的 touch_look_sensitivity，不再跟随鼠标灵敏度。
 const FP_TOUCH_SENS_LEGACY := 0.00305 * 0.9
@@ -3326,6 +3327,8 @@ func touch_tool_active() -> bool:
 ## 第一人称「互动」按钮（网页 tapFpInteract：屏幕中心射线）。
 ## 手机：点一下进入并保持，再点一下退出（不是长按）。PC 鼠标互动仍是按下/松开。
 func touch_interact(pressed: bool, toggle: bool = false) -> void:
+	if pressed:
+		interact_presses += 1
 	var c := get_viewport().get_visible_rect().size * 0.5
 	if toggle:
 		if not pressed:

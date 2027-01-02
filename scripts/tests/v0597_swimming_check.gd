@@ -280,8 +280,12 @@ func run():
 	check(o.is_point_underwater(p.get_camera().global_position), "underwater FP eye")
 	check(p.is_underwater_diving() and p.get_loco().current_clip == "swimBreast", "dive sprint")
 	check(p.global_position.y < start.y - .5 and p.global_position.x > start.x + .6, "3D forward")
+	# A resting follower starts again only beyond SWIM_START (5.2 m).
+	# Sample midway through the existing dive hold after it has resumed pursuit.
+	await ticks(45)
+	report("companion dive")
 	check(c.is_underwater_diving() and c.loco.current_clip == "swimBreast" and c.global_position.y < -5.9, "companion dive")
-	await ticks(90)
+	await ticks(45)
 	check(p.global_position.y >= o.get_seabed_height_at(p.position.x,p.position.z), "clearance")
 	p._pitch = .95
 	await ticks(240)

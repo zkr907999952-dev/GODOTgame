@@ -80,6 +80,7 @@ var cursor := 0
 
 
 var fish := preload("res://scripts/reef_fish_system.gd").new()
+var octopus := preload("res://scripts/octopus_system.gd").new()
 var reef := preload("res://scripts/reef_scatter.gd").new()
 
 
@@ -88,6 +89,7 @@ func _ready():
 	city_pools.build(self,get_node("../Model"))
 	add_child(reef)
 	add_child(fish)
+	add_child(octopus)
 	if deep_bed:
 		fish.material.set_shader_parameter("caustic_tex",CAUSTIC)
 		reef.configure(self, core_options)
@@ -807,9 +809,11 @@ func _update_view(delta):
 		_restore()
 	if not cam:
 		fish.hide()
+		octopus.hide()
 		return
 	if deep_bed:
 		fish.tick(self, cam, delta)
+	octopus.tick(self, cam, delta)
 	var p := cam.global_position
 	horizon.global_position = Vector3(p.x,0,p.z)
 	if cam.far >= 1000. and cam.far < 25000. and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
