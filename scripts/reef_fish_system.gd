@@ -14,7 +14,13 @@ const QUOTA := [[2,2,2,3,1,2,16,16],[4,4,6,6,2,2,40,40],
 const CELL := 1.6
 const LOOP := [Vector3(-5,0,-4),Vector3(5,-.5,-4),Vector3(5,0,4),Vector3(-5,.5,4)]
 
+const Spa := preload("res://scripts/fish_spa.gd")
+var spa := Spa.new()
+var swimmer
+var sample_time := 0.
+
 class School:
+	var flee := 0.
 	var first: int
 	var end: int
 	var kind: int
@@ -123,6 +129,8 @@ func _quotas(total: int, start: int, end: int, tier: int) -> Array[int]:
 
 func configure(water: Node3D):
 	dirty = false
+	spa.reset()
+	sample_time = 0.
 	sleep_time = 0.
 	hide()
 	schools.clear()
@@ -230,6 +238,7 @@ func _place(water: Node3D, g: School, center: Vector3, roaming: bool) -> bool:
 				return false
 		next_pos[i] = p
 	for i in range(g.first,g.end):
+		spa.visits.erase(i)
 		pos[i] = next_pos[i]
 		previous[i] = pos[i]
 		previous_vel[i] = vel[i]
@@ -286,12 +295,15 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 		configure(water)
 	if schools.is_empty():
 		return
+	sample_time += delta
 	sleep_time -= delta
 	if sleep_time > 0.:
 		return
 	var eye := cam.global_position
 	if eye.y > water.live_sea_level+60. or water.city_pools.at(eye.x,eye.z) or water._bed_height(eye.x,eye.z) >= water.live_sea_level:
 		sleep_time = .5
+		spa.reset()
+		sample_time = 0.
 		hide()
 		return
 	var above: bool = eye.y > water.get_water_height_at(eye)
@@ -303,6 +315,8 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 			break
 	if not nearby:
 		sleep_time = .5
+		spa.reset()
+		sample_time = 0.
 		hide()
 		return
 	# Cache camera-local planes instead of allocating get_frustum() each frame.
@@ -342,6 +356,8 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 	if due and not sampled:
 		_obstacles(water,eye)
 	if due:
+		spa.sample(swimmer,water.core_options,sample_time,schools)
+		sample_time = 0.
 		_step(water)
 	visible = active
 	if active:
@@ -353,12 +369,14 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 func _obstacles(water: Node3D, eye: Vector3):
 	var game = water.get_parent().get_parent()
 	player = Vector3.INF
+	swimmer = null
 	var used := 0
 	if not game or not game.has_method("get_clones"):
 		hulls.clear()
 		return
 	if is_instance_valid(game._player):
 		player = game._player.global_position
+		swimmer = game._player
 	if game.vehicle_system:
 		for body in game.vehicle_system.vehicles:
 			if body is Ship and body.is_inside_tree() and body.global_position.distance_to(eye)<distance_limit+body.profile.length_m+15.:
@@ -389,6 +407,7 @@ func _step(water: Node3D):
 			cells[i] = key
 			links[i] = heads[bucket]
 			heads[bucket] = i
+	spa.recruit(self)
 	for g in schools:
 		if not g.due:
 			continue
@@ -403,6 +422,7 @@ func _step(water: Node3D):
 			updates += 1
 	for g in schools:
 		if g.due:
+			g.flee = maxf(0.,g.flee-g.interval)
 			g.center = Vector3.ZERO
 			for i in range(g.first,g.end):
 				# Offset the shader clock when frequency changes.
@@ -470,11 +490,32 @@ func _hull_push(point: Vector3, hull: Array, lookahead: float) -> Vector3:
 	return frame.basis*push
 
 
+func _clear_contact(water: Node3D, point: Vector3, margin: float) -> bool:
+	if point.y<water._bed_height(point.x,point.z)+.19+margin or point.y>water.get_water_height_at(point)-.4-margin:
+		return false
+	for hull in hulls:
+		if not _hull_push(point,hull,0.).is_zero_approx():
+			return false
+	for sphere: Vector4 in rocks.get(Vector3i((point/4.).floor()),EMPTY):
+		if point.distance_to(Vector3(sphere.x,sphere.y,sphere.z))<sphere.w+margin:
+			return false
+	return true
+
+
 func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: float):
 	var p := pos[i]
 	var v := vel[i]
 	var k := g.kind
 	var dt := g.interval
+	var margin: float = LENGTH[k]*.5
+	var visit: Spa.Visit = spa.visits.get(i)
+	if visit:
+		var point := spa.advance(visit,p,margin,dt)
+		if point.is_finite() and _clear_contact(water,point,margin):
+			next_pos[i] = point
+			next_vel[i] = -visit.normal*.18 if visit.stage!=Spa.Stage.APPROACH else p.direction_to(point)*.85
+			return
+		spa.visits.erase(i)
 	var force := _flock(g,i)
 	var home := target-p
 	var radius: float = RADIUS[k]
@@ -487,7 +528,6 @@ func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: floa
 	force += Vector3(sin(time),.5*cos(time*.7),cos(time))*(.35 if k==7 else .15)
 	var ahead := p+v*.45
 	var avoid := Vector3.ZERO
-	var margin: float = LENGTH[k]*.5
 	if ahead.y < water._bed_height(ahead.x,ahead.z)+.45+margin:
 		avoid.y += 1.
 	if ahead.y > surface-.7-margin:
@@ -516,6 +556,9 @@ func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: floa
 		if axis.length_squared() > .000000001:
 			heading = heading.rotated(axis.normalized(),minf(PI*dt,heading.angle_to(desired)))
 	v = heading*speed
+	if g.flee>0. and spa.skeleton:
+		var away := spa.center.direction_to(p)
+		v = (away+avoid*.3).normalized()*(1.4+g.flee*2.)
 	var q := p+v*dt
 	# A fast ship can cross the avoidance margin between two school ticks.
 	for hull in hulls:
