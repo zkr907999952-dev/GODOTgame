@@ -4,6 +4,26 @@
 仓库 https://github.com/zkr907999952-dev/GODOTgame，分支 `main`，本地 `/workspace/projects/GODOTgame`。  
 每个版本的详细改动史在 README.md（按版本倒序）；本页只讲「现在是什么样、怎么干活、哪里有坑」。
 
+## 0.4.259 · GB-215 C 礁鱼与鱼群（版本码 302）
+
+- `OceanWaterSystem.fish` 由当前相机驱动，独立于水下后处理。开关、数量与画质变化标脏，下一次处理读取 `reef.anchors` 的世界坐标。海葵和珊瑚宿主不足时省略对应鱼种。银鱼沿样板区 X −160 附近三组矩形闭环巡游，关闭礁景时仍保留银鱼配额。关闭深海床停用全部鱼。
+- `graphics_reef_fish` 默认开。低 / 中 / 高 / 最高档的 `graphics_reef_fish_count` 为 12/24/42/64，`graphics_school_count` 为 32/80/176/320，`graphics_fish_range` 为 20/28/36/44 米。默认高档。三个数值支持赋值模式，旧预设补齐缺键，旧自定义档沿用已有值。自定义数量按权重分配余数。
+- `scripts/reef_fish_system.gd` 用 1.6 米三维网格搜索邻居，最多检查 32 个候选、取 12 尾。按群错开积分，进入 14 米内 30 Hz，退到 16 米外切回中距，中距 15 Hz，超出活动距离冻结，再远 12 米隐藏。视锥外停上传，离屏 1 秒停算。水上只更新 18 米内的群（5 Hz），内陆和泳池每半秒检查一次位置。船用带速度预测的有向盒，礁石和珊瑚用球，玩家用胶囊，狮子鱼对小鱼产生额外排斥。
+- 鱼体按 Quaternius（CC0）模型的横截面厚度与侧视原图轮廓重新建网，八种鱼均采用双面侧投影和透明裁剪。银鱼采用 fish_generic2，紫粉花鲈采用 royal_gramma。八张侧视贴图由 AI 生成，未按 CC0 授权。用 Blender 4.2.3 离线去掉骨架和辅助球，减面后沿体长采样厚度，按原图宽高比重建截面并导出 OBJ。Godot 局部 −Z 朝前，+Y 朝上，体长归一到 1。2048×1024 图集按下表顺序排成 4×2。每格 512 像素，原图去白底后整幅缩放至 466×466，四周留 23 像素。UV 由局部 Z 和归一化 Y 线性计算，避免按列扭曲。Blender 验色时将蓝色背景与中性环境光分开，纯蓝环境光会令黄色偏绿。每种一个普通层 MultiMesh，使用导入 LOD，不投影。尾摆由 `shaders/reef_fish.gdshader` 读取 INSTANCE_CUSTOM 的相位、速度比、摆幅和亮度。
+
+| 鱼种 | 模型 | 原图名（省略 .jpg） | 三角面 | 四档尾数 |
+|---|---|---|---:|---|
+| 小丑鱼 | clownfish | clownfish | 112 | 2/4/8/12 |
+| 蓝倒吊 | blue_tang | blue_tang | 124 | 2/4/8/12 |
+| 黄三角倒吊 | yellow_tang | yellow_tang | 100 | 2/6/10/16 |
+| 角蝶 | moorish_idol | moorish_idol | 148 | 3/6/9/15 |
+| 狮子鱼 | lionfish | lionfish | 208 | 1/2/3/5 |
+| 鹦嘴鱼 | parrotfish | parrotfish | 172 | 2/2/4/4 |
+| 银鱼 | fish_generic2 | silver_schooling_fish | 76 | 16/40/80/144 |
+| 紫粉花鲈 | royal_gramma | purple_anthias | 60 | 16/40/96/176 |
+
+专项 `gb215_fish_check`，版本入口 `v04259_check`。固定步长用低档全部 44 尾模拟 60 秒，另验四档数量、赋值模式、旧档与内陆停算。PM 在沙箱外跑 OpenGL3 的 `fix_check`，检查侧面贴图、狮子鱼鳍边、转向和尾摆。Android Vulkan Mobile 密群 CPU/GPU 帧耗、绘制调用、显存和实船穿越待真机确认。
+
 ## 0.4.258 · GB-215 B 海床材质与珊瑚礁（版本码 301）
 
 - 海洋节点在泳池和疏浚数据就绪后生成礁景，绑定设置时再同步旧档补齐的预设。开关、数量和摆幅归入 graphics_ocean，默认开、360、1。数值沿用赋值模式。关闭深海床不生成礁景，关闭礁景清空宿主锚点。

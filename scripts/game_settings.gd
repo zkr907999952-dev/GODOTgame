@@ -223,6 +223,10 @@ const CORE_SETTINGS := {
 	"graphics_reef_enabled": ["graphics_ocean", "珊瑚礁（需深海床）", true],
 	"graphics_reef_count": ["graphics_ocean", "珊瑚数量", 360., 0., 600., 1.],
 	"graphics_reef_sway": ["graphics_ocean", "海流摆幅", 1., 0., 2., .05],
+	"graphics_reef_fish": ["graphics_ocean", "礁鱼与鱼群（需深海床，礁鱼需珊瑚）", true],
+	"graphics_reef_fish_count": ["graphics_ocean", "礁鱼数量", 42., 0., 64., 1.],
+	"graphics_school_count": ["graphics_ocean", "群游鱼数量", 176., 0., 320., 1.],
+	"graphics_fish_range": ["graphics_ocean", "鱼群活动距离（米）", 36., 12., 60., 1.],
 	"graphics_ocean_detail": ["graphics_ocean", "海面细节（1 低至 4 最高）", 3.0, 1.0, 4.0, 1.0],
 	"graphics_ocean_weather": ["graphics_ocean", "天气驱动海浪", true],
 	"graphics_ocean_speed": ["graphics_ocean", "海浪速度倍率", 1.0, 0.0, 3.0, 0.05],
@@ -674,6 +678,10 @@ const QUALITY_VALUES := {
 	"graphics_reef_enabled": [true, true, true, true],
 	"graphics_reef_count": [72., 180., 360., 600.],
 	"graphics_reef_sway": [.5, .8, 1., 1.],
+	"graphics_reef_fish": [true, true, true, true],
+	"graphics_reef_fish_count": [12., 24., 42., 64.],
+	"graphics_school_count": [32., 80., 176., 320.],
+	"graphics_fish_range": [20., 28., 36., 44.],
 	"graphics_ocean_detail": [1., 2., 3., 4.],
 	"graphics_water_glint": [false, true, true, true],
 	"graphics_underwater": [true, true, true, true],
@@ -1074,7 +1082,9 @@ func load_cfg() -> void:
 				"graphics_street_trees", "graphics_furniture_enabled", "graphics_furniture",
 				"graphics_lamp_warmth_enabled", "graphics_cirrus_enabled", "graphics_cloud_bank_enabled", "graphics_cumulus_enabled",
 				"graphics_cloud_detail", "graphics_cloud_steps", "ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail",
-				"graphics_reef_enabled", "graphics_reef_count", "graphics_reef_sway", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+				"graphics_reef_enabled", "graphics_reef_count", "graphics_reef_sway",
+				"graphics_reef_fish", "graphics_reef_fish_count", "graphics_school_count", "graphics_fish_range",
+				"traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

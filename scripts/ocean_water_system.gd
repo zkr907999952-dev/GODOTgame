@@ -62,6 +62,7 @@ var active_splash_count := 0
 var cursor := 0
 
 
+var fish := preload("res://scripts/reef_fish_system.gd").new()
 var reef := preload("res://scripts/reef_scatter.gd").new()
 
 
@@ -69,8 +70,10 @@ func _ready():
 	_build_basin()
 	city_pools.build(self,get_node("../Model"))
 	add_child(reef)
+	add_child(fish)
 	if deep_bed:
 		reef.configure(self, core_options)
+		fish.dirty = true
 	_build_effects()
 	_build_splashes()
 	process_physics_priority = 10
@@ -681,7 +684,10 @@ func _process(delta):
 	if (camera != cam or not is_instance_valid(camera)) and overlay.visible:
 		_restore()
 	if not cam:
+		fish.hide()
 		return
+	if deep_bed:
+		fish.tick(self, cam, delta)
 	var p := cam.global_position
 	horizon.global_position = Vector3(p.x,0,p.z)
 	if cam.far >= 1000. and cam.far < 25000. and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
@@ -809,6 +815,7 @@ func bind_core_settings(settings: Node) -> void:
 	settings.core_setting_changed.connect(_apply_core_setting)
 	if deep_bed and reef.is_inside_tree():
 		reef.configure(self, core_options)
+		fish.dirty = true
 	_sync_surface_settings()
 
 
@@ -869,8 +876,11 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
-	if deep_bed and reef.is_inside_tree() and (key.begins_with("graphics_reef_") or key == "graphics_ocean_detail"):
+	if key in ["graphics_reef_fish", "graphics_reef_fish_count", "graphics_school_count", "graphics_fish_range"]:
+		fish.dirty = true
+	if deep_bed and reef.is_inside_tree() and key in ["graphics_reef_enabled", "graphics_reef_count", "graphics_reef_sway", "graphics_ocean_detail"]:
 		reef.configure(self, core_options)
+		fish.dirty = true
 	if key.begins_with("graphics_sky_depth") or key.begins_with("graphics_ocean_") or key.begins_with("graphics_underwater") or key == "graphics_water_wind":
 		_sync_surface_settings()
 	if key == "graphics_water_glint":
