@@ -270,11 +270,15 @@ func run():
 	p._pitch = -.85
 	p.touch_move = Vector2.UP
 	var start: Vector3 = p.global_position
-	await ticks(95)
+	# On the GB-215 shelf the swimmer reaches the floor before tick 95.
+	# Check downward pitch during descent, before clearance limits velocity.
+	await ticks(20)
+	check(p.is_underwater_diving() and p.get_loco().swim_pitch < -.2, "dive pitch")
+	await ticks(75)
 	report("dive")
 	check(local_head.is_equal_approx(p.get_skeleton().get_bone_pose(head)), "swimming preserves local head")
 	check(o.is_point_underwater(p.get_camera().global_position), "underwater FP eye")
-	check(p.is_underwater_diving() and p.get_loco().current_clip == "swimBreast" and p.get_loco().swim_pitch < -.2, "dive sprint")
+	check(p.is_underwater_diving() and p.get_loco().current_clip == "swimBreast", "dive sprint")
 	check(p.global_position.y < start.y - .5 and p.global_position.x > start.x + .6, "3D forward")
 	check(c.is_underwater_diving() and c.loco.current_clip == "swimBreast" and c.global_position.y < -5.9, "companion dive")
 	await ticks(90)

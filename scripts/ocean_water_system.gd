@@ -62,9 +62,15 @@ var active_splash_count := 0
 var cursor := 0
 
 
+var reef := preload("res://scripts/reef_scatter.gd").new()
+
+
 func _ready():
 	_build_basin()
 	city_pools.build(self,get_node("../Model"))
+	add_child(reef)
+	if deep_bed:
+		reef.configure(self, core_options)
 	_build_effects()
 	_build_splashes()
 	process_physics_priority = 10
@@ -350,10 +356,12 @@ func _dredge() -> void:
 	var profiles := {}
 	for entry in preload("res://scripts/vehicles/ship_catalog.gd").load_entries():
 		profiles[entry.id] = entry.physics_profile
+	reef.reserve_routes(data.moorings, profiles)
 	for point in data.spawns + data.moorings:
 		var ph: Dictionary = profiles[point.ship]
 		var center := Vector2(point.position[0], point.position[2])
 		var half := Vector2(ph.beam_m*.5 + 5., ph.length_m*.5 + 65.)
+		reef.reserve(center, half + Vector2.ONE * 12., point.yaw_rad)
 		var reach := half.length() + 10.
 		var depth: float = ph.draft_m + 3.2
 		for z in range(zs.bsearch(center.y-reach), zs.bsearch(center.y+reach)):
@@ -544,6 +552,8 @@ func _build_basin():
 	bed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	sand.shader = preload("res://shaders/underwater_seabed.gdshader")
 	sand.set_shader_parameter("caustic_tex", CAUSTIC)
+	sand.set_shader_parameter("coast_sand", preload("res://assets/ocean/reef/sand.png"))
+	sand.set_shader_parameter("reef_rock", preload("res://assets/ocean/reef/reef.png"))
 	for channel in ["normal", "roughness"]:
 		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
 	_chunk_collision(_mesh("Seabed", bed, sand), points, arrays[Mesh.ARRAY_INDEX])
@@ -565,32 +575,8 @@ func _build_basin():
 	horizon.extra_cull_margin = 6.
 	clock = 0.
 	basalt = sand.duplicate() as ShaderMaterial
+	basalt.set_shader_parameter("outcrop", true)
 	_sync_surface_settings()
-	basalt.set_shader_parameter("sand", Vector3(.13, .16, .14))
-	var rocks := MultiMesh.new()
-	rocks.transform_format = MultiMesh.TRANSFORM_3D
-	var stone := SphereMesh.new()
-	stone.radial_segments = 6
-	stone.rings = 3
-	stone.material = basalt
-	rocks.mesh = stone
-	rocks.instance_count = 640
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 198
-	for i in rocks.instance_count:
-		var x := rng.randf_range(330, 730)
-		var z := rng.randf_range(-550, 450)
-		var y := get_seabed_height_at(x, z)
-		if y > SEA - 2:
-			x += 200
-			y = get_seabed_height_at(x, z)
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(
-			Vector3(2, .68, 1.45) * rng.randf_range(.35, 1.6)
-		)
-		rocks.set_instance_transform(i, Transform3D(basis, Vector3(x, y, z)))
-	var scatter := MultiMeshInstance3D.new()
-	scatter.multimesh = rocks
-	add_child(scatter)
 
 
 func _surface_axis(count: int, start: float, low: float, high: float) -> PackedFloat32Array:
@@ -821,6 +807,8 @@ var core_options: Dictionary = {}
 func bind_core_settings(settings: Node) -> void:
 	core_options = settings.core_overrides()
 	settings.core_setting_changed.connect(_apply_core_setting)
+	if deep_bed and reef.is_inside_tree():
+		reef.configure(self, core_options)
 	_sync_surface_settings()
 
 
@@ -881,6 +869,8 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
+	if deep_bed and reef.is_inside_tree() and (key.begins_with("graphics_reef_") or key == "graphics_ocean_detail"):
+		reef.configure(self, core_options)
 	if key.begins_with("graphics_sky_depth") or key.begins_with("graphics_ocean_") or key.begins_with("graphics_underwater") or key == "graphics_water_wind":
 		_sync_surface_settings()
 	if key == "graphics_water_glint":
