@@ -217,6 +217,10 @@ func outer_mesh_height(eye: Vector3) -> float:
 	return get_water_height_at(eye)
 
 
+const SURFACE_NEIGHBORS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN,
+	Vector2i(1,1),Vector2i(-1,1),Vector2i(1,-1),Vector2i(-1,-1)]
+
+
 func _mesh_height(point: Vector2) -> float:
 	if point.distance_to(BOUNDS.get_center()) >= 1440.:
 		return SEA + tide_offset
@@ -225,8 +229,7 @@ func _mesh_height(point: Vector2) -> float:
 		_grid_axis(p.y,cells.y,BOUNDS.position.y-ORIGIN.y,BOUNDS.end.y-ORIGIN.y))
 	var cell := Vector2i(grid.floor()).clamp(Vector2i.ONE * -margin, cells+Vector2i.ONE*(margin-1))
 	# Horizontal chop can move the containing triangle across a cell edge.
-	for shift in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN,
-			Vector2i(1,1),Vector2i(-1,1),Vector2i(1,-1),Vector2i(-1,-1)]:
+	for shift in SURFACE_NEIGHBORS:
 		var k: Vector2i = cell + shift
 		if k.x < -margin or k.y < -margin or k.x >= cells.x+margin or k.y >= cells.y+margin:
 			continue
@@ -510,6 +513,45 @@ func _chunk_collision(parent: Node3D, points: PackedVector3Array, indices: Packe
 					body.add_child(collider)
 
 
+# Continue the clamped height field beyond the collision rim. Only the
+# outside strip is visual, so the original mesh and all colliders stay intact.
+func _bed_apron(points: PackedVector3Array):
+	var ring := PackedInt32Array()
+	for x in WIDTH-1:
+		ring.append(x)
+	for z in ROWS-1:
+		ring.append(z*WIDTH+WIDTH-1)
+	for x in range(WIDTH-1,0,-1):
+		ring.append((ROWS-1)*WIDTH+x)
+	for z in range(ROWS-1,0,-1):
+		ring.append(z*WIDTH)
+	var vertices := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for index in ring:
+		var p := points[index]
+		var q := p
+		if p.x == BOUNDS.position.x or p.x == BOUNDS.end.x:
+			q.x += signf(p.x)*1200.
+		if p.z == BOUNDS.position.y or p.z == BOUNDS.end.y:
+			q.z += signf(p.z)*1200.
+		var a := vertices.size()
+		var b := (a+2)%(ring.size()*2)
+		vertices.append(p)
+		vertices.append(q)
+		indices.append_array(PackedInt32Array([a,a+1,b,b,a+1,b+1]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var normals := PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(Vector3.UP)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	_mesh("SeabedApron",mesh,sand)
+
+
 func _build_basin():
 	# Build collision and bathymetry once.
 	var plane := PlaneMesh.new()
@@ -561,6 +603,7 @@ func _build_basin():
 	for channel in ["normal", "roughness"]:
 		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
 	_chunk_collision(_mesh("Seabed", bed, sand), points, arrays[Mesh.ARRAY_INDEX])
+	_bed_apron(points)
 	water.shader = preload("res://shaders/ocean_water.gdshader")
 	water.set_shader_parameter("foam_tex", FOAM)
 	water.set_shader_parameter("shore_depth", SHORE)
@@ -706,6 +749,9 @@ func _restore():
 	fade = 0.
 	_set_bed_caustics(surface_caustics)
 	water.set_shader_parameter("underwater_density", 0.)
+	horizon_mat.set_shader_parameter("underwater_density", 0.)
+	horizon_mat.set_shader_parameter("submerged", false)
+	water.set_shader_parameter("submerged", false)
 	overlay.hide()
 	shafts.hide()
 
@@ -825,7 +871,13 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	var env := cam.environment
 	env.fog_light_color = base.fog_light_color.lerp(fog, fade) if base else fog
 	env.fog_density = fade * density
-	env.fog_sky_affect = fade * .72
+	env.fog_sky_affect = fade
+	env.fog_sun_scatter = 0.
+	env.fog_light_energy = 1.
+	horizon_mat.set_shader_parameter("underwater_density", env.fog_density)
+	horizon_mat.set_shader_parameter("underwater_blue", blue)
+	horizon_mat.set_shader_parameter("submerged", submerged and not pool_view)
+	water.set_shader_parameter("submerged", submerged and not pool_view)
 	water.set_shader_parameter("underwater_density", env.fog_density)
 	water.set_shader_parameter("underwater_blue", blue)
 	overlay.material.set_shader_parameter("transmission", Vector3.ONE.lerp(tint, fade))
@@ -838,7 +890,8 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 			rays *= 1. - smoothstep(60.,80.,depth)
 	var caustics := underwater_caustics * sun
 	# Crossfade to the same pattern on all depth-writing surfaces at high detail.
-	var projected := caustics if detail >= 3 else 0.
+	# The projection ends at 30 m and the lit layer ends at 24 m.
+	var projected := caustics if detail >= 3 and (pool_view or SEA+tide_offset-p.y < 54.) else 0.
 	_set_bed_caustics(lerpf(surface_caustics, caustics - projected, fade))
 	shafts.visible = rays > .0001 or projected * fade > .0001
 	light_pass.set_shader_parameter("shaft_strength", rays)

@@ -18,6 +18,9 @@ class School:
 	var first: int
 	var end: int
 	var kind: int
+	var anchor: Vector3
+	var slot := -1
+	var roaming := false
 	var home: Vector3
 	var center: Vector3
 	var waypoint := 0
@@ -37,7 +40,21 @@ var next_vel := PackedVector3Array()
 var previous_vel := PackedVector3Array()
 var previous := PackedVector3Array()
 var membership: Array[School] = []
-var grid := {}
+# Preallocated spatial hash. Collisions are resolved by matching cell IDs.
+const MASK := 2047
+const EMPTY := []
+const LATERAL := [0.,-5.,6.,3.]
+var heads := PackedInt32Array()
+var links := PackedInt32Array()
+var cells: Array[Vector3i] = []
+var counts := PackedInt32Array()
+var bounds: Array[AABB] = []
+var hull_pool: Array[Array] = []
+var projection := Projection()
+var planes: Array[Plane] = []
+var open_water := false
+var last_eye := Vector3.INF
+var relocate_delay := 0.
 var rocks := {}
 var hulls: Array[Array] = []
 var player := Vector3.INF
@@ -53,6 +70,10 @@ var offsets: Array[Vector3i] = [Vector3i.ZERO]
 
 
 func _ready():
+	heads.resize(MASK+1)
+	counts.resize(8)
+	bounds.resize(8)
+	planes.resize(6)
 	for x in range(-1,2):
 		for y in range(-1,2):
 			for z in range(-1,2):
@@ -64,6 +85,7 @@ func _ready():
 		var node := MultiMeshInstance3D.new()
 		node.layers = 1
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.custom_aabb = AABB(Vector3(-193,-30,319),Vector3(66,30,66))
 		node.extra_cull_margin = .15
 		node.material_override = material
 		var mm := MultiMesh.new()
@@ -108,7 +130,8 @@ func configure(water: Node3D):
 	pos.clear()
 	vel.clear()
 	rocks.clear()
-	grid.clear()
+	open_water = false
+	relocate_delay = 0.
 	for mm in batches:
 		mm.visible_instance_count = 0
 	var options: Dictionary = water.core_options
@@ -157,6 +180,11 @@ func configure(water: Node3D):
 			else:
 				g.home = hosts[(group_id+(0 if k==0 else k-1))%hosts.size()]
 				g.home.y += [.38,1.,.9,1.,.65,.8,0.,1.45][k]
+			g.anchor = g.home
+			if k == 6 and group_id < 3:
+				g.slot = group_id
+			elif k == 5 and group_id == 0:
+				g.slot = 3
 			g.center = g.home
 			if k == 6:
 				g.center += LOOP[g.waypoint]
@@ -173,6 +201,8 @@ func configure(water: Node3D):
 			g.end = pos.size()
 			if g.end > g.first:
 				schools.append(g)
+	links.resize(pos.size())
+	cells.resize(pos.size())
 	phase.resize(pos.size())
 	for i in pos.size():
 		phase[i] = fmod(i*2.4,TAU)
@@ -180,6 +210,75 @@ func configure(water: Node3D):
 	previous = pos.duplicate()
 	next_pos.resize(pos.size())
 	next_vel.resize(pos.size())
+
+
+# Reuse the existing silver schools and one cruising pair. Validate a
+# complete formation before publishing it, including on return to the reef.
+func _place(water: Node3D, g: School, center: Vector3, roaming: bool) -> bool:
+	var margin: float = LENGTH[g.kind]*.5
+	for i in range(g.first,g.end):
+		var j := i-g.first+1
+		var angle := j*2.4+g.kind
+		var p := center+Vector3(cos(angle),.35*sin(angle*4.),sin(angle))*sqrt(j)*(.38 if g.kind==6 else .16)
+		var low: float = water._bed_height(p.x,p.z)+.25+margin
+		var high: float = water.get_water_height_at(p)-.5-margin
+		if low > high or (roaming and (p.y < low-1. or p.y > high+1.)):
+			return false
+		p.y = clampf(p.y,low,high)
+		for hull in hulls:
+			if _hull_push(p,hull,0.).length_squared() > .25:
+				return false
+		next_pos[i] = p
+	for i in range(g.first,g.end):
+		pos[i] = next_pos[i]
+		previous[i] = pos[i]
+		previous_vel[i] = vel[i]
+	g.home = center
+	g.center = center
+	g.roaming = roaming
+	g.offscreen = 0.
+	return true
+
+
+func _relocate(water: Node3D, eye: Vector3, forward: Vector3, above: bool, delta: float) -> bool:
+	var reef_distance := eye.distance_squared_to(Vector3(-160,water.SEA-5.,352))
+	var away := reef_distance > (3600. if open_water else 4900.)
+	if not away and not open_water:
+		return false
+	if away and above:
+		return false
+	relocate_delay -= delta
+	if away == open_water and relocate_delay > 0. and last_eye.distance_squared_to(eye)<100.:
+		return false
+	last_eye = eye
+	relocate_delay = .5
+	open_water = away
+	var sampled := false
+	for g in schools:
+		if g.slot < 0 or (not away and not g.roaming):
+			continue
+		if away and g.roaming and eye.distance_to(g.center)<minf(distance_limit,16.) and g.offscreen<2.:
+			continue
+		if not sampled:
+			_obstacles(water,eye)
+			sampled = true
+		if not away:
+			if not _place(water,g,g.anchor,false):
+				open_water = true
+			continue
+		var side := forward.cross(Vector3.UP).normalized()
+		var reach := minf(distance_limit*.75,7.+g.slot*2.)
+		for attempt in 4:
+			var direction := forward.rotated(Vector3.UP,attempt*1.57)
+			var center := eye+direction*reach+side*float(LATERAL[g.slot])
+			var low: float = water._bed_height(center.x,center.z)+1.6
+			var high: float = water.SEA+water.tide_offset-2.
+			if low > high:
+				continue
+			center.y = clampf(center.y,low,high)
+			if _place(water,g,center,true):
+				break
+	return sampled
 
 
 func tick(water: Node3D, cam: Camera3D, delta: float):
@@ -195,6 +294,8 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 		sleep_time = .5
 		hide()
 		return
+	var above: bool = eye.y > water.get_water_height_at(eye)
+	var sampled := _relocate(water,eye,-cam.global_basis.z,above,delta)
 	var nearby := false
 	for g in schools:
 		if g.center.distance_squared_to(eye) <= (distance_limit+12.)*(distance_limit+12.):
@@ -204,8 +305,13 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 		sleep_time = .5
 		hide()
 		return
-	var above: bool = eye.y > water.get_water_height_at(eye)
-	var planes := cam.get_frustum()
+	# Cache camera-local planes instead of allocating get_frustum() each frame.
+	var current := cam.get_camera_projection()
+	if current != projection:
+		projection = current
+		for i in 6:
+			planes[i] = projection.get_projection_plane(i)
+	var view := cam.get_camera_transform().affine_inverse()
 	var active := false
 	var due := false
 	for g in schools:
@@ -213,8 +319,9 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 		var extent := 4. if g.kind >= 6 else float(RADIUS[g.kind])+1.
 		g.draw = d < distance_limit+12. and (not above or d < 18.)
 		if g.draw:
+			var local := view*g.center
 			for plane in planes:
-				if plane.distance_to(g.center) > extent:
+				if plane.distance_to(local) > extent:
 					g.draw = false
 					break
 		g.offscreen = 0. if g.draw else g.offscreen+delta
@@ -232,8 +339,9 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 	if not active and not due:
 		hide()
 		return
-	if due:
+	if due and not sampled:
 		_obstacles(water,eye)
+	if due:
 		_step(water)
 	visible = active
 	if active:
@@ -245,8 +353,9 @@ func tick(water: Node3D, cam: Camera3D, delta: float):
 func _obstacles(water: Node3D, eye: Vector3):
 	var game = water.get_parent().get_parent()
 	player = Vector3.INF
-	hulls.clear()
+	var used := 0
 	if not game or not game.has_method("get_clones"):
+		hulls.clear()
 		return
 	if is_instance_valid(game._player):
 		player = game._player.global_position
@@ -254,19 +363,32 @@ func _obstacles(water: Node3D, eye: Vector3):
 		for body in game.vehicle_system.vehicles:
 			if body is Ship and body.is_inside_tree() and body.global_position.distance_to(eye)<distance_limit+body.profile.length_m+15.:
 				var half := Vector3(body.profile.beam_m,body.profile.draft_m*2.,body.profile.length_m)*.5
-				hulls.append([body.global_transform,half+Vector3.ONE*1.2,body.linear_velocity])
+				if used == hull_pool.size():
+					hull_pool.append([Transform3D.IDENTITY,Vector3.ZERO,Vector3.ZERO])
+				var hull := hull_pool[used]
+				hull[0] = body.global_transform
+				hull[1] = half+Vector3.ONE*1.2
+				hull[2] = body.linear_velocity
+				if used == hulls.size():
+					hulls.append(hull)
+				else:
+					hulls[used] = hull
+				used += 1
+	if hulls.size() != used:
+		hulls.resize(used)
 
 
 func _step(water: Node3D):
-	grid.clear()
+	heads.fill(-1)
 	for g in schools:
 		if not g.due and not g.draw:
 			continue
 		for i in range(g.first,g.end):
 			var key := Vector3i((pos[i]/CELL).floor())
-			if not grid.has(key):
-				grid[key] = []
-			grid[key].append(i)
+			var bucket := hash(key)&MASK
+			cells[i] = key
+			links[i] = heads[bucket]
+			heads[bucket] = i
 	for g in schools:
 		if not g.due:
 			continue
@@ -307,14 +429,13 @@ func _flock(g: School, i: int) -> Vector3:
 		if checked >= 32 or near >= 12:
 			break
 		var cell := key+offset
-		if not grid.has(cell):
-			continue
-		var ids: Array = grid[cell]
-		for n in ids.size():
-			if checked >= 32 or near >= 12:
-				break
+		var cursor := heads[hash(cell)&MASK]
+		while cursor >= 0 and checked < 32 and near < 12:
+			var j := cursor
+			cursor = links[j]
+			if cells[j] != cell:
+				continue
 			checked += 1
-			var j: int = ids[(i+updates+n)%ids.size()]
 			if j == i:
 				continue
 			var gap := p-pos[j]
@@ -324,7 +445,7 @@ func _flock(g: School, i: int) -> Vector3:
 			near += 1
 			var other := membership[j]
 			var space: float = .65*(LENGTH[g.kind]+LENGTH[other.kind])
-			if other.kind == 4 and g.kind in [0,7]:
+			if other.kind == 4 and (g.kind == 0 or g.kind == 7):
 				space = 1.5
 			if d < space:
 				separate += gap.normalized()*(1.-d/space)
@@ -371,7 +492,7 @@ func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: floa
 		avoid.y += 1.
 	if ahead.y > surface-.7-margin:
 		avoid.y -= 1.
-	for sphere: Vector4 in rocks.get(Vector3i((ahead/4.).floor()),[]):
+	for sphere: Vector4 in rocks.get(Vector3i((ahead/4.).floor()),EMPTY):
 		var gap := ahead-Vector3(sphere.x,sphere.y,sphere.z)
 		if gap.length() < sphere.w+margin+.25:
 			avoid += gap.normalized()*(sphere.w+margin+.25-gap.length())*2.
@@ -421,7 +542,7 @@ func _integrate(water: Node3D, g: School, i: int, target: Vector3, surface: floa
 
 
 func _upload():
-	var counts := [0,0,0,0,0,0,0,0]
+	counts.fill(0)
 	for g in schools:
 		if not g.draw:
 			continue
@@ -437,11 +558,16 @@ func _upload():
 			var turn := previous_vel[i].normalized().cross(vel[i].normalized()).y
 			basis = basis.rotated(heading,clampf(turn,-.2,.2))
 			var t := Transform3D(basis.scaled(Vector3.ONE*LENGTH[k]),previous[i].lerp(pos[i],fraction))
+			bounds[k] = AABB(t.origin,Vector3.ZERO) if index==0 else bounds[k].expand(t.origin)
 			mm.set_instance_transform(index,t)
 			var ratio: float = vel[i].length()/SPEED[k]
 			mm.set_instance_custom_data(index,Color(phase[i],ratio,.5+.5*ratio,.88+.035*(i%7)))
 			counts[k] += 1
 			uploads += 1
 	for k in 8:
+		if counts[k]:
+			var node := get_child(k) as MultiMeshInstance3D
+			if not node.custom_aabb.encloses(bounds[k].grow(.8)):
+				node.custom_aabb = bounds[k].grow(3.)
 		if batches[k].visible_instance_count != counts[k]:
 			batches[k].visible_instance_count = counts[k]

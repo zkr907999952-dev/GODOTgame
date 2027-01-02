@@ -7,6 +7,12 @@ void vertex(){
 	pos = (MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
 }
 void fragment(){
-	if(distance(pos.xz,basin_center)<1440.) discard;
-	ALBEDO = offshore(pos,CAMERA_POSITION_WORLD);
+	// Overlap the opaque end of Surface to cover raster precision differences.
+	float footprint = length(fwidth(pos.xz));
+	if(distance(pos.xz,basin_center)<1436.) discard;
+	if (submerged || !FRONT_FACING || CAMERA_POSITION_WORLD.y < sea_level+tide_offset) {
+		ALBEDO = outer_below(pos,CAMERA_POSITION_WORLD);
+	} else {
+		ALBEDO = offshore(pos,CAMERA_POSITION_WORLD,160.,footprint);
+	}
 }

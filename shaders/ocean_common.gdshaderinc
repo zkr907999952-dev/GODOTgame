@@ -39,19 +39,43 @@ vec2 sea_slope(vec2 uv, float pixel_span) {
 // Let long wave slopes modulate the upwelling light away from the sun.
 vec3 deep_light(vec3 normal) {
 	float slope_light = clamp(dot(normal.xz,day_dir.xz)*2.+.32*normal.x,-.32,.32);
-	vec3 tint = vec3(.007,.095,.19)*slope_light;
-	return OUTPUT_IS_SRGB ? vec3(.018,.114,.21)+tint*1.6 : tint;
+	vec3 tint = vec3(.004,.045,.13)*slope_light;
+	return OUTPUT_IS_SRGB ? vec3(.016,.085,.18)+tint*1.6 : tint;
 }
 
-const vec3 OFFSHORE_BLUE = vec3(.005,.075,.255);
-vec3 offshore(vec3 p, vec3 eye) {
+uniform float underwater_density;
+uniform vec3 underwater_blue = vec3(.004,.195,.48);
+uniform bool submerged;
+const vec3 OFFSHORE_BLUE = vec3(.003,.026,.125);
+
+vec3 water_column(float depth) {
+	vec3 shelf = mix(vec3(.012,.69,.64),vec3(.005,.255,.53),smoothstep(2.,15.,depth));
+	vec3 drop = mix(shelf,vec3(.004,.085,.32),smoothstep(15.,40.,depth));
+	return mix(drop,OFFSHORE_BLUE,smoothstep(40.,160.,depth));
+}
+
+// Same flat underside on both sides of the mesh handoff.
+vec3 outer_below(vec3 p, vec3 eye) {
+	vec3 ray = p-eye;
+	float dist = max(.001,length(ray));
+	float up = ray.y/dist;
+	vec3 underside = mix(vec3(.002,.036,.14),vec3(.063,.42,.74),clamp(.87-up,0.,1.));
+	if (up>.62) {
+		underside = mix(underside,sea_sky(ray/dist)+vec3(.15,.38,.48),smoothstep(.62,.70,up));
+	}
+	return mix(underwater_blue,water_light*underside,exp(-dist*underwater_density));
+}
+
+vec3 offshore(vec3 p, vec3 eye, float depth, float footprint) {
 	vec3 d = normalize(p-eye);
-	vec2 swell = sea_slope(p.xz/184.+clock*vec2(.002,-.003),length(fwidth(p.xz))/184.);
+	vec2 swell = sea_slope(p.xz/184.+clock*vec2(.002,-.003),footprint/184.);
+	vec2 cross_sea = sea_slope(golden*p.xz/411.+clock*vec2(-.001,.0017),footprint/411.);
+	swell = .78*swell+.56*(cross_sea*golden);
 	swell *= .74+.05*length(coast_weather.xy);
 	vec3 n = normalize(vec3(.12*swell.x,1.,.12*swell.y));
 	vec3 ray = reflect(d,n);
 	float shine = clamp(dot(ray,sun_dir),0.,1.);
-	vec3 blue = water_light*(OFFSHORE_BLUE+deep_light(n));
+	vec3 blue = water_light*(water_column(depth)+deep_light(n));
 	blue = mix(blue,sea_sky(ray),.025+.72*pow(max(0.,1.-abs(dot(d,n))),5.));
 	blue += solar*(.38*pow(shine,96.)+1.3*pow(shine,760.));
 	// Match dynamic_sky's downward rays, including the flight-altitude dip.

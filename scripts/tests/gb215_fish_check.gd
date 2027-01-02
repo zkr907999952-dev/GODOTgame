@@ -70,6 +70,36 @@ func schedule(water: Ocean, cam: Camera3D):
 	check(not silver.draw and not silver.due and silver.offscreen>=1.,"frustum idle")
 
 
+func check_visible(water: Ocean, cam: Camera3D, offshore: bool):
+	var fish := water.fish
+	var silver := 0
+	var submitted := [0,0,0,0,0,0,0,0]
+	for g in fish.schools:
+		if not g.draw:
+			continue
+		var k := g.kind
+		var node := fish.get_child(k) as MultiMeshInstance3D
+		var fraction := minf(1.,g.elapsed/g.interval) if g.interval>0. else 1.
+		for i in range(g.first,g.end):
+			# The dummy renderer returns IDENTITY for every transform.
+			var point := fish.previous[i].lerp(fish.pos[i],fraction)
+			if DisplayServer.get_name()!="headless":
+				check(node.multimesh.get_instance_transform(submitted[k]).origin.is_equal_approx(point),"GPU transform")
+			submitted[k] += 1
+			check(node.visible and node.custom_aabb.encloses(AABB(point,Vector3.ZERO).grow(.6)),"batch bounds "+str(k))
+			if k==6 and cam.is_position_in_frustum(point):
+				silver += 1
+			if offshore:
+				check(point.distance_to(cam.global_position)<24. and point.y>water._bed_height(point.x,point.z)+.18
+					and point.y<water.get_water_height_at(point)-.35,"offshore clearance")
+	for k in 8:
+		check(fish.batches[k].visible_instance_count==submitted[k],"visible instance count "+str(k))
+	print("silver in frustum ",silver," at ",cam.global_position)
+	check(fish.is_visible_in_tree() and silver>0,"silver visible")
+	if offshore:
+		check(fish.batches[5].visible_instance_count>0,"cruising pair")
+
+
 func run():
 	var backup := ConfigFile.new()
 	var saved := backup.load(Settings.PATH)==OK
@@ -108,6 +138,7 @@ func run():
 		var body := atlas.get_pixelv(origin+Vector2i(256,256))
 		var corner := atlas.get_pixelv(origin+Vector2i(40,40))
 		check(body.a>.8 and corner.a<.2,"alpha silhouette "+Fish.NAMES[k])
+	game.get_node("City").show()
 	var cam := Camera3D.new()
 	game.add_child(cam)
 	cam.global_position = Vector3(-160,-8,344)
@@ -125,6 +156,19 @@ func run():
 		if tier==2:
 			schedule(water,cam)
 	check(fish.uploads>0,"camera upload")
+	cam.global_position = Vector3(-160,-8,344)
+	cam.look_at(Vector3(-160,-8,332))
+	fish.tick(water,cam,.1)
+	check_visible(water,cam,false)
+	for eye in [Vector3(900,-10,800),Vector3(1100,-100,1100),Vector3(-1550,-158,1200)]:
+		cam.global_position = eye
+		fish.tick(water,cam,.1)
+		check_visible(water,cam,true)
+		check(fish.pos.size()==384,"no extra instances")
+	cam.global_position = Vector3(-160,-8,344)
+	fish.tick(water,cam,.1)
+	check(fish.schools.all(func(g): return not g.roaming and g.home==g.anchor),"return to reef")
+	check_visible(water,cam,false)
 	cam.global_position = Vector3(0,1,0)
 	var before := Vector2i(fish.updates,fish.uploads)
 	for i in 120:

@@ -25,6 +25,9 @@ func optics(w: Ocean, cam: Camera3D):
 		var density := cam.environment.fog_density
 		check(is_equal_approx(density,2.303/ranges[i]) and density>prev,"fog "+str(depths[i]))
 		check(is_equal_approx(w.water.get_shader_parameter("underwater_density"),density),"underside")
+		check(is_equal_approx(cam.environment.fog_sky_affect,1.),"full sky fog")
+		check(w.horizon_mat.get_shader_parameter("submerged") and is_equal_approx(w.horizon_mat.get_shader_parameter("underwater_density"),density)
+			and w.horizon_mat.get_shader_parameter("underwater_blue")==w.water.get_shader_parameter("underwater_blue"),"horizon transmission")
 		check((w.light_pass.get_shader_parameter("shaft_strength")>0.)==(depths[i]<80.),"shaft cutoff")
 		prev = density
 	var tint: Vector3 = w.overlay.material.get_shader_parameter("transmission")
@@ -52,8 +55,8 @@ func run():
 	check(w.water.get_shader_parameter("opaque_depth")==6.,"old threshold")
 	check(Settings.CORE_SETTINGS.graphics_ocean_deep[2]==12.,"new threshold")
 	var surface := w.water.shader.code
-	check("smoothstep(clear_depth, opaque_depth, path)" in surface and "smoothstep(1.5,14.,path)" in surface,"independent absorption")
-	for mat in [w.particle_mat,w.fish.material,w.reef.materials[0],w.reef.materials[3],w.light_pass,w.water,w.sand]:
+	check("smoothstep(clear_depth, opaque_depth, path)" in surface and "water_column(min(depth_m,path))" in surface,"independent absorption")
+	for mat in [w.particle_mat,w.fish.material,w.reef.materials[0],w.reef.materials[3],w.light_pass,w.water,w.horizon_mat,w.sand]:
 		check(not mat.shader.get_shader_uniform_list().is_empty(),"shader "+mat.shader.resource_path)
 	var cam := Camera3D.new()
 	game.add_child(cam)
@@ -79,6 +82,21 @@ func run():
 		check((w.light_pass.get_shader_parameter("caustics_strength")>0.)==(tier>=2),"projection")
 		check(not w.fish.pos.is_empty() and not w.reef.anchors.coral.is_empty(),"fish hosts")
 	optics(w,cam)
+	for point in [Vector2(1100,1100),Vector2(-1550,1200),Vector2(-1600,-1250),Vector2(1100,-1200)]:
+		var depth := Ocean.SEA-w._bed_height(point.x,point.y)
+		print("far depth ",point," = ",depth)
+		check(absf(depth-160.)<.1,"deep basin "+str(point))
+	var apron := w.get_node("SeabedApron") as MeshInstance3D
+	check(apron.get_aabb().size.x>5000. and apron.material_override==w.sand,"continuous outer bed")
+	for node in game.get_node("City/Model").find_children("*","MeshInstance3D",true,false):
+		if node.visible and node.mesh:
+			var box: AABB = node.global_transform*node.get_aabb()
+			if box.position.y<Ocean.SEA and maxf(box.size.x,box.size.z)>1200.:
+				print("large submerged model ",node.name," ",box)
+	cam.global_position = Vector3(1100,-100,1100)
+	w._process(.25)
+	check(not w.shafts.visible and w.horizon_mat.get_shader_parameter("submerged"),"deep ocean projection idle")
+	cam.global_position = Vector3(-160,-8,344)
 	var other := Camera3D.new()
 	game.add_child(other)
 	other.make_current()
@@ -110,6 +128,7 @@ func run():
 	check(mm.visible_instance_count==136,"preset reset")
 	cam.global_position.y = 2.
 	w._process(.25)
+	check(not w.horizon_mat.get_shader_parameter("submerged"),"air horizon")
 	check(mm.visible_instance_count==0 and cam.environment==base and w.camera==null,"air cleanup")
 	game.free()
 	old.set_value("graphics","quality_preset",Settings.Quality.CUSTOM)

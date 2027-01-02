@@ -9,8 +9,6 @@ uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disab
 uniform sampler2D scene_color : hint_screen_texture, filter_linear, repeat_disable;
 uniform float refraction_strength = 1.;
 uniform bool refract_below = true;
-uniform float underwater_density;
-uniform vec3 underwater_blue;
 uniform float clear_depth = .6;
 uniform float opaque_depth = 12.;
 uniform float foam_amount = 1.;
@@ -148,118 +146,138 @@ void fragment() {
 	highp float dist = distance(pos,CAMERA_POSITION_WORLD);
 	float lod_factor = 1.-smoothstep(20.,lod_distance,max(dist,abs(CAMERA_POSITION_WORLD.y)*1.6));
 	float footprint = length(fwidth(pos.xz));
-	vec2 ripple = vec2(0.);
-	if(lod_factor>0. && normal_strength>0.) {
-		vec2 drift = clock*(vec2(.033,-.024)+coast_weather.xy*.002);
-		ripple = sea_slope(pos.xz/9.6-drift,footprint/9.6);
-		if(detail >= 2) {
-			vec2 fine = sea_slope(golden*pos.xz/2.65+drift.yx*1.84,footprint/2.65);
-			ripple += .62*(fine*golden);
-		}
-		if(detail >= 4) {
-			ripple += .26*sea_slope(pos.zx/.92+drift*3.17,footprint/.92).yx;
-		}
-	}
-	vec2 g = lod_factor*(slope-ripple*(.145+.009*length(coast_weather.xy)));
-	vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
-	g += ring.xy;
-	float wake = 0.;
-	vec3 froth = vec3(0.,.5,0.);
-	if (FRONT_FACING && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
-		froth = froth_pattern(pos.xz,footprint,ripple);
-		if (wake_count > 0) {
-			wake = ship_foam(pos.xz+.29*ripple,froth.g-.5);
-			float aerated = smoothstep(.23,.85,froth.g+.26*wake);
-			wake *= lod_factor*(.24+.44*aerated+.32*froth.r);
-			g += .21*wake*ripple;
-		}
-	}
-	vec3 n = normalize(vec3(-g.x, 1., -g.y));
-	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
-	float mu = abs(dot(n, v));
-	vec3 sun = normalize(sun_dir);
-	float crest = smoothstep(.048, .145, compression);
-	if (FRONT_FACING) {
-		// Depth of the first opaque object along this ray, including hulls and piers.
-		highp float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
-		highp float clearance = gap * dist / max(.01, -VERTEX.z);
-		highp float path = min(max(0., depth_m) / max(.32, mu), clearance);
-		highp float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
-		absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
-		highp vec3 sea = mix(vec3(.012,.69,.64), vec3(.006,.24,.46), smoothstep(1.5,14.,path));
-		sea = mix(sea,OFFSHORE_BLUE,1.-exp(-.105*max(0.,path-10.)));
-		sea += deep_light(n)*smoothstep(1.,5.,path);
-		vec3 reflected = reflect(-v,n);
-		float fresnel = .025 + .88 * pow(max(0., 1. - mu), 5.);
-		vec3 reflection = sea_sky(reflected);
-		float shine = clamp(dot(reflected,sun),0.,1.);
-		// Broaden unresolved highlights while preserving the narrow solar core.
-		float sharp = 1.-smoothstep(.025,.22,footprint);
-		float glitter = (1.2+6.8*sharp)*pow(shine,420.+1980.*sharp)+.29*pow(shine,62.);
-		float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
-		vec3 color = water_light * (sea + vec3(.045,.65,.48) * scatter);
-		color = mix(color, reflection, fresnel) + solar * glitter;
-		float foam = 0.;
-		if (foam_amount > 0.) {
-			float eddy = froth.g-.5;
-			// Depth is measured vertically, clearance along the view ray.
-			// Keep both masks narrow so contact cannot fill the lace holes.
-			float shore = 1.-smoothstep(.006,.16+.13*eddy,abs(depth_m));
-			float contact = 1.-smoothstep(.012,.14+.09*eddy,clearance);
-			float fringe = max(shore,contact);
-			float lace = smoothstep(.18,.83,.78*froth.r+.22*froth.b);
-			float wash = smoothstep(.39,.79,froth.g+.12*fringe);
-			float edge = fringe*(.035+.82*lace+.09*wash)*(.56+.44*wash);
-			float lip = smoothstep(.043,.117,compression+.026*eddy);
-			float breaking = lip*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
-			foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
-			color = mix(color, vec3(.91,.99,1.)*water_light, foam);
-		}
-		color = mix(color, vec3(.91,.99,1.)*water_light, wake);
-		foam = max(foam, wake);
-		float opacity = clamp(absorption + fresnel + foam + solar.g*glitter, .04, 1.);
-		if (refraction_strength > 0. && opacity < 1. && lod_factor > 0.) {
-			// One offset tap. Reject foreground silhouettes and fade at screen edges.
-			vec2 edge_uv = min(SCREEN_UV, 1. - SCREEN_UV);
-			float weight = smoothstep(0., .04, min(edge_uv.x,edge_uv.y)) * smoothstep(0., .7, path);
-			vec2 bend = (mat3(VIEW_MATRIX) * vec3(g.x,0.,g.y)).xy;
-			vec2 uv = SCREEN_UV + bend * (.056 * refraction_strength * weight * lod_factor);
-			if (view_depth(uv, INV_PROJECTION_MATRIX) + VERTEX.z > .01) {
-				vec3 bottom = textureLod(scene_color, uv, 0.).rgb;
-				color = mix(bottom, color, opacity);
-				opacity = 1.;
+	float edge_mix = smoothstep(1340.,1430.,radius);
+	float far_depth = mix(depth_m,160.,edge_mix);
+	float blend = max(edge_mix,smoothstep(65.,350.,dist)*smoothstep(1.,max(6.,opaque_depth),depth_m));
+	if (edge_mix >= 1. && (submerged || !FRONT_FACING || CAMERA_POSITION_WORLD.y < sea_level+tide_offset)) {
+		ALBEDO = outer_below(pos,CAMERA_POSITION_WORLD);
+		ALPHA = 1.;
+	} else if (FRONT_FACING && blend >= 1.) {
+		ALBEDO = offshore(pos,CAMERA_POSITION_WORLD,far_depth,footprint);
+		ALPHA = 1.;
+	} else if (!FRONT_FACING && dist*underwater_density > 7.) {
+		ALBEDO = underwater_blue;
+		ALPHA = 1.;
+	} else {
+		vec2 ripple = vec2(0.);
+		if(lod_factor>0. && normal_strength>0.) {
+			vec2 drift = clock*(vec2(.033,-.024)+coast_weather.xy*.002);
+			ripple = sea_slope(pos.xz/9.6-drift,footprint/9.6);
+			if(detail >= 2) {
+				vec2 fine = sea_slope(golden*pos.xz/2.65+drift.yx*1.84,footprint/2.65);
+				ripple += .62*(fine*golden);
+			}
+			if(detail >= 4) {
+				ripple += .26*sea_slope(pos.zx/.92+drift*3.17,footprint/.92).yx;
 			}
 		}
-		float blend = max(smoothstep(1080.,1410.,radius), smoothstep(65.,350.,dist)*smoothstep(1.,6.,depth_m));
-		color = mix(color,air_horizon,marine_fog(dist));
-		ALBEDO = mix(color,offshore(pos,CAMERA_POSITION_WORLD),blend);
-		ALPHA = mix(opacity,1.,blend);
-	}
-	if (!FRONT_FACING) {
-		float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
-		vec3 ray = refract_below ? refract(-v,-n,1.333) : -v;
-		vec3 air = sea_sky(ray);
-		air += water_light * vec3(.15,.38,.48);
-		if (refract_below && window > 0. && lod_factor > 0.) {
-			// Pull sky and silhouettes towards the centre of Snell's window.
-			// Reject offsets onto a nearer submerged object or outside the frame.
-			vec2 bend = (mat3(VIEW_MATRIX)*(ray+v)).xy;
-			vec2 edge = min(SCREEN_UV,1.-SCREEN_UV);
-			vec2 uv = SCREEN_UV + bend*.29*smoothstep(0.,.15,min(edge.x,edge.y))*lod_factor;
-			if (view_depth(uv,INV_PROJECTION_MATRIX)+VERTEX.z > .01) {
-				air = mix(air,textureLod(scene_color,uv,0.).rgb,.48);
+		vec2 g = lod_factor*(slope-ripple*(.145+.009*length(coast_weather.xy)));
+		vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
+		g += ring.xy;
+		float wake = 0.;
+		vec3 froth = vec3(0.,.5,0.);
+		if (FRONT_FACING && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
+			froth = froth_pattern(pos.xz,footprint,ripple);
+			if (wake_count > 0) {
+				wake = ship_foam(pos.xz+.29*ripple,froth.g-.5);
+				float aerated = smoothstep(.23,.85,froth.g+.26*wake);
+				wake *= lod_factor*(.24+.44*aerated+.32*froth.r);
+				g += .21*wake*ripple;
 			}
 		}
-		float alignment = max(0.,dot(ray,sun));
-		air += solar*(3.5*pow(alignment,460.)+.74*pow(alignment,10.));
-		vec3 mirror = reflect(-v,n);
-		float glint = pow(clamp(dot(mirror,-sun),0.,1.),48.);
-		float rim = 4.*window*(1.-window);
-		vec3 tir = mix(vec3(.002,.036,.14),vec3(.063,.42,.74),clamp(.87+mirror.y+.23*crest+.17*ripple.x,0.,1.));
-		tir += vec3(.51,.91,1.)*(glint+.58*rim);
-		vec3 underside = mix(tir*water_light,air,window);
-		float transmission = exp(-dist*underwater_density);
-		ALBEDO = mix(underwater_blue,underside,transmission);
-		ALPHA = 1. - .08*window*transmission;
+		vec3 n = normalize(vec3(-g.x, 1., -g.y));
+		vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
+		float mu = abs(dot(n, v));
+		vec3 sun = normalize(sun_dir);
+		float crest = smoothstep(.048, .145, compression);
+		if (FRONT_FACING) {
+			// Depth of the first opaque object along this ray, including hulls and piers.
+			highp float gap = max(0., view_depth(SCREEN_UV, INV_PROJECTION_MATRIX) + VERTEX.z);
+			highp float clearance = gap * dist / max(.01, -VERTEX.z);
+			highp float path = min(max(0., depth_m) / max(.32, mu), clearance);
+			highp float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
+			absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
+			highp vec3 sea = water_column(min(depth_m,path));
+			sea += deep_light(n)*smoothstep(1.,5.,path);
+			vec3 reflected = reflect(-v,n);
+			float fresnel = .025 + .88 * pow(max(0., 1. - mu), 5.);
+			vec3 reflection = sea_sky(reflected);
+			float shine = clamp(dot(reflected,sun),0.,1.);
+			// Broaden unresolved highlights while preserving the narrow solar core.
+			float sharp = 1.-smoothstep(.025,.22,footprint);
+			float glitter = (1.2+6.8*sharp)*pow(shine,420.+1980.*sharp)+.29*pow(shine,62.);
+			float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
+			vec3 color = water_light * (sea + vec3(.045,.65,.48) * scatter);
+			color = mix(color, reflection, fresnel) + solar * glitter;
+			float foam = 0.;
+			if (foam_amount > 0.) {
+				float eddy = froth.g-.5;
+				// Depth is measured vertically, clearance along the view ray.
+				// Keep both masks narrow so contact cannot fill the lace holes.
+				float shore = 1.-smoothstep(.006,.16+.13*eddy,abs(depth_m));
+				float contact = 1.-smoothstep(.012,.14+.09*eddy,clearance);
+				float fringe = max(shore,contact);
+				float lace = smoothstep(.18,.83,.78*froth.r+.22*froth.b);
+				float wash = smoothstep(.39,.79,froth.g+.12*fringe);
+				float edge = fringe*(.035+.82*lace+.09*wash)*(.56+.44*wash);
+				float lip = smoothstep(.043,.117,compression+.026*eddy);
+				float breaking = lip*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
+				foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
+				color = mix(color, vec3(.91,.99,1.)*water_light, foam);
+			}
+			color = mix(color, vec3(.91,.99,1.)*water_light, wake);
+			foam = max(foam, wake);
+			float opacity = clamp(absorption + fresnel + foam + solar.g*glitter, .04, 1.);
+			if (refraction_strength > 0. && opacity < 1. && lod_factor > 0.) {
+				// One offset tap. Reject foreground silhouettes and fade at screen edges.
+				vec2 edge_uv = min(SCREEN_UV, 1. - SCREEN_UV);
+				float weight = smoothstep(0., .04, min(edge_uv.x,edge_uv.y)) * smoothstep(0., .7, path);
+				vec2 bend = (mat3(VIEW_MATRIX) * vec3(g.x,0.,g.y)).xy;
+				vec2 uv = SCREEN_UV + bend * (.056 * refraction_strength * weight * lod_factor);
+				if (view_depth(uv, INV_PROJECTION_MATRIX) + VERTEX.z > .01) {
+					vec3 bottom = textureLod(scene_color, uv, 0.).rgb;
+					color = mix(bottom, color, opacity);
+					opacity = 1.;
+				}
+			}
+			color = mix(color,air_horizon,marine_fog(dist));
+			if (blend > 0.) color = mix(color,offshore(pos,CAMERA_POSITION_WORLD,far_depth,footprint),blend);
+			ALBEDO = color;
+			ALPHA = mix(opacity,1.,blend);
+		}
+		if (!FRONT_FACING) {
+			float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
+			vec3 ray = refract_below ? refract(-v,-n,1.333) : -v;
+			vec3 air = vec3(0.);
+			if (window > 0.) {
+				air = sea_sky(ray);
+				air += water_light * vec3(.15,.38,.48);
+				if (refract_below && window > 0. && lod_factor > 0. && dist < 60.) {
+					// Pull sky and silhouettes towards the centre of Snell's window.
+					// Reject offsets onto a nearer submerged object or outside the frame.
+					vec2 bend = (mat3(VIEW_MATRIX)*(ray+v)).xy;
+					vec2 edge = min(SCREEN_UV,1.-SCREEN_UV);
+					vec2 uv = SCREEN_UV + bend*.29*(1.-smoothstep(35.,60.,dist))*smoothstep(0.,.15,min(edge.x,edge.y))*lod_factor;
+					if (view_depth(uv,INV_PROJECTION_MATRIX)+VERTEX.z > .01) {
+						air = mix(air,textureLod(scene_color,uv,0.).rgb,.48);
+					}
+				}
+				float alignment = max(0.,dot(ray,sun));
+				air += solar*(3.5*pow(alignment,460.)+.74*pow(alignment,10.));
+			}
+			vec3 mirror = reflect(-v,n);
+			float glint = pow(clamp(dot(mirror,-sun),0.,1.),48.);
+			float rim = 4.*window*(1.-window);
+			vec3 tir = mix(vec3(.002,.036,.14),vec3(.063,.42,.74),clamp(.87+mirror.y+.23*crest+.17*ripple.x,0.,1.));
+			tir += vec3(.51,.91,1.)*(glint+.58*rim);
+			vec3 underside = mix(tir*water_light,air,window);
+			float transmission = exp(-dist*underwater_density);
+			ALBEDO = mix(underwater_blue,underside,transmission);
+			ALPHA = 1. - .08*window*transmission;
+			if (edge_mix > 0.) {
+				ALBEDO = mix(ALBEDO,outer_below(pos,CAMERA_POSITION_WORLD),edge_mix);
+				ALPHA = mix(ALPHA,1.,edge_mix);
+			}
+		}
 	}
 }
