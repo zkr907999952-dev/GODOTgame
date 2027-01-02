@@ -1,5 +1,6 @@
 extends Node3D
 
+const CLOUD_TEXTURE := preload("res://assets/textures/coast/cloud.png")
 const ISLANDS := 12
 const COUNT := ISLANDS * 5
 const PERIOD := 5000.
@@ -201,6 +202,8 @@ func _apply_light(delta: float):
 			for key in ["star_pulse", "star_gain", "moon_gain", "sun_halo",
 					"sky_depth", "cirrus", "cloud_bank", "cumulus"]:
 				sky.set_shader_parameter(key, settings.night_value(key))
+			for mat in [sky, puff]:
+				mat.set_shader_parameter("cloud_detail", int(settings.core_value("graphics_cloud_detail")))
 			puff.set_shader_parameter("cumulus", settings.night_value("cumulus"))
 		sky.set_shader_parameter("cloud_base",state.cloud_base)
 		sky.set_shader_parameter("cloud_top",state.cloud_top)
@@ -241,6 +244,8 @@ func setup(lighting, water):
 	sky = rig.city_env.sky.sky_material
 	sky.set_shader_parameter("compatibility_sky", _compatibility)
 	puff.shader = preload("res://shaders/volumetric_cloud_3d.gdshader")
+	for mat in [sky, puff]:
+		mat.set_shader_parameter("cloud_tex", CLOUD_TEXTURE)
 	optics.shader = preload("res://shaders/sun_god_rays.gdshader")
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -392,14 +397,19 @@ func _process(delta):
 		var cell := Vector2i(((xz-drift-Vector2(a.x,a.z))/PERIOD).round())
 		if cell != sectors[k]:
 			_place(k,cell)
+	# Broaden fair-weather silhouettes without enlarging the flight fog volume.
+	var fair := state.daylight * (1. - smoothstep(.32,.75,w.coverage))
 	for i in (COUNT if clouds.visible else 0):
 		var pos := rest[i]+Vector3(drift.x,0,drift.y)
 		pos.y = w.base+(pos.y-140.)*w.thickness/340.
 		var offset := Vector2(pos.x,pos.z)-xz
 		var size := sizes[i]
 		positions[i] = pos
-		clouds.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(size),pos))
-		var dist := Vector2(offset.length()/size.x,(eye.y-pos.y)/size.y).length()
+		var horizontal := offset.length()
+		var billow := fair * smoothstep(220.,750.,horizontal)
+		var visual_size := size + Vector3(.6*size.x,.48*size.y+.27*size.x,0.)*billow
+		clouds.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(visual_size),pos))
+		var dist := Vector2(horizontal/size.x,(eye.y-pos.y)/size.y).length()
 		cloud_immersion = maxf(cloud_immersion,1.-smoothstep(.06,.53,dist))
 	cloud_immersion *= smoothstep(0.,.25,w.coverage)
 	for mat in [puff,optics]:

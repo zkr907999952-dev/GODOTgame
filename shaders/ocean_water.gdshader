@@ -14,7 +14,7 @@ uniform vec3 underwater_blue;
 uniform float clear_depth = .6;
 uniform float opaque_depth = 6.;
 uniform float foam_amount = 1.;
-uniform vec3 air_zenith = vec3(.028,.195,.69);
+uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 uniform int detail = 3;
 varying vec3 pos;
 varying float compression;
@@ -77,7 +77,7 @@ uniform vec4 wake_hulls[4];
 uniform vec4 wake_data[4];
 uniform vec4 wake_points[48];
 
-float ship_foam(vec2 p, vec2 noise_wave) {
+float ship_foam(vec2 p, float eddy) {
 	float result = 0.;
 	for (int i = 0; i < wake_count; i++) {
 		vec4 box = wake_bounds[i];
@@ -117,7 +117,7 @@ float ship_foam(vec2 p, vec2 noise_wave) {
 		// with distance, leaving a narrower turbulent streak on centre.
 		float across = sqrt(best);
 		float age = along * data.z;
-		float ridge = .38*data.x + .354*along;
+		float ridge = .38*data.x + .354*along + eddy*(.14*data.x+.037*along);
 		float band = .28*data.x + .065*along;
 		float arms = 1. - smoothstep(.1,1.,abs(across-ridge)/band);
 		float wash = 1. - smoothstep(.05,.48,across/(data.x + .26*along));
@@ -126,8 +126,20 @@ float ship_foam(vec2 p, vec2 noise_wave) {
 		float froth = max(arms, wash*(1.38-age)) * fade * start_fade;
 		result = max(result, data.y * max(bow, froth));
 	}
-	float cells = abs(noise_wave.x + noise_wave.y);
-	return clamp(result * (.57 + .52*smoothstep(.13,1.3,cells)), 0., .98);
+	return clamp(result, 0., 1.);
+}
+
+vec3 froth_pattern(vec2 p, float footprint, vec2 ripple) {
+	vec2 uv = p/4.6 + clock*vec2(-.029,.012) + .013*ripple;
+	float lod = log2(max(1.,footprint*111.));
+	vec3 foam = textureLod(foam_tex,uv,lod).rgb;
+	if(detail >= 3) {
+		vec3 bubbles = textureLod(foam_tex,golden*uv*2.27+clock*.043,lod+1.18).rgb;
+		foam.r = max(foam.r,bubbles.r*.66);
+		foam.g += .36*(bubbles.g-.5);
+		foam.b = bubbles.b;
+	}
+	return foam;
 }
 
 void fragment() {
@@ -135,26 +147,32 @@ void fragment() {
 	if(radius>=1440.) discard;
 	float dist = distance(pos,CAMERA_POSITION_WORLD);
 	float lod_factor = 1.-smoothstep(20.,lod_distance,max(dist,abs(CAMERA_POSITION_WORLD.y)*1.6));
-	vec2 p = pos.xz + .47*sin(golden*pos.xz*.317+clock*.24);
-	float footprint = length(fwidth(p));
-	float coarse = lod_factor*(1.-smoothstep(.12,.42,footprint));
-	float medium_wave = coarse*(1.-smoothstep(.04,.16,footprint));
-	float detail_mask = medium_wave*(1.-smoothstep(.014,.055,footprint));
-	vec2 drift = coarse*sin(golden*p * 2.3 + clock * 1.7 + sin(p.yx * 1.4 - clock));
-	vec2 chop = vec2(0.);
-	vec2 fine = vec2(0.);
-	if (detail >= 2) chop = medium_wave*sin(p.yx * 6.7 - clock * 3.2 + drift * 1.8);
-	if (detail >= 3) fine = detail_mask*sin(golden*p * 16. + p.yx * 7. + clock * vec2(4., -5.) + chop);
-	vec2 ripple = drift + .53 * chop + .34 * fine;
-	if (detail >= 4) ripple += .15 * detail_mask*(1.-smoothstep(.008,.03,footprint))*sin(p.yx * 37. + fine + clock * 5.);
-	vec2 g = slope*lod_factor + ripple*(.033+.004*length(coast_weather.xy));
-	g += coast_weather.xy*.006*medium_wave*chop.x;
+	float footprint = length(fwidth(pos.xz));
+	vec2 ripple = vec2(0.);
+	if(lod_factor>0. && normal_strength>0.) {
+		vec2 drift = clock*(vec2(.033,-.024)+coast_weather.xy*.002);
+		ripple = sea_slope(pos.xz/9.6-drift,footprint/9.6);
+		if(detail >= 2) {
+			vec2 fine = sea_slope(golden*pos.xz/2.65+drift.yx*1.84,footprint/2.65);
+			ripple += .62*(fine*golden);
+		}
+		if(detail >= 4) {
+			ripple += .26*sea_slope(pos.zx/.92+drift*3.17,footprint/.92).yx;
+		}
+	}
+	vec2 g = lod_factor*(slope-ripple*(.145+.009*length(coast_weather.xy)));
 	vec3 ring = rain_ring(pos.xz,dist,coast_rain.z);
 	g += ring.xy;
 	float wake = 0.;
-	if (FRONT_FACING && wake_count > 0) {
-		wake = ship_foam(pos.xz + .13*ripple, ripple);
-		g += .12 * wake * ripple;
+	vec3 froth = vec3(0.,.5,0.);
+	if (FRONT_FACING && lod_factor>0. && (foam_amount>0. || wake_count>0)) {
+		froth = froth_pattern(pos.xz,footprint,ripple);
+		if (wake_count > 0) {
+			wake = ship_foam(pos.xz+.29*ripple,froth.g-.5);
+			float aerated = smoothstep(.23,.85,froth.g+.26*wake);
+			wake *= lod_factor*(.24+.44*aerated+.32*froth.r);
+			g += .21*wake*ripple;
+		}
 	}
 	vec3 n = normalize(vec3(-g.x, 1., -g.y));
 	vec3 v = normalize(CAMERA_POSITION_WORLD - pos);
@@ -168,28 +186,31 @@ void fragment() {
 		float path = min(max(0., depth_m) / max(.32, mu), clearance);
 		float absorption = mix(.04, .26, smoothstep(0., clear_depth, path));
 		absorption += .74 * smoothstep(clear_depth, opaque_depth, path);
-		vec3 sea = mix(vec3(.014,.79,.78), vec3(.004,.092,.74), smoothstep(.45, 6., depth_m));
+		vec3 sea = mix(vec3(.012,.69,.64), vec3(.004,.071,.26), 1.-exp(-.49*max(0.,path-.6)));
+		sea += deep_light(n)*smoothstep(1.,5.,path);
 		vec3 reflected = reflect(-v,n);
 		float fresnel = .025 + .88 * pow(max(0., 1. - mu), 5.);
-		vec3 reflection = mix(air_horizon, air_zenith, sqrt(max(0., reflected.y)));
-		reflection += air_glow * pow(max(0.,dot(reflected,day_dir)),5.);
-		float shine = max(dot(reflected, sun), 0.);
-		float glitter = 4.8 * pow(shine, 560.) + .32 * pow(shine, 48.);
+		vec3 reflection = sea_sky(reflected);
+		float shine = clamp(dot(reflected,sun),0.,1.);
+		// Broaden unresolved highlights while preserving the narrow solar core.
+		float sharp = 1.-smoothstep(.025,.22,footprint);
+		float glitter = (1.2+6.8*sharp)*pow(shine,420.+1980.*sharp)+.29*pow(shine,62.);
 		float scatter = crest * pow(max(dot(-v, sun), 0.), 2.);
 		vec3 color = water_light * (sea + vec3(.045,.65,.48) * scatter);
 		color = mix(color, reflection, fresnel) + solar * glitter;
 		float foam = 0.;
 		if (foam_amount > 0.) {
-			float shore = 1. - smoothstep(.02, .92, abs(depth_m));
-			// Narrow bright rim at the hull or limb, broken fringe farther out.
-			float contact = 1. - smoothstep(.045, .36 + .07*drift.x, clearance);
-			float fringe = max(shore, contact);
-			float wash = sin(depth_m*10. - clock*2.6 + drift.x + .5*chop.y);
-			float cells = ripple.x + ripple.y + .45*fine.x;
-			float lace = 1. - smoothstep(.07, .56, abs(cells));
-			float breaking = crest * (.31 + .48*lace + .21*smoothstep(.1,1.,cells));
-			float edge = fringe * (.35 + .31*lace + .27*smoothstep(-.2,.95,wash));
-			edge = max(edge,.68*contact*contact);
+			float eddy = froth.g-.5;
+			// Depth is measured vertically, clearance along the view ray.
+			// Keep both masks narrow so contact cannot fill the lace holes.
+			float shore = 1.-smoothstep(.006,.16+.13*eddy,abs(depth_m));
+			float contact = 1.-smoothstep(.012,.14+.09*eddy,clearance);
+			float fringe = max(shore,contact);
+			float lace = smoothstep(.18,.83,.78*froth.r+.22*froth.b);
+			float wash = smoothstep(.39,.79,froth.g+.12*fringe);
+			float edge = fringe*(.035+.82*lace+.09*wash)*(.56+.44*wash);
+			float lip = smoothstep(.043,.117,compression+.026*eddy);
+			float breaking = lip*(.10+.49*lace+.31*smoothstep(.26,.76,froth.g+crest*.25));
 			foam = clamp(foam_amount * (lod_factor*(edge + breaking) + .18*ring.z), 0., .96);
 			color = mix(color, vec3(.91,.99,1.)*water_light, foam);
 		}
@@ -216,8 +237,8 @@ void fragment() {
 	if (!FRONT_FACING) {
 		float window = smoothstep(snell_cos-tir_width,snell_cos+tir_width,mu);
 		vec3 ray = refract_below ? refract(-v,-n,1.333) : -v;
-		vec3 air = mix(air_horizon,air_zenith,sqrt(max(0.,ray.y)));
-		air += water_light * vec3(.09,.29,.38);
+		vec3 air = sea_sky(ray);
+		air += water_light * vec3(.15,.38,.48);
 		if (refract_below && window > 0. && lod_factor > 0.) {
 			// Pull sky and silhouettes towards the centre of Snell's window.
 			// Reject offsets onto a nearer submerged object or outside the frame.
@@ -230,10 +251,11 @@ void fragment() {
 		}
 		float alignment = max(0.,dot(ray,sun));
 		air += solar*(3.5*pow(alignment,460.)+.74*pow(alignment,10.));
-		float glint = pow(max(0.,dot(reflect(-v,n),-sun)),36.);
+		vec3 mirror = reflect(-v,n);
+		float glint = pow(clamp(dot(mirror,-sun),0.,1.),48.);
 		float rim = 4.*window*(1.-window);
-		vec3 tir = mix(vec3(.004,.061,.28),vec3(.045,.47,.82),.18+.52*crest+.24*abs(ripple.x));
-		tir += vec3(.51,.91,1.)*(glint+.41*rim);
+		vec3 tir = mix(vec3(.002,.036,.14),vec3(.063,.42,.74),clamp(.87+mirror.y+.23*crest+.17*ripple.x,0.,1.));
+		tir += vec3(.51,.91,1.)*(glint+.58*rim);
 		vec3 underside = mix(tir*water_light,air,window);
 		float transmission = exp(-dist*underwater_density);
 		ALBEDO = mix(underwater_blue,underside,transmission);

@@ -205,6 +205,7 @@ const CORE_SETTINGS := {
 	"graphics_lamp_warmth": ["graphics_night", "路灯暖色强度", 1., 0., 1.5, .05],
 	"graphics_window_gain_enabled": ["graphics_night", "窗光", true],
 	"graphics_window_gain": ["graphics_night", "窗光倍率", 1.2, 0.0, 3.0, 0.05],
+	"graphics_cloud_detail": ["graphics_coast", "云纹细节层级（1 至 3）", 2., 1., 3., 1.],
 	"graphics_cloud_steps": ["graphics_coast", "远景积云采样次数", 6., 3., 6., 1.],
 	"graphics_far_clouds": ["graphics_coast", "远景天空云层", true],
 	"graphics_cumulus_enabled": ["graphics_coast", "积云明暗与细节", true],
@@ -226,6 +227,7 @@ const CORE_SETTINGS := {
 	"graphics_ocean_refraction_strength": ["graphics_ocean", "水面折射强度", 1.0, 0.0, 2.0, 0.05],
 	"graphics_ocean_caustics": ["graphics_ocean", "浅海焦散（中档及以上）", true],
 	"graphics_ocean_caustics_strength": ["graphics_ocean", "浅海焦散强度", 1.0, 0.0, 3.0, 0.05],
+	"graphics_ocean_normal_strength": ["graphics_ocean", "海面细波法线强度", 1., 0., 2., .05],
 	"graphics_ocean_foam": ["graphics_ocean", "浪花与岸边泡沫", true],
 	"graphics_ocean_foam_amount": ["graphics_ocean", "泡沫量", 1.0, 0.0, 2.0, 0.05],
 	"graphics_underwater": ["graphics_ocean", "水下画面效果", true],
@@ -654,6 +656,7 @@ const QUALITY_VALUES := {
 	"graphics_cirrus_enabled": [false, false, true, true],
 	"graphics_cloud_bank_enabled": [false, true, true, true],
 	"graphics_cumulus_enabled": [false, true, true, true],
+	"graphics_cloud_detail": [1., 1., 2., 3.],
 	"graphics_cloud_steps": [3., 4., 6., 6.],
 	"graphics_lens": [false, false, true, true],
 	"graphics_mirror": [false, false, true, true],
@@ -1058,7 +1061,7 @@ func load_cfg() -> void:
 				"graphics_paving_enabled", "graphics_leaf_color_enabled", "graphics_street_trees_enabled",
 				"graphics_street_trees", "graphics_furniture_enabled", "graphics_furniture",
 				"graphics_lamp_warmth_enabled", "graphics_cirrus_enabled", "graphics_cloud_bank_enabled", "graphics_cumulus_enabled",
-				"graphics_cloud_steps", "ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
+				"graphics_cloud_detail", "graphics_cloud_steps", "ship_route_count", "ship_spray", "ship_wake_count", "graphics_ocean_detail", "traffic_local_density", "traffic_far_count", "traffic_cap", "traffic_distance", "traffic_physics_cap", "traffic_driver_cap", "traffic_patch_cap", "traffic_loop_cap"]:
 			if not c.has_section_key("core", key):
 				_core_values[key] = QUALITY_VALUES[key][quality_preset]
 	_validate_quality()

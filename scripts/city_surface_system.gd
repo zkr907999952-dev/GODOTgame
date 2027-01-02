@@ -54,11 +54,13 @@ func _material(src: StandardMaterial3D, profile: Array) -> ShaderMaterial:
 
 
 func _on_material_setting(key: String) -> void:
-	if key.begins_with("graphics_tower_glass"):
+	if key.begins_with("graphics_tower_glass") or key.begins_with("graphics_sky_depth"):
 		_refresh()
 
 
 func _refresh() -> void:
+	for mat in materials.values():
+		mat.set_shader_parameter("sky_depth",settings.night_value("sky_depth"))
 	var enabled: bool = settings.surface_pbr_enabled or settings.city_ao_enabled or settings.night_value("tower_glass") > 0.
 	if active == enabled:
 		return

@@ -57,11 +57,11 @@ func audit_pose(loco: SoftLoco, name: String):
 func run():
 	root.size = Vector2i(1280,720)
 	var shader := FileAccess.get_file_as_string("res://shaders/ocean_water.gdshader")
-	check("fog_disabled" in shader and "smoothstep(.45, 6., depth_m)" in shader, "ocean gradient")
+	check("fog_disabled" in shader and "1.-exp(-.49*max(0.,path-.6))" in shader, "ocean gradient")
 	var colors := shader.get_slice("vec3 sea = mix(",1).split("vec3(")
 	var shallow := colors[1].get_slice(")",0).split_floats(",")
 	var deep := colors[2].get_slice(")",0).split_floats(",")
-	check(deep[2] > .7 and deep[2] > 4*maxf(deep[0],deep[1]) and shallow[1] > deep[1]+.5, "sapphire")
+	check(deep[2] > .2 and deep[2] < .35 and deep[2] > 3*maxf(deep[0],deep[1]) and shallow[1] > deep[1]+.5, "sapphire")
 	var game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
 	await ticks(25)

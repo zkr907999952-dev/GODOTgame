@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords;
+#include "res://shaders/coast_day.gdshaderinc"
 global uniform vec4 street_style;
+global uniform vec4 coast_sun;
+global uniform vec3 coast_solar;
 
 global uniform float city_surface_pbr;
 global uniform float city_ao_strength;
@@ -59,6 +62,9 @@ void fragment() {
 		if (tile.x < 1.) { pane *= smoothstep(.42,.5,grid.y); }
 		vec3 ray = reflect(mat3(INV_VIEW_MATRIX)*(-VIEW),normalize(world_normal));
 		vec3 sky = mix(coast_horizon,coast_zenith,smoothstep(.02,.86,ray.y));
+		float clear_day = smoothstep(-.06,.28,coast_sun.y)*smoothstep(.12,.84,coast_solar.r);
+		vec3 blue = clear_gradient(ray.y,dot(ray,coast_sun.xyz),coast_zenith,coast_horizon,0.);
+		sky = mix(sky,blue,min(1.,clear_day*sky_depth));
 		float glass = min(.91,street_style.x * pane * (.64 + .22 * abs(ray.x)));
 		ALBEDO = mix(base,vec3(.026,.085,.14),glass);
 		EMISSION = sky * vec3(.46,.72,.96) * glass;

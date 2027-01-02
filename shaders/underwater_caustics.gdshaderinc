@@ -1,15 +1,20 @@
-// Same world-space pattern for the material and depth-buffer projections.
+uniform sampler2D caustic_tex : filter_linear_mipmap, repeat_enable;
+
+// Match bed and depth projections in world metres, including mip selection.
 float caustic_light(vec2 p, float depth, float footprint, float clock, float caustics_strength, int detail) {
-	float light = 0.;
 	float shallows = smoothstep(.03,.45,depth) * (1.-smoothstep(2.,10.,depth));
-	if (caustics_strength > 0. && shallows > 0. && footprint < .25) {
-		// Warped, intersecting wave fronts projected in world space onto the bed.
-		vec2 q = p + .28*sin(p.yx*2.2+clock*vec2(.61,-.75));
-		if (detail >= 3) q += .105*sin(q.yx*4.6-clock*.91);
-		float bands = sin(q.x*4.+clock)+sin(q.y*4.4-clock*.81)+.65*sin(dot(q,vec2(4.,2.))+clock);
-		if (detail >= 4) bands += .32*sin(dot(q,vec2(-6.,7.))-clock*1.25);
-		light = 1.-smoothstep(.025,.24+footprint,abs(bands));
-		light *= shallows * caustics_strength * (1.-smoothstep(.045,.25,footprint));
+	if(caustics_strength <= 0. || shallows <= 0. || footprint >= .25) return 0.;
+	vec2 uv = p/5.4;
+	float lod = log2(max(1.,95.*footprint));
+	vec2 drift = clock*vec2(.019,-.013);
+	vec2 bend = vec2(0.);
+	if(detail >= 4) {
+		bend = .012*(textureLod(caustic_tex,uv*.37-drift,lod).r-.22)*vec2(1.,-.72);
 	}
-	return light;
+	float flux = textureLod(caustic_tex,uv+drift+bend,lod).r;
+	if(detail >= 3) {
+		float second = textureLod(caustic_tex,uv.yx*1.37-drift*.84-bend,lod+.46).r;
+		flux = .63*flux+.46*second+.42*flux*second;
+	}
+	return flux * shallows * caustics_strength * (1.-smoothstep(.045,.25,footprint));
 }

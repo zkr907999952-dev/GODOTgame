@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never;
+#define CLOUD_DETAIL
 #include "res://shaders/cloud_field.gdshaderinc"
 uniform float cumulus = 1.;
 varying vec2 light_axis;
@@ -19,34 +20,42 @@ void vertex(){
 		INV_VIEW_MATRIX[1]*length(MODEL_MATRIX[1].xyz),INV_VIEW_MATRIX[2],MODEL_MATRIX[3]);
 }
 
+// Signed distance to an elliptical lobe in billboard coordinates.
+float lobe(vec2 p, vec2 center, vec2 radius) {
+	return (1.-length((p-center)/radius))*min(radius.x,radius.y);
+}
+
 void fragment(){
-	float a = (seed.x-.5)*.52;
-	vec2 p = mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)))*(UV*2.-1.);
-	p.x *= seed.y>.5 ? -1. : 1.;
-	float edge = min(length(p+vec2(.38,-.16))-.44,length(p-vec2(.39,.14))-.4);
-	edge = min(edge,length(p+vec2(.04,.12))-.61);
-	edge = min(edge,length(p-vec2(seed.z*.46-.23,-.42))-.31);
-	vec2 q = p*4.+seed.yz*71.+wind_time*.016;
-	float billow = .7*noise2d(q)+.3*noise2d(turn*q*2.732);
-	float relief = cumulus*smoothstep(.05,.62,solar.r);
-	float folds = 0.;
-	if(relief>0.){
-		vec2 curls = turn*q*5.7;
-		folds = .7*noise2d(curls)+.3*noise2d(turn*curls*2.61)-.5;
-		edge += relief*(.23*(billow-.5)+.19*folds);
-	}
-	float body = 1.-smoothstep(-.12,.035,edge+.25*(billow-.5));
+	float a = (seed.x-.5)*.22;
+	mat2 rotation = mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
+	vec2 p = rotation*(UV*2.-1.);
+	float flip = seed.y>.5 ? -1. : 1.;
+	p.x *= flip;
+	// The base connects every turret even at maximum erosion. The top
+	// grows asymmetrically and the sides taper into lower shoulders.
+	float floor_lobe = lobe(p,vec2(.0,.21),vec2(.86,.39));
+	float tower = lobe(p,vec2(.32*seed.z-.16,-.22),vec2(.43,.48+.14*seed.x));
+	float left = lobe(p,vec2(-.44,-.025),vec2(.33,.34+.15*seed.y));
+	float right = lobe(p,vec2(.46,.025),vec2(.32,.31+.18*seed.z));
+	float shell = max(max(floor_lobe,tower),max(left,right));
+	vec2 uv = p*vec2(.26,.15)+seed.yz*13.+wind_time*vec2(.0008,-.00023);
+	float lod = log2(max(1.,length(fwidth(uv))*512.));
+	vec2 tuft = cloud_relief(uv,lod);
+	float billow = tuft.x+.34*tuft.y;
+	float edge = shell+clamp(billow*(.09+.12*cumulus),-.095,.095);
+	float body = smoothstep(-.057,.05,edge)*smoothstep(-.105,.0,shell);
 	float mu = dot(normalize(view_ray),sun_dir);
-	ALBEDO = mix(cloud_base,cloud_top,clamp(.94-UV.y+.24*billow,0.,1.))
-		+solar*.14*phase_sun(mu)*(1.-body);
-	if(relief>0.){
-		float rim = smoothstep(-.33,.01,edge);
-		float facing = dot(UV-.5,light_axis);
-		float sunlit = smoothstep(.12,.87,.75-UV.y+.58*facing+.32*rim
-			+.65*(billow-.5)+.52*folds);
-		vec3 underside = cloud_base*vec3(.46,.57,.71);
-		vec3 crown = cloud_top+solar*rim*(.27+.4*max(0.,mu));
-		ALBEDO = mix(ALBEDO,mix(underside,crown,sunlit),min(1.,relief));
+	float rim = 1.-smoothstep(.0,.22,edge);
+	vec2 axis = rotation*light_axis*vec2(flip,1.);
+	float facing = dot(p,axis);
+	if(cloud_detail >= 2) {
+		vec2 toward = axis*vec2(.025,.017);
+		facing += tuft.x-(textureLod(cloud_tex,uv+toward,lod).r-.5);
 	}
-	ALPHA = body*fade*smoothstep(0.,.25,cloud_layer.z)*clamp(cloud_layer.w,0.,1.)*(.68+.28*billow);
+	float lit = smoothstep(.02,.92,.42-.67*p.y+.19*rim+.32*facing+.32*billow);
+	float relief = min(1.,cumulus*smoothstep(.05,.62,solar.r));
+	vec3 base = cloud_base*mix(vec3(1.),vec3(.75,.76,.8),relief);
+	vec3 crown = cloud_top+solar*rim*(.1+.045*phase_sun(mu));
+	ALBEDO = mix(base,crown,mix(1.-UV.y,lit,relief));
+	ALPHA = (1.-exp(-body*cloud_layer.w*(2.2+max(edge,0.))))*fade*smoothstep(0.,.25,cloud_layer.z);
 }

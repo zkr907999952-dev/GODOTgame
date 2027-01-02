@@ -66,7 +66,7 @@ func _build(trees: bool) -> Node3D:
 	return group
 
 
-# Merge colored parts once per archetype, with one opaque draw per visible cell.
+# Planter and wood share the opaque surface. Leaves use a second cutout surface.
 func _part(st: SurfaceTool, shape: PrimitiveMesh, pos: Vector3, size: Vector3, color: Color, angle := 0.) -> void:
 	var arrays := shape.get_mesh_arrays()
 	var rotation := Basis(Vector3.BACK,angle)
@@ -78,24 +78,81 @@ func _part(st: SurfaceTool, shape: PrimitiveMesh, pos: Vector3, size: Vector3, c
 		st.add_vertex(pos + rotation * (v*size))
 
 
+func _branch(st: SurfaceTool, start: Vector3, end: Vector3, radius: float, tip: float) -> void:
+	var axis := (end-start).normalized()
+	var local_x := axis.cross(Vector3.FORWARD).normalized()
+	var basis := Basis(local_x,axis,local_x.cross(axis))
+	var shape := CylinderMesh.new()
+	shape.top_radius = tip
+	shape.bottom_radius = radius
+	shape.height = start.distance_to(end)
+	shape.radial_segments = 9
+	shape.rings = 0
+	var data := shape.get_mesh_arrays()
+	for i in data[Mesh.ARRAY_INDEX]:
+		var v: Vector3 = data[Mesh.ARRAY_VERTEX][i]
+		# Vary longitudinal strips of bark, including at the fork.
+		var grain := .5+.5*sin(data[Mesh.ARRAY_TEX_UV][i].x*TAU*4.)
+		st.set_color(Color("#5c4230").lerp(Color("#967453"),grain))
+		st.set_normal(basis * data[Mesh.ARRAY_NORMAL][i])
+		st.add_vertex((start+end)*.5 + basis*v)
+
+
+# The lowest sprays sit directly on their branch tips.
+func _spray_center(i: int) -> Vector3:
+	var angle := 2.4*i
+	var radius := 1.73 if i<9 else 1.32 if i<17 else .86 if i<22 else .3
+	return Vector3(cos(angle)*radius,3.95+.118*i+.16*sin(i*3.7),sin(angle)*radius)
+
+
+func _crown(mesh: ArrayMesh) -> void:
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 214
+	# Overlap staggered rings, with steeper outer sprays and tilted infill.
+	for i in 24:
+		var center := _spray_center(i)
+		var outward := Vector3(center.x,0.,center.z).normalized()
+		var extent := rng.randf_range(1.03,1.29)
+		var shift := Vector2(rng.randf(),rng.randf())
+		for plane in 2:
+			var right := outward.rotated(Vector3.UP,plane*PI*.5+.26)
+			var tilt := rng.randf_range(-.48,.48) if plane == 1 else rng.randf_range(-1.12,1.12)
+			var up := Vector3.UP.rotated(right,tilt)
+			for corner in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var v: Vector3 = center + extent*(right*corner.x - up*corner.y*.88)
+				var light := smoothstep(3.1,7.55,v.y)
+				leaves.set_color(Color(.48,.43,.32).lerp(Color(.91,.77,.46),light))
+				leaves.set_normal((v-Vector3.UP*4.12).normalized())
+				leaves.set_uv(corner*.5+Vector2.ONE*.5)
+				leaves.set_uv2(shift+Vector2(.3,.6)*plane)
+				leaves.add_vertex(v)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/street_leaves.gdshader")
+	mat.set_shader_parameter("leaf_tex",preload("res://assets/textures/foliage/hedge.png"))
+	leaves.set_material(mat)
+	leaves.index()
+	leaves.commit(mesh)
+
+
 func _mesh(trees: bool) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var box := BoxMesh.new()
-	var round_shape := SphereMesh.new()
-	round_shape.radial_segments = 7
-	round_shape.rings = 3
 	if trees:
 		_part(st,box,Vector3(0,.16,0),Vector3(1.94,.4,.89),STONE)
-		_part(st,box,Vector3(0,.49,0),Vector3(1.86,.36,.83),Color("#41692b"))
-		_part(st,box,Vector3(0,1.93,0),Vector3(.24,2.8,.24),Color("#614537"))
-		for side in [-1.,1.]:
-			_part(st,box,Vector3(side*.38,2.89,0),Vector3(.14,1.38,.15),Color("#594234"),-side*.7)
-		for i in 7:
-			var a := TAU*i/7.
-			var center := Vector3(cos(a)*1.02,4.04+.28*(i%3),sin(a)*.87)
-			_part(st,round_shape,center,Vector3(2.15,2.34,1.87),Color("#295a27").lerp(Color("#76a337"),(i%3)*.34))
-		_part(st,round_shape,Vector3(0,5.24,0),Vector3(2.97,2.32,2.76),Color("#649734"))
+		_part(st,box,Vector3(0,.355,0),Vector3(1.8,.045,.79),Color("#514330"))
+		_branch(st,Vector3(0,.36,0),Vector3(0,3.26,0),.218,.138)
+		_branch(st,Vector3(0,3.16,0),Vector3(.19,6.34,.13),.142,.041)
+		for i in 9:
+			var tip := _spray_center(i)
+			var start := Vector3(0,2.14+.145*i,0)
+			var fork := start.lerp(tip,.58) - Vector3.UP*.19
+			_branch(st,start,fork,.097,.057)
+			_branch(st,fork,tip,.06,.025)
+			if i%2 == 0:
+				_branch(st,fork,_spray_center(i+8),.05,.016)
 	else:
 		for side in [-1.,1.]:
 			_part(st,box,Vector3(.52*side,.2,0),Vector3(.08,.48,.48),IRON)
@@ -114,4 +171,7 @@ func _mesh(trees: bool) -> ArrayMesh:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	st.set_material(mat)
-	return st.commit()
+	var mesh := st.commit()
+	if trees:
+		_crown(mesh)
+	return mesh

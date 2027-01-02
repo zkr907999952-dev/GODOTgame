@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, world_vertex_coords;
 global uniform vec4 street_finish;
 #include "res://shaders/coast_rain.gdshaderinc"
+#include "res://shaders/beach_sand.gdshaderinc"
 
 global uniform vec4 coast_weather;
 global uniform vec3 coast_horizon;
@@ -85,7 +86,7 @@ void fragment() {
 	// The first duplicated grass UV edge is at -0.35 m, before the
 	// grass/sand split at -1.8 m. Finish blending above both edges.
 	float bank = up*(1.-smoothstep(-.34,.0,world_pos.y));
-	vec3 beach = OUTPUT_IS_SRGB ? vec3(.757,.694,.58) : vec3(.534,.44,.296);
+	vec3 beach = beach_albedo(vec3(.534,.44,.296), OUTPUT_IS_SRGB);
 	base = mix(base,beach,bank);
 	vec4 m = mix(weights(base,world_pos.y),vec4(0.,1.,0.,0.),bank);
 	vec2 p = world_pos.xz;

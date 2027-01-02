@@ -31,13 +31,12 @@ void fragment(){
 		// Parallel rays converge on the apparent sun inside Snell's window.
 		vec3 axis = -refract(-to_sun,vec3(0.,1.,0.),.75);
 		vec3 across = cross(axis,dir);
-		float x = dot(across,vec3(.83,.13,.56)) * 24.;
-		float fan = x / max(.22,length(across));
-		float phase = fan + .45*sin(fan*1.7 + clock*.47) + clock*.19;
-		float beams = .5+.5*sin(phase);
-		beams *= beams;
-		if (detail >= 3) beams *= .65+.35*sin(phase*3.1-clock*.35);
-		if (detail >= 4) beams += .11*sin(phase*6.7+clock*.81);
+		// Angular coordinates keep shafts anchored to the sun during turns.
+		vec2 fan = across.xz / max(.19,length(across));
+		vec2 uv = fan*.21 + clock*vec2(.007,-.004);
+		float beams = textureLod(caustic_tex,uv,2.6).r;
+		if(detail >= 3) beams += .54*textureLod(caustic_tex,uv.yx*.62-clock*.008,1.8).r;
+		if(detail >= 4) beams += .23*textureLod(caustic_tex,uv*1.31,1.).r;
 		float alignment = smoothstep(-.24,.98,dot(axis,dir));
 		float path = min(dist,max(0.,surface_y-CAMERA_POSITION_WORLD.y)/max(.01,dir.y));
 		float scatter = smoothstep(0.,4.,path) * (1.-smoothstep(.1,.75,-dir.y));

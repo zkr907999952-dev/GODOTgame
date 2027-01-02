@@ -1,6 +1,9 @@
 extends Node3D
 var city_pools := preload("res://scripts/city_pool_system.gd").new()
 
+const CAUSTIC := preload("res://assets/textures/coast/caustic.png")
+const RIPPLE := preload("res://assets/textures/coast/ripples.png")
+const FOAM := preload("res://assets/textures/coast/foam.png")
 const SEA := -4.6
 const BOUNDS := Rect2(-1769, -1471, 3000, 3000)
 var tide_offset := 0.0
@@ -410,10 +413,12 @@ func _build_basin():
 	var bed := ArrayMesh.new()
 	bed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	sand.shader = preload("res://shaders/underwater_seabed.gdshader")
+	sand.set_shader_parameter("caustic_tex", CAUSTIC)
 	for channel in ["normal", "roughness"]:
 		sand.set_shader_parameter("sand_" + channel, load("res://assets/maps/pbr/sand_%s.png" % channel))
 	_mesh("Seabed", bed, sand).create_trimesh_collision()
 	water.shader = preload("res://shaders/ocean_water.gdshader")
+	water.set_shader_parameter("foam_tex", FOAM)
 	water.set_shader_parameter("shore_depth", SHORE)
 	surface = _mesh("Surface", null, water)
 	surface.extra_cull_margin = 12.
@@ -424,6 +429,8 @@ func _build_basin():
 	disc.cap_bottom = false
 	disc.height = .01
 	horizon_mat.shader = preload("res://shaders/ocean_horizon.gdshader")
+	for mat in [water, horizon_mat]:
+		mat.set_shader_parameter("ripple_tex", RIPPLE)
 	horizon = _mesh("OceanHorizon",disc,horizon_mat)
 	horizon.extra_cull_margin = 6.
 	clock = 0.
@@ -513,6 +520,7 @@ func _build_effects():
 	card.size = Vector2(2, 2)
 	shafts.mesh = card
 	light_pass.shader = preload("res://shaders/underwater_shafts.gdshader")
+	light_pass.set_shader_parameter("caustic_tex", CAUSTIC)
 	light_pass.render_priority = 1
 	shafts.material_override = light_pass
 	shafts.ignore_occlusion_culling = true
@@ -600,7 +608,7 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	visibility /= 1. + .9 * deep + 1.35 * murk
 	# Visibility is the clear-water distance at which about 10% remains.
 	var density := 2.303 * float(core_options.get("graphics_underwater_fog_density", 1.)) / visibility
-	var blue := Vector3(.008,.225,.79).lerp(Vector3(.002,.044,.24), deep) * water_light
+	var blue := Vector3(.004,.195,.48).lerp(Vector3(.001,.032,.145), deep) * water_light
 	var fog := Color(blue.x, blue.y, blue.z).linear_to_srgb()
 	var base := original if original else get_world_3d().environment
 	var env := cam.environment
@@ -615,7 +623,7 @@ func _update_underwater(cam: Camera3D, depth: float) -> void:
 	var sun := daylight * clampf(sun_light.x, 0., 1.) * (1. - .65 * murk)
 	var rays := 0.
 	if detail > 1 and core_options.get("graphics_underwater_shafts", true):
-		rays = fade * sun * float(core_options.get("graphics_underwater_shaft_strength", 1.))
+		rays = fade * sun * exp(-depth * .07) * float(core_options.get("graphics_underwater_shaft_strength", 1.))
 	var caustics := underwater_caustics * sun
 	# Crossfade to the same pattern on all depth-writing surfaces at high detail.
 	var projected := caustics if detail >= 3 else 0.
@@ -700,6 +708,10 @@ func _sync_surface_settings() -> void:
 			water.set_shader_parameter("wave%d" % i, waves[i])
 		water.set_shader_parameter("wave_count", waves.size())
 		water.set_shader_parameter("detail", detail)
+	var sky_depth: float = core_options.get("graphics_sky_depth", 1.) if core_options.get("graphics_sky_depth_enabled", true) else 0.
+	for mat in [water, horizon_mat]:
+		mat.set_shader_parameter("sky_depth", sky_depth)
+		mat.set_shader_parameter("normal_strength", core_options.get("graphics_ocean_normal_strength", 1.))
 	water.set_shader_parameter("clear_depth", core_options.get("graphics_ocean_shallow", .6))
 	water.set_shader_parameter("opaque_depth", core_options.get("graphics_ocean_deep", 6.))
 	var refraction: float = core_options.get("graphics_ocean_refraction_strength", 1.)
@@ -739,7 +751,7 @@ func _sync_swell() -> void:
 
 
 func _apply_core_setting(key: String) -> void:
-	if key.begins_with("graphics_ocean_") or key.begins_with("graphics_underwater") or key == "graphics_water_wind":
+	if key.begins_with("graphics_sky_depth") or key.begins_with("graphics_ocean_") or key.begins_with("graphics_underwater") or key == "graphics_water_wind":
 		_sync_surface_settings()
 	if key == "graphics_water_glint":
 		set_sun(sun_dir, sun_light)
@@ -931,7 +943,9 @@ func apply_environment(state):
 	wind_power = smoothstep(5., 18., state.weather.wind.length() * state.weather.gust)
 	rain_power = state.weather.precipitation * (1. - state.weather.snow_fraction)
 	_update_weather_target()
-	water.set_shader_parameter("air_zenith", state.zenith)
+	for mat in [water,horizon_mat]:
+		mat.set_shader_parameter("air_zenith", state.zenith)
+		mat.set_shader_parameter("clear_day", smoothstep(-.06,.28,state.sun_dir.y)*smoothstep(.12,.84,state.solar.x))
 	for mat in [water,horizon_mat,city_pools.water]:
 		mat.set_shader_parameter("water_light",state.water)
 		mat.set_shader_parameter("air_horizon",state.horizon)

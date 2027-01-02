@@ -77,3 +77,21 @@ float density(vec2 pos, float h) {
 float phase_sun(float mu) {
 	return .51/pow(max(.09,1.49-1.4*mu),1.5);
 }
+
+#ifdef CLOUD_DETAIL
+// Keep the weather lattice and the CPU sun probe intact. Erode only the
+// visible envelope. R = clustered lobes, G = turbulence, B = wind filaments.
+uniform sampler2D cloud_tex : filter_linear_mipmap, repeat_enable;
+uniform int cloud_detail = 2;
+
+vec2 cloud_relief(vec2 uv, float lod) {
+	vec2 texel = textureLod(cloud_tex,uv,lod).rg-.5;
+	if(cloud_detail >= 2) {
+		texel += .28*(textureLod(cloud_tex,turn*uv*3.13,lod+1.65).gr-.5);
+	}
+	if(cloud_detail >= 3) {
+		texel += .12*(textureLod(cloud_tex,uv*8.41,lod+3.).rg-.5);
+	}
+	return texel;
+}
+#endif

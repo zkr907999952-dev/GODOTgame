@@ -121,7 +121,15 @@ func check_distribution(system,cam):
 	check(separation>=650 and moved==24 and low>=180 and high<=520 and high-low>250,"spacing")
 
 
+func _silk(image: Image, uv: Vector2) -> Color:
+	return image.get_pixelv(Vector2i(uv.posmod(1.)*Vector2(image.get_size())))
+
+
 func probe():
+	var image := Image.new()
+	if image.load_png_from_buffer(FileAccess.get_file_as_bytes("res://assets/textures/coast/cloud.png")) != OK:
+		check(false,"cloud texture data")
+		return
 	var field := preload("res://scripts/environment_state.gd").new()
 	for y in [0.,200.,450.,800.,1200.]:
 		var cloud := 0
@@ -133,10 +141,12 @@ func probe():
 			var eye := Vector2.ZERO if y==0. else Vector2(i%8*1627,i%7*943)
 			var slope := (i+.5)/2048.
 			var dir := Vector2.RIGHT.rotated(i*2.399963)*sqrt(1.-slope*slope)
-			var c: Vector2 = (eye+dir*(1800.-y)/maxf(.08,slope))*Vector2(.001,.006)
-			var streak := .7*field.noise(c)+.3*field.noise(field.TURN*c*2.732)
-			var feather := .24+.23*field.noise(c*Vector2(4.,7.))
-			var opacity := smoothstep(.08,.4,slope)*smoothstep(.69,.89,streak)*feather
+			var c: Vector2 = (eye+dir*(1800.-y)/maxf(.08,slope))*Vector2(.47,.78)/5400.
+			var silk := _silk(image,c)
+			var fine := _silk(image,c*Vector2(2.1,3.8)+Vector2.ONE*silk.r*.018)
+			var streak := .87*silk.b+.13*silk.g+.14*(fine.b-.5)
+			var veil := smoothstep(.57,.77,silk.r+.18*(silk.b-.5))
+			var opacity := smoothstep(.15,.48,slope)*smoothstep(.59,.86,streak)*veil*.38
 			cirrus += int(opacity>0.)
 			feathered += int(opacity>.16)
 			var up: bool = y<310.
